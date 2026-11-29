@@ -6,6 +6,8 @@
   const DRIVE_TOKEN_KEY = 'brainOS_drive_access_token_v2';
   const DRIVE_TOKEN_EXP_KEY = 'brainOS_drive_access_exp_v2';
   const DRIVE_TOKEN_EMAIL_KEY = 'brainOS_drive_access_email_v2';
+  const DRIVE_CONSENTED_KEY = 'brainOS_drive_consented_emails_v1';
+  const LAST_ACCOUNT_KEY = 'brainOS_last_account_v1';
   const DRIVE_TOKEN_TTL_MS = 55 * 60 * 1000; // Google OAuth access token ~60m
 
   let sdkLoadPromise = null;
@@ -16,17 +18,80 @@
   let currentUser = null;
   let stateChangeCallback = null;
 
+  function getConsentedEmails() {
+    try {
+      const raw = localStorage.getItem(DRIVE_CONSENTED_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.map((e) => String(e).toLowerCase()) : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+
+  function markEmailConsented(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return;
+    try {
+      const set = getConsentedEmails();
+      set.add(clean);
+      localStorage.setItem(DRIVE_CONSENTED_KEY, JSON.stringify(Array.from(set)));
+    } catch (_) {}
+  }
+
+  function hasConsentedBefore(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return getConsentedEmails().size > 0;
+    return getConsentedEmails().has(clean);
+  }
+
+  function saveLastAccount(acc) {
+    if (!acc || !acc.email) return;
+    try {
+      localStorage.setItem(LAST_ACCOUNT_KEY, JSON.stringify({
+        email: String(acc.email).trim().toLowerCase(),
+        name: String(acc.name || acc.email),
+        picture: String(acc.picture || ''),
+        isGuest: Boolean(acc.isGuest),
+        savedAt: Date.now()
+      }));
+    } catch (_) {}
+  }
+
+  function getLastAccount() {
+    try {
+      const raw = localStorage.getItem(LAST_ACCOUNT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.email ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearLastAccount() {
+    try { localStorage.removeItem(LAST_ACCOUNT_KEY); } catch (_) {}
+  }
+
   function saveDriveToken(token, email) {
     try {
       if (!token) return;
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const expStr = String(Date.now() + DRIVE_TOKEN_TTL_MS);
+      localStorage.setItem(DRIVE_TOKEN_KEY, token);
+      localStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
+      localStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
       sessionStorage.setItem(DRIVE_TOKEN_KEY, token);
-      sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, String(Date.now() + DRIVE_TOKEN_TTL_MS));
-      sessionStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, String(email || '').trim().toLowerCase());
+      sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
+      sessionStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
+      if (cleanEmail) markEmailConsented(cleanEmail);
     } catch (_) {}
   }
 
   function clearDriveAccessToken() {
     try {
+      localStorage.removeItem(DRIVE_TOKEN_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
@@ -35,14 +100,14 @@
 
   function getDriveAccessToken() {
     try {
-      const token = sessionStorage.getItem(DRIVE_TOKEN_KEY);
-      const exp = Number(sessionStorage.getItem(DRIVE_TOKEN_EXP_KEY) || 0);
-      const tokenEmail = String(sessionStorage.getItem(DRIVE_TOKEN_EMAIL_KEY) || '').trim().toLowerCase();
+      const token = localStorage.getItem(DRIVE_TOKEN_KEY) || sessionStorage.getItem(DRIVE_TOKEN_KEY);
+      const exp = Number(localStorage.getItem(DRIVE_TOKEN_EXP_KEY) || sessionStorage.getItem(DRIVE_TOKEN_EXP_KEY) || 0);
+      const tokenEmail = String(localStorage.getItem(DRIVE_TOKEN_EMAIL_KEY) || sessionStorage.getItem(DRIVE_TOKEN_EMAIL_KEY) || '').trim().toLowerCase();
       if (!token || !exp || Date.now() >= exp) {
         clearDriveAccessToken();
         return null;
       }
-      const user = getUser();
+      const user = getUser() || getLastAccount();
       if (!user || (tokenEmail && user.email !== tokenEmail)) {
         clearDriveAccessToken();
         return null;
@@ -189,15 +254,15 @@
     activeConfigKey = nextKey;
 
     try {
-      await firebaseAuth.setPersistence(global.firebase.auth.Auth.Persistence.SESSION);
+      await firebaseAuth.setPersistence(global.firebase.auth.Auth.Persistence.LOCAL);
     } catch (_) {}
 
     currentUser = formatFirebaseUser(firebaseAuth.currentUser);
 
     unsubscribeAuth = firebaseAuth.onAuthStateChanged((fbUser) => {
       currentUser = formatFirebaseUser(fbUser);
-      if (!currentUser) {
-        clearDriveAccessToken();
+      if (currentUser && currentUser.email) {
+        saveLastAccount({ ...currentUser, isGuest: false });
       }
       if (typeof stateChangeCallback === 'function') {
         stateChangeCallback(currentUser);
@@ -227,26 +292,33 @@
     }
 
     const customParams = {};
-    if (options.loginHint) {
-      customParams.login_hint = options.loginHint;
+    const hintEmail = String(options.loginHint || (!options.switchAccount ? getLastAccount()?.email : '') || '').trim().toLowerCase();
+    if (hintEmail && !options.switchAccount) {
+      customParams.login_hint = hintEmail;
     }
     if (options.forceConsent) {
       customParams.prompt = 'consent';
-    } else if (options.requestDrive !== false) {
-      customParams.prompt = options.loginHint ? 'consent' : 'select_account consent';
-    } else {
-      customParams.prompt = options.prompt || 'select_account';
+    } else if (options.switchAccount) {
+      customParams.prompt = 'select_account';
+    } else if (options.requestDrive !== false && !hasConsentedBefore(hintEmail)) {
+      // 첫 동의 때만 consent 요청, 이후에는 동의/계정선택 창을 다시 띄우지 않음
+      customParams.prompt = hintEmail ? 'consent' : 'select_account consent';
+    } else if (options.prompt) {
+      customParams.prompt = options.prompt;
     }
-    provider.setCustomParameters(customParams);
+    if (Object.keys(customParams).length > 0) {
+      provider.setCustomParameters(customParams);
+    }
 
     try {
       const result = await firebaseAuth.signInWithPopup(provider);
       currentUser = formatFirebaseUser(result.user);
+      if (currentUser && currentUser.email) {
+        saveLastAccount({ ...currentUser, isGuest: false });
+      }
       const accessToken = result?.credential?.accessToken || '';
       if (accessToken && currentUser) {
         saveDriveToken(accessToken, currentUser.email);
-      } else {
-        clearDriveAccessToken();
       }
       return currentUser;
     } catch (err) {
@@ -334,6 +406,10 @@
     getDriveAccessToken,
     hasDriveAccess,
     clearDriveAccessToken,
+    saveLastAccount,
+    getLastAccount,
+    clearLastAccount,
+    hasConsentedBefore,
     isSignedIn,
     isOwner
   };

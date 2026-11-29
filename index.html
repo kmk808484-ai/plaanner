@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=72">
+  <link rel="stylesheet" href="css/style.css?v=73">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 -->
@@ -183,6 +183,9 @@
           </div>
         </div>
 
+        <button type="button" class="sb-top-qmemo-btn" id="btn-toggle-mobile-view" title="휴대폰 전용 모바일 화면으로 전환">
+          <span>📱</span><span>모바일</span>
+        </button>
         <button type="button" class="sb-top-qmemo-btn" id="btn-global-quick-memo" title="어디서나 빠른 메모 새 창 열기 (Alt+N)">
           <span>📝</span><span>빠른 메모</span>
         </button>
@@ -1035,6 +1038,24 @@
                 <option value="">최상위 프로젝트 (Lv.1)</option>
               </select>
             </div>
+            <div class="api-field">
+              <label for="pem-category"><span>🏷️ 프로젝트 종류 (기본 템플릿 연동)</span></label>
+              <select id="pem-category" class="select-input">
+                <option value="">선택 안 함</option>
+                <option value="시장조사">시장조사</option>
+                <option value="보고서작성">보고서작성</option>
+                <option value="회의준비">회의준비</option>
+                <option value="문제해결">문제해결</option>
+                <option value="기타">기타</option>
+              </select>
+            </div>
+            <div class="api-field" id="pem-template-field" style="grid-column: 1 / -1;">
+              <label for="pem-template-source"><span>🔀 절차 템플릿 / 유사 프로젝트 흐름도 불러오기</span></label>
+              <select id="pem-template-source" class="select-input">
+                <option value="">불러오지 않음 (빈 프로젝트로 시작)</option>
+              </select>
+              <small style="color:var(--text-muted); font-size:0.72rem; margin-top:3px; display:block;">산출물(R)·요구사항은 제외하고 업무 흐름도만 복사하며, 맨 앞에 [1. 요구사항 재정의 → 2. 이전과 차이점 식별]이 자동 추가됩니다.</small>
+            </div>
           </div>
 
           <div class="api-field">
@@ -1390,9 +1411,9 @@
   <!-- 스크립트 (file:// 및 GitHub Pages 모두 호환) -->
   <script src="js/markdown.js?v=51"></script>
   <script src="js/security-backup.js?v=40"></script>
-  <script src="js/store.js?v=79"></script>
+  <script src="js/store.js?v=80"></script>
   <script src="js/ai-client.js?v=40"></script>
-  <script src="js/auth.js?v=39"></script>
+  <script src="js/auth.js?v=40"></script>
   <script src="js/drive-sync.js?v=39"></script>
   <script src="js/local-bridge.js?v=48"></script>
   <script src="js/local-folder-sync.js?v=50"></script>
@@ -1404,14 +1425,15 @@
   <script src="js/origin-plot.js?v=48"></script>
   <script src="js/spreadsheet.js?v=39"></script>
   <script src="js/spreadsheet-ui.js?v=49"></script>
-  <script src="js/personal-wiki.js?v=73"></script>
+  <script src="js/personal-wiki.js?v=74"></script>
   <script src="js/zed-markdown-editor.js?v=73"></script>
   <script src="js/qr-sync.js?v=69"></script>
-  <script src="js/gtd-secondbrain.js?v=70"></script>
+  <script src="js/gtd-secondbrain.js?v=71"></script>
   <script src="js/google-calendar.js?v=56"></script>
   <script src="js/project-workspace.js?v=57"></script>
-  <script src="js/para-dashboard.js?v=74"></script>
-  <script src="js/app.js?v=71"></script>
+  <script src="js/para-dashboard.js?v=75"></script>
+  <script src="js/mobile-view.js?v=1"></script>
+  <script src="js/app.js?v=72"></script>
 </body>
 </html>
 

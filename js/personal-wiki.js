@@ -160,6 +160,15 @@
     return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str;
   }
 
+  function getDocPrimaryNextAction(doc) {
+    if (!doc) return '';
+    const acts = Array.isArray(doc.nextActions) ? doc.nextActions : [];
+    const open = acts.find((a) => a && !a.done && String(a.text || '').trim());
+    if (open) return String(open.text).trim();
+    const first = acts.find((a) => a && String(a.text || '').trim());
+    return first ? String(first.text).trim() : '';
+  }
+
   function build2DWorkflowSvg(doc, opts = {}) {
     if (!doc) return '';
     const Store = global.BrainStore;
@@ -296,15 +305,18 @@
       `);
     }
 
-    // ---- LEFT NODE (Previous Step) ----
+    // ---- LEFT NODE (Previous Step: Next Action first, Outcome smaller below) ----
     if (prevDoc) {
       const pName = cleanTitle(prevDoc.name);
+      const pNa = getDocPrimaryNextAction(prevDoc);
+      const pMain = pNa ? `▶ ${pNa}` : pName;
+      const pSub = pNa ? `결과: ${pName}` : (prevDoc.completed ? '✓ 완료 · 이전' : '◀ 이전 단계');
       svgParts.push(`
         <g class="wf2d-node is-step${prevDoc.completed ? ' is-done' : ''}${interactive ? ' is-clickable' : ''}" ${interactive ? `data-wf2d-open="${esc(prevDoc.id)}"` : ''}>
           <rect x="${leftBox.x}" y="${leftBox.y}" width="${leftBox.w}" height="${leftBox.h}" rx="9" class="wf2d-rect-step" />
-          <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 18}" text-anchor="middle" class="wf2d-kicker">${prevDoc.completed ? '✓ 완료 · 이전' : '◀ 이전 단계'}</text>
-          <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 37}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(pName, 14))}</text>
-          <title>이전 단계: ${esc(pName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
+          <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 22}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(pMain, 14))}</text>
+          <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 40}" text-anchor="middle" class="wf2d-sub-outcome">${esc(truncLabel(pSub, 17))}</text>
+          <title>이전 단계 · 다음행동: ${esc(pNa || '미지정')} / 결과(할일): ${esc(pName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
         </g>
         ${interactive ? `
           <g class="wf2d-mini-act is-del" data-wf2d-clear="prev" title="이전 단계 연결 해제">
@@ -322,25 +334,31 @@
       `);
     }
 
-    // ---- CENTER NODE (Current Card) ----
+    // ---- CENTER NODE (Current Card: Next Action first, Outcome smaller below) ----
+    const curNa = getDocPrimaryNextAction(doc);
+    const curMain = curNa ? `▶ ${curNa}` : title;
+    const curSub = curNa ? `🎯 ${title}` : `★ 현재 업무 · ${doc.completed ? '완료' : '진행중'}`;
     svgParts.push(`
       <g class="wf2d-node is-current">
         <rect x="${midBox.x}" y="${midBox.y}" width="${midBox.w}" height="${midBox.h}" rx="11" fill="url(#${uid}_midgrad)" stroke="#c7d2fe" stroke-width="2" />
-        <text x="${cx}" y="${midBox.y + 21}" text-anchor="middle" fill="#e0e7ff" font-size="10" font-weight="700">★ 현재 업무 · ${doc.completed ? '완료' : '진행중'}</text>
-        <text x="${cx}" y="${midBox.y + 43}" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700">${esc(truncLabel(title, 15))}</text>
-        <title>현재 업무: ${esc(title)}</title>
+        <text x="${cx}" y="${midBox.y + 27}" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">${esc(truncLabel(curMain, 15))}</text>
+        <text x="${cx}" y="${midBox.y + 47}" text-anchor="middle" fill="#dbeafe" font-size="9.5" font-weight="600">${esc(truncLabel(curSub, 19))}</text>
+        <title>현재 업무 · 다음행동: ${esc(curNa || '미지정')} / 결과(할일): ${esc(title)}</title>
       </g>
     `);
 
-    // ---- RIGHT NODE (Next Step) ----
+    // ---- RIGHT NODE (Next Step: Next Action first, Outcome smaller below) ----
     if (nextDoc) {
       const nName = cleanTitle(nextDoc.name);
+      const nNa = getDocPrimaryNextAction(nextDoc);
+      const nMain = nNa ? `▶ ${nNa}` : nName;
+      const nSub = nNa ? `결과: ${nName}` : (nextDoc.completed ? '✓ 완료 · 다음' : '다음 단계 ▶');
       svgParts.push(`
         <g class="wf2d-node is-step${nextDoc.completed ? ' is-done' : ''}${interactive ? ' is-clickable' : ''}" ${interactive ? `data-wf2d-open="${esc(nextDoc.id)}"` : ''}>
           <rect x="${rightBox.x}" y="${rightBox.y}" width="${rightBox.w}" height="${rightBox.h}" rx="9" class="wf2d-rect-step" />
-          <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 18}" text-anchor="middle" class="wf2d-kicker">${nextDoc.completed ? '✓ 완료 · 다음' : '다음 단계 ▶'}</text>
-          <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 37}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(nName, 14))}</text>
-          <title>다음 단계: ${esc(nName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
+          <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 22}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(nMain, 14))}</text>
+          <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 40}" text-anchor="middle" class="wf2d-sub-outcome">${esc(truncLabel(nSub, 17))}</text>
+          <title>다음 단계 · 다음행동: ${esc(nNa || '미지정')} / 결과(할일): ${esc(nName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
         </g>
         ${interactive ? `
           <g class="wf2d-mini-act is-del" data-wf2d-clear="next" title="다음 단계 연결 해제">
@@ -358,17 +376,19 @@
       `);
     }
 
-    // ---- BOTTOM ROW (Ordered Sub-Cards) ----
+    // ---- BOTTOM ROW (Ordered Sub-Cards: Next Action first, Outcome smaller below) ----
     shownSubs.forEach((sub, idx) => {
       const sx = rowStartX + idx * (slotW + slotGap);
       const sName = cleanTitle(sub.name);
-      const role = Store ? Store.getCardRole(sub) : 'T';
+      const sNa = getDocPrimaryNextAction(sub);
+      const sMain = sNa ? `▶ ${sNa}` : sName;
+      const sSub = sNa ? sName : `${sub.completed ? '✓' : `[${idx + 1}]`} ${Store ? Store.getCardRole(sub) : 'T'}`;
       svgParts.push(`
         <g class="wf2d-node is-sub${sub.completed ? ' is-done' : ''}${interactive ? ' is-clickable' : ''}" ${interactive ? `data-wf2d-open="${esc(sub.id)}"` : ''}>
           <rect x="${sx}" y="${subY}" width="${slotW}" height="${subH}" rx="8" class="wf2d-rect-sub" />
-          <text x="${sx + slotW / 2}" y="${subY + 18}" text-anchor="middle" class="wf2d-kicker-sub">${sub.completed ? '✓' : `[${idx + 1}]`} ${esc(role)}</text>
-          <text x="${sx + slotW / 2}" y="${subY + 37}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(sName, slotW < 115 ? 9 : 11))}</text>
-          <title>하위 카드 [${idx + 1}]: ${esc(sName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
+          <text x="${sx + slotW / 2}" y="${subY + 22}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(sMain, slotW < 115 ? 9 : 11))}</text>
+          <text x="${sx + slotW / 2}" y="${subY + 40}" text-anchor="middle" class="wf2d-sub-outcome">${esc(truncLabel(sSub, slotW < 115 ? 11 : 13))}</text>
+          <title>하위 카드 [${idx + 1}] · 다음행동: ${esc(sNa || '미지정')} / 결과: ${esc(sName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
         </g>
       `);
     });

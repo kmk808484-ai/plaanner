@@ -3271,6 +3271,7 @@
     driveSyncStatus = 'disconnected';
 
     switchUser('guest@local.offline');
+    BrainAuth.saveLastAccount({ email: 'guest@local.offline', name: '게스트', isGuest: true });
     selectedItemIds.clear();
     lastClickedItemId = null;
     offlineBannerDismissed = false;
@@ -3353,7 +3354,9 @@
     updateDriveStatusUI();
   }
 
-  async function enterWorkspaceForUser(user, { triggerInitialSync = false, waitForSyncBeforeReveal = false } = {}) {
+  let pendingAccountSwitch = false;
+
+  async function enterWorkspaceForUser(user, { triggerInitialSync = false, waitForSyncBeforeReveal = false, localFastBoot = false } = {}) {
     if (!user || !user.email) {
       showLoginScreen();
       return;
@@ -3361,6 +3364,12 @@
 
     const email = String(user.email).trim().toLowerCase();
     applyGuestModeUI(false);
+    BrainAuth.saveLastAccount({
+      email,
+      name: user.name || email,
+      picture: user.picture || '',
+      isGuest: false
+    });
     const isAccountChanged = getActiveUserEmail() !== email;
 
     if (isAccountChanged) {
@@ -3378,15 +3387,7 @@
       switchUser(email);
     }
 
-    const shouldSync =
-      (triggerInitialSync || (BrainAuth.hasDriveAccess() && !hasSyncedDriveThisSession)) &&
-      BrainAuth.hasDriveAccess();
-
-    if (waitForSyncBeforeReveal && shouldSync) {
-      if (elLoginStatusText) elLoginStatusText.textContent = `☁️ ${email}의 Google Drive(SecondBrainOS) 불러오는 중...`;
-      await syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: true });
-    }
-
+    // 동기화를 기다리지 않고 로컬 할일·다음 행동을 먼저 즉시 표시!
     if (elOsWindow) elOsWindow.classList.remove('os-locked');
     if (elLoginScreen) elLoginScreen.classList.add('hidden');
     if (elLoginStatusText) elLoginStatusText.textContent = '';
@@ -3397,13 +3398,31 @@
     setHomeMode(true);
     initLocalFolderSyncForWorkspace().catch(() => {});
 
-    if (!waitForSyncBeforeReveal && shouldSync) {
-      syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: true });
+    // Drive 동기화는 백그라운드에서 자동 수행
+    const shouldSync =
+      (triggerInitialSync || (BrainAuth.hasDriveAccess() && !hasSyncedDriveThisSession)) &&
+      BrainAuth.hasDriveAccess();
+    if (shouldSync && !localFastBoot) {
+      syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: false }).catch(() => {});
+    } else if (shouldSync && localFastBoot) {
+      setTimeout(() => {
+        syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: false }).catch(() => {});
+      }, 300);
+    } else {
+      // 오래된 동기화 시각 표시
+      const meta = getSyncMeta();
+      if (meta?.lastSyncedAt && Date.now() - meta.lastSyncedAt > 30 * 60 * 1000) {
+        const mins = Math.round((Date.now() - meta.lastSyncedAt) / 60000);
+        const ago = mins >= 60 ? `${Math.floor(mins / 60)}시간 전` : `${mins}분 전`;
+        updateDriveStatusUI(`로컬 우선 · 마지막 동기화 ${ago}`);
+      }
     }
   }
 
   async function logoutAndLockOS(reasonMsg = '로그아웃되었습니다. 다른 Google 계정으로 로그인하거나 게스트로 입장할 수 있습니다.') {
     const wasGuest = isGuestMode;
+    pendingAccountSwitch = true;
+    BrainAuth.clearLastAccount();
     closeAuthModal();
     if (driveSyncTimer) {
       clearTimeout(driveSyncTimer);
@@ -3598,8 +3617,8 @@
     if (isAuthBusy) return;
     const user = fbUser || BrainAuth.getUser();
     if (user && user.email) {
-      enterWorkspaceForUser(user, { triggerInitialSync: false, waitForSyncBeforeReveal: false });
-    } else if (!isGuestMode) {
+      enterWorkspaceForUser(user, { triggerInitialSync: true, waitForSyncBeforeReveal: false });
+    } else if (!isGuestMode && !BrainAuth.getLastAccount() && elOsWindow?.classList.contains('os-locked')) {
       showLoginScreen('');
     }
     if (elAuthModal.style.display === 'flex') {
@@ -3882,7 +3901,10 @@
     }
 
     try {
-      const user = await BrainAuth.signInWithGoogle(state.settings.firebaseConfig);
+      const user = await BrainAuth.signInWithGoogle(state.settings.firebaseConfig, {
+        switchAccount: pendingAccountSwitch
+      });
+      pendingAccountSwitch = false;
       if (user && user.email) {
         closeAuthModal();
         await enterWorkspaceForUser(user, {
@@ -4994,16 +5016,52 @@
     return token;
   }
 
+  const SYNCED_PREF_KEYS = [
+    'brainOS_dash_layout_v4',
+    'brainOS_mobile_layout_v1',
+    'brainOS_top3_meta_opts_v1',
+    'brainOS_today_task_meta_opts_v1',
+    'brainOS_inbox_meta_opts_v1',
+    'brainOS_proj_view_opts_v1',
+    'brainOS_wf_svg_w_v1',
+    'theme'
+  ];
+
+  function collectSyncedUiPrefs() {
+    const prefs = {};
+    SYNCED_PREF_KEYS.forEach((k) => {
+      try {
+        const v = localStorage.getItem(k);
+        if (v !== null) prefs[k] = v;
+      } catch (_) {}
+    });
+    return prefs;
+  }
+
+  function applySyncedUiPrefs(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    SYNCED_PREF_KEYS.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(prefs, k) && prefs[k] !== null && prefs[k] !== undefined) {
+        try { localStorage.setItem(k, String(prefs[k])); } catch (_) {}
+      }
+    });
+  }
+
   function buildCloudPayload() {
     const meta = getSyncMeta();
     return {
-      version: '9.0',
+      version: '10.0',
       updatedAt: meta.updatedAt || Date.now(),
       fileSystem: state.fileSystem,
       chatHistory: state.chatHistory,
       relations: state.relations || [],
       paraEntities: state.paraEntities || [],
-      pinnedAppIds: state.pinnedAppIds || []
+      pinnedAppIds: state.pinnedAppIds || [],
+      lifeGoals: state.lifeGoals || [],
+      gtdTagOptions: state.gtdTagOptions || null,
+      weeklyReviewConfig: state.weeklyReviewConfig || null,
+      dfpState: typeof loadDfpState === 'function' ? loadDfpState() : null,
+      uiPrefs: collectSyncedUiPrefs()
     };
   }
 
@@ -5018,6 +5076,24 @@
     }
     if (Array.isArray(data.relations)) {
       state.relations = data.relations;
+    }
+    if (Array.isArray(data.lifeGoals)) {
+      state.lifeGoals = data.lifeGoals;
+      BrainStore.persistLifeGoals?.();
+    }
+    if (data.gtdTagOptions && typeof data.gtdTagOptions === 'object') {
+      state.gtdTagOptions = data.gtdTagOptions;
+      BrainStore.persistGtdTagOptions?.();
+    }
+    if (data.weeklyReviewConfig && typeof data.weeklyReviewConfig === 'object') {
+      state.weeklyReviewConfig = data.weeklyReviewConfig;
+      BrainStore.persistWeeklyReviewConfig?.();
+    }
+    if (data.dfpState && typeof saveDfpState === 'function') {
+      saveDfpState(data.dfpState);
+    }
+    if (data.uiPrefs) {
+      applySyncedUiPrefs(data.uiPrefs);
     }
     normalizeParaWorkspace();
     persistParaEntities({ silent: true });
@@ -5060,6 +5136,7 @@
     } else {
       clearSelectionView();
     }
+    if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
     return true;
   }
 
@@ -5497,6 +5574,7 @@
   }
 
   function openMarkdownWindow(item, initialMode = 'split') {
+    window.openMarkdownWindow = openMarkdownWindow;
     if (!item || item.type !== 'doc') return;
     const winId = `md-${item.id}`;
     const existing = WinManager.getWindow(winId);
@@ -10809,13 +10887,26 @@
     document.head.appendChild(fontLink);
   }
 
-  // 시작 시 항상 Windows 스타일 로그인 잠금 화면으로 진입 (목록 비노출)
+  // 마지막으로 사용한 계정이 브라우저에 있으면 잠금화면 없이 로컬 데이터로 즉시 진입!
   const canTryOnlineAuth =
     BrainAuth.isConfigComplete(state.settings.firebaseConfig) &&
     !BrainAuth.isFileProtocol() &&
     navigator.onLine !== false;
 
-  showLoginScreen(canTryOnlineAuth ? '🔐 로그인 상태 확인 중...' : '');
+  const lastSavedAccount = BrainAuth.getLastAccount();
+  if (lastSavedAccount && lastSavedAccount.email) {
+    if (lastSavedAccount.isGuest || lastSavedAccount.email === 'guest@local.offline') {
+      enterGuestWorkspace();
+    } else {
+      enterWorkspaceForUser(lastSavedAccount, {
+        triggerInitialSync: false,
+        waitForSyncBeforeReveal: false,
+        localFastBoot: true
+      });
+    }
+  } else {
+    showLoginScreen(canTryOnlineAuth ? '🔐 로그인 상태 확인 중...' : '');
+  }
 
   if (canTryOnlineAuth) {
     BrainAuth.init(state.settings.firebaseConfig, handleAuthUserChanged)
@@ -10825,7 +10916,7 @@
         }
       })
       .catch((err) => {
-        if (!isGuestMode) {
+        if (!isGuestMode && !lastSavedAccount) {
           setLoginScreenError(`오프라인 상태이거나 Firebase에 연결할 수 없습니다 (${err.message}). 아래 [게스트로 시작]으로 오프라인 작업을 진행하세요.`);
         }
         if (elLoginStatusText) elLoginStatusText.textContent = '';

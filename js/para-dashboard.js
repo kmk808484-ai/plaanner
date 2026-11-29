@@ -282,20 +282,28 @@
     let showProjOptsPop = false;
     let homeProjTab = 'active'; // 'active' | 'hold' | 'completed'
 
+    function getPrimaryNextAction(doc) {
+      const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : []).filter((a) => a && !a.done && String(a.text || '').trim());
+      if (openActions[0]) return String(openActions[0].text).trim();
+      const anyAct = (Array.isArray(doc?.nextActions) ? doc.nextActions : []).find((a) => a && String(a.text || '').trim());
+      return anyAct ? String(anyAct.text).trim() : '';
+    }
+
     function renderTop3MetaLineHtml(doc, todayYmd, opts = top3MetaOpts) {
       const pills = [];
+      const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+      const primaryNa = getPrimaryNextAction(doc);
       if (opts.project) {
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
         if (proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
       }
+      if (primaryNa) {
+        pills.push(`<span class="sb-outcome-pill" title="할일(결과)">🎯 ${esc(cleanTitle)}</span>`);
+      }
       if (opts.urgent && doc.isUrgent) pills.push(`<span class="sb-inbox-urgent-pill">🔥 긴급</span>`);
-      if (opts.nextAction) {
-        const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : []).filter((a) => !a.done && String(a.text || '').trim());
-        if (openActions[0]) {
-          const extra = openActions.length > 1 ? ` +${openActions.length - 1}` : '';
-          pills.push(`<span class="sb-inbox-na-pill">▶ ${esc(openActions[0].text)}${extra}</span>`);
-        }
+      if (opts.nextAction && !primaryNa && Store.getCardRole(doc) === 'T') {
+        pills.push(`<span class="sb-na-missing-pill">⚡ 다음행동 미지정</span>`);
       }
       if (opts.energy) {
         const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : []).filter((a) => !a.done && String(a.text || '').trim());
@@ -648,6 +656,22 @@
       if (projFields) projFields.style.display = pType === 'project' ? 'grid' : 'none';
       if (pType === 'project') {
         $('pem-due').value = entity?.dueDate || '';
+        const catSel = $('pem-category');
+        if (catSel) catSel.value = entity?.projectCategory || '';
+        const tplField = $('pem-template-field');
+        const tplSel = $('pem-template-source');
+        if (tplField) tplField.style.display = isEdit ? 'none' : '';
+        if (tplSel && !isEdit) {
+          Store.ensureArchivedProjectTemplates?.();
+          const allProjs = (Store.state.paraEntities || []).filter((e) => e.paraType === 'project');
+          const templates = allProjs.filter((e) => e.isTemplate);
+          const others = allProjs.filter((e) => !e.isTemplate);
+          tplSel.innerHTML =
+            `<option value="">불러오지 않음 (빈 프로젝트로 시작)</option>` +
+            (templates.length ? `<optgroup label="📐 아카이브 기본 템플릿">${templates.map((t) => `<option value="${esc(t.id)}" data-cat="${esc(t.projectCategory || '')}">${esc(t.name)}</option>`).join('')}</optgroup>` : '') +
+            (others.length ? `<optgroup label="📂 기존 진행·완료 프로젝트 절차 복제">${others.map((p) => `<option value="${esc(p.id)}" data-cat="${esc(p.projectCategory || '')}">${p.archived ? '[완료] ' : '[진행] '}${esc(p.name)}${p.projectCategory ? ` (${esc(p.projectCategory)})` : ''}</option>`).join('')}</optgroup>` : '');
+          tplSel.value = '';
+        }
         const sdChk = $('pem-sameday');
         if (sdChk) {
           const today = hooks.getTodayYMD();
@@ -706,6 +730,13 @@
           $('pem-due').value = hooks.getTodayYMD();
         }
       });
+      $('pem-category')?.addEventListener('change', (e) => {
+        const cat = e.target.value;
+        const tplSel = $('pem-template-source');
+        if (!cat || !tplSel || $('pem-id')?.value?.trim()) return;
+        const matchOpt = Array.from(tplSel.options).find((o) => o.dataset.cat === cat);
+        if (matchOpt) tplSel.value = matchOpt.value;
+      });
       $('pem-name')?.addEventListener('input', renderPemReuseRecommendations);
       $('pem-summary')?.addEventListener('input', renderPemReuseRecommendations);
 
@@ -756,6 +787,7 @@
             patch.status = $('pem-status').value || 'active';
             patch.progress = Number($('pem-progress').value || 0);
             patch.lifeGoalId = $('pem-life-goal')?.value || '';
+            patch.projectCategory = $('pem-category')?.value || '';
             if (patch.status === 'completed') {
               patch.archived = true;
               patch.progress = 100;
@@ -779,6 +811,16 @@
             parentProjectId: pType === 'project' ? ($('pem-parent-proj')?.value || '') : ''
           });
           if (created && pType === 'project') {
+            const catVal = $('pem-category')?.value || '';
+            if (catVal) {
+              created.projectCategory = catVal;
+              Store.persistParaEntities?.();
+            }
+            const tplSrcId = $('pem-template-source')?.value || '';
+            let clonedSteps = 0;
+            if (tplSrcId && typeof Store.cloneProjectWorkflowTemplate === 'function') {
+              clonedSteps = Store.cloneProjectWorkflowTemplate(tplSrcId, created);
+            }
             // Pull checked recommended past R-cards & increment reuseCount!
             let reused = 0;
             modal.querySelectorAll('.sb-pem-reuse-chk:checked').forEach((chk) => {
@@ -789,9 +831,12 @@
                 reused++;
               }
             });
+            const notes = [];
+            if (clonedSteps > 0) notes.push(`업무 절차 ${clonedSteps}단계 복사 (요구사항 재정의·차이점 식별 포함)`);
+            if (reused > 0) notes.push(`과거 산출물 ${reused}건 불러오기`);
             hooks.showToast(
-              reused > 0
-                ? `"${created.name}" 생성 완료! (과거 산출물 ${reused}건 불러오기·재사용 반영)`
+              notes.length > 0
+                ? `"${created.name}" 생성 완료! (${notes.join(' · ')})`
                 : `"${created.name}" 생성되었습니다.`
             );
           } else if (created) {
@@ -2749,6 +2794,8 @@
       }
       container.innerHTML = todayDocs.slice(0, 12).map((doc) => {
         const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+        const primaryNa = getPrimaryNextAction(doc);
+        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
         const isCompact = !metaHtml && !hierHtml;
@@ -2759,7 +2806,7 @@
               <div class="sb-today-sub-main" data-tact="open">
                 <div class="sb-today-sub-top">
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
-                  <span class="sb-today-sub-title">${esc(cleanTitle)}</span>
+                  <span class="sb-today-sub-title${primaryNa ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                   ${todayTaskMetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
                 ${metaHtml}
@@ -2855,6 +2902,8 @@
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
         const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+        const primaryNa = getPrimaryNextAction(doc);
+        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
         const rankCls = idx === 0 ? ' is-rank-1' : (idx === 1 ? ' is-rank-2' : (idx === 2 ? ' is-rank-3' : ''));
         const top3MetaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), top3MetaOpts);
         const top3HierHtml = renderTop3HierarchyTextHtml(doc, top3MetaOpts);
@@ -2869,7 +2918,7 @@
               <button type="button" class="sb-checkbox-box" data-cact="complete" title="완료 처리 (내부/외부처리)" aria-label="완료">${svg('check', 12)}</button>
               <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;">
                 <div style="display:flex; align-items:center; gap:6px; min-width:0;">
-                  <button type="button" class="sb-top3-title sb-top3-title-btn" data-cact="open" title="클릭하여 카드 열기">${esc(cleanTitle)}</button>
+                  <button type="button" class="sb-top3-title sb-top3-title-btn${primaryNa ? ' is-next-action-head' : ''}" data-cact="open" title="클릭하여 카드 열기">${esc(displayHeadline)}</button>
                   ${top3MetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
                 ${top3MetaHtml}
@@ -3083,6 +3132,9 @@
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
         const hasSub = subKids.length > 0;
         const isExp = expandedDashIds.has(doc.id);
+        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+        const primaryNa = getPrimaryNextAction(doc);
+        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
         const metaLineHtml = renderInboxMetaLineHtml(doc, b.todayYmd);
         return `
           <div class="sb-inbox-item-wrap" draggable="true" data-doc-id="${esc(doc.id)}" title="드래그하여 구글 캘린더 시간표로 배치할 수 있습니다">
@@ -3096,8 +3148,9 @@
                 <div class="sb-inbox-item-title-row">
                   ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role}</span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star" title="오늘의 핵심">★</span>` : ''}
-                  <span class="sb-inbox-item-title">${esc(doc.name.replace(/\.md$/i, ''))}</span>
+                  <span class="sb-inbox-item-title${primaryNa ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                 </div>
+                ${primaryNa ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
                 ${metaLineHtml}
               </div>
               <div class="sb-par-btns sb-par-btns-minimal">
@@ -4323,6 +4376,15 @@
 
     // ---- Main Render Dispatcher ----
     function renderAll() {
+      if (typeof window !== 'undefined' && !window.__brainTaskPromoteBound) {
+        window.__brainTaskPromoteBound = true;
+        window.addEventListener('brainos:task-promoted', (ev) => {
+          const p = ev?.detail?.project;
+          if (p) {
+            hooks.showToast?.(`🚀 하위 할일이 2개 이상 모여 "${p.name}" 프로젝트로 자동 승격되었습니다!`);
+          }
+        });
+      }
       bindProjectModalOnce();
       renderSidebar();
       const canvas = $('para-main-canvas');

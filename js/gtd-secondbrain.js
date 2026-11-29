@@ -1179,7 +1179,21 @@
             .slice(0, 20)
         : [];
 
+      const primaryAction = actions.find((a) => !a.done) || actions[0] || null;
+
       bodyEl.innerHTML = `
+        ${(role === 'T' || role === 'M') ? `
+          <div class="sb-cpm-section sb-cpm-nextaction-top">
+            <div class="sb-cpm-sec-title">⚡ 다음 행동 (1:1 첫 행동 · 제일 먼저 정의) <span class="sb-muted-sm">할일은 결과이고, 지금 바로 실행할 첫 행동이 다음 행동입니다</span></div>
+            <div class="sb-cpm-na-add" style="margin-top:4px;">
+              <input type="text" id="cpm-primary-na-text" class="edit-input" style="flex:1; font-weight:600;" value="${esc(primaryAction?.text || '')}" placeholder="지금 당장 실행할 1:1 다음 행동을 먼저 적으세요 (예: 견적서 초안 메일 발송)...">
+              <select id="cpm-primary-na-ctx" class="sb-select-sm">${ctxOpts.map((t) => `<option value="${esc(t)}"${primaryAction?.context === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+              <select id="cpm-primary-na-time" class="sb-select-sm">${timeOpts.map((t) => `<option value="${esc(t)}"${primaryAction?.time === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+              <select id="cpm-primary-na-energy" class="sb-select-sm">${energyOpts.map((t) => `<option value="${esc(t)}"${primaryAction?.energy === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+            </div>
+          </div>
+        ` : ''}
+
         ${parentDoc || descendants.length > 0 ? `
           <div class="sb-cpm-hierarchy-banner">
             ${parentDoc ? `<button type="button" class="sb-cpm-parent-link" data-cpm-jump-doc="${esc(parentDoc.id)}">⬆️ 상위 일: <strong>${esc(parentDoc.name.replace(/\.md$/i, ''))}</strong></button>` : ''}
@@ -1910,6 +1924,27 @@
       const purposeEl = bodyEl.querySelector('#cpm-task-purpose');
       if (purposeEl) {
         doc.taskPurpose = String(purposeEl.value || '').trim();
+      }
+      const primaryNaEl = bodyEl.querySelector('#cpm-primary-na-text');
+      if (primaryNaEl) {
+        const naText = String(primaryNaEl.value || '').trim();
+        const naCtx = bodyEl.querySelector('#cpm-primary-na-ctx')?.value || '@PC';
+        const naTime = bodyEl.querySelector('#cpm-primary-na-time')?.value || '@30분';
+        const naEnergy = bodyEl.querySelector('#cpm-primary-na-energy')?.value || '@중간';
+        if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
+        const existingOpen = doc.nextActions.find((a) => !a.done) || doc.nextActions[0] || null;
+        if (naText) {
+          if (existingOpen) {
+            existingOpen.text = naText;
+            existingOpen.context = naCtx;
+            existingOpen.time = naTime;
+            existingOpen.energy = naEnergy;
+          } else {
+            Store.addNextActionToDoc(doc, { text: naText, context: naCtx, time: naTime, energy: naEnergy });
+          }
+        } else if (existingOpen && doc.nextActions.length === 1) {
+          doc.nextActions = [];
+        }
       }
     }
 

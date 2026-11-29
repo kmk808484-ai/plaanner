@@ -3320,6 +3320,61 @@
       addRelation({ sourceId: v111Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
     }
+
+    // Seed v2.0 Changelog MD Document into Personal Wiki
+    const v20Name = '세컨드브레인_v2.0_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v20Name)) {
+      const v20Content = [
+        '# 세컨드 브레인 v2.0 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v2.0**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.0: 마지막 계정 자동 진입(잠금 생략)·LOCAL 로그인 유지·무동의 재연결·백그라운드 Drive 전체 동기화(인생목적/레이아웃 포함), 다음 행동 최우선 1:1 표시(핵심3/오늘할일/수신함/2D 업무절차도/속성 최상단), 하위 할일 2개 이상 프로젝트 자동 승격, 4종 아카이브 프로젝트 템플릿(시장조사·보고서작성·회의준비·문제해결) 및 절차 복제(요구사항 재정의·차이점 식별 선행), 커스터마이징 가능한 모바일 전용 화면 구현',
+        ':::',
+        '',
+        '## v2.0 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 잠금 생략 · LOCAL 유지 · 무동의 재연결 · 로컬 우선 진입 | `BrainAuth` persistence를 `LOCAL`로 전환, 마지막 사용 계정(`brainOS_last_account_v1`)이 있으면 잠금화면 없이 로컬 데이터를 즉시 열고 Drive는 백그라운드 동기화. 진짜 로그아웃은 "계정 전환" 클릭 시에만 수행하며 첫 동의 이후에는 계정선택/동의 창 생략 | 통과 |',
+        '| 2 | 다음 행동 최우선 1:1 표시 (대시보드·수신함·2D 업무절차도) | 오늘의 핵심 3가지·오늘 할일·수신함·2D SVG 업무절차도 모두 `▶ 다음 행동`을 1줄 메인 제목으로 표시하고, 하단에 소속 프로젝트 및 `🎯 할일(결과)`를 작은 글씨로 표시 | 통과 |',
+        '| 3 | 하위 할일 2개 이상 시 프로젝트 자동 승격 | `Store.promoteTaskToProjectIfNeeded()`를 `linkSubCard()`에 연동해 하위 할일(`T`/`M`)이 2개 이상 모이면 상위 할일을 프로젝트로 자동 승격 및 하위 할일 일괄 연결 | 통과 |',
+        '| 4 | Drive 자동 동기화 & 인생목적·설정 전체 인계 | `buildCloudPayload()`/`applyCloudPayload()`를 v10.0으로 확장해 `lifeGoals`(인생목적), `dfpState`, `gtdTagOptions`, `weeklyReviewConfig`, 대시보드·모바일 레이아웃 및 표시 설정까지 전부 Google Drive로 자동 동기화 | 통과 |',
+        '| 5 | 카드 속성 모달 최상단 `⚡ 다음 행동` 정의 | 카드 속성 모달(`js/gtd-secondbrain.js`)에서 할일(T)일 때 1:1 다음 행동 정의 섹션을 최상단에 배치 | 통과 |',
+        '| 6 | 4종 아카이브 템플릿 & 유사 프로젝트 절차 복제 | 아카이브에 **시장조사 · 보고서작성 · 회의준비 · 문제해결** 기본 템플릿 4종 자동 시드. 새 프로젝트 생성 시 템플릿/기존 프로젝트의 업무 흐름도만 복사(산출물 `R`·요구사항 제외)하고 맨 앞에 `[1] 요구사항 재정의 → [2] 이전과 차이점 식별` 자동 삽입 | 통과 |',
+        '| 7 | 휴대폰 전용 모바일 화면 (사용자 배치 조절) | `js/mobile-view.js` 신설: 핵심3가지·오늘할일·수신함·프로젝트·구글캘린더·나만의위키·마크다운편집기·빠른메모 8종을 모바일 최적화 화면으로 제공하며 `⚙️ 배치`에서 순서·표시 여부 자유 조절 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/auth.js` — `LOCAL` persistence, 마지막 계정 저장/해제, 첫 동의 이후 무동의 재연결',
+        '- `js/app.js` — 마지막 계정 잠금 생략 빠른 진입, 백그라운드 Drive 동기화, v10.0 전체 클라우드 페이로드(인생목적·설정 포함)',
+        '- `js/store.js` — 2+ 하위 할일 프로젝트 자동 승격, 4종 아카이브 프로젝트 템플릿 시드, `cloneProjectWorkflowTemplate()`, v2.0 위키 이력',
+        '- `js/para-dashboard.js` — 다음 행동 최우선 렌더링(핵심3/오늘할일/수신함), 프로젝트 종류/템플릿 불러오기 UI 연동',
+        '- `js/personal-wiki.js` — 2D SVG 업무절차도 노드 다음 행동 최우선 + 결과 하단 소형 표시',
+        '- `js/gtd-secondbrain.js` — 카드 속성 모달 최상단 1:1 다음 행동 정의 섹션',
+        '- `js/mobile-view.js` — 휴대폰 전용 커스터마이징 가능 모바일 뷰 신규 모듈',
+        '- `css/style.css`, `index.html` — 모바일 뷰·다음 행동 스타일 및 스크립트/캐시 버전 갱신'
+      ].join('\n');
+      const v20Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v20Name,
+        icon: '🌟',
+        wikiIcon: '🌟',
+        tag: '#v2.0 #업데이트 #자동로그인 #다음행동 #템플릿 #모바일뷰',
+        customTags: ['v2.0', '업데이트', '자동로그인', '다음행동', '템플릿', '모바일뷰'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.0: 잠금 생략·LOCAL 로그인 유지·Drive 전체 동기화(인생목적 포함), 다음 행동 최우선 1:1 표시, 하위 할일 2개+ 프로젝트 자동 승격, 4종 아카이브 템플릿 & 절차 복제, 커스텀 모바일 화면',
+        summary: v20Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v20Doc);
+      addRelation({ sourceId: v20Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+    ensureArchivedProjectTemplates();
     return proj;
   }
 
@@ -3444,6 +3499,45 @@
     return { added, removed, propagatedSubCount: descendants.length };
   }
 
+  function promoteTaskToProjectIfNeeded(parentDoc) {
+    if (!parentDoc || parentDoc.type !== 'doc') return null;
+    const subTasks = getSubCards(parentDoc.id).filter((c) => ['T', 'M'].includes(getCardRole(c)));
+    if (subTasks.length < 2) return null;
+
+    if (parentDoc.promotedProjectId) {
+      const existingProj = findParaEntity(parentDoc.promotedProjectId);
+      if (existingProj) {
+        [parentDoc, ...subTasks, ...getAllDescendantCards(parentDoc.id)].forEach((d) => {
+          addRelation({ sourceId: d.id, targetId: existingProj.id, type: 'project', skipPropagate: true });
+        });
+        return null;
+      }
+    }
+
+    const cleanName = String(parentDoc.name || '새 프로젝트').replace(/\.md$/i, '').trim() || '새 프로젝트';
+    const parentRels = getRelationsForNode(parentDoc.id);
+    const parentProj = (parentRels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
+
+    const promoted = declareParaEntity({
+      paraType: 'project',
+      name: cleanName,
+      summary: String(parentDoc.taskPurpose || '').trim() || '하위 할일 2개 이상이 모여 자동 승격된 프로젝트',
+      parentProjectId: parentProj ? parentProj.id : '',
+      dueDate: parentDoc.endDate || ''
+    });
+    if (!promoted) return null;
+
+    parentDoc.promotedProjectId = promoted.id;
+    touchNode(parentDoc);
+    [parentDoc, ...subTasks, ...getAllDescendantCards(parentDoc.id)].forEach((d) => {
+      addRelation({ sourceId: d.id, targetId: promoted.id, type: 'project', skipPropagate: true });
+    });
+    persistFS();
+    persistParaEntities();
+    persistRelations();
+    return promoted;
+  }
+
   function linkSubCard(parentDoc, childDoc, { inheritPara = true } = {}) {
     if (!parentDoc || !childDoc || parentDoc.id === childDoc.id) return false;
     childDoc.parentCardId = parentDoc.id;
@@ -3467,9 +3561,229 @@
         }
       });
     }
+    const promoted = promoteTaskToProjectIfNeeded(parentDoc);
+    if (promoted && typeof global.dispatchEvent === 'function') {
+      try {
+        global.dispatchEvent(new CustomEvent('brainos:task-promoted', { detail: { project: promoted, parentDoc } }));
+      } catch (_) {}
+    }
     touchNode(childDoc);
     persistFS();
     return true;
+  }
+
+  // ---- Archived Project Templates (시장조사 · 보고서작성 · 회의준비 · 문제해결) & Workflow Cloning ----
+  const DEFAULT_PROJECT_TEMPLATES = [
+    {
+      category: '시장조사',
+      name: '[템플릿] 시장조사',
+      summary: '시장·경쟁사·트렌드 조사 및 핵심 인사이트 도출 표준 절차',
+      steps: [
+        { title: '조사 범위 및 핵심 질문 정의', nextAction: '조사 대상 시장·고객군과 핵심 질문 3가지 적기', purpose: '조사 방향이 흐트러지지 않도록 명확한 범위 설정' },
+        { title: '경쟁사·트렌드 1차 자료 수집', nextAction: '주요 경쟁사 3곳 자료와 최신 산업 리포트 검색·수집하기', purpose: '객관적인 비교 근거 데이터 확보' },
+        { title: '경쟁력·차별점 비교 분석', nextAction: '가격·기능·포지셔닝 비교 매트릭스 작성하기', purpose: '우리만의 기회 영역과 차별화 포인트 도출' },
+        { title: '시장조사 결론 및 시사점 정리', nextAction: '의사결정용 핵심 시사점 3줄 요약 작성하기', purpose: '다음 전략 수립에 바로 활용 가능한 결론 도출' }
+      ]
+    },
+    {
+      category: '보고서작성',
+      name: '[템플릿] 보고서작성',
+      summary: '목적 설정부터 아웃라인·초안·퇴고까지 보고서 작성 표준 절차',
+      steps: [
+        { title: '독자·목적·핵심 결론 설정', nextAction: '보고서 수신자와 1줄 핵심 메시지(BLUF) 작성하기', purpose: '설득력 있는 보고서 방향 고정' },
+        { title: '목차(아웃라인) 구조 설계', nextAction: '배경-현황-분석-제안-실행계획 5단계 목차 잡기', purpose: '논리적 흐름과 분량 배분 확정' },
+        { title: '근거 데이터 정리 및 초안 작성', nextAction: '핵심 수치·표·그래프를 배치하고 섹션별 초안 쓰기', purpose: '완성도 있는 1차 원고 완성' },
+        { title: '검토·퇴고 및 최종 포맷 점검', nextAction: '논리 비약·오탈자·시각 가독성 최종 점검하기', purpose: '바로 제출 가능한 최종 품질 확보' }
+      ]
+    },
+    {
+      category: '회의준비',
+      name: '[템플릿] 회의준비',
+      summary: '아젠다 수립·사전 공유·진행·후속 액션까지 회의 준비 표준 절차',
+      steps: [
+        { title: '회의 목적 및 아젠다 확정', nextAction: '회의 목표 결론 1줄과 핵심 안건 3개 작성하기', purpose: '불필요한 논의를 줄이고 결정 중심 회의 설계' },
+        { title: '사전 공유 브리핑 자료 작성', nextAction: '참석자가 3분 만에 읽을 현황 요약 1페이지 정리하기', purpose: '회의 전 참석자 배경지식 동기화' },
+        { title: '참석자 초대 및 사전 안내 발송', nextAction: '일정·장소(링크)·아젠다를 참석자에게 공유하기', purpose: '참석자 준비도 확보 및 일정 확정' },
+        { title: '회의록 양식·액션아이템 표 준비', nextAction: '결정사항/담당자/마감일 기록 템플릿 열어두기', purpose: '회의 직후 실행으로 바로 연결' }
+      ]
+    },
+    {
+      category: '문제해결',
+      name: '[템플릿] 문제해결',
+      summary: '현상 파악·근본원인(5-Why)·대안 평가·재발방지 표준 절차',
+      steps: [
+        { title: '현상 정의 및 재현 조건 기록', nextAction: '문제 증상·발생 시점·영향 범위를 사실 기반으로 적기', purpose: '추측이 아닌 객관적 문제 정의' },
+        { title: '근본 원인 분석 (5-Why)', nextAction: '원인 가설 3가지를 세우고 실제 근거로 검증하기', purpose: '표면 증상이 아닌 진짜 원인 특정' },
+        { title: '해결 대안 도출 및 최적안 선정', nextAction: '대안별 비용·효과·리스크 비교 후 1안 확정하기', purpose: '가장 효율적이고 안전한 해결책 선택' },
+        { title: '조치 실행 및 재발 방지 검증', nextAction: '해결책 적용 후 정상 동작 및 재발 방지 체크하기', purpose: '완전한 문제 종결 및 지식 자산화' }
+      ]
+    }
+  ];
+
+  function ensureArchivedProjectTemplates() {
+    if (!state.fileSystem) return;
+    let tmplFolder = (state.fileSystem.children || []).find((c) => c.type === 'folder' && c.name === '프로젝트 템플릿');
+    if (!tmplFolder) {
+      tmplFolder = touchNode({
+        id: genId(),
+        type: 'folder',
+        name: '프로젝트 템플릿',
+        icon: '📐',
+        children: []
+      });
+      if (!Array.isArray(state.fileSystem.children)) state.fileSystem.children = [];
+      state.fileSystem.children.push(tmplFolder);
+    }
+    if (!Array.isArray(tmplFolder.children)) tmplFolder.children = [];
+
+    let changed = false;
+    DEFAULT_PROJECT_TEMPLATES.forEach((tpl) => {
+      const exists = (state.paraEntities || []).find((e) => e.isTemplate && e.projectCategory === tpl.category);
+      if (exists) return;
+
+      const ent = declareParaEntity({
+        paraType: 'project',
+        name: tpl.name,
+        summary: tpl.summary,
+        status: 'done'
+      });
+      if (!ent) return;
+      ent.archived = true;
+      ent.archivedAt = Date.now();
+      ent.isTemplate = true;
+      ent.projectCategory = tpl.category;
+
+      let prevDoc = null;
+      tpl.steps.forEach((st) => {
+        const doc = touchNode({
+          id: genId(),
+          type: 'doc',
+          name: `${st.title}.md`,
+          icon: '☑️',
+          tag: `#T #템플릿 #${tpl.category}`,
+          customTags: ['T', '템플릿', tpl.category],
+          cardRole: 'T',
+          cardKind: 'task',
+          taskPurpose: st.purpose,
+          nextActions: [{ id: `na_${genId()}`, text: st.nextAction, context: '@PC', time: '@30분', energy: '@중간', done: false }],
+          summary: `# ${st.title}\n\n- **업무 목적**: ${st.purpose}\n- **다음 행동**: ${st.nextAction}\n`,
+          link: ''
+        });
+        if (prevDoc) {
+          doc.prevStepId = prevDoc.id;
+          prevDoc.nextStepId = doc.id;
+        }
+        prevDoc = doc;
+        tmplFolder.children.push(doc);
+        addRelation({ sourceId: doc.id, targetId: ent.id, type: 'project', skipPropagate: true });
+      });
+      changed = true;
+    });
+    if (changed) {
+      persistParaEntities();
+      persistRelations();
+      persistFS();
+    }
+  }
+
+  function cloneProjectWorkflowTemplate(sourceProjId, targetProj) {
+    if (!sourceProjId || !targetProj) return 0;
+    const srcRels = getRelationsForNode(sourceProjId);
+    // 산출물(R) 및 자료(S)는 제외하고 할일(T)/마일스톤(M) 업무 흐름도만 복사 (요구사항도 인계 안 함)
+    const srcTasks = [];
+    const seen = new Set();
+    (srcRels.projects || []).forEach(({ node }) => {
+      if (node && node.type === 'doc' && !seen.has(node.id)) {
+        const role = getCardRole(node);
+        if (role === 'T' || role === 'M') {
+          seen.add(node.id);
+          srcTasks.push(node);
+        }
+      }
+    });
+
+    const taskById = new Map(srcTasks.map((t) => [t.id, t]));
+    const heads = srcTasks.filter((t) => !t.prevStepId || !taskById.has(t.prevStepId));
+    const ordered = [];
+    const visited = new Set();
+    const walkChain = (cur) => {
+      let ptr = cur;
+      while (ptr && !visited.has(ptr.id)) {
+        visited.add(ptr.id);
+        ordered.push(ptr);
+        ptr = ptr.nextStepId ? taskById.get(ptr.nextStepId) : null;
+      }
+    };
+    heads.forEach(walkChain);
+    srcTasks.forEach((t) => { if (!visited.has(t.id)) walkChain(t); });
+
+    const folderName = String(targetProj.name || '프로젝트').trim();
+    if (!Array.isArray(state.fileSystem.children)) state.fileSystem.children = [];
+    let targetFolder = state.fileSystem.children.find((c) => c.type === 'folder' && c.name === folderName);
+    if (!targetFolder) {
+      targetFolder = touchNode({ id: genId(), type: 'folder', name: folderName, icon: '🚀', children: [] });
+      state.fileSystem.children.unshift(targetFolder);
+    }
+    if (!Array.isArray(targetFolder.children)) targetFolder.children = [];
+
+    const mandatoryPrefix = [
+      {
+        title: '요구사항 재정의',
+        purpose: '이전 프로젝트의 요구사항을 인계받지 않고, 이번 프로젝트의 목표와 핵심 요구사항을 새로 정의합니다.',
+        nextAction: '이번 프로젝트의 최종 목표와 핵심 요구사항 3가지 새로 적기'
+      },
+      {
+        title: '이전과 차이점 식별',
+        purpose: '참고한 이전 프로젝트 대비 달라진 조건·제약·범위·환경 변화를 명확히 구분합니다.',
+        nextAction: '이전 프로젝트와 달라진 핵심 차이점·리스크 3가지 정리하기'
+      }
+    ];
+
+    const createdDocs = [];
+    const makeStepDoc = ({ title, purpose, nextAction, role = 'T' }) => {
+      const cleanT = String(title || '단계').replace(/\.md$/i, '').trim();
+      const doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: `${cleanT}.md`,
+        icon: role === 'M' ? '◆' : '☑️',
+        tag: `#${role}`,
+        customTags: [role],
+        cardRole: role,
+        cardKind: 'task',
+        completed: false,
+        taskPurpose: purpose || '',
+        nextActions: nextAction
+          ? [{ id: `na_${genId()}`, text: nextAction, context: '@PC', time: '@30분', energy: '@중간', done: false }]
+          : [],
+        summary: `# ${cleanT}\n\n${purpose ? `- **업무 목적**: ${purpose}\n` : ''}${nextAction ? `- **다음 행동**: ${nextAction}\n` : ''}`,
+        link: ''
+      });
+      targetFolder.children.push(doc);
+      addRelation({ sourceId: doc.id, targetId: targetProj.id, type: 'project', skipPropagate: true });
+      return doc;
+    };
+
+    mandatoryPrefix.forEach((m) => createdDocs.push(makeStepDoc(m)));
+
+    ordered.forEach((srcDoc) => {
+      const firstNa = (Array.isArray(srcDoc.nextActions) ? srcDoc.nextActions : []).find((a) => a && String(a.text || '').trim());
+      createdDocs.push(makeStepDoc({
+        title: String(srcDoc.name || '').replace(/\.md$/i, ''),
+        purpose: String(srcDoc.taskPurpose || '').trim(),
+        nextAction: firstNa ? String(firstNa.text).trim() : '',
+        role: getCardRole(srcDoc)
+      }));
+    });
+
+    for (let i = 0; i < createdDocs.length; i++) {
+      if (i > 0) createdDocs[i].prevStepId = createdDocs[i - 1].id;
+      if (i < createdDocs.length - 1) createdDocs[i].nextStepId = createdDocs[i + 1].id;
+    }
+
+    persistFS();
+    persistRelations();
+    return createdDocs.length;
   }
 
   function updateCardSchedule(doc, { startDate, endDate, preservePlannedEnd = true } = {}) {
@@ -3620,7 +3934,11 @@
     getSubCards,
     getAllDescendantCards,
     syncCardParaRelations,
+    promoteTaskToProjectIfNeeded,
     linkSubCard,
+    DEFAULT_PROJECT_TEMPLATES,
+    ensureArchivedProjectTemplates,
+    cloneProjectWorkflowTemplate,
     updateCardSchedule,
     getProjectLinkedDocs,
     touchNode,
