@@ -3870,6 +3870,50 @@
       addRelation({ sourceId: v211Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
     }
+
+    // Seed v2.12 Changelog MD Document into Personal Wiki
+    const v212Name = '세컨드브레인_v2.12_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v212Name)) {
+      const v212Content = [
+        '# 세컨드 브레인 v2.12 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.12**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.12: iPhone 14 Pro(393×852) 전용 화면 최적화 — Dynamic Island·홈 인디케이터 safe-area 적용, iOS Safari 100dvh·입력창 자동 확대 방지(16px), 반투명 글래스 상·하단 바, Apple HIG 44pt 터치 영역 및 홈 화면 추가(PWA) 메타 적용',
+        ':::',
+        '',
+        '## v2.12 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | iOS Safe Area & 홈 화면 앱 메타 | `index.html`에 `viewport-fit=cover`, `apple-mobile-web-app-capable`, `black-translucent`, 라이트/다크 `theme-color` 추가 | 통과 |',
+        '| 2 | iPhone 14 Pro 레이아웃·터치 최적화 | `css/style.css`에 `100dvh`, `env(safe-area-inset-top/bottom)` 상·하단 글래스 바, 입력창 `16px`(Safari 자동 줌 방지), `44pt` 터치 버튼/체크박스, `393px` 맞춤 1줄 헤더·단일 열 모달·간트차트 열 너비 최적화 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `index.html` — iOS 뷰포트(`viewport-fit=cover`) 및 Apple 웹앱 메타 태그 추가',
+        '- `css/style.css` — iPhone 14 Pro 안전영역, 글래스모피즘 바, 16px 입력창, 393px 반응형 규칙 추가',
+        '- `js/store.js` — v2.12 나무위키 이력 시드 등록'
+      ].join('\n');
+      const v212Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v212Name,
+        icon: '📱',
+        wikiIcon: '📱',
+        tag: '#v2.12 #업데이트 #아이폰14Pro #iOS최적화 #PWA',
+        customTags: ['v2.12', '업데이트', '아이폰14Pro', 'iOS최적화', 'PWA'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.12: iPhone 14 Pro(393×852) Dynamic Island/홈 인디케이터 안전영역, Safari 자동줌 방지, 글래스 바 최적화',
+        summary: v212Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v212Doc);
+      addRelation({ sourceId: v212Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
     ensureArchivedProjectTemplates();
     return proj;
   }
