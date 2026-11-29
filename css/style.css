@@ -21848,3 +21848,167 @@ body.is-mobile-view #auth-modal .modal-card {
   box-sizing: border-box;
   resize: none;
 }
+
+
+/* v2.12 iPhone 14 Pro (393x852, Dynamic Island, Home Indicator, Safari 100dvh) Optimization */
+.sbm-shell {
+  height: 100dvh;
+  min-height: -webkit-fill-available;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+.sbm-topbar {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+[data-theme="dark"] .sbm-topbar {
+  background: rgba(15, 23, 42, 0.86);
+}
+.sbm-reader-bar {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+[data-theme="dark"] .sbm-reader-bar {
+  background: rgba(15, 23, 42, 0.9);
+}
+.sbm-main {
+  padding: 12px calc(12px + env(safe-area-inset-right)) calc(86px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  gap: 12px;
+}
+.sbm-card {
+  border-radius: 16px;
+  padding: 13px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+[data-theme="dark"] .sbm-card {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+.sbm-bottom-nav {
+  padding-top: 7px !important;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+  padding-left: calc(8px + env(safe-area-inset-left)) !important;
+  padding-right: calc(8px + env(safe-area-inset-right)) !important;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  scrollbar-width: none;
+}
+.sbm-bottom-nav::-webkit-scrollbar {
+  display: none;
+}
+[data-theme="dark"] .sbm-bottom-nav {
+  background: rgba(15, 23, 42, 0.9);
+}
+.sbm-bottom-nav .sbm-nav-btn {
+  min-width: 58px;
+  min-height: 44px;
+  border-radius: 12px;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.sbm-bottom-nav .sbm-nav-btn:active,
+.sbm-btn:active,
+.sbm-top-btn:active,
+.sbm-wiki-chip:active,
+.sbm-md-row:active,
+.sbm-item:active {
+  transform: scale(0.97);
+}
+.sbm-reader-body {
+  padding-bottom: calc(14px + env(safe-area-inset-bottom));
+}
+
+/* Prevent iOS Safari auto-zoom on tap (requires >= 16px font-size on inputs) */
+.sbm-shell textarea,
+.sbm-shell input[type="text"],
+.sbm-shell input[type="search"],
+.sbm-shell select,
+body.is-mobile-view #card-props-modal input,
+body.is-mobile-view #card-props-modal textarea,
+body.is-mobile-view #card-props-modal select,
+body.is-mobile-view #para-entity-modal input,
+body.is-mobile-view #para-entity-modal textarea,
+body.is-mobile-view #para-entity-modal select,
+body.is-mobile-view #auth-modal input,
+body.is-mobile-view #auth-modal textarea {
+  font-size: 16px !important;
+}
+
+/* Touch-friendly 44pt ergonomics */
+.sbm-btn {
+  min-height: 42px;
+  border-radius: 11px;
+}
+.sbm-chk {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+.sbm-item {
+  padding: 11px 11px;
+  border-radius: 12px;
+}
+.sbm-item-head {
+  font-size: 0.94rem;
+  line-height: 1.4;
+}
+
+/* Exact 393px iPhone 14 Pro viewport tuning */
+@media (max-width: 430px) {
+  .sbm-brand {
+    font-size: 0.88rem;
+    gap: 4px;
+  }
+  .sbm-brand small {
+    display: none;
+  }
+  .sbm-top-acts {
+    gap: 4px;
+  }
+  .sbm-top-btn {
+    padding: 6px 8px;
+    font-size: 0.74rem;
+    min-height: 34px;
+    border-radius: 9px;
+  }
+  .sbm-qm-acts-3 .sbm-btn {
+    font-size: 0.75rem;
+    padding: 9px 3px;
+  }
+  .sbm-gantt-sticky-col {
+    width: 172px !important;
+  }
+  .sbm-reader-title {
+    font-size: 0.85rem;
+  }
+  body.is-mobile-view #card-props-modal .modal-card,
+  body.is-mobile-view #para-entity-modal .modal-card,
+  body.is-mobile-view #auth-modal .modal-card {
+    border-radius: 20px !important;
+    max-height: calc(90dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+    padding: 16px !important;
+  }
+  body.is-mobile-view .sb-pem-project-grid,
+  body.is-mobile-view .cpm-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+  .os-login-screen {
+    min-height: 100dvh;
+    padding: calc(16px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+  }
+  .os-login-card {
+    width: 100%;
+    max-width: 365px;
+    border-radius: 22px;
+    padding: 22px 18px;
+  }
+}
