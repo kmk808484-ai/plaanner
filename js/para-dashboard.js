@@ -121,6 +121,8 @@
     function isInboxAllowedDoc(doc) {
       if (!doc || doc.type !== 'doc') return false;
       if (hooks.isSpreadsheetItem?.(doc)) return true;
+      const dMime = String(doc.driveFile?.mimeType || '').toLowerCase();
+      if (dMime === 'application/vnd.google-apps.document' || dMime === 'application/vnd.google-apps.spreadsheet' || dMime === 'application/vnd.google-apps.presentation') return true;
       const name = String(doc.name || '').trim();
       if (!name) return false;
       // 확장자가 있는 파일은 문서 확장자(pptx, xlsx, md, doc/docx, hwp/hwpx, pdf, html 등)만 수신함에 표시
@@ -1306,6 +1308,31 @@
     const PROJ_GRAPH_PID_KEY = 'brainOS_dash_proj_graph_pid_v1';
     let selectedProjGraphId = '';
     try { selectedProjGraphId = localStorage.getItem(PROJ_GRAPH_PID_KEY) || ''; } catch (_) {}
+    const GANTT_MAX_LV_KEY = 'brainOS_dash_gantt_maxlv_v1';
+    let ganttWidgetMaxLevel = 99;
+    try {
+      const savedLv = Number(localStorage.getItem(GANTT_MAX_LV_KEY));
+      if (Number.isFinite(savedLv) && savedLv >= 1) ganttWidgetMaxLevel = savedLv;
+    } catch (_) {}
+    const GANTT_PROJ_KEY = 'brainOS_dash_gantt_proj_v1';
+    let ganttWidgetProjId = '';
+    try { ganttWidgetProjId = localStorage.getItem(GANTT_PROJ_KEY) || ''; } catch (_) {}
+    const GANTT_COLS_KEY = 'brainOS_gantt_col_widths_v1';
+    let ganttColCfg = (() => {
+      try {
+        const raw = localStorage.getItem(GANTT_COLS_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          return {
+            nameW: Math.max(120, Math.min(420, Number(p.nameW) || 210)),
+            naW: Math.max(110, Math.min(380, Number(p.naW) || 190)),
+            dayPx: Math.max(14, Math.min(54, Number(p.dayPx) || 24))
+          };
+        }
+      } catch (_) {}
+      return { nameW: 210, naW: 190, dayPx: 24 };
+    })();
+    function saveGanttColCfg() { try { localStorage.setItem(GANTT_COLS_KEY, JSON.stringify(ganttColCfg)); } catch (_) {} }
 
     function normalizeDashItem(x) {
       const cols = Number.isFinite(Number(x?.cols))
@@ -1483,6 +1510,43 @@
                 <div class="sb-kpi-label">이번 달 보관</div>
                 <div class="sb-kpi-val">${kpis.archivedThisMonth}</div>
               </button>
+            </div>
+          `);
+        }
+
+        if (w.id === 'gantt-widget') {
+          const allActiveProjs = getActiveProjects();
+          if (ganttWidgetProjId && !allActiveProjs.some((p) => p.id === ganttWidgetProjId)) {
+            ganttWidgetProjId = '';
+          }
+          return wrap('gantt-widget', `
+            <div class="sb-card sb-gantt-widget-card">
+              <div class="sb-card-head" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+                <div class="sb-card-title-wrap">
+                  <span class="sb-card-ico">📊</span>
+                  <h2 class="sb-card-title">계층 간트차트 · 마일스톤 · 다음행동</h2>
+                </div>
+                <div class="sb-card-head-actions" style="gap:6px; flex-wrap:wrap;">
+                  <select id="sb-gantt-proj-sel" class="sb-select-sm" style="max-width:170px;" title="특정 프로젝트 기준 필터링 (해당 프로젝트 하위까지 표시)">
+                    <option value="">전체 프로젝트</option>
+                    ${allActiveProjs.map((p) => {
+                      const lv = Store.getProjectLevel(p.id);
+                      return `<option value="${esc(p.id)}"${p.id === ganttWidgetProjId ? ' selected' : ''}>Lv.${lv} ${esc(p.name)}</option>`;
+                    }).join('')}
+                  </select>
+                  <select id="sb-gantt-level-sel" class="sb-select-sm" title="표시할 계층 레벨 깊이 선택">
+                    <option value="1"${ganttWidgetMaxLevel === 1 ? ' selected' : ''}>Lv.1 까지</option>
+                    <option value="2"${ganttWidgetMaxLevel === 2 ? ' selected' : ''}>Lv.2 까지</option>
+                    <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
+                    <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
+                  </select>
+                  <label class="sb-gantt-zoom-ctrl" title="기간 타임라인 가로 폭 조절">
+                    <span>기간</span>
+                    <input type="range" id="sb-gantt-zoom-range" min="14" max="54" step="2" value="${ganttColCfg.dayPx}">
+                  </label>
+                </div>
+              </div>
+              <div id="sb-home-gantt-widget-host" class="sb-gantt-widget-host"></div>
             </div>
           `);
         }
@@ -1779,6 +1843,7 @@
           { id: 'life-goals', icon: '🎯', name: '인생 중요 목표' },
           { id: 'kpi-strip', icon: '📊', name: '요약 KPI 4종' },
           { id: 'calendar-widget', icon: '📅', name: '구글 캘린더 (실시간 시간표)' },
+          { id: 'gantt-widget', icon: '📊', name: '간트차트 (계층·마일스톤·다음행동)' },
           { id: 'wiki-graph', icon: '🕸️', name: '나무위키 상호참조 그래프' },
           { id: 'project-graph', icon: '🔀', name: '프로젝트 관계·절차 그래프' },
           { id: 'apps-dock', icon: '⚡', name: '내장 앱 빠른 실행 보드' },
@@ -1799,8 +1864,8 @@
               if (!cur.some((x) => x.id === wid)) {
                 cur.push({
                   id: wid,
-                  cols: wid === 'life' ? 12 : 6,
-                  heightPx: (wid === 'calendar-widget' || wid === 'wiki-graph' || wid === 'project-graph') ? 340 : 0
+                  cols: (wid === 'life' || wid === 'gantt-widget') ? 12 : 6,
+                  heightPx: (wid === 'calendar-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 360 : 0
                 });
               }
             } else {
@@ -2210,6 +2275,27 @@
         });
       }
 
+      // Fill Hierarchical Gantt Chart Widget
+      const ganttWidgetHost = $('sb-home-gantt-widget-host');
+      if (ganttWidgetHost) {
+        renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
+        $('sb-gantt-proj-sel')?.addEventListener('change', (e) => {
+          ganttWidgetProjId = e.target.value || '';
+          try { localStorage.setItem(GANTT_PROJ_KEY, ganttWidgetProjId); } catch (_) {}
+          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
+        });
+        $('sb-gantt-level-sel')?.addEventListener('change', (e) => {
+          ganttWidgetMaxLevel = Number(e.target.value || 99);
+          try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
+          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
+        });
+        $('sb-gantt-zoom-range')?.addEventListener('input', (e) => {
+          ganttColCfg.dayPx = Math.max(14, Math.min(54, Number(e.target.value) || 24));
+          saveGanttColCfg();
+          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
+        });
+      }
+
       // Fill Wiki Cross-Reference Knowledge Graph Widget
       const wikiGraphHost = $('sb-home-wiki-graph-host');
       if (wikiGraphHost) {
@@ -2294,6 +2380,296 @@
       // Bind & render live Reverse-Time Traffic Light & Outing Checklist
       bindLifeTrafficControls();
       refreshTrafficLightVisuals();
+    }
+
+    function renderDashGanttWidget(container, maxLevel = 99, focusProjId = '') {
+      if (!container) return;
+      const activeProjs = getActiveProjects();
+      if (activeProjs.length === 0) {
+        container.innerHTML = `<div class="sb-empty-line"><span>진행 중인 프로젝트가 없습니다.</span></div>`;
+        return;
+      }
+
+      const todayStr = hooks.getTodayYMD();
+      const parseYmd = (s) => {
+        if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+        const [y, m, d] = s.split('-').map(Number);
+        return Date.UTC(y, m - 1, d);
+      };
+      const todayMs = parseYmd(todayStr) || Date.now();
+      const DAY_MS = 86400000;
+
+      const projMap = new Map(activeProjs.map((p) => [p.id, p]));
+      const subProjsByParent = new Map();
+      const rootProjs = [];
+      activeProjs.forEach((p) => {
+        if (p.parentProjectId && projMap.has(p.parentProjectId)) {
+          if (!subProjsByParent.has(p.parentProjectId)) subProjsByParent.set(p.parentProjectId, []);
+          subProjsByParent.get(p.parentProjectId).push(p);
+        } else {
+          rootProjs.push(p);
+        }
+      });
+
+      const rows = [];
+      const seenDocIds = new Set();
+
+      const getProjectOpenDocs = (projId) => {
+        const rels = Store.getRelationsForNode(projId);
+        return (rels.projects || [])
+          .map((x) => x.node)
+          .filter((n) => n && n.type === 'doc' && hooks.isItemVisible(n) && ['T', 'M'].includes(Store.getCardRole(n)));
+      };
+
+      const getProjectNextAction = (projId) => {
+        const docs = getProjectOpenDocs(projId).filter((d) => !d.completed);
+        for (const d of docs) {
+          const na = getPrimaryNextAction(d);
+          if (na) return na;
+        }
+        return docs[0] ? String(docs[0].name || '').replace(/\.md$/i, '') : '';
+      };
+
+      const walkDoc = (doc, level) => {
+        if (level > maxLevel || seenDocIds.has(doc.id)) return;
+        seenDocIds.add(doc.id);
+        const role = Store.getCardRole(doc);
+        const isMilestone = role === 'M';
+        const sMs = parseYmd(doc.startDate || doc.endDate || '');
+        const eMs = parseYmd(doc.endDate || doc.startDate || '');
+        rows.push({
+          kind: isMilestone ? 'milestone' : 'task',
+          id: doc.id,
+          level,
+          title: String(doc.name || '').replace(/\.md$/i, ''),
+          nextAction: getPrimaryNextAction(doc),
+          startMs: sMs,
+          endMs: eMs,
+          startStr: doc.startDate || doc.endDate || '',
+          endStr: doc.endDate || doc.startDate || '',
+          completed: Boolean(doc.completed),
+          doc
+        });
+        if (level < maxLevel) {
+          const subs = Store.getSubCards(doc.id, hooks.isItemVisible)
+            .filter((c) => ['T', 'M'].includes(Store.getCardRole(c)));
+          subs.forEach((sub) => walkDoc(sub, level + 1));
+        }
+      };
+
+      const walkProj = (proj, level, visitedP = new Set()) => {
+        if (level > maxLevel || visitedP.has(proj.id)) return;
+        visitedP.add(proj.id);
+        const pDocs = getProjectOpenDocs(proj.id);
+        // 진행 중인 할일 단위 세그먼트 수집 (프로젝트 막대 안에 실제 진행 할일 단위로 끊어서 표시!)
+        const activeSegments = pDocs
+          .filter((d) => Store.getCardRole(d) === 'T' && (d.startDate || d.endDate))
+          .map((d) => {
+            const s = parseYmd(d.startDate || d.endDate);
+            const e = parseYmd(d.endDate || d.startDate);
+            const na = getPrimaryNextAction(d);
+            const tTitle = String(d.name || '').replace(/\.md$/i, '');
+            return {
+              id: d.id,
+              label: na || tTitle,
+              fullTitle: tTitle,
+              startMs: s,
+              endMs: Math.max(s, e),
+              completed: Boolean(d.completed)
+            };
+          })
+          .sort((a, b) => a.startMs - b.startMs);
+
+        const sMs = parseYmd(proj.startDate || '') || (activeSegments[0]?.startMs) || (proj.createdAt ? Math.min(todayMs, proj.createdAt) : todayMs);
+        const eMs = parseYmd(proj.dueDate || '') || (activeSegments.length ? Math.max(...activeSegments.map((x) => x.endMs)) : (sMs + 14 * DAY_MS));
+        rows.push({
+          kind: 'project',
+          id: proj.id,
+          level,
+          code: Store.getParaCode(proj),
+          title: proj.name,
+          nextAction: getProjectNextAction(proj.id),
+          startMs: sMs,
+          endMs: Math.max(sMs, eMs),
+          startStr: proj.startDate || '',
+          endStr: proj.dueDate || '',
+          progress: Number(proj.progress || 0),
+          segments: activeSegments,
+          proj
+        });
+
+        if (level < maxLevel) {
+          const pDocIdSet = new Set(pDocs.map((d) => d.id));
+          const rootDocs = pDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
+          rootDocs.forEach((d) => walkDoc(d, level + 1));
+          (subProjsByParent.get(proj.id) || []).forEach((sp) => walkProj(sp, level + 1, visitedP));
+        }
+      };
+
+      // 특정 프로젝트 기준 필터링: 선택된 프로젝트를 Lv.1 루트로 하여 하위 레벨까지 모두 전개!
+      if (focusProjId && projMap.has(focusProjId)) {
+        walkProj(projMap.get(focusProjId), 1);
+      } else {
+        rootProjs.forEach((p) => walkProj(p, 1));
+      }
+
+      // Compute timeline range in days for pixel-accurate scrollable timeline
+      let minMs = todayMs - 3 * DAY_MS;
+      let maxMs = todayMs + 24 * DAY_MS;
+      rows.forEach((r) => {
+        if (r.startMs && r.startMs < minMs) minMs = r.startMs - 2 * DAY_MS;
+        if (r.endMs && r.endMs > maxMs) maxMs = r.endMs + 4 * DAY_MS;
+      });
+      if (maxMs - minMs > 120 * DAY_MS) maxMs = minMs + 120 * DAY_MS;
+      const totalDays = Math.max(21, Math.ceil((maxMs - minMs) / DAY_MS));
+      const dayPx = ganttColCfg.dayPx || 24;
+      const timelinePx = Math.max(420, totalDays * dayPx);
+      const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
+      const todayPx = toPx(todayMs);
+
+      const fmtShortDate = (ms) => {
+        const d = new Date(ms);
+        return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+      };
+      const tickStepDays = dayPx >= 36 ? 2 : (dayPx >= 22 ? 4 : 7);
+      const ticks = [];
+      for (let d = 0; d <= totalDays; d += tickStepDays) {
+        ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
+      }
+
+      const nameW = ganttColCfg.nameW;
+      const naW = ganttColCfg.naW;
+
+      container.innerHTML = `
+        <div class="sb-gantt-split">
+          <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤) -->
+          <div class="sb-gantt-pane sb-gantt-pane-name" style="width:${nameW}px;">
+            <div class="sb-gantt-pane-head">계층 항목 (상위 → 하위)</div>
+            <div class="sb-gantt-pane-rows">
+              ${rows.map((r) => {
+                const indent = Math.max(0, r.level - 1) * 14;
+                return `
+                  <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" style="padding-left:${indent + 6}px;">
+                    ${r.level > 1 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `Lv.${r.level}`}</span>
+                    <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
+
+          <!-- Pane 2: 당장 다음 행동 (리사이즈 + 가로 스크롤) -->
+          <div class="sb-gantt-pane sb-gantt-pane-na" style="width:${naW}px;">
+            <div class="sb-gantt-pane-head">⚡ 당장 다음 행동</div>
+            <div class="sb-gantt-pane-rows">
+              ${rows.map((r) => `
+                <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" title="${esc(r.nextAction || '')}">
+                  ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+
+          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 진행 할일 단위 막대 라벨 + 마일스톤 다이아몬드) -->
+          <div class="sb-gantt-pane sb-gantt-pane-timeline">
+            <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
+              <div class="sb-gantt-pane-head sb-gantt-ticks-head">
+                ${ticks.map((tk) => `<span class="sb-gantt-tick-lbl" style="left:${tk.left}px;">${tk.lbl}</span>`).join('')}
+              </div>
+              <div class="sb-gantt-pane-rows">
+                ${rows.map((r) => {
+                  let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
+                  if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
+                    const pos = toPx(r.endMs || r.startMs);
+                    barHtml =
+                      `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
+                      `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
+                  } else if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
+                    // 프로젝트 막대를 진행 중인 할일 단위로 끊어서 각 막대 안에 할일 텍스트 표시!
+                    const bgL = toPx(r.startMs);
+                    const bgW = Math.max(24, toPx(r.endMs + DAY_MS) - bgL);
+                    const segsHtml = r.segments.map((seg, si) => {
+                      const sl = toPx(seg.startMs);
+                      const sw = Math.max(44, toPx(seg.endMs + DAY_MS) - sl);
+                      const segCls = seg.completed ? 'is-done' : (si % 2 === 0 ? 'is-seg-a' : 'is-seg-b');
+                      return `<div class="sb-gantt-bar-seg ${segCls}" data-seg-doc="${esc(seg.id)}" style="left:${sl.toFixed(1)}px; width:${sw.toFixed(1)}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                    }).join('');
+                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px;"></div>${segsHtml}`;
+                  } else if (r.startMs && r.endMs) {
+                    const left = toPx(r.startMs);
+                    const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
+                    const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
+                    const barLbl = r.nextAction || r.title;
+                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                  }
+                  return `
+                    <div class="sb-gantt-cell-row sb-gantt-bar-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}">
+                      <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
+                      ${barHtml}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Bind column width drag-resizers
+      container.querySelectorAll('[data-gantt-resize]').forEach((resizer) => {
+        resizer.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const key = resizer.dataset.ganttResize;
+          const targetPane = key === 'nameW'
+            ? container.querySelector('.sb-gantt-pane-name')
+            : container.querySelector('.sb-gantt-pane-na');
+          if (!targetPane) return;
+          const startX = e.clientX;
+          const startW = targetPane.getBoundingClientRect().width;
+          resizer.classList.add('is-dragging');
+          const onMove = (mv) => {
+            const nextW = Math.max(110, Math.min(420, Math.round(startW + (mv.clientX - startX))));
+            targetPane.style.width = `${nextW}px`;
+            ganttColCfg[key] = nextW;
+          };
+          const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            resizer.classList.remove('is-dragging');
+            saveGanttColCfg();
+          };
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        });
+      });
+
+      // Click bar segment -> open that specific task card!
+      container.querySelectorAll('[data-seg-doc]').forEach((seg) => {
+        seg.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const doc = Store.findNodeAndParent(seg.dataset.segDoc)?.node;
+          if (doc) openCardProps(doc);
+        });
+      });
+
+      // Click row -> open project or card
+      container.querySelectorAll('.sb-gantt-cell-row[data-gantt-id]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const kind = row.dataset.ganttKind;
+          const id = row.dataset.ganttId;
+          if (kind === 'project') openProjectDetail(id);
+          else {
+            const doc = Store.findNodeAndParent(id)?.node;
+            if (doc) openCardProps(doc);
+          }
+        });
+      });
     }
 
     function renderDashWikiGraphWidget(container) {
@@ -2671,18 +3047,24 @@
         const isExp = expandedDashIds.has(child.id);
         const role = Store.getCardRole(child);
         const cleanTitle = String(child.name || '').replace(/\.md$/i, '');
+        const primaryNa = getPrimaryNextAction(child);
+        const displayHead = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
         return `
-          <div class="sb-dash-subcard-row${child.completed ? ' is-done' : ''}" data-subdoc-id="${esc(child.id)}" style="padding-left:${depth * 18}px">
+          <div class="sb-dash-subcard-row${child.completed ? ' is-done' : ''}" data-subdoc-id="${esc(child.id)}" data-parentdoc-id="${esc(parentDocId)}" style="padding-left:${depth * 18}px">
             <span class="sb-sub-arrow">↳</span>
             ${hasSub
               ? `<button type="button" class="sb-tree-toggle sb-tree-toggle-xs" data-sact="toggle-sub" title="${isExp ? '하위 접기' : '하위 펼치기'}">${isExp ? '−' : '+'}</button>`
               : ''}
             <button type="button" class="sb-checkbox-box sb-checkbox-xs${child.completed ? ' is-checked' : ''}" data-sact="complete" title="${child.completed ? '완료 취소' : '완료 처리'}">${child.completed ? svg('check', 10) : ''}</button>
             <span class="sb-role-pill-xs is-role-${role.toLowerCase()}" data-sact="cycle-role" title="클릭하여 자료형태 변경">${role}</span>
-            <button type="button" class="sb-subcard-title" data-sact="open">${esc(cleanTitle)}</button>
+            <div class="sb-subcard-text-col" data-sact="open" title="클릭하여 카드 속성 열기">
+              <button type="button" class="sb-subcard-title${primaryNa ? ' is-next-action-head' : ''}" data-sact="open">${esc(displayHead)}</button>
+              ${primaryNa ? `<div class="sb-subcard-outcome">🎯 ${esc(cleanTitle)}</div>` : ''}
+            </div>
             <div class="sb-subcard-acts">
               <button type="button" class="sb-mini-icon-act${child.isTodayCore ? ' is-star-on' : ''}" data-sact="toggle-core" title="오늘의 핵심 토글">${child.isTodayCore ? '★' : '☆'}</button>
               <button type="button" class="sb-mini-icon-act" data-sact="add-sub" title="하위 카드 추가">+</button>
+              <button type="button" class="sb-mini-icon-act" data-sact="unlink" title="상위 할일 연결 취소">⤴</button>
               <button type="button" class="sb-mini-icon-act is-del" data-sact="del" title="카드 삭제">✕</button>
             </div>
           </div>
@@ -2718,7 +3100,17 @@
           else expandedDashIds.add(child.id);
           renderAll();
         });
-        row.querySelector('[data-sact="open"]')?.addEventListener('click', () => openCardProps(child));
+        row.querySelectorAll('[data-sact="open"]').forEach((el) => {
+          el.addEventListener('click', (e) => { e.stopPropagation(); openCardProps(child); });
+        });
+        row.querySelector('[data-sact="unlink"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = row.dataset.parentdocId || child.parentCardId || '';
+          Store.unlinkSubCard?.(pid, child.id);
+          hooks.saveAndRender();
+          renderAll();
+          hooks.showToast('⤴ 상위·하위 할일 연결이 취소되었습니다.');
+        });
         row.querySelector('[data-sact="cycle-role"]')?.addEventListener('click', (e) => {
           e.stopPropagation();
           const cur = Store.getCardRole(child);

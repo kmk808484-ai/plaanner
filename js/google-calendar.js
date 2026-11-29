@@ -62,6 +62,274 @@
     let quickAddState = null; // { date, endDate, startTime, endTime }
     let dragDocId = null;
     const SIDEBAR_WIDTH_KEY = 'brainOS_gcal_sidebar_w_v1';
+    const GCAL_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+    let isGcalSyncing = false;
+    let lastGcalSyncAt = 0;
+
+    function getLocalTzOffsetStr() {
+      const offMin = -new Date().getTimezoneOffset();
+      const sign = offMin >= 0 ? '+' : '-';
+      const abs = Math.abs(offMin);
+      return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+    }
+
+    async function gcalFetch(url, token, options = {}) {
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        ...(options.headers || {})
+      };
+      const res = await fetch(url, { ...options, headers });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const msg = data?.error?.message || `Google Calendar HTTP ${res.status}`;
+        const reason = data?.error?.errors?.[0]?.reason || '';
+        const err = new Error(msg);
+        err.status = res.status;
+        err.reason = reason;
+        throw err;
+      }
+      return res.json();
+    }
+
+    async function ensureCalendarToken(forceConsent = false) {
+      const Auth = global.BrainAuth;
+      if (!Auth) throw new Error('Google 인증 모듈을 찾을 수 없습니다.');
+      if (!forceConsent) {
+        const existing = Auth.getDriveAccessToken();
+        if (existing) return existing;
+      }
+      const fbCfg = Store?.state?.settings?.firebaseConfig;
+      if (!fbCfg || !Auth.isConfigComplete(fbCfg)) {
+        throw new Error('Firebase 설정이 완료되지 않았습니다. 먼저 Google 로그인을 설정해 주세요.');
+      }
+      await Auth.signInWithGoogle(fbCfg, {
+        requestDrive: true,
+        requestCalendar: true,
+        forceConsent
+      });
+      const token = Auth.getDriveAccessToken();
+      if (!token) throw new Error('Google Calendar 접근 토큰을 받지 못했습니다.');
+      return token;
+    }
+
+    async function syncTwoWayGoogleCalendar({ onDone } = {}) {
+      if (isGcalSyncing) return { ok: false };
+      isGcalSyncing = true;
+      hooks.showToast?.('🔄 Google Calendar 양방향 동기화 중...');
+
+      const runWithToken = async (token) => {
+        const now = new Date();
+        const rangeStart = addDays(now, -14);
+        const rangeEnd = addDays(now, 60);
+        const timeMin = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate()).toISOString();
+        const timeMax = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate(), 23, 59, 59).toISOString();
+
+        // 1) PULL: Google Calendar -> Second Brain
+        const listUrl = `${GCAL_API_BASE}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250`;
+        const listData = await gcalFetch(listUrl, token, { method: 'GET' });
+        const remoteItems = Array.isArray(listData.items) ? listData.items : [];
+
+        const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+        const byGoogleId = new Map();
+        allDocs.forEach((d) => { if (d.googleEventId) byGoogleId.set(d.googleEventId, d); });
+
+        let pulledNew = 0;
+        let pulledUpdated = 0;
+        const folder = typeof hooks.getOrCreateDailyMemoFolder === 'function'
+          ? hooks.getOrCreateDailyMemoFolder()
+          : Store.state.fileSystem;
+        if (!Array.isArray(folder.children)) folder.children = [];
+
+        remoteItems.forEach((ev) => {
+          if (!ev || ev.status === 'cancelled' || !ev.id) return;
+          const title = String(ev.summary || '(제목 없는 일정)').trim();
+          let startDate = '';
+          let endDate = '';
+          let startTime = '';
+          let endTime = '';
+
+          if (ev.start?.dateTime) {
+            const sd = new Date(ev.start.dateTime);
+            const ed = ev.end?.dateTime ? new Date(ev.end.dateTime) : new Date(sd.getTime() + 3600000);
+            startDate = ymdFromDate(sd);
+            endDate = ymdFromDate(ed);
+            startTime = `${String(sd.getHours()).padStart(2, '0')}:${String(sd.getMinutes()).padStart(2, '0')}`;
+            endTime = `${String(ed.getHours()).padStart(2, '0')}:${String(ed.getMinutes()).padStart(2, '0')}`;
+          } else if (ev.start?.date) {
+            startDate = ev.start.date;
+            // Google Calendar all-day end.date is exclusive
+            const rawEnd = ev.end?.date ? parseYmd(ev.end.date) : addDays(parseYmd(startDate), 1);
+            endDate = ymdFromDate(addDays(rawEnd, -1));
+            if (endDate < startDate) endDate = startDate;
+          }
+          if (!startDate) return;
+
+          const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
+          const existing = byGoogleId.get(ev.id);
+          if (existing) {
+            const localUpdatedMs = Number(existing.updatedAt || 0);
+            if (remoteUpdatedMs > localUpdatedMs + 2000) {
+              existing.startDate = startDate;
+              existing.endDate = endDate;
+              existing.startTime = startTime;
+              existing.endTime = endTime;
+              if (startTime) existing.coreTime = startTime;
+              existing.link = ev.htmlLink || existing.link || '';
+              Store.touchNode(existing);
+              pulledUpdated++;
+            }
+          } else {
+            const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
+            const newDoc = Store.touchNode({
+              id: Store.genId(),
+              type: 'doc',
+              name: safeName,
+              icon: '📅',
+              tag: '#일정 #GoogleCalendar',
+              customTags: ['일정', 'GoogleCalendar'],
+              cardRole: 'T',
+              cardKind: 'task',
+              isSchedule: true,
+              completed: false,
+              startDate,
+              endDate,
+              startTime,
+              endTime,
+              coreTime: startTime,
+              googleEventId: ev.id,
+              googleEventLink: ev.htmlLink || '',
+              link: ev.htmlLink || '',
+              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${ev.location ? `- 장소: ${ev.location}\n` : ''}- Google Calendar에서 동기화됨`,
+              dailyDate: startDate
+            });
+            folder.children.unshift(newDoc);
+            byGoogleId.set(ev.id, newDoc);
+            pulledNew++;
+          }
+        });
+
+        // 2) PUSH: Second Brain -> Google Calendar
+        const startLimitYmd = ymdFromDate(rangeStart);
+        const endLimitYmd = ymdFromDate(rangeEnd);
+        const tz = getLocalTzOffsetStr();
+        const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
+          .filter((d) => {
+            if (!d || d.type !== 'doc' || d.completed) return false;
+            const s = d.startDate || d.endDate || '';
+            const e = d.endDate || d.startDate || '';
+            if (!s || !e) return false;
+            if (e < startLimitYmd || s > endLimitYmd) return false;
+            const role = Store.getCardRole(d);
+            return role === 'T' || role === 'M' || Boolean(d.isSchedule);
+          })
+          .slice(0, 60);
+
+        let pushedCreated = 0;
+        let pushedUpdated = 0;
+
+        for (const doc of docsToPush) {
+          const sYmd = doc.startDate || doc.endDate;
+          const eYmd = doc.endDate || doc.startDate;
+          const cleanName = String(doc.name || '할일').replace(/\.md$/i, '').trim();
+          const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && String(a.text || '').trim());
+          const descLines = [];
+          if (openNa) descLines.push(`⚡ 다음 행동: ${openNa.text}`);
+          if (doc.taskPurpose) descLines.push(`🎯 목적: ${doc.taskPurpose}`);
+          descLines.push('[Second Brain OS 동기화 일정]');
+
+          const stTime = String(doc.startTime || doc.coreTime || '').trim();
+          let startObj;
+          let endObj;
+          if (/^\d{1,2}:\d{2}$/.test(stTime)) {
+            const [sh, sm] = stTime.split(':').map(Number);
+            const pad2 = (n) => String(n).padStart(2, '0');
+            const stIso = `${sYmd}T${pad2(sh)}:${pad2(sm)}:00${tz}`;
+            let enTime = String(doc.endTime || '').trim();
+            if (!/^\d{1,2}:\d{2}$/.test(enTime)) {
+              const endMins = Math.min(23 * 60 + 55, sh * 60 + sm + 60);
+              enTime = `${pad2(Math.floor(endMins / 60))}:${pad2(endMins % 60)}`;
+            }
+            const [eh, em] = enTime.split(':').map(Number);
+            const enIso = `${eYmd}T${pad2(eh)}:${pad2(em)}:00${tz}`;
+            startObj = { dateTime: stIso };
+            endObj = { dateTime: enIso };
+          } else {
+            const nextEnd = ymdFromDate(addDays(parseYmd(eYmd), 1));
+            startObj = { date: sYmd };
+            endObj = { date: nextEnd };
+          }
+
+          const bodyObj = {
+            summary: cleanName,
+            description: descLines.join('\n'),
+            start: startObj,
+            end: endObj
+          };
+
+          if (doc.googleEventId) {
+            if (Number(doc.updatedAt || 0) > Number(doc.googleSyncedAt || 0) + 1500) {
+              try {
+                await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(doc.googleEventId)}`, token, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(bodyObj)
+                });
+                doc.googleSyncedAt = Date.now();
+                pushedUpdated++;
+              } catch (_) {}
+            }
+          } else {
+            try {
+              const created = await gcalFetch(GCAL_API_BASE, token, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyObj)
+              });
+              if (created?.id) {
+                doc.googleEventId = created.id;
+                doc.googleEventLink = created.htmlLink || '';
+                doc.googleSyncedAt = Date.now();
+                pushedCreated++;
+              }
+            } catch (_) {}
+          }
+        }
+
+        lastGcalSyncAt = Date.now();
+        Store.persistFS();
+        hooks.saveAndRender?.();
+        return { ok: true, pulledNew, pulledUpdated, pushedCreated, pushedUpdated };
+      };
+
+      try {
+        let token = await ensureCalendarToken(false);
+        let res;
+        try {
+          res = await runWithToken(token);
+        } catch (err) {
+          if (err?.status === 401 || (err?.status === 403 && /insufficient/i.test(`${err.reason} ${err.message}`))) {
+            token = await ensureCalendarToken(true);
+            res = await runWithToken(token);
+          } else {
+            throw err;
+          }
+        }
+        hooks.showToast?.(
+          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건 · 보냄 ${res.pushedCreated + res.pushedUpdated}건)`
+        );
+        if (typeof onDone === 'function') onDone(res);
+        return res;
+      } catch (err) {
+        if (err?.status === 403 && (/accessNotConfigured|Calendar API has not been used|disabled/i.test(`${err.reason} ${err.message}`))) {
+          hooks.showToast?.('⚠️ Google Cloud Console에서 [Google Calendar API]를 먼저 사용 설정(Enable)해 주세요.');
+        } else {
+          hooks.showToast?.(`⚠️ 구글 캘린더 동기화 실패: ${err?.message || err}`);
+        }
+        return { ok: false, error: err };
+      } finally {
+        isGcalSyncing = false;
+      }
+    }
     let sidebarWidthPx = (() => {
       try {
         const v = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
@@ -649,6 +917,7 @@
               <h2 class="gcal-date-title">${esc(getHeaderDateTitle())}</h2>
             </div>
             <div class="gcal-topbar-right">
+              <button type="button" class="gcal-today-btn" id="gcal-btn-sync-2way" title="구글 캘린더와 내 일정 양방향 동기화 (받기 + 보내기)">🔄 구글 동기화</button>
               <div class="gcal-view-switch">
                 <button type="button" class="gcal-vbtn${viewMode === 'day' ? ' active' : ''}" data-gcal-mode="day">일</button>
                 <button type="button" class="gcal-vbtn${viewMode === '3day' ? ' active' : ''}" data-gcal-mode="3day">3일</button>
@@ -921,6 +1190,9 @@
       // Navigation bindings
       canvas.querySelector('#gcal-btn-home')?.addEventListener('click', () => {
         hooks.onBackHome?.();
+      });
+      canvas.querySelector('#gcal-btn-sync-2way')?.addEventListener('click', () => {
+        syncTwoWayGoogleCalendar({ onDone: () => renderCalendarView(canvas) });
       });
       canvas.querySelector('#gcal-btn-today')?.addEventListener('click', () => {
         cursorDate = new Date();
@@ -1267,6 +1539,7 @@
               <strong class="gcal-w-title">${esc(dateTitle)}</strong>
             </div>
             <div class="gcal-w-right">
+              <button type="button" class="sb-mini-ghost" data-gw-act="sync-gcal" title="구글 캘린더 양방향 동기화 (받기 + 보내기)">🔄 동기화</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '1' ? ' is-active' : ''}" data-gw-view="1">일간</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '3' ? ' is-active' : ''}" data-gw-view="3">3일</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '7' ? ' is-active' : ''}" data-gw-view="7">7일</button>
@@ -1295,6 +1568,11 @@
       container.querySelector('[data-gw-act="today"]')?.addEventListener('click', () => {
         widgetDate = new Date();
         renderDashboardCalendarWidget(container, { onOpenFullCalendar });
+      });
+      container.querySelector('[data-gw-act="sync-gcal"]')?.addEventListener('click', () => {
+        syncTwoWayGoogleCalendar({
+          onDone: () => renderDashboardCalendarWidget(container, { onOpenFullCalendar })
+        });
       });
       container.querySelector('[data-gw-act="prev"]')?.addEventListener('click', () => {
         if (widgetViewMode === 'month') widgetDate = new Date(widgetDate.getFullYear(), widgetDate.getMonth() - 1, 1);
@@ -1494,6 +1772,7 @@
     return {
       renderCalendarView,
       renderDashboardCalendarWidget,
+      syncTwoWayGoogleCalendar,
       setViewMode(m) { viewMode = m; }
     };
   }

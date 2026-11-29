@@ -462,13 +462,59 @@
     });
   }
 
-  function getPreviewEmbedUrl(fileId) {
+  const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
+  const GOOGLE_SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
+  const GOOGLE_SLIDE_MIME = 'application/vnd.google-apps.presentation';
+  const SUPPORTED_GOOGLE_MIMES = new Set([GOOGLE_DOC_MIME, GOOGLE_SHEET_MIME, GOOGLE_SLIDE_MIME]);
+
+  function parseGoogleWorkspaceUrl(rawUrl) {
+    const u = String(rawUrl || '').trim();
+    if (!u) return null;
+    const docM = u.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i);
+    if (docM) return { id: docM[1], mimeType: GOOGLE_DOC_MIME, kind: 'gdoc' };
+    const sheetM = u.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/i);
+    if (sheetM) return { id: sheetM[1], mimeType: GOOGLE_SHEET_MIME, kind: 'gsheet' };
+    const slideM = u.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/i);
+    if (slideM) return { id: slideM[1], mimeType: GOOGLE_SLIDE_MIME, kind: 'ppt' };
+    return null;
+  }
+
+  async function exportGoogleFile(accessToken, fileId, exportMimeType = 'text/plain') {
+    if (!fileId) throw createDriveError('유효하지 않은 Google 파일 ID입니다.', 400, 'INVALID_ID');
+    const url = `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportMimeType)}`;
+    const res = await driveFetch(url, accessToken, { method: 'GET' });
+    return res.text();
+  }
+
+  async function exportGoogleDocHtml(accessToken, fileId) {
+    return exportGoogleFile(accessToken, fileId, 'text/html');
+  }
+
+  async function exportGoogleDocText(accessToken, fileId) {
+    return exportGoogleFile(accessToken, fileId, 'text/plain');
+  }
+
+  async function exportGoogleSheetCsv(accessToken, fileId) {
+    return exportGoogleFile(accessToken, fileId, 'text/csv');
+  }
+
+  function getPreviewEmbedUrl(fileId, mimeType = '') {
+    const m = String(mimeType || '').toLowerCase();
+    if (m === GOOGLE_DOC_MIME) return `https://docs.google.com/document/d/${encodeURIComponent(fileId)}/preview`;
+    if (m === GOOGLE_SHEET_MIME) return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/preview`;
+    if (m === GOOGLE_SLIDE_MIME) return `https://docs.google.com/presentation/d/${encodeURIComponent(fileId)}/embed`;
     return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`;
   }
 
   function getWebViewUrl(driveFile) {
     if (driveFile && driveFile.webViewLink) return driveFile.webViewLink;
-    if (driveFile && driveFile.id) return `https://drive.google.com/file/d/${encodeURIComponent(driveFile.id)}/view`;
+    if (driveFile && driveFile.id) {
+      const m = String(driveFile.mimeType || '').toLowerCase();
+      if (m === GOOGLE_DOC_MIME) return `https://docs.google.com/document/d/${encodeURIComponent(driveFile.id)}/edit`;
+      if (m === GOOGLE_SHEET_MIME) return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(driveFile.id)}/edit`;
+      if (m === GOOGLE_SLIDE_MIME) return `https://docs.google.com/presentation/d/${encodeURIComponent(driveFile.id)}/edit`;
+      return `https://drive.google.com/file/d/${encodeURIComponent(driveFile.id)}/view`;
+    }
     return '';
   }
 
@@ -477,6 +523,8 @@
     const mime = String(driveFile.mimeType || '').toLowerCase();
     const name = String(driveFile.name || '').toLowerCase();
 
+    if (mime === GOOGLE_DOC_MIME) return 'gdoc';
+    if (mime === GOOGLE_SHEET_MIME) return 'gsheet';
     if (mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/.test(name)) return 'image';
     if (mime === 'application/pdf' || /\.pdf$/.test(name)) return 'pdf';
     if (
@@ -626,8 +674,9 @@
         }
         // DB 메타파일 자체는 스캔 목록에서 제외
         if (depth === 0 && child.name === DB_FILE_NAME) continue;
-        // Google Workspace 네이티브 문서(shortcut 등) 제외
-        if (String(child.mimeType || '').startsWith('application/vnd.google-apps.')) continue;
+        // Google Workspace 네이티브 문서 중 Docs / Sheets / Slides는 지원, shortcut 등 기타만 제외
+        const childMime = String(child.mimeType || '').toLowerCase();
+        if (childMime.startsWith('application/vnd.google-apps.') && !SUPPORTED_GOOGLE_MIMES.has(childMime)) continue;
 
         foundFiles.push({
           id: child.id,
@@ -715,6 +764,14 @@
     ROOT_FOLDER_NAME,
     FILES_FOLDER_NAME,
     DB_FILE_NAME,
+    GOOGLE_DOC_MIME,
+    GOOGLE_SHEET_MIME,
+    GOOGLE_SLIDE_MIME,
+    parseGoogleWorkspaceUrl,
+    exportGoogleFile,
+    exportGoogleDocHtml,
+    exportGoogleDocText,
+    exportGoogleSheetCsv,
     ensureAppFolders,
     ensureFolderPath,
     clearCache,

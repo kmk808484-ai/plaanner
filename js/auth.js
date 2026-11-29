@@ -3,6 +3,7 @@
 
   const FIREBASE_SDK_VERSION = '10.14.1';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+  const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
   const DRIVE_TOKEN_KEY = 'brainOS_drive_access_token_v2';
   const DRIVE_TOKEN_EXP_KEY = 'brainOS_drive_access_exp_v2';
   const DRIVE_TOKEN_EMAIL_KEY = 'brainOS_drive_access_email_v2';
@@ -289,6 +290,9 @@
     const provider = new global.firebase.auth.GoogleAuthProvider();
     if (options.requestDrive !== false) {
       provider.addScope(DRIVE_SCOPE);
+      provider.addScope(CALENDAR_SCOPE);
+    } else if (options.requestCalendar) {
+      provider.addScope(CALENDAR_SCOPE);
     }
 
     const customParams = {};
@@ -394,6 +398,7 @@
 
   global.BrainAuth = {
     DRIVE_SCOPE,
+    CALENDAR_SCOPE,
     isFileProtocol,
     isConfigComplete,
     parseFirebaseConfigText,

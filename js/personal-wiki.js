@@ -281,9 +281,13 @@
           <title>상위 업무: ${esc(pName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
         </g>
         ${interactive ? `
-          <g class="wf2d-mini-act" data-wf2d-pick="parent" title="상위 업무 변경/해제">
+          <g class="wf2d-mini-act" data-wf2d-pick="parent" title="상위 업무 변경">
+            <circle cx="${topBox.x + topBox.w - 24}" cy="${topBox.y + 4}" r="9" class="wf2d-act-bg" />
+            <text x="${topBox.x + topBox.w - 24}" y="${topBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✎</text>
+          </g>
+          <g class="wf2d-mini-act is-del" data-wf2d-clear="parent" title="상위 할일 연결 취소">
             <circle cx="${topBox.x + topBox.w - 4}" cy="${topBox.y + 4}" r="9" class="wf2d-act-bg" />
-            <text x="${topBox.x + topBox.w - 4}" y="${topBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✎</text>
+            <text x="${topBox.x + topBox.w - 4}" y="${topBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✕</text>
           </g>
         ` : ''}
       `);
@@ -390,6 +394,12 @@
           <text x="${sx + slotW / 2}" y="${subY + 40}" text-anchor="middle" class="wf2d-sub-outcome">${esc(truncLabel(sSub, slotW < 115 ? 11 : 13))}</text>
           <title>하위 카드 [${idx + 1}] · 다음행동: ${esc(sNa || '미지정')} / 결과: ${esc(sName)}${interactive ? ' (클릭하여 속성 열기)' : ''}</title>
         </g>
+        ${interactive ? `
+          <g class="wf2d-mini-act is-del" data-wf2d-unlink-sub="${esc(sub.id)}" title="하위 할일 연결 취소">
+            <circle cx="${sx + slotW - 4}" cy="${subY + 4}" r="8.5" class="wf2d-act-bg" />
+            <text x="${sx + slotW - 4}" y="${subY + 7.2}" text-anchor="middle" class="wf2d-act-txt">✕</text>
+          </g>
+        ` : ''}
       `);
     });
 

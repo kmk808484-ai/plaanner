@@ -3374,6 +3374,189 @@
       addRelation({ sourceId: v20Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
     }
+
+    // Seed v2.1 Changelog MD Document into Personal Wiki
+    const v21Name = '세컨드브레인_v2.1_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v21Name)) {
+      const v21Content = [
+        '# 세컨드 브레인 v2.1 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v2.1**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.1: Google Docs(📘) 및 Google Sheets(📗)를 Drive 동기화·URL 링크 모두에서 세컨드 브레인 내장 리더(HTML 문서 / CSV 테이블 + Google 원본 프리뷰 전환 + 본문/CSV 복사 + 검색/AI 컨텍스트 자동 캐시)로 바로 읽을 수 있도록 지원',
+        ':::',
+        '',
+        '## v2.1 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | Google Docs / Sheets Drive 스캔 및 내보내기 API 연동 | `js/drive-sync.js`의 `scanAppFolder()`에서 `application/vnd.google-apps.document`/`spreadsheet`/`presentation`을 포함하고, Drive Export API(`exportGoogleDocHtml`, `exportGoogleDocText`, `exportGoogleSheetCsv`) 및 URL 파서(`parseGoogleWorkspaceUrl`) 추가 | 통과 |',
+        '| 2 | 세컨드 브레인 내장 Google Docs / Sheets 리더 뷰어 | `openDriveFileViewer()` 및 `renderDrivePreviewBox()`에 Google Docs(정제 HTML 문서 페이퍼) · Google Sheets(스크롤 CSV 표) 내장 리더, `🌐 Google 원본 보기` 전환, 본문/CSV 복사, `summary` 자동 캐시(검색·AI 컨텍스트 연동) 구현 | 통과 |',
+        '| 3 | Google Docs / Sheets URL 링크 및 수신함 지원 | 카드 링크에 `docs.google.com/document/d/...` 또는 `spreadsheets/d/...` URL이 있으면 세컨드 브레인 창에서 바로 열며, 수신함 필터(`isInboxAllowedDoc`)에서도 Google Docs/Sheets 자동 허용 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/drive-sync.js` — Google Docs/Sheets 스캔 허용, Export API(`text/html`, `text/plain`, `text/csv`), URL 파서 추가',
+        '- `js/app.js` — Google Docs/Sheets 인라인 미리보기, 내장 리더 창, URL 직접 열기, 본문 자동 캐시',
+        '- `js/para-dashboard.js`, `js/mobile-view.js` — 수신함 허용 목록에 Google Docs/Sheets 추가',
+        '- `css/style.css`, `js/store.js`, `index.html` — Google Docs/Sheets 리더 스타일, v2.1 위키 이력 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v21Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v21Name,
+        icon: '📘',
+        wikiIcon: '📘',
+        tag: '#v2.1 #업데이트 #GoogleDocs #GoogleSheets #드라이브',
+        customTags: ['v2.1', '업데이트', 'GoogleDocs', 'GoogleSheets', '드라이브'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.1: Google Docs & Google Sheets 내장 리더(HTML 문서 / CSV 표 + Google 원본 프리뷰 + 검색/AI 컨텍스트 자동 캐시 + URL 직접 열기)',
+        summary: v21Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v21Doc);
+      addRelation({ sourceId: v21Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.2 Changelog MD Document into Personal Wiki
+    const v22Name = '세컨드브레인_v2.2_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v22Name)) {
+      const v22Content = [
+        '# 세컨드 브레인 v2.2 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.2**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.2: 상위·하위 할일 연결 취소(해제) 기능 추가, 하위 할일 2개+ 프로젝트 승격 시 원래 소속 프로젝트의 하위 프로젝트로 자동 종속 보장, 하위 할일 글자 크기 확대 및 다음 행동 제목보다 더 크게 강조, 계층 간트차트 대시보드 위젯(레벨 깊이 선택 · 당장 다음 행동 · 마일스톤 다이아몬드 도형) 추가',
+        ':::',
+        '',
+        '## v2.2 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 상위·하위 할일 연결 취소 가능 | `Store.unlinkSubCard()` 추가, 카드 속성 모달 배너(`✕ 상위 해제`), 2D SVG 벡터(상위/하위 노드 `✕`), 대시보드 하위 카드 행(`⤴`) 어디서나 1클릭으로 상하 연결 취소 가능 | 통과 |',
+        '| 2 | 프로젝트 승격 시 원래 프로젝트의 하위 프로젝트로 종속 | `promoteTaskToProjectIfNeeded()`에서 원래 소속 프로젝트가 있으면 `setProjectParent()`를 명시 호출해 하위 프로젝트 종속 및 인생목표 승계 보장 | 통과 |',
+        '| 3 | 하위 할일 글자 크게 + 다음 행동이 할일 제목보다 크게 표시 | `.is-next-action-head`(0.96rem/800) 및 `.sb-subcard-title`(0.92rem/700)로 하위 할일과 다음 행동을 일반 할일과 동일한 큰 가독성으로 표시하고 결과 제목은 하단 소형 표시 | 통과 |',
+        '| 4 | 계층 간트차트 대시보드 위젯 (레벨 선택 · 다음 행동 · 마일스톤 다이아몬드) | `🧩 위젯 · 배치 설정`에 `📊 간트차트 (계층·마일스톤·다음행동)` 위젯 추가: Lv.1/Lv.2/Lv.3/전체 레벨 필터, 상위→하위 트리 일정 바, 당장 다음 행동 컬럼, 마일스톤(`M`) 황금 다이아몬드 도형(`◆`) 지원 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/store.js` — `unlinkSubCard()` 추가, `promoteTaskToProjectIfNeeded()` 하위 프로젝트 종속 보장, v2.2 위키 이력 시드',
+        '- `js/personal-wiki.js`, `js/gtd-secondbrain.js` — 2D 벡터 및 카드 속성 배너 상위/하위 연결 취소 버튼 추가',
+        '- `js/para-dashboard.js` — 하위 할일 다음행동 우선·연결취소 버튼 + `gantt-widget` 계층 간트차트 위젯 구현',
+        '- `css/style.css`, `index.html` — 다음행동/하위할일 확대 타이포, 간트차트·다이아몬드 마일스톤 스타일, 캐시 버전 갱신'
+      ].join('\n');
+      const v22Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v22Name,
+        icon: '📊',
+        wikiIcon: '📊',
+        tag: '#v2.2 #업데이트 #간트차트 #마일스톤 #하위할일 #다음행동',
+        customTags: ['v2.2', '업데이트', '간트차트', '마일스톤', '하위할일', '다음행동'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.2: 상위·하위 할일 연결 취소, 승격 시 하위 프로젝트 종속 보장, 하위 할일·다음행동 큰 글자 가독성, 계층 간트차트 위젯(레벨 선택·다음행동·마일스톤 다이아몬드)',
+        summary: v22Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v22Doc);
+      addRelation({ sourceId: v22Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.3 Changelog MD Document into Personal Wiki
+    const v23Name = '세컨드브레인_v2.3_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v23Name)) {
+      const v23Content = [
+        '# 세컨드 브레인 v2.3 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.3**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.3: 계층 간트차트 위젯을 3분할 리사이즈·독립 스크롤(계층항목 · 다음행동 · 기간 타임라인 + 기간 확대/축소 슬라이더)로 고도화하고, 특정 프로젝트 기준 필터링(선택 프로젝트의 하위 레벨까지 전개) 및 진행 중인 할일 단위 분할 막대·막대 내부 텍스트 라벨 표시 추가',
+        ':::',
+        '',
+        '## v2.3 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 계층항목 · 다음행동 · 기간 독립 스크롤 및 폭 리사이즈 | 간트차트를 3개 독립 스크롤 패인 + 드래그 경계선(`.sb-gantt-resizer`, 폭 저장) + 기간 확대/축소 슬라이더(`#sb-gantt-zoom-range`)로 재구성 | 통과 |',
+        '| 2 | 진행 중인 할일 단위 분할 막대 & 막대 내부 글자 표시 | 프로젝트 막대를 실제 진행 중인 할일 단위로 분할(`.sb-gantt-bar-seg`)하고 각 할일 막대 내부에 다음행동/할일 텍스트(`.sb-gantt-bar-lbl`)를 직접 표시(클릭 시 해당 할일 카드 바로 열기) | 통과 |',
+        '| 3 | 특정 프로젝트 기준 필터링 + 레벨 깊이 조합 | 헤더에 프로젝트 선택 드롭다운(`#sb-gantt-proj-sel`)을 추가해 특정 프로젝트만 선택 시 해당 프로젝트를 기준으로 하위 레벨(Lv.1~Lv.3/전체)까지 전개 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/para-dashboard.js` — 3분할 리사이즈·스크롤 간트차트, 특정 프로젝트 기준 필터, 진행 할일 단위 분할 막대 및 내부 라벨 렌더링',
+        '- `css/style.css` — 3분할 간트 패인, 드래그 리사이저, 분할 막대 및 막대 내부 라벨 스타일',
+        '- `js/store.js`, `index.html` — v2.3 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v23Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v23Name,
+        icon: '📅',
+        wikiIcon: '📅',
+        tag: '#v2.3 #업데이트 #간트차트 #리사이즈 #프로젝트필터',
+        customTags: ['v2.3', '업데이트', '간트차트', '리사이즈', '프로젝트필터'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.3: 3분할 리사이즈·스크롤 간트차트(계층항목·다음행동·기간), 특정 프로젝트 기준 필터링, 진행 할일 단위 분할 막대 내부 글자 표시',
+        summary: v23Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v23Doc);
+      addRelation({ sourceId: v23Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.4 Changelog MD Document into Personal Wiki
+    const v24Name = '세컨드브레인_v2.4_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v24Name)) {
+      const v24Content = [
+        '# 세컨드 브레인 v2.4 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.4**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.4: Google Calendar API v3 양방향 연동(내 일정·할일 → 구글 캘린더 보내기 + 구글 캘린더 일정 → 세컨드 브레인 받아오기) 구현 및 전체 캘린더·대시보드 캘린더 위젯에 🔄 구글 동기화 버튼 추가',
+        ':::',
+        '',
+        '## v2.4 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | Google OAuth 캘린더 권한(`calendar.events`) 통합 | `js/auth.js`에 `https://www.googleapis.com/auth/calendar.events` 스코프를 추가해 Google 로그인 시 Drive와 Calendar 권한을 함께 획득(기존 토큰 권한 부족 시 자동 재동의) | 통과 |',
+        '| 2 | Google Calendar 양방향 동기화 (보내기 + 받아오기) | `js/google-calendar.js`에 `syncTwoWayGoogleCalendar()` 구현: 구글 캘린더 일정을 세컨드 브레인 `#일정 #GoogleCalendar` 카드로 가져오고(`googleEventId` 매칭으로 중복 방지), 세컨드 브레인 할일·일정(다음행동·목적 설명 포함)을 구글 캘린더에 생성/수정 반영 | 통과 |',
+        '| 3 | 전체 캘린더 & 대시보드 위젯 동기화 버튼 | 전체 캘린더 상단(`🔄 구글 동기화`) 및 대시보드 캘린더 위젯(`🔄 동기화`)에서 1클릭 양방향 동기화 실행 지원 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/auth.js` — `CALENDAR_SCOPE` (`calendar.events`) 스코프 추가',
+        '- `js/google-calendar.js` — Google Calendar API v3 양방향 Pull/Push 동기화 엔진 및 UI 버튼 추가',
+        '- `js/store.js`, `index.html` — v2.4 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v24Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v24Name,
+        icon: '📆',
+        wikiIcon: '📆',
+        tag: '#v2.4 #업데이트 #구글캘린더 #양방향동기화 #일정',
+        customTags: ['v2.4', '업데이트', '구글캘린더', '양방향동기화', '일정'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.4: Google Calendar API v3 양방향 연동(내 일정 보내기 + 구글 캘린더 일정 받아오기, 중복 방지 및 다음행동 설명 포함)',
+        summary: v24Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v24Doc);
+      addRelation({ sourceId: v24Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
     ensureArchivedProjectTemplates();
     return proj;
   }
@@ -3499,6 +3682,23 @@
     return { added, removed, propagatedSubCount: descendants.length };
   }
 
+  function unlinkSubCard(parentId, childId) {
+    if (!childId) return false;
+    const child = findNodeAndParent(childId)?.node;
+    if (child && (!parentId || child.parentCardId === parentId)) {
+      child.parentCardId = '';
+      touchNode(child);
+    }
+    state.relations = (state.relations || []).filter((r) => {
+      if (r.type !== 'parent') return true;
+      if (parentId) return !(r.sourceId === parentId && r.targetId === childId);
+      return r.targetId !== childId;
+    });
+    persistRelations();
+    persistFS();
+    return true;
+  }
+
   function promoteTaskToProjectIfNeeded(parentDoc) {
     if (!parentDoc || parentDoc.type !== 'doc') return null;
     const subTasks = getSubCards(parentDoc.id).filter((c) => ['T', 'M'].includes(getCardRole(c)));
@@ -3516,16 +3716,24 @@
 
     const cleanName = String(parentDoc.name || '새 프로젝트').replace(/\.md$/i, '').trim() || '새 프로젝트';
     const parentRels = getRelationsForNode(parentDoc.id);
-    const parentProj = (parentRels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
+    const parentProj = (parentRels.projects || [])
+      .map((x) => x.node)
+      .find((n) => n && n.type === 'para-entity' && n.id !== parentDoc.promotedProjectId) || null;
 
     const promoted = declareParaEntity({
       paraType: 'project',
       name: cleanName,
       summary: String(parentDoc.taskPurpose || '').trim() || '하위 할일 2개 이상이 모여 자동 승격된 프로젝트',
       parentProjectId: parentProj ? parentProj.id : '',
+      lifeGoalId: parentProj?.lifeGoalId || '',
       dueDate: parentDoc.endDate || ''
     });
     if (!promoted) return null;
+
+    // 원래 속해 있던 상위 프로젝트가 있으면 반드시 하위 프로젝트로 종속 보장!
+    if (parentProj && promoted.id !== parentProj.id) {
+      setProjectParent(promoted.id, parentProj.id);
+    }
 
     parentDoc.promotedProjectId = promoted.id;
     touchNode(parentDoc);
@@ -3936,6 +4144,7 @@
     syncCardParaRelations,
     promoteTaskToProjectIfNeeded,
     linkSubCard,
+    unlinkSubCard,
     DEFAULT_PROJECT_TEMPLATES,
     ensureArchivedProjectTemplates,
     cloneProjectWorkflowTemplate,

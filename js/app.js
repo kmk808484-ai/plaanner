@@ -2061,7 +2061,7 @@
     box.style.display = 'block';
 
     // Office(PPT/Word/Excel)나 기타 파일은 즉시 클릭 가능한 카드 표시
-    if (!['image', 'pdf', 'video', 'audio'].includes(cat)) {
+    if (!['image', 'pdf', 'video', 'audio', 'gdoc', 'gsheet'].includes(cat)) {
       box.innerHTML =
         `<div class="drive-preview-file-card" title="클릭하여 바로 열기">` +
         `  <div class="drive-preview-file-icon">${escapeHtml(item.icon || '📄')}</div>` +
@@ -2091,6 +2091,30 @@
 
     box.innerHTML = `<div class="drive-preview-loading">☁️ Google Drive에서 미리보기 불러오는 중...</div>`;
     try {
+      if (cat === 'gdoc' || cat === 'gsheet') {
+        const rawText = cat === 'gdoc'
+          ? await BrainDrive.exportGoogleDocText(token, df.id)
+          : await BrainDrive.exportGoogleSheetCsv(token, df.id);
+        if (seq !== previewRenderSeq) return;
+        const snippet = String(rawText || '').trim().slice(0, 600);
+        if (snippet && !String(item.summary || '').trim()) {
+          item.summary = String(rawText || '').slice(0, 12000);
+        }
+        box.innerHTML =
+          `<div class="drive-preview-file-card" style="flex-direction:column; align-items:stretch; gap:8px;" title="클릭하여 세컨드 브레인 뷰어에서 크게 읽기">` +
+          `  <div style="display:flex; align-items:center; gap:10px;">` +
+          `    <div class="drive-preview-file-icon">${cat === 'gdoc' ? '📘' : '📗'}</div>` +
+          `    <div class="drive-preview-file-info">` +
+          `      <div class="drive-preview-file-name">${escapeHtml(df.name || item.name)}</div>` +
+          `      <div class="drive-preview-file-sub">${cat === 'gdoc' ? 'Google Docs' : 'Google Sheets'} · 클릭하여 전체 읽기</div>` +
+          `    </div>` +
+          `  </div>` +
+          `  <pre class="sb-gws-preview-snip">${escapeHtml(snippet || '(내용 없음)')}</pre>` +
+          `</div>`;
+        box.querySelector('.drive-preview-file-card').addEventListener('click', () => openDriveFileViewer(item));
+        return;
+      }
+
       const entry = await BrainDrive.getFileBlobUrl(token, df.id, df.mimeType);
       if (seq !== previewRenderSeq) return; // 다른 메모로 이동함
 
@@ -5411,6 +5435,8 @@
       }
 
       // 신규 파일 카드 생성
+      const isGDoc = f.mimeType === BrainDrive.GOOGLE_DOC_MIME;
+      const isGSheet = f.mimeType === BrainDrive.GOOGLE_SHEET_MIME;
       if (isTextFile) {
         let textContent = '';
         try {
@@ -5432,14 +5458,20 @@
         importedCount++;
         changed = true;
       } else {
+        let gwsText = '';
+        if (isGDoc) {
+          try { gwsText = (await BrainDrive.exportGoogleDocText(token, f.id)).slice(0, 12000); } catch (_) {}
+        } else if (isGSheet) {
+          try { gwsText = (await BrainDrive.exportGoogleSheetCsv(token, f.id)).slice(0, 12000); } catch (_) {}
+        }
         const newBin = {
           id: genId(),
           type: 'doc',
           name: f.name,
-          icon,
-          tag,
+          icon: isGDoc ? '📘' : (isGSheet ? '📗' : icon),
+          tag: isGDoc ? '#GoogleDocs' : (isGSheet ? '#GoogleSheets' : tag),
           link: '',
-          summary: '',
+          summary: gwsText,
           driveFile: {
             id: f.id,
             name: f.name,
@@ -6315,6 +6347,153 @@
     });
     if (!win) return;
 
+    // Google Docs / Google Sheets 전용 내장 리더 (HTML / CSV 테이블 + 원본 Google 프리뷰 전환)
+    if (cat === 'gdoc' || cat === 'gsheet') {
+      const parseCsvRows = (csvText) => {
+        const rows = [];
+        let row = [];
+        let cell = '';
+        let inQuotes = false;
+        const s = String(csvText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        for (let i = 0; i < s.length; i++) {
+          const ch = s[i];
+          if (inQuotes) {
+            if (ch === '"' && s[i + 1] === '"') { cell += '"'; i++; }
+            else if (ch === '"') { inQuotes = false; }
+            else { cell += ch; }
+          } else {
+            if (ch === '"') { inQuotes = true; }
+            else if (ch === ',') { row.push(cell); cell = ''; }
+            else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+            else { cell += ch; }
+          }
+        }
+        if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
+        return rows;
+      };
+
+      const sanitizeGdocHtml = (rawHtml) => {
+        const parser = new DOMParser();
+        const parsed = parser.parseFromString(String(rawHtml || ''), 'text/html');
+        parsed.querySelectorAll('script, iframe, object, embed, link, meta').forEach((n) => n.remove());
+        parsed.querySelectorAll('*').forEach((el) => {
+          Array.from(el.attributes).forEach((attr) => {
+            if (/^on/i.test(attr.name) || /^javascript:/i.test(String(attr.value || '').trim())) {
+              el.removeAttribute(attr.name);
+            }
+          });
+        });
+        return parsed.body ? parsed.body.innerHTML : '';
+      };
+
+      const renderEmbedFallback = () => {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'width:100%; height:100%; display:flex; flex-direction:column; background:#fff;';
+        const bar = document.createElement('div');
+        bar.className = 'sb-gws-toolbar';
+        bar.innerHTML =
+          `<span>${cat === 'gdoc' ? '📘 Google Docs 원본 미리보기' : '📗 Google Sheets 원본 미리보기'}</span>` +
+          `<div style="display:flex; gap:6px;">` +
+          `  <button type="button" class="btn btn-secondary btn-sm" id="gws-btn-ext">↗ Google에서 편집</button>` +
+          `</div>`;
+        const iframe = document.createElement('iframe');
+        iframe.src = BrainDrive.getPreviewEmbedUrl(df.id, df.mimeType);
+        iframe.style.cssText = 'flex:1; width:100%; border:none;';
+        iframe.title = df.name || item.name;
+        bar.querySelector('#gws-btn-ext')?.addEventListener('click', () => {
+          window.open(BrainDrive.getWebViewUrl(df), '_blank', 'noopener,noreferrer');
+        });
+        wrap.append(bar, iframe);
+        win.setBody(wrap);
+      };
+
+      let token = BrainAuth.getDriveAccessToken();
+      if (!token) {
+        try { token = await ensureDriveToken(false); } catch (_) { token = null; }
+      }
+      if (!token) {
+        renderEmbedFallback();
+        return;
+      }
+
+      try {
+        const wrap = document.createElement('div');
+        wrap.className = 'sb-gws-viewer';
+        let showingEmbed = false;
+        let exportedContent = '';
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'sb-gws-toolbar';
+        toolbar.innerHTML =
+          `<span class="sb-gws-title">${cat === 'gdoc' ? '📘 Google Docs' : '📗 Google Sheets'} · ${escapeHtml(df.name || item.name)}</span>` +
+          `<div style="display:flex; gap:6px; align-items:center;">` +
+          `  <button type="button" class="btn btn-secondary btn-sm" data-gws-act="toggle-embed">🌐 Google 원본 보기</button>` +
+          `  <button type="button" class="btn btn-secondary btn-sm" data-gws-act="copy">📋 ${cat === 'gdoc' ? '본문 복사' : 'CSV 복사'}</button>` +
+          `  <button type="button" class="btn btn-primary btn-sm" data-gws-act="open-ext">↗ Google에서 편집</button>` +
+          `</div>`;
+        const bodyPane = document.createElement('div');
+        bodyPane.className = 'sb-gws-body';
+
+        if (cat === 'gdoc') {
+          const html = await BrainDrive.exportGoogleDocHtml(token, df.id);
+          const plain = await BrainDrive.exportGoogleDocText(token, df.id).catch(() => '');
+          if (!WinManager.getWindow(winId)) return;
+          exportedContent = plain || html;
+          if (plain && item) {
+            item.summary = plain.slice(0, 16000);
+            touchNode(item);
+            persistFS();
+          }
+          bodyPane.innerHTML = `<div class="sb-gws-doc-paper">${sanitizeGdocHtml(html)}</div>`;
+        } else {
+          const csv = await BrainDrive.exportGoogleSheetCsv(token, df.id);
+          if (!WinManager.getWindow(winId)) return;
+          exportedContent = csv;
+          if (csv && item) {
+            item.summary = csv.slice(0, 16000);
+            touchNode(item);
+            persistFS();
+          }
+          const rows = parseCsvRows(csv);
+          const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+          const thead = rows[0] || [];
+          const tbody = rows.slice(1, 501);
+          bodyPane.innerHTML =
+            `<div class="sb-gws-sheet-wrap">` +
+            `<table class="sb-gws-table"><thead><tr><th class="sb-gws-rn">#</th>${Array.from({ length: maxCols }, (_, ci) => `<th>${escapeHtml(thead[ci] ?? '')}</th>`).join('')}</tr></thead>` +
+            `<tbody>${tbody.map((r, ri) => `<tr><td class="sb-gws-rn">${ri + 2}</td>${Array.from({ length: maxCols }, (_, ci) => `<td>${escapeHtml(r[ci] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>` +
+            `</div>`;
+        }
+
+        const savedInnerHtml = bodyPane.innerHTML;
+        toolbar.querySelector('[data-gws-act="toggle-embed"]')?.addEventListener('click', (e) => {
+          showingEmbed = !showingEmbed;
+          e.currentTarget.textContent = showingEmbed ? '📖 내장 리더 보기' : '🌐 Google 원본 보기';
+          if (showingEmbed) {
+            bodyPane.innerHTML = `<iframe src="${escapeHtml(BrainDrive.getPreviewEmbedUrl(df.id, df.mimeType))}" style="width:100%; height:100%; border:none;" title="${escapeHtml(df.name || item.name)}"></iframe>`;
+          } else {
+            bodyPane.innerHTML = savedInnerHtml;
+          }
+        });
+        toolbar.querySelector('[data-gws-act="copy"]')?.addEventListener('click', () => {
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(exportedContent).then(() => showToast('📋 클립보드에 복사되었습니다.'));
+          }
+        });
+        toolbar.querySelector('[data-gws-act="open-ext"]')?.addEventListener('click', () => {
+          window.open(BrainDrive.getWebViewUrl(df), '_blank', 'noopener,noreferrer');
+        });
+
+        wrap.append(toolbar, bodyPane);
+        win.setBody(wrap);
+      } catch (err) {
+        if (!WinManager.getWindow(winId)) return;
+        handleDriveError(err);
+        renderEmbedFallback();
+      }
+      return;
+    }
+
     // 이미지 / PDF / 동영상 / 오디오 → 인증된 Blob URL로 창 내부에 바로 표시
     if (['image', 'pdf', 'video', 'audio'].includes(cat)) {
       let token;
@@ -7096,6 +7275,17 @@
       });
     } else if (item.driveFile && item.driveFile.id) {
       openDriveFileViewer(item);
+    } else if (item.link && BrainDrive.parseGoogleWorkspaceUrl?.(item.link)) {
+      const parsed = BrainDrive.parseGoogleWorkspaceUrl(item.link);
+      openDriveFileViewer({
+        ...item,
+        driveFile: {
+          id: parsed.id,
+          name: item.name,
+          mimeType: parsed.mimeType,
+          webViewLink: item.link
+        }
+      });
     } else if (item.link && LocalBridge.isWebUrl(item.link)) {
       window.open(item.link, '_blank', 'noopener,noreferrer');
     } else if (item.link && LocalBridge.isLocalPath(item.link)) {

@@ -40,6 +40,8 @@
 
   function isInboxDocAllowed(doc) {
     if (!doc || doc.type !== 'doc') return false;
+    const dMime = String(doc.driveFile?.mimeType || '').toLowerCase();
+    if (dMime === 'application/vnd.google-apps.document' || dMime === 'application/vnd.google-apps.spreadsheet' || dMime === 'application/vnd.google-apps.presentation') return true;
     const name = String(doc.name || '').trim();
     if (!name) return false;
     if (/\.[a-z0-9]{1,10}$/i.test(name)) return INBOX_ALLOWED_EXT_RE.test(name);

@@ -1196,7 +1196,7 @@
 
         ${parentDoc || descendants.length > 0 ? `
           <div class="sb-cpm-hierarchy-banner">
-            ${parentDoc ? `<button type="button" class="sb-cpm-parent-link" data-cpm-jump-doc="${esc(parentDoc.id)}">⬆️ 상위 일: <strong>${esc(parentDoc.name.replace(/\.md$/i, ''))}</strong></button>` : ''}
+            ${parentDoc ? `<button type="button" class="sb-cpm-parent-link" data-cpm-jump-doc="${esc(parentDoc.id)}">⬆️ 상위 일: <strong>${esc(parentDoc.name.replace(/\.md$/i, ''))}</strong></button><button type="button" class="sb-btn-soft-sm" id="cpm-unlink-parent-banner" style="color:#dc2626; padding:2px 7px; font-size:0.72rem;" title="상위 할일 연결 취소">✕ 상위 해제</button>` : ''}
             ${descendants.length > 0 ? `<span class="sb-cpm-inherit-note">↳ 하위 일 <strong>${descendants.length}건</strong>도 선택한 프로젝트·영역에 자동 소속됩니다.</span>` : ''}
           </div>
         ` : ''}
@@ -1579,6 +1579,15 @@
         });
       });
 
+      bodyEl.querySelector('#cpm-unlink-parent-banner')?.addEventListener('click', () => {
+        syncDraftFieldsToDoc(doc);
+        Store.unlinkSubCard?.(doc.parentCardId, doc.id);
+        hooks.saveAndRender();
+        if (cpmOnUpdated) cpmOnUpdated();
+        hooks.showToast('⬆️ 상위 할일 연결이 취소되었습니다.');
+        renderCardPropsBody(doc);
+      });
+
       bodyEl.querySelectorAll('[data-wf2d-clear]').forEach((btnEl) => {
         btnEl.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1586,10 +1595,26 @@
           const dir = btnEl.getAttribute('data-wf2d-clear');
           if (dir === 'prev') unlinkPrevStep(doc);
           else if (dir === 'next') unlinkNextStep(doc);
+          else if (dir === 'parent') Store.unlinkSubCard?.(doc.parentCardId, doc.id);
           hooks.saveAndRender();
           if (cpmOnUpdated) cpmOnUpdated();
-          hooks.showToast(dir === 'prev' ? '◀ 이전 단계 연결이 해제되었습니다.' : '▶ 다음 단계 연결이 해제되었습니다.');
+          hooks.showToast(dir === 'prev' ? '◀ 이전 단계 연결이 해제되었습니다.' : (dir === 'next' ? '▶ 다음 단계 연결이 해제되었습니다.' : '⬆️ 상위 할일 연결이 취소되었습니다.'));
           renderCardPropsBody(doc);
+        });
+      });
+
+      bodyEl.querySelectorAll('[data-wf2d-unlink-sub]').forEach((btnEl) => {
+        btnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          syncDraftFieldsToDoc(doc);
+          const subId = btnEl.getAttribute('data-wf2d-unlink-sub');
+          if (subId) {
+            Store.unlinkSubCard?.(doc.id, subId);
+            hooks.saveAndRender();
+            if (cpmOnUpdated) cpmOnUpdated();
+            hooks.showToast('↳ 하위 할일 연결이 취소되었습니다.');
+            renderCardPropsBody(doc);
+          }
         });
       });
 
