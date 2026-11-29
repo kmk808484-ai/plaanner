@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>포트폴리오 구성 평가·나스닥 고점 대비 장부가 — 2026-11-20</title>
+<style>
+:root{
+  --bg:#f3eee4; --paper:#fffdf8; --ink:#1a1713; --muted:#5e584e;
+  --navy:#101c2c; --navy2:#1a3048; --gold:#a67c2d; --gold2:#c9a35a;
+  --line:#ddd3c3; --line2:#cfc3b0; --up:#0f6b4c; --down:#a33b32;
+  --blue:#2a5f8a; --warn:#8a5a12; --chip:#efe6d4; --shadow:0 8px 28px rgba(16,28,44,.08);
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic","Segoe UI",sans-serif;}
+a{color:var(--blue)}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px 80px}
+header.hero{background:linear-gradient(165deg,var(--navy) 0%,#16263b 55%,#1c3348 100%);color:#f7f1e6;padding:36px 0 28px;border-bottom:3px solid var(--gold)}
+header.hero .wrap{padding-bottom:8px}
+.kicker{letter-spacing:.16em;font-size:11px;color:var(--gold2);text-transform:uppercase;font-weight:700}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.25;margin:8px 0 10px;font-weight:750;letter-spacing:-.03em}
+.sub{color:#d9d0c2;font-size:14.5px;max-width:820px}
+.price-row{display:flex;flex-wrap:wrap;gap:18px 28px;margin-top:22px;align-items:flex-end}
+.px{font-variant-numeric:tabular-nums}
+.px .big{font-size:44px;font-weight:750;letter-spacing:-.03em;line-height:1}
+.px .chg.down{color:#f0a8a2;font-weight:700}
+.px .chg.up{color:#9ad4bc;font-weight:700}
+.px small{display:block;color:#b7ae9f;font-size:12px;margin-top:4px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:22px}
+.m{background:rgba(255,255,255,.05);border:1px solid rgba(201,163,90,.25);border-radius:10px;padding:10px 12px}
+.m .l{font-size:11px;color:#b7ae9f;letter-spacing:.04em}
+.m .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.hold{margin-top:16px;background:rgba(166,124,45,.12);border:1px solid rgba(201,163,90,.35);border-radius:10px;padding:10px 14px;font-size:13.5px;color:#efe6d4}
+nav.toc{position:sticky;top:0;z-index:20;background:rgba(243,238,228,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:8px 0}
+nav.toc .wrap{display:flex;flex-wrap:wrap;gap:8px;padding:0 20px}
+nav.toc a{text-decoration:none;color:var(--navy);font-size:13px;font-weight:650;padding:6px 11px;border-radius:999px;border:1px solid transparent}
+nav.toc a:hover,nav.toc a:focus{background:#fff;border-color:var(--line)}
+section{margin:36px 0 8px}
+h2{font-size:24px;margin:0 0 8px;letter-spacing:-.03em;color:var(--navy);border-bottom:2px solid var(--gold);display:inline-block;padding-bottom:4px}
+h3{font-size:17px;margin:22px 0 8px;color:var(--navy2)}
+p,li{color:var(--ink)}
+.lead{font-size:16.5px;color:#3a3530}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:18px 18px 16px;box-shadow:var(--shadow);margin:14px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.kpi{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kpi .l{font-size:12px;color:var(--muted)}
+.kpi .v{font-size:20px;font-weight:730;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.kpi .s{font-size:12px;color:var(--muted)}
+.up{color:var(--up)} .down{color:var(--down)} .warn{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13.2px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--line);vertical-align:top}
+th{text-align:right;font-size:11.5px;color:var(--muted);font-weight:700;background:#f7f1e6;position:sticky;top:42px}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto;margin:8px 0 4px}
+caption{text-align:left;font-size:12px;color:var(--muted);padding:0 0 6px}
+.note,.gap{font-size:12.5px;color:var(--muted);line-height:1.55}
+.callout{border-left:4px solid var(--gold);background:#fbf6ea;padding:12px 14px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.callout.risk{border-left-color:var(--down);background:#fbf1ef}
+.callout.ok{border-left-color:var(--up);background:#eef6f2}
+.verdict{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch}
+.verdict .box{flex:1 1 220px;background:var(--navy);color:#f7f1e6;border-radius:14px;padding:16px 18px}
+.verdict .box .l{color:var(--gold2);font-size:11px;letter-spacing:.1em;font-weight:700}
+.verdict .box .v{font-size:28px;font-weight:750;margin-top:4px}
+.tag{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:11px;color:var(--navy);font-weight:700}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+button.preset,button.linkish{appearance:none;border:1px solid var(--line2);background:#fff;color:var(--navy);font-weight:700;font-size:13px;padding:7px 12px;border-radius:999px;cursor:pointer}
+button.preset.on,button.preset:hover{background:var(--navy);color:#fff;border-color:var(--navy)}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 16px}
+.sl{font-size:12.5px}
+.sl label{display:flex;justify-content:space-between;color:var(--muted)}
+.sl input[type=range]{width:100%}
+.sl .val{color:var(--navy);font-weight:700;font-variant-numeric:tabular-nums}
+svg.chart,svg.radar,svg.chain{width:100%;height:auto;display:block}
+.legend{display:flex;flex-wrap:wrap;gap:10px 16px;font-size:12px;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+.stars{letter-spacing:1px;color:var(--gold);font-size:15px}
+.scoregrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.score{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--paper)}
+.score h4{margin:0 0 4px;font-size:15px}
+.chain-wrap{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:12px 0}
+.chain-col{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px;min-height:160px}
+.chain-col h4{margin:0 0 6px;font-size:12.5px;color:#fff;background:var(--navy);padding:5px 8px;border-radius:7px}
+.chain-col p,.chain-col li{font-size:12px;margin:0;padding:0}
+.chain-col ul{margin:0;padding-left:16px}
+.arrowrow{display:none}
+footer{margin-top:40px;padding:24px 0 40px;border-top:2px solid var(--navy);color:var(--muted);font-size:13px}
+footer strong{color:var(--navy)}
+@media (max-width:900px){
+  .grid2,.grid3,.chain-wrap{grid-template-columns:1fr 1fr}
+  h1{font-size:28px}
+  .px .big{font-size:36px}
+}
+@media (max-width:620px){
+  .grid2,.grid3,.chain-wrap{grid-template-columns:1fr}
+  nav.toc a{font-size:12px;padding:5px 8px}
+  th{top:auto}
+}
+th:first-child,td:first-child{white-space:nowrap}
+@media print{
+  nav.toc{position:static!important}
+  header.hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  button.preset,input[type=range]{display:none}
+  body{background:#fff}
+  th,thead{position:static!important;top:auto!important}
+  .grid2,.grid3,.chain-wrap,.scoregrid,.verdict{grid-template-columns:1fr!important;display:block}
+  .scroll{overflow:visible}
+  table{font-size:10px}
+  th,td{padding:4px 4px}
+  .card{box-shadow:none;break-inside:avoid-page}
+  .card:has(table){break-inside:auto}
+  tr{break-inside:avoid}
+  @page{margin:12mm}
+}
+details.tbl{margin:8px 0 0;border-top:1px dashed var(--line);padding-top:8px}
+details.tbl>summary{cursor:pointer;color:var(--blue);font-weight:700;font-size:13.5px;padding:4px 0}
+details.tbl>summary:hover{text-decoration:underline}
+.chart-cap{font-size:12.5px;color:var(--muted);margin:0 0 6px;line-height:1.45}
+.tranches{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0}
+.tranche{border:1px solid var(--line);border-radius:12px;padding:14px 14px 12px;background:var(--paper);box-shadow:var(--shadow)}
+.tranche .k{font-size:11px;letter-spacing:.08em;color:var(--gold);font-weight:700}
+.tranche .lv{font-size:22px;font-weight:750;color:var(--navy);letter-spacing:-.03em;margin:2px 0 4px}
+.tranche .wt{font-size:14px;font-weight:700;color:var(--navy2)}
+.tranche p{font-size:12.5px;color:var(--muted);margin:6px 0 0}
+@media print{
+  .toc{display:none !important; position:static}
+  body{background:#fff}
+  #scenario-chart-card{break-inside:avoid}
+}
+
+
+.fxrow, .betarow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.chipbtn{appearance:none;border:1px solid var(--line2);background:#fff;color:var(--navy);font-weight:700;font-size:13px;padding:6px 11px;border-radius:999px;cursor:pointer}
+.chipbtn.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.bigkpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0}
+.sliderbox{background:#f7f1e6;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.sliderbox .lvl{font-size:28px;font-weight:750;color:var(--navy);letter-spacing:-.03em}
+details.tbl{margin:10px 0}
+details.tbl summary{cursor:pointer;color:var(--blue);font-weight:700;font-size:13.5px}
+.rel{font-size:14px;margin:10px 0}
+.rel a{font-weight:700}
+@media (max-width:800px){
+  .grid2,.grid3{grid-template-columns:1fr}
+}
+
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">PORTFOLIO NOTE · 캐리 미반영 · 투자 권유 아님</div>
+    <h1>포트폴리오 구성과 나스닥 고점 대비 장부가</h1>
+    <p class="sub">네이버증권 화면 2026-11-20 22:06 (한국 시간). 미국 종목은 프리마켓, 국내 종목은 당일 종가. 나스닥 종합은 전일(11/19) 정규장 종가. 마통 이자는 이 장부가 시나리오에 넣지 않았습니다. 보이는 14종목만 합산했습니다.</p>
+    <div class="price-row">
+      <div class="px">
+        <div class="big">2.081억 원</div>
+        <small>보이는 종목 합계 208,080,191원</small>
+      </div>
+      <div class="px">
+        <div class="big" style="font-size:34px">순자산 1.258억</div>
+        <small>마통 원금 8,227만 원 차감 (이자 제외)</small>
+      </div>
+    </div>
+    <div class="metrics">
+      <div class="m"><div class="l">나스닥 종합 (11/19 종가)</div><div class="v">23,879.20</div></div>
+      <div class="m"><div class="l">종가 고점 (2026-10-06)</div><div class="v">27,599.89</div></div>
+      <div class="m"><div class="l">고점 대비 하락</div><div class="v">−13.48%</div></div>
+      <div class="m"><div class="l">총자산 가중 베타</div><div class="v">0.42</div></div>
+      <div class="m"><div class="l">순자산 실효 베타</div><div class="v">0.69</div></div>
+      <div class="m"><div class="l">함의 환율</div><div class="v">1,339.10원</div></div>
+    </div>
+    <div class="hold">GOOGL 48주 (이전 63주), 평가액 17,404,229원 · 총자산 8.4% · 순자산 13.8%. 알파벳 상세 노트는 같은 폴더의 <a href="./alphabet_report.html" style="color:#c9a35a">alphabet_report.html</a>입니다.</div>
+  </div>
+</header>
+<nav class="toc">
+  <div class="wrap">
+    <a href="#snap">구성</a>
+    <a href="#beta">나스닥 장부가</a>
+    <a href="#limit">한계·교차검증</a>
+    <a href="#lev">마통 참고</a>
+    <a href="#googl">구글 분할매수</a>
+    <a href="#gaps">공백·출처</a>
+  </div>
+</nav>
+<div class="wrap">
+
+<section id="snap">
+  <h2>1. 한눈에 보는 구성</h2>
+  <p class="lead">합계 208,080,191원은 화면에 보이는 14종목의 합입니다. 화면 밖에 다른 보유가 있을 수 있습니다. 함의 환율 1,339.10원은 VUSB 평가액 ÷ (1,230×$49.49)이며 다른 미국 종목도 같은 값으로 맞습니다.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">자산군 (총자산)</h3>
+      <svg class="chart" id="pie-class" viewBox="0 0 720 280" role="img" aria-label="자산군 구성"></svg>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">상위 집중도</h3>
+      <svg class="chart" id="bar-conc" viewBox="0 0 720 280" role="img" aria-label="상위 집중도"></svg>
+    </div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">종목별 평가손익 (만 원)</h3>
+    <p class="note">손익 금액은 화면의 손익률(소수점 2자리)로 역산. IAU만 화면에 −1,192,518원이 있어 그 숫자를 썼습니다.</p>
+    <svg class="chart" id="bar-pnl" viewBox="0 0 720 260" role="img" aria-label="종목별 평가손익"></svg>
+  </div>
+  <details class="tbl">
+    <summary>수치 표 보기 (보유 내역)</summary>
+    <div class="scroll">
+      <table>
+        <caption>2026-11-20 22:06 KST 화면. 비중은 총자산 / 순자산.</caption>
+        <thead><tr><th>종목</th><th>수량</th><th>평가액(원)</th><th>총/순 비중</th><th>손익</th><th>단가</th></tr></thead>
+        <tbody>
+          <tr><td>VUSB</td><td>1,230</td><td>81,514,632</td><td>39.2% / 64.8%</td><td class="up">+0.11%</td><td>$49.49</td></tr>
+          <tr><td>BRK.B</td><td>26</td><td>19,887,938</td><td>9.6% / 15.8%</td><td class="up">+8.44%</td><td>$571.22</td></tr>
+          <tr><td>BN</td><td>380</td><td>19,692,804</td><td>9.5% / 15.7%</td><td class="up">+3.91%</td><td>$38.70</td></tr>
+          <tr><td>GOOGL</td><td>48</td><td>17,404,229</td><td>8.4% / 13.8%</td><td class="down">−13.96%</td><td>$270.77</td></tr>
+          <tr><td>UBER</td><td>170</td><td>14,753,802</td><td>7.1% / 11.7%</td><td class="down">−5.16%</td><td>$64.81</td></tr>
+          <tr><td>CEG</td><td>33</td><td>10,884,512</td><td>5.2% / 8.7%</td><td class="down">−6.55%</td><td>$246.31</td></tr>
+          <tr><td>TDG</td><td>7</td><td>10,860,837</td><td>5.2% / 8.6%</td><td class="up">+2.67%</td><td>$1,158.65</td></tr>
+          <tr><td>VFLO</td><td>149</td><td>9,732,873</td><td>4.7% / 7.7%</td><td class="down">−6.77%</td><td>$48.78</td></tr>
+          <tr><td>CPNG</td><td>423</td><td>7,896,163</td><td>3.8% / 6.3%</td><td class="down">−5.21%</td><td>$13.94</td></tr>
+          <tr><td>IAU</td><td>63</td><td>5,670,901</td><td>2.7% / 4.5%</td><td class="down">−17.37% (−1,192,518원)</td><td>$67.22</td></tr>
+          <tr><td>HD현대일렉트릭</td><td>14</td><td>5,404,000</td><td>2.6% / 4.3%</td><td class="down">−6.33%</td><td>386,000원</td></tr>
+          <tr><td>SK하이닉스</td><td>2</td><td>2,200,000</td><td>1.1% / 1.7%</td><td class="down">−16.98%</td><td>1,100,000원</td></tr>
+          <tr><td>글로벌텍스프리</td><td>268</td><td>1,634,800</td><td>0.8% / 1.3%</td><td class="up">+4.22%</td><td>6,100원</td></tr>
+          <tr><td>삼성전자</td><td>3</td><td>542,700</td><td>0.3% / 0.4%</td><td class="down">−19.24%</td><td>180,900원</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+</section>
+
+<section id="beta">
+  <h2>2. 나스닥 고점 대비 장부가 (캐리 미반영)</h2>
+  <p class="lead">여기서 장부가치는 계좌의 <strong>평가금액(시가)</strong>입니다. 마통 이자(연 5%)는 넣지 않고, 원금 8,227만 원만 빼 순자산을 봅니다. 나스닥은 <strong>종가 사상 최고 27,599.89 (2026-10-06)</strong>를 기준으로 했습니다. 장중 최고는 같은 날 27,722.75입니다. 11/19 종가 23,879.20은 종가 고점 대비 <strong>−13.48%</strong>입니다. 미국 11/20 정규장은 이 노트를 쓸 때(22:36 KST) 아직 열리지 않았습니다.</p>
+  <div class="callout risk">
+    <strong>계산식.</strong> 시나리오 지수 = 고점 × (1 − 고점대비 하락률). 현재 대비 추가 수익률 = 시나리오 지수 ÷ 23,879.20 − 1. 종목 예상 수익률 = 베타 × 추가 수익률 × 스트레스 배수. 환율 충격은 그 다음, 달러 자산 평가액에만 곱합니다 (기본은 환율 고정 1,339.10원). 평가액은 0원 아래로 내리지 않았습니다. 베타는 약 2년(2024-11-01~2026-11-19) 주간 수익률 OLS입니다. 미국 종목은 달러 수익률 대 나스닥 종합 달러, 한국 종목은 원 수익률 대 (나스닥 × 원/달러, Frankfurter/ECB).
+  </div>
+
+  <div class="card" id="scenario-chart-card">
+    <div class="sliderbox">
+      <div class="note">나스닥 종합, 종가 고점 대비 하락</div>
+      <div class="lvl"><span id="dd-label">−20%</span></div>
+      <div class="note" id="dd-sub"></div>
+      <div class="sl" style="margin-top:10px">
+        <input id="dd-slider" type="range" min="0" max="50" step="0.5" value="20">
+      </div>
+      <div class="btnrow" id="dd-presets"></div>
+      <div class="betarow">
+        <span class="note">베타</span>
+        <button type="button" class="chipbtn on" data-mode="ols" id="btn-ols">2년 주간 OLS</button>
+        <button type="button" class="chipbtn" data-mode="down" id="btn-down">하락주 다운사이드</button>
+      </div>
+      <div class="sl">
+        <label>스트레스 배수 <span class="val" id="st-val">1.00×</span></label>
+        <input id="st-slider" type="range" min="10" max="15" step="1" value="10">
+      </div>
+      <div class="fxrow">
+        <span class="note">환율 (달러 자산, 기본 고정)</span>
+        <button type="button" class="chipbtn" data-fx="-10">USD/KRW −10%</button>
+        <button type="button" class="chipbtn" data-fx="-5">−5%</button>
+        <button type="button" class="chipbtn on" data-fx="0">고정</button>
+        <button type="button" class="chipbtn" data-fx="5">+5%</button>
+        <button type="button" class="chipbtn" data-fx="10">+10%</button>
+      </div>
+      <p class="note">위험 회피 구간에서는 원화가 약해지는(+환율) 경우가 많습니다. +10%는 달러 자산의 원 평가를 떠받치고, −10%는 반대로 깎습니다. 과거가 반복된다는 뜻이 아닙니다.</p>
+    </div>
+    <div class="bigkpi" id="kpis"></div>
+    <h3>시나리오별 총자산·순자산</h3>
+    <p class="note">가로축은 나스닥 종가 고점 대비 하락(%). 점선은 현재(−13.48%). 주황 점선은 같은 OLS에 스트레스 1.3배를 곱한 총자산입니다.</p>
+    <svg class="chart" id="line-scen" viewBox="0 0 720 300" role="img" aria-label="시나리오별 장부가"></svg>
+    <div class="legend">
+      <span><i style="background:#1a3048"></i>총자산 (선택 베타)</span>
+      <span><i style="background:#2a5f8a"></i>순자산 (선택 베타)</span>
+      <span><i style="background:#a67c2d"></i>총자산 (OLS × 1.3, 참고)</span>
+    </div>
+    <div class="grid2">
+      <div>
+        <h3>종목별 평가액 변화 (선택 시나리오)</h3>
+        <svg class="chart" id="bar-contrib" viewBox="0 0 720 340" role="img" aria-label="종목별 기여"></svg>
+      </div>
+      <div>
+        <h3>2년 주간 베타 (나스닥 종합)</h3>
+        <svg class="chart" id="bar-beta" viewBox="0 0 720 340" role="img" aria-label="종목 베타"></svg>
+      </div>
+    </div>
+    <details class="tbl" open>
+      <summary>종목 베타 상세 (주간 OLS, n=107)</summary>
+      <div class="scroll" id="beta-table"></div>
+    </details>
+
+    <details class="tbl" open>
+      <summary>고정 시나리오 표 (OLS, 스트레스 1.0, 환율 고정)</summary>
+      <div class="scroll" id="scen-table"></div>
+    </details>
+  </div>
+</section>
+
+<section id="limit">
+  <h2>3. 베타의 한계와 교차검증</h2>
+  <div class="callout risk">
+    <strong>베타는 후행이며, 급락 때 커지는 경우가 많습니다.</strong> 선형(베타 × 추가 수익률)은 큰 폭의 하락에서 오차가 커집니다. 이 2년 표본에서 GOOGL의 OLS 베타는 1.06인데, 고점(10/06)→11/19 실제 하락은 −21.6%로, 베타가 가리킨 −14.2%보다 컸습니다. HD현대일렉트릭·SK하이닉스·삼성전자도 같은 구간에 베타보다 많이 빠졌습니다. 반대로 BRK.B는 그 구간에 올랐습니다. 다음 급락이 AI·반도체 중심이면, 아래 숫자는 <em>낙관적</em>일 수 있습니다. 스트레스 배수(1.3배 등)나 다운사이드 베타를 같이 보십시오.
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">표본 안 최대 낙폭 (실제 vs 베타)</h3>
+      <p>2024-12-16 종가 20,173.89 → 2025-04-08 15,267.91, 나스닥 <strong>−24.32%</strong>. 현재 비중이 그때도 그대로였다고 가정한 역산입니다(실제 당시 보유와 다를 수 있음).</p>
+      <p>전체 평가액 실제 <strong>−6.04%</strong> / OLS 시사 −10.11%. VUSB를 뺀 위험자산 실제 <strong>−9.66%</strong> / 시사 −16.51%, 캡처 약 <strong>0.40</strong>.</p>
+      <p class="note">VUSB·BRK.B·IAU·UBER가 나스닥보다 잘 버텼고, 그 결과 전체 캡처는 가중 베타보다 낮았습니다.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">이번 고점(10/06)→11/19</h3>
+      <p>나스닥 <strong>−13.48%</strong>. 현재 비중 가정 시 전체 실제 약 <strong>−3.14%</strong> / OLS 시사 −5.61%. 위험자산 실제 −5.23% / 시사 −9.15%, 캡처 약 <strong>0.39</strong>.</p>
+      <p class="note">평균적으로는 베타보다 덜 빠졌지만, GOOGL(실제 −21.6% vs 시사 −14.2%), CEG, 국내 반도체·전력 기기는 베타보다 더 빠졌습니다. “포트 전체가 덜 빠졌으니 다음에도 안전”은 아닙니다.</p>
+    </div>
+  </div>
+  <p>2022년 교차검증: 나스닥 종합은 2021-11-19 종가 16,057.44 → 2022-12-28 10,213.29로 <strong>−36.4%</strong>(나스닥 공식 historical). 다만 같은 API의 개별 종목 일봉은 약 2년치만 주어, 2022년 종목별·포트폴리오 캡처는 계산하지 못했습니다. 공백입니다.</p>
+</section>
+
+<section id="lev">
+  <h2>4. 마통 참고 (이 장부가에는 이자 미포함)</h2>
+  <p>마통 8,227만 원(5%)과 VUSB 8,151만 원이 거의 1:1입니다. 이번 시나리오의 순자산은 <strong>원금만 차감</strong>했고, 연간 캐리(SEC 4.81% 기준 약 −19만 원, 분배 기준 약 −50~62만 원)는 빼지 않았습니다. 환율 10% 움직임이 순자산에 약 ±15.7%로, 이자보다 훨씬 큽니다. 달러가 12개월 저점 부근인 점과 ‘환전 못 하고 있다’는 말의 방향은 <a href="./alphabet_report.html">구성 평가와 별개로</a> 단정하지 않습니다.</p>
+  <div class="grid2">
+    <div class="kpi"><div class="l">레버리지 (총/순)</div><div class="v">1.65배</div><div class="s">차입금/순자산 65%</div></div>
+    <div class="kpi"><div class="l">VUSB를 주식으로 돌릴 때</div><div class="v" style="font-size:16px">낙폭 증폭</div><div class="s">위험자산 20% 하락 시 순자산 약 −33%</div></div>
+  </div>
+</section>
+
+<section id="googl">
+  <h2>5. 구글 분할매수 연결</h2>
+  <p class="rel">상세 가치평가·차트는 같은 폴더의 <a href="./alphabet_report.html">alphabet_report.html</a>입니다. 박스 바깥 페이지 링크는 넣지 않았고, 핵심만 옮깁니다.</p>
+  <div class="metrics" style="margin-top:0">
+    <div class="kpi"><div class="l">11/19 종가</div><div class="v">$272.66</div></div>
+    <div class="kpi"><div class="l">11/20 프리마켓 평가</div><div class="v">$270.77</div><div class="s">17,404,229원 · 48주</div></div>
+    <div class="kpi"><div class="l">기본 DCF / SOTP</div><div class="v">$275 / $287</div><div class="s">앤트로픽 제외 SOTP 약 $273</div></div>
+    <div class="kpi"><div class="l">종합 범위</div><div class="v">$180–340</div></div>
+  </div>
+  <p>분할 구간(계획 추가금액 기준): 1차 $272–275 20% · 2차 $245–255 30% · 3차 $220–230 25% · 4차 $198–210 25%. 1차는 할인가가 아닙니다. 무효화: 종가 $250 미만이면서 검색 역성장·클라우드 급감·CapEx 고착으로 2028까지 FCF 경로가 안 보이면 남은 차수 중단. $272 이탈만으로 자동 매도는 아님.</p>
+  <p>이미 순자산의 13.8%입니다. 권고 한도를 순자산 15%로 두면 추가 여력은 약 <strong>147만 원</strong>(기계적 분할 시 3주, 잔여를 합치면 약 4주). 같은 돈을 마통 상환에 쓰면 연 약 7.3만 원(5%)을 확정 절감합니다. 총자산 10%까지 늘리면 추가 약 340만 원·약 9주이나 순자산 비중은 16.5%가 됩니다. VUSB는 마통과 맞물려 있어, 그 돈으로 주식을 사면 레버리지 주식이 됩니다.</p>
+</section>
+
+<section id="gaps">
+  <h2>6. 공백·출처</h2>
+  <ul>
+    <li>합계는 보이는 14종목만. 화면 밖 보유·예탁금은 모릅니다.</li>
+    <li>나스닥·미국 종목 일봉: 나스닥 공식 historical API, 2024-11-01~2026-11-19 (514일). VFLO는 이 API가 ETF 가격이 아닌 지수 스케일을 줘, <strong>Yahoo Finance 수정종가</strong>로 베타를 다시 계산했습니다(결과는 거의 같음, 0.534 vs 0.536).</li>
+    <li>한국 종목: 네이버 일봉. 베타는 원 수익률 대 (나스닥×Frankfurter 원/달러). 달러 나스닥 대비 베타도 표에 참고로 두었습니다.</li>
+    <li>주간 수익률은 나스닥 거래일 기준 ISO 주의 마지막 종가(마지막 주는 11/19 목요일). 관측 107주, 하락 주는 미국 49주·한국(환율 포함) 52주.</li>
+    <li>2022년 개별 종목 캡처는 데이터 공백. 나스닥 경로만 확인했습니다.</li>
+    <li>계좌 평가 시점은 11/20 22:06 프리마켓(미국) / 당일 종가(국내)이고, 나스닥은 11/19 종가입니다. 시점 불일치를 숨기지 않습니다.</li>
+    <li>알파벳 보고서의 보유 수량은 48주로 고쳐 두었습니다.</li>
+  </ul>
+  <p><strong>투자 권유 아님.</strong> 시나리오는 검토용 선형 추정이며, 실제 평가액은 달라집니다.</p>
+</section>
+<p class="note">작성: 2026-11-20 저녁 (한국 시간). 자료는 위에서 밝힌 출처의 종가입니다.</p>
+</div>
+<script>
+const HOLD = [{"name": "VUSB", "ticker": "VUSB", "ccy": "USD", "value": 81514632, "beta": 0.0072280832120708415, "se": 0.0059741673361179285, "r2": 0.013749579724012584, "corr": 0.11725860191906029, "n": 107, "dbeta": 0.03406170728899498, "d_n": 49, "d_r2": 0.10479681485184755, "d_se": 0.01452125832529494}, {"name": "BRK.B", "ticker": "BRK.B", "ccy": "USD", "value": 19887938, "beta": 0.14488147006009972, "se": 0.07844095917580025, "r2": 0.031467679320479, "corr": 0.17739131692526278, "n": 107, "dbeta": 0.18782999537638037, "d_n": 49, "d_r2": 0.014753076948374244, "d_se": 0.2238964762958784}, {"name": "BN", "ticker": "BN", "ccy": "USD", "value": 19692804, "beta": 0.8408380576596773, "se": 0.10071511260424731, "r2": 0.3989711294788455, "corr": 0.6316416147459297, "n": 107, "dbeta": 0.5460623496802238, "d_n": 49, "d_r2": 0.07757036228025138, "d_se": 0.2746705004960735}, {"name": "GOOGL", "ticker": "GOOGL", "ccy": "USD", "value": 17404229, "beta": 1.0554097283989672, "se": 0.125324366580782, "r2": 0.4031391321374529, "corr": 0.6349323839098561, "n": 107, "dbeta": 0.6214934434735069, "d_n": 49, "d_r2": 0.07775073553176548, "d_se": 0.31221914353323227}, {"name": "UBER", "ticker": "UBER", "ccy": "USD", "value": 14753802, "beta": 0.7909982317457407, "se": 0.1397994366524842, "r2": 0.2336550547448193, "corr": 0.4833787901271831, "n": 107, "dbeta": 0.7206649750403633, "d_n": 49, "d_r2": 0.08199370559510522, "d_se": 0.3517361931525656}, {"name": "CEG", "ticker": "CEG", "ccy": "USD", "value": 10884512, "beta": 1.03772005266548, "se": 0.22756761247398385, "r2": 0.165302469392133, "corr": 0.4065740638458546, "n": 107, "dbeta": 1.5157569857756745, "d_n": 49, "d_r2": 0.11906272553800634, "d_se": 0.6014025049362699}, {"name": "TDG", "ticker": "TDG", "ccy": "USD", "value": 10860837, "beta": 0.48068729589433895, "se": 0.12023367177475147, "r2": 0.13211336907757198, "corr": 0.3634740280646911, "n": 107, "dbeta": 0.45775432326615395, "d_n": 49, "d_r2": 0.051228971189385186, "d_se": 0.28734683374574027}, {"name": "VFLO", "ticker": "VFLO", "ccy": "USD", "value": 9732873, "beta": 0.5340031973528702, "se": 0.06822528306606826, "r2": 0.3684697721997031, "corr": 0.6070171103022576, "n": 107, "dbeta": 0.6865415316828984, "d_n": 49, "d_r2": 0.25882918606332084, "d_se": 0.16946125442789722}, {"name": "CPNG", "ticker": "CPNG", "ccy": "USD", "value": 7896163, "beta": 0.8482645542980383, "se": 0.1746325044187376, "r2": 0.18348043863525987, "corr": 0.4283461668268549, "n": 107, "dbeta": 0.997488885109033, "d_n": 49, "d_r2": 0.13391015400234607, "d_se": 0.37002737505884087}, {"name": "IAU", "ticker": "IAU", "ccy": "USD", "value": 5670901, "beta": 0.1766534042595157, "se": 0.1020286690485267, "r2": 0.027757781711051144, "corr": 0.1666066676668473, "n": 107, "dbeta": 0.4876029513064336, "d_n": 49, "d_r2": 0.06257370389959171, "d_se": 0.27528974354820646}, {"name": "HD현대일렉트릭", "ticker": "267260", "ccy": "KRW", "value": 5404000, "beta": 0.7871268066566827, "se": 0.25397274523593255, "r2": 0.08381275592717519, "corr": 0.28950432799385767, "n": 107, "dbeta": 0.47576135254498336, "d_n": 52, "d_r2": 0.01643120426909339, "d_se": 0.520561244081953, "beta_vs_ixic_usd": 1.0395814751694905, "r2_vs_ixic_usd": 0.1402299777547944}, {"name": "SK하이닉스", "ticker": "000660", "ccy": "KRW", "value": 2200000, "beta": 1.0085828584111947, "se": 0.2982885980393581, "r2": 0.09819170195027949, "corr": 0.3133555519697705, "n": 107, "dbeta": 1.4552987157323578, "d_n": 52, "d_r2": 0.10849633184712726, "d_se": 0.5899581206282682, "beta_vs_ixic_usd": 1.2141878952298133, "r2_vs_ixic_usd": 0.13649806852691027}, {"name": "글로벌텍스프리", "ticker": "204620", "ccy": "KRW", "value": 1634800, "beta": 0.14790764034158577, "se": 0.2837145433379636, "r2": 0.0025817016507867496, "corr": 0.050810448244301414, "n": 107, "dbeta": 0.11428776982963046, "d_n": 52, "d_r2": 0.0007358778586941117, "d_se": 0.5955963605946841, "beta_vs_ixic_usd": 0.17587942824544664, "r2_vs_ixic_usd": 0.0035015312906361284}, {"name": "삼성전자", "ticker": "005930", "ccy": "KRW", "value": 542700, "beta": 0.6019546136955888, "se": 0.21934211291498534, "r2": 0.06692820999083682, "corr": 0.2587048704428212, "n": 107, "dbeta": 1.153502429298068, "d_n": 52, "d_r2": 0.11218760270053973, "d_se": 0.45890382753840253, "beta_vs_ixic_usd": 0.7625895739393449, "r2_vs_ixic_usd": 0.10303067087487339}];
+const META = {"ATH":27599.89,"ATH_DATE":"2026-10-06","ATH_INTRA":27722.75,"IXIC":23879.2,"IXIC_DATE":"2026-11-19","DD0":-0.13480814597449475,"TOTAL":208080191,"LOAN":82270000,"NET":125810191,"FX":1339.1};
+const USD_NAMES = new Set(HOLD.filter(function(h){return h.ccy==="USD";}).map(function(h){return h.name;}));
+
+function el(id){return document.getElementById(id);}
+function svgEl(n,a,t){
+  const e=document.createElementNS("http://www.w3.org/2000/svg",n);
+  if(a) Object.keys(a).forEach(function(k){e.setAttribute(k,a[k]);});
+  if(t!=null) e.textContent=t;
+  return e;
+}
+function clear(svg){while(svg.firstChild) svg.removeChild(svg.firstChild);}
+function fmtWon(n){
+  const s=Math.round(n).toLocaleString("ko-KR");
+  return s+"원";
+}
+function fmtMan(n){
+  const v=n/10000;
+  const sign=v<0?"−":"";
+  return sign+Math.abs(v).toLocaleString("ko-KR",{maximumFractionDigits:0})+"만";
+}
+function pct(x,d){
+  d=d==null?1:d;
+  const sign=x<0?"−":(x>0?"+":"");
+  return sign+(Math.abs(x)*100).toFixed(d)+"%";
+}
+
+let mode="ols"; // ols | down
+let stress=1.0;
+let fx=0; // decimal
+let ddPct=20; // from ATH, positive number meaning decline
+
+function betaOf(h){
+  return mode==="down"?h.dbeta:h.beta;
+}
+function furtherFrom(ddFrac){
+  // ddFrac = 0.20 means -20% from ATH
+  const lvl=META.ATH*(1-ddFrac);
+  return lvl/META.IXIC - 1;
+}
+function applyHolding(h, further, stressX, fxX){
+  const b=betaOf(h);
+  let r=b*further*stressX;
+  let v=h.value*Math.max(0, 1+r);
+  if(h.ccy==="USD") v=v*(1+fxX);
+  return v;
+}
+function portfolioAt(ddFrac, stressX, fxX, useMode){
+  const saved=mode; if(useMode) mode=useMode;
+  const further=furtherFrom(ddFrac);
+  let gross=0;
+  const rows=HOLD.map(function(h){
+    const nv=applyHolding(h, further, stressX, fxX);
+    gross+=nv;
+    return {name:h.name, before:h.value, after:nv, chg:nv-h.value};
+  });
+  if(useMode) mode=saved;
+  return {gross:gross, net:gross-META.LOAN, further:further, rows:rows, level:META.ATH*(1-ddFrac)};
+}
+
+function renderKpis(){
+  const r=portfolioAt(ddPct/100, stress, fx);
+  const curNet=META.NET, curG=META.TOTAL;
+  const box=el("kpis");
+  box.innerHTML="";
+  function k(l,v,s,cls){
+    const d=document.createElement("div");
+    d.className="kpi";
+    d.innerHTML='<div class="l">'+l+'</div><div class="v '+(cls||"")+'">'+v+'</div><div class="s">'+(s||"")+'</div>';
+    box.appendChild(d);
+  }
+  k("나스닥 시나리오", r.level.toLocaleString("ko-KR",{maximumFractionDigits:1}), "고점 대비 "+pct(-ddPct/100,1)+" · 11/19 대비 "+pct(r.further,2));
+  k("예상 총자산", fmtWon(r.gross), "현재 대비 "+pct(r.gross/curG-1,2), r.gross<curG?"down":"up");
+  k("예상 순자산", fmtWon(r.net), "현재 대비 "+pct(r.net/curNet-1,2), r.net<curNet?"down":"up");
+  k("추가 하락(나스닥)", pct(r.further,2), "스트레스 "+stress.toFixed(2)+"× · 환율 "+pct(fx,0));
+  el("dd-label").textContent="−"+(Number.isInteger(ddPct)?ddPct:ddPct.toFixed(2))+"%";
+  el("dd-sub").textContent="종가 고점 27,599.89 대비. 현재는 −13.48%. 추가 움직임 "+pct(r.further,2)+".";
+}
+
+function lineScen(){
+  const svg=el("line-scen"); if(!svg) return; clear(svg);
+  const w=720,h=300,pad={l:70,r:16,t:16,b:36};
+  const xs=[];
+  for(let p=0;p<=50;p+=1) xs.push(p);
+  const seriesA=xs.map(function(p){return portfolioAt(p/100, stress, fx).gross;});
+  const seriesB=xs.map(function(p){return portfolioAt(p/100, stress, fx).net;});
+  const saved=mode; mode="ols";
+  const seriesC=xs.map(function(p){return portfolioAt(p/100, 1.3, fx).gross;});
+  mode=saved;
+  const ymin=0;
+  const ymax=Math.max(META.TOTAL, META.NET, seriesA[0], seriesC[0])*1.05;
+  function X(p){return pad.l+(w-pad.l-pad.r)*p/50;}
+  function Y(v){return pad.t+(h-pad.t-pad.b)*(1-(v-ymin)/(ymax-ymin));}
+  svg.appendChild(svgEl("rect",{x:0,y:0,width:w,height:h,fill:"#fffcf7"}));
+  // y ticks
+  const ticks=5;
+  for(let i=0;i<=ticks;i++){
+    const v=ymin+(ymax-ymin)*i/ticks;
+    const y=Y(v);
+    svg.appendChild(svgEl("line",{x1:pad.l,x2:w-pad.r,y1:y,y2:y,stroke:"#eee4d6"}));
+    svg.appendChild(svgEl("text",{x:pad.l-8,y:y+4,"text-anchor":"end","font-size":"10",fill:"#5e584e"}, (v/100000000).toFixed(2)+"억"));
+  }
+  [0,10,13,20,30,40,50].forEach(function(p){
+    svg.appendChild(svgEl("text",{x:X(p),y:h-12,"text-anchor":"middle","font-size":"10",fill:"#5e584e"}, "−"+p+"%"));
+  });
+  // current line
+  const cur=13.48;
+  svg.appendChild(svgEl("line",{x1:X(cur),x2:X(cur),y1:pad.t,y2:h-pad.b,stroke:"#a33b32","stroke-dasharray":"4 3","stroke-width":"1.2"}));
+  svg.appendChild(svgEl("text",{x:X(cur)+4,y:pad.t+12,"font-size":"10",fill:"#a33b32"}, "현재 −13.48%"));
+  function path(arr,color,width,dash){
+    let d="";
+    arr.forEach(function(v,i){
+      const cmd=(i?"L":"M")+X(xs[i]).toFixed(1)+" "+Y(v).toFixed(1);
+      d+= (i?" ":"")+cmd;
+    });
+    const a={d:d,fill:"none",stroke:color,"stroke-width":width};
+    if(dash) a["stroke-dasharray"]=dash;
+    svg.appendChild(svgEl("path",a));
+  }
+  path(seriesC,"#a67c2d",1.6,"6 4");
+  path(seriesA,"#1a3048",2.3);
+  path(seriesB,"#2a5f8a",2.3);
+  // marker at selected
+  const sel=portfolioAt(ddPct/100, stress, fx);
+  svg.appendChild(svgEl("circle",{cx:X(ddPct),cy:Y(sel.gross),r:4.5,fill:"#1a3048"}));
+  svg.appendChild(svgEl("circle",{cx:X(ddPct),cy:Y(sel.net),r:4.5,fill:"#2a5f8a"}));
+}
+
+function hbars(id, items, title){
+  const svg=el(id); if(!svg) return; clear(svg);
+  const w=720, row=24, pad={l:158,r:86,t:10,b:8};
+  const h=pad.t+pad.b+items.length*row;
+  svg.setAttribute("viewBox","0 0 "+w+" "+h);
+  const max=Math.max.apply(null, items.map(function(it){return Math.abs(it.value);}))||1;
+  svg.appendChild(svgEl("rect",{x:0,y:0,width:w,height:h,fill:"#fffcf7"}));
+  const hasNeg=items.some(function(it){return it.value<0;});
+  const hasPos=items.some(function(it){return it.value>0;});
+  const x0=pad.l, x1=w-pad.r, usable=x1-x0;
+  let zero;
+  if(hasNeg && hasPos) zero=x0+usable/2;
+  else if(hasNeg) zero=x1;
+  else zero=x0;
+  if(hasNeg && hasPos){
+    svg.appendChild(svgEl("line",{x1:zero,x2:zero,y1:pad.t-2,y2:h-pad.b,stroke:"#c8bfb0","stroke-width":"1"}));
+  }
+  items.forEach(function(it,i){
+    const y=pad.t+i*row;
+    svg.appendChild(svgEl("text",{x:pad.l-8,y:y+15,"text-anchor":"end","font-size":"11",fill:"#1a3048"}, it.label));
+    const bw=Math.max(1, (hasNeg&&hasPos?usable/2:usable)*Math.abs(it.value)/max);
+    const x=it.value>=0?zero:zero-bw;
+    svg.appendChild(svgEl("rect",{x:x,y:y+5,width:bw,height:14,fill:it.color||"#1a3048",rx:2}));
+    svg.appendChild(svgEl("text",{x:w-pad.r+8,y:y+16,"font-size":"11",fill:"#5e584e"}, it.display));
+  });
+}
+
+function renderContrib(){
+  const r=portfolioAt(ddPct/100, stress, fx);
+  const items=r.rows.slice().sort(function(a,b){return a.chg-b.chg;}).map(function(row){
+    return {label:row.name, value:row.chg, display:fmtMan(row.chg), color:row.chg>=0?"#0f6b4c":"#a33b32"};
+  });
+  hbars("bar-contrib", items);
+}
+function renderBetas(){
+  const items=HOLD.map(function(h){
+    const b=betaOf(h);
+    return {label:h.name, value:b, display:b.toFixed(2)+(mode==="down"?"  ↓":""), color:b>=1?"#a33b32":(b>=0.5?"#a67c2d":"#1a3048")};
+  });
+  hbars("bar-beta", items);
+}
+function renderTable(){
+  const box=el("scen-table");
+  const rows=[[13.48,"현재"]].concat([15,20,25,30,35,40,50].map(function(p){return [p,"−"+p+"%"];}));
+  let html='<table><caption>OLS 베타, 스트레스 1.0, 환율 고정. 현재 행은 추가 움직임 0입니다.</caption><thead><tr><th>고점 대비</th><th>나스닥</th><th>추가 수익률</th><th>총자산</th><th>순자산</th><th>순자산 변화</th></tr></thead><tbody>';
+  rows.forEach(function(pair){
+    const p=pair[0], lab=pair[1];
+    const isCur=Math.abs(p-13.48)<0.01;
+    const r=portfolioAt(isCur? (META.IXIC/META.ATH-1)*-1 + 0 : p/100, 1, 0, "ols");
+    // for current, force further 0
+    let gross, net, further, level;
+    if(isCur){
+      gross=META.TOTAL; net=META.NET; further=0; level=META.IXIC;
+    } else {
+      const o=portfolioAt(p/100, 1, 0, "ols");
+      gross=o.gross; net=o.net; further=o.further; level=o.level;
+    }
+    html+='<tr'+(isCur?' style="background:#fbf6ea"':'')+'><td>'+(isCur?"현재 −13.48%":lab)+'</td><td>'+level.toLocaleString("ko-KR",{maximumFractionDigits:1})+'</td><td>'+pct(further,2)+'</td><td>'+fmtWon(gross)+'</td><td>'+fmtWon(net)+'</td><td class="'+(net<META.NET?"down":"")+'">'+pct(net/META.NET-1,2)+'</td></tr>';
+  });
+  html+='</tbody></table>';
+  box.innerHTML=html;
+}
+
+function pie(id, parts){
+  const svg=el(id); if(!svg) return; clear(svg);
+  const w=720,h=280,cx=160,cy=140,R=110;
+  svg.appendChild(svgEl("rect",{x:0,y:0,width:w,height:h,fill:"#fffcf7"}));
+  const tot=parts.reduce(function(s,p){return s+p.value;},0);
+  let a=-Math.PI/2;
+  const cols=["#1a3048","#2a5f8a","#a67c2d","#8a5a12","#5e584e"];
+  parts.forEach(function(p,i){
+    const sl=p.value/tot*Math.PI*2;
+    const a2=a+sl;
+    const large=sl>Math.PI?1:0;
+    const d=["M",cx,cy,"L",cx+R*Math.cos(a),cy+R*Math.sin(a),"A",R,R,0,large,1,cx+R*Math.cos(a2),cy+R*Math.sin(a2),"Z"].join(" ");
+    svg.appendChild(svgEl("path",{d:d,fill:cols[i%cols.length]}));
+    const mid=a+sl/2;
+    svg.appendChild(svgEl("text",{x:400,y:40+i*28,"font-size":"13",fill:"#1a3048"}, "●  "+p.label+"  "+p.display));
+    a=a2;
+  });
+}
+
+function redraw(){
+  renderKpis();
+  lineScen();
+  renderContrib();
+  renderBetas();
+}
+
+
+function renderBetaTable(){
+  const box=el("beta-table"); if(!box) return;
+  let html='<table><caption>미국 종목은 달러 수익률 대 나스닥 종합. 한국 종목은 원 수익률 대 (나스닥×원/달러). 괄호 안은 달러 나스닥 대비 참고 베타. R²가 낮으면 베타 신뢰도가 낮습니다.</caption><thead><tr><th>종목</th><th>OLS 베타</th><th>표준오차</th><th>R²</th><th>다운사이드 β</th><th>평가액 비중</th></tr></thead><tbody>';
+  HOLD.forEach(function(h){
+    const w=(h.value/META.TOTAL*100).toFixed(1)+"%";
+    let b=h.beta.toFixed(3);
+    if(h.beta_vs_ixic_usd!=null) b+=" (달러 "+h.beta_vs_ixic_usd.toFixed(2)+")";
+    html+="<tr><td>"+h.name+"</td><td>"+b+"</td><td>"+h.se.toFixed(3)+"</td><td>"+h.r2.toFixed(3)+"</td><td>"+h.dbeta.toFixed(3)+" (n="+h.d_n+")</td><td>"+w+"</td></tr>";
+  });
+  html+="</tbody></table>";
+  html+='<p class="note">가중 베타 총자산 0.416, VUSB 제외 0.679, 순자산 실효 0.688. VUSB·BRK.B·IAU·글로벌텍스프리는 R²가 매우 낮아 베타를 거의 쓰지 않는 편이 안전합니다. IAU는 음의 베타가 아니라 +0.18입니다.</p>';
+  box.innerHTML=html;
+}
+
+function initStatic(){
+  pie("pie-class",[
+    {label:"단기채/현금성 (VUSB)", value:81514632, display:"39.2%"},
+    {label:"미국 주식", value:111113158, display:"53.4%"},
+    {label:"한국 주식", value:9781500, display:"4.7%"},
+    {label:"금 (IAU)", value:5670901, display:"2.7%"}
+  ]);
+  hbars("bar-conc",[
+    {label:"상위 1 (VUSB)", value:39.17, display:"39.2%", color:"#1a3048"},
+    {label:"상위 3", value:58.19, display:"58.2%", color:"#1a3048"},
+    {label:"상위 5", value:73.64, display:"73.6%", color:"#2a5f8a"},
+    {label:"상위 8", value:88.77, display:"88.8%", color:"#2a5f8a"}
+  ]);
+  const pnls=[
+    ["VUSB",9],["BRK.B",155],["BN",74],["GOOGL",-282],["UBER",-80],["CEG",-76],["TDG",28],
+    ["VFLO",-71],["CPNG",-43],["IAU",-119],["HD현대일렉",-37],["SK하이닉스",-45],["글로벌텍스프리",7],["삼성전자",-13]
+  ];
+  hbars("bar-pnl", pnls.map(function(p){
+    return {label:p[0], value:p[1], display:(p[1]<0?"−":"+")+Math.abs(p[1])+"만", color:p[1]>=0?"#0f6b4c":"#a33b32"};
+  }));
+  renderTable();
+  renderBetaTable();
+  const pre=el("dd-presets");
+  const presets=[["현재 −13.48%", 13.48],[ "−15%",15],[ "−20%",20],[ "−25%",25],[ "−30%",30],[ "−35%",35],[ "−40%",40],[ "−50%",50]];
+  presets.forEach(function(pair){
+    const b=document.createElement("button");
+    b.type="button"; b.className="preset";
+    b.textContent=pair[0];
+    b.addEventListener("click", function(){
+      ddPct=pair[1];
+      el("dd-slider").value=String(ddPct);
+      redraw();
+    });
+    pre.appendChild(b);
+  });
+}
+
+function wire(){
+  el("dd-slider").addEventListener("input", function(){
+    ddPct=parseFloat(this.value);
+    redraw();
+  });
+  el("st-slider").addEventListener("input", function(){
+    stress=parseInt(this.value,10)/10;
+    el("st-val").textContent=stress.toFixed(2)+"×";
+    redraw();
+  });
+  el("btn-ols").addEventListener("click", function(){
+    mode="ols"; el("btn-ols").classList.add("on"); el("btn-down").classList.remove("on"); redraw();
+  });
+  el("btn-down").addEventListener("click", function(){
+    mode="down"; el("btn-down").classList.add("on"); el("btn-ols").classList.remove("on"); redraw();
+  });
+  document.querySelectorAll(".fxrow .chipbtn").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      document.querySelectorAll(".fxrow .chipbtn").forEach(function(x){x.classList.remove("on");});
+      btn.classList.add("on");
+      fx=parseFloat(btn.getAttribute("data-fx"))/100;
+      redraw();
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", function(){
+  initStatic();
+  wire();
+  const q=new URLSearchParams(location.search);
+  if(q.get("dd")){ ddPct=parseFloat(q.get("dd")); el("dd-slider").value=String(ddPct); }
+  if(q.get("mode")==="down"){ mode="down"; el("btn-down").classList.add("on"); el("btn-ols").classList.remove("on"); }
+  if(q.get("stress")){ stress=parseFloat(q.get("stress")); el("st-slider").value=String(Math.round(stress*10)); el("st-val").textContent=stress.toFixed(2)+"×"; }
+  redraw();
+  if(q.get("shot")){
+    document.querySelectorAll(".toc, .hero").forEach(function(n){ n.style.display="none"; });
+    const keep=q.get("shot");
+    document.querySelectorAll("section").forEach(function(sec){
+      if((keep==="scen" || keep==="bars") && sec.id!=="beta") sec.style.display="none";
+    });
+    document.querySelectorAll("#beta > p, #beta > .callout, #beta > h2").forEach(function(n){
+      if(keep==="bars") n.style.display="none";
+    });
+    document.querySelectorAll("#scenario-chart-card details").forEach(function(n){ n.open=false; n.style.display="none"; });
+    document.querySelectorAll("body > .wrap > p.note, body > .wrap > p.note:last-of-type").forEach(function(n){ n.style.display="none"; });
+    if(keep==="scen"){
+      const g=document.querySelector("#scenario-chart-card .grid2");
+      if(g) g.style.display="none";
+    }
+    if(keep==="bars"){
+      const sl=document.querySelector("#scenario-chart-card .sliderbox");
+      if(sl) sl.style.display="none";
+      const kpi=el("kpis"); if(kpi) kpi.style.display="none";
+      const ln=el("line-scen"); if(ln) ln.style.display="none";
+      document.querySelectorAll("#scenario-chart-card > h3, #scenario-chart-card > .note, #scenario-chart-card > .legend").forEach(function(n){ n.style.display="none"; });
+    }
+    document.body.style.background="#fffcf7";
+  }
+});
+</script>
+</body>
+</html>

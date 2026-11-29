@@ -1,0 +1,3652 @@
+(function (global) {
+  'use strict';
+
+  const LEGACY_V6_DB_KEY = 'brainOS_v6_DB';
+  const LEGACY_DB_KEY = 'brainOS_DB';
+  const LEGACY_CHAT_KEY = 'brainOS_chat_history';
+  const LEGACY_CLAIMED_KEY = 'brainOS_legacy_claimed_by';
+  const SETTINGS_KEY = 'brainOS_api_settings';
+  const THEME_KEY = 'brainOS_theme';
+
+  // 보안: 배포 코드에 개인 Firebase 프로젝트 키/ID를 하드코딩하지 않습니다.
+  // 사용자는 로그인 모달(⚙️ Firebase 설정) 또는 로컬 bridge-config.json에서 본인 프로젝트를 설정합니다.
+  const DEFAULT_FIREBASE_CONFIG = {
+    apiKey: '',
+    authDomain: '',
+    projectId: '',
+    storageBucket: '',
+    messagingSenderId: '',
+    appId: ''
+  };
+
+  let activeUserEmail = '';
+
+  function createLockedPlaceholderFS() {
+    return {
+      id: 'root',
+      name: '잠김',
+      type: 'folder',
+      icon: '🔒',
+      children: []
+    };
+  }
+
+  const PARA_ROOTS = [
+    { id: 'para-projects', paraRoot: 'project', name: '1. 프로젝트', icon: '🚀', tag: '#프로젝트' },
+    { id: 'para-areas', paraRoot: 'area', name: '2. 영역', icon: '🧭', tag: '#영역' },
+    { id: 'para-resources', paraRoot: 'resource', name: '3. 자료', icon: '📚', tag: '#자료' },
+    { id: 'para-archives', paraRoot: 'archive', name: '4. 보관', icon: '📦', tag: '#보관' }
+  ];
+
+  // 이전 버전에서 물리 트리에 자동 생성된 빈 PARA 스텁 폴더만 안전하게 정리 (파일이 들어있는 폴더는 절대 건드리지 않음)
+  function cleanupEmptyAutoParaFolders(fs = state.fileSystem) {
+    if (!fs || !Array.isArray(fs.children)) return false;
+    const autoIds = new Set(['para-projects', 'para-areas', 'para-resources', 'para-archives']);
+    const before = fs.children.length;
+    fs.children = fs.children.filter((c) => {
+      if (!c || c.type !== 'folder') return true;
+      if (autoIds.has(c.id) && (!Array.isArray(c.children) || c.children.length === 0)) {
+        return false;
+      }
+      return true;
+    });
+    return fs.children.length !== before;
+  }
+
+  function findParaEntity(entityId) {
+    if (!entityId) return null;
+    return (state.paraEntities || []).find((e) => e.id === entityId) || null;
+  }
+
+  function resolveAnyNode(id) {
+    if (!id) return null;
+    const ent = findParaEntity(id);
+    if (ent) return ent;
+    return findNodeAndParent(id)?.node || null;
+  }
+
+  function persistParaEntities(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).paraEntities, JSON.stringify(state.paraEntities));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  const DEFAULT_GLOBAL_TEMPLATES = [
+    {
+      id: 'gtpl-ext-report',
+      name: '외부 처리 결과 보고서',
+      content:
+        '# {{제목}} — 외부 처리 결과\n\n' +
+        '- **처리일시**: {{날짜}}\n' +
+        '- **관련 프로젝트**: {{프로젝트}}\n' +
+        '- **처리 대상 / 담당**: \n\n' +
+        '## 1. 처리 요약\n- \n\n' +
+        '## 2. 핵심 결과 및 협의 내용\n- \n\n' +
+        '## 3. 후속 조치 (Next Action)\n- [ ] \n'
+    },
+    {
+      id: 'gtpl-meeting-note',
+      name: '외부 미팅 · 협의 기록',
+      content:
+        '# {{제목}} — 미팅 기록\n\n' +
+        '- **일시**: {{날짜}}\n' +
+        '- **참석자**: \n' +
+        '- **프로젝트**: {{프로젝트}}\n\n' +
+        '## 논의 안건\n1. \n\n' +
+        '## 결정 사항\n- \n\n' +
+        '## 공유/참고 링크\n- \n'
+    },
+    {
+      id: 'gtpl-simple-log',
+      name: '간단 완료 메모',
+      content:
+        '# {{제목}} 완료 기록 ({{날짜}})\n\n' +
+        '- 완료 내용: \n' +
+        '- 비고: \n'
+    }
+  ];
+
+  function getParaPrefixLetter(paraType) {
+    if (paraType === 'project') return 'P';
+    if (paraType === 'resource') return 'R';
+    if (paraType === 'area') return 'A';
+    return 'P';
+  }
+
+  function nextParaNumberForType(paraType) {
+    let maxNum = 0;
+    (state.paraEntities || []).forEach((e) => {
+      if (e && e.paraType === paraType) {
+        const n = Number(e.paraNumber || 0);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    });
+    return maxNum + 1;
+  }
+
+  function ensureParaNumbers() {
+    let changed = false;
+    ['project', 'area', 'resource'].forEach((t) => {
+      const list = (state.paraEntities || []).filter((e) => e && e.paraType === t);
+      const used = new Set();
+      list.forEach((e) => {
+        const n = Number(e.paraNumber || 0);
+        if (Number.isInteger(n) && n > 0 && !used.has(n)) {
+          used.add(n);
+        } else {
+          e.paraNumber = 0;
+        }
+      });
+      let cursor = 1;
+      list.forEach((e) => {
+        if (!e.paraNumber) {
+          while (used.has(cursor)) cursor++;
+          e.paraNumber = cursor;
+          used.add(cursor);
+          changed = true;
+        }
+      });
+    });
+    return changed;
+  }
+
+  function getParaCode(ent) {
+    if (!ent) return 'P-00';
+    normalizeParaEntityFields(ent);
+    const num = String(Math.max(1, Number(ent.paraNumber || 1))).padStart(2, '0');
+    return `${getParaPrefixLetter(ent.paraType)}-${num}`;
+  }
+
+  function getSbFolderName(ent) {
+    if (!ent) return 'P-00_기타';
+    const safeTitle = String(ent.name || '이름없음')
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/[. ]+$/g, '')
+      .slice(0, 60) || '이름없음';
+    return `${getParaCode(ent)}_${safeTitle}`;
+  }
+
+  function stripSbPrefix(fileName) {
+    return String(fileName || '').replace(/^[PRA]-\d{2}-[TSR]-/i, '');
+  }
+
+  const DEFAULT_GTD_TAG_OPTIONS = {
+    contexts: ['@PC', '@폰', '@외출', '@집'],
+    times: ['@15분', '@30분', '@1시간', '@2시간'],
+    energies: ['@높음', '@중간', '@낮음']
+  };
+
+  const DEFAULT_LIFE_GOALS = [
+    { id: 'lg-1', title: '', desc: '', color: '#4f46e5' },
+    { id: 'lg-2', title: '', desc: '', color: '#0ea5e9' },
+    { id: 'lg-3', title: '', desc: '', color: '#10b981' },
+    { id: 'lg-4', title: '', desc: '', color: '#f59e0b' },
+    { id: 'lg-5', title: '', desc: '', color: '#e11d48' }
+  ];
+
+  const DEFAULT_WEEKLY_REVIEW_CONFIG = {
+    reviewWeekday: 0, // 0=일, 1=월 ... 6=토
+    checklist: { inbox: false, waiting: false, someday: false },
+    lastReviewedDate: ''
+  };
+
+  function createDefaultRequirementTemplate(title = '', projectName = '') {
+    const t = String(title || '').trim() || '(처음 떠오른 요구 한 줄)';
+    const p = String(projectName || '').trim();
+    return (
+      `# 요구사항: ${t}\n\n` +
+      `- 요청자: \n` +
+      `- 구분: 필수 / 내가 덧붙임\n` +
+      `- 관련 프로젝트: ${p}\n\n` +
+      `## 다섯 번 질문 (답은 매번 한 문장)\n` +
+      `1. 왜? \n` +
+      `2. 왜? \n` +
+      `3. 왜? \n` +
+      `4. 왜? \n` +
+      `5. 왜? \n` +
+      `## 막혔을 때 (3번 이후 답이 안 나오면 여기로)\n` +
+      `- 막힌 단계: \n` +
+      `- 대안 질문: 어떻게 하면 되지? / 다른 방법은? / 이게 없으면? / 누가 이미 해결했지?\n` +
+      `- 답 (한 문장): \n` +
+      `## 본질 요구 (5번 답을 요구로 다시 쓰기)\n` +
+      `- \n`
+    );
+  }
+
+  function normalizeParaEntityFields(e) {
+    if (!e || typeof e !== 'object') return e;
+    if (e.paraType === 'archive') {
+      e.paraType = 'project';
+      e.archived = true;
+    }
+    if (!['project', 'area', 'resource'].includes(e.paraType)) {
+      e.paraType = 'project';
+    }
+    e.archived = Boolean(e.archived);
+    e.createdAt = Number(e.createdAt) || Date.now();
+    e.updatedAt = Number(e.updatedAt) || e.createdAt;
+    if (e.archived && !e.archivedAt) e.archivedAt = e.updatedAt;
+    if (!e.archived) e.archivedAt = 0;
+    if (!Number.isInteger(Number(e.paraNumber)) || Number(e.paraNumber) < 1) {
+      e.paraNumber = nextParaNumberForType(e.paraType);
+    } else {
+      e.paraNumber = Number(e.paraNumber);
+    }
+
+    if (e.paraType === 'project') {
+      if (!['active', 'hold', 'completed'].includes(e.status)) {
+        e.status = e.archived ? 'completed' : 'active';
+      }
+      if (e.archived && e.status !== 'completed') e.status = 'completed';
+      e.dueDate = typeof e.dueDate === 'string' ? e.dueDate.trim() : '';
+      const p = Number(e.progress);
+      e.progress = Number.isFinite(p) ? Math.max(0, Math.min(100, Math.round(p))) : (e.archived ? 100 : 0);
+      if (!Array.isArray(e.templates)) e.templates = [];
+      if (!Array.isArray(e.risks)) e.risks = [];
+      if (typeof e.riskDocId !== 'string') e.riskDocId = '';
+      if (typeof e.lifeGoalId !== 'string') e.lifeGoalId = '';
+      if (typeof e.parentProjectId !== 'string') e.parentProjectId = '';
+      if (!Array.isArray(e.requirements)) e.requirements = [];
+      if (!Array.isArray(e.deliverableSpecs)) e.deliverableSpecs = [];
+      if (!Array.isArray(e.evaluationCriteria)) e.evaluationCriteria = [];
+      if (typeof e.ganttOrder !== 'number' || !Number.isFinite(e.ganttOrder)) e.ganttOrder = e.paraNumber || 0;
+      if (typeof e.nextProjectId !== 'string') e.nextProjectId = '';
+    }
+    return e;
+  }
+
+  function declareParaEntity({
+    paraType = 'project',
+    name = '',
+    summary = '',
+    archived = false,
+    status = '',
+    dueDate = '',
+    progress = 0,
+    lifeGoalId = '',
+    parentProjectId = ''
+  }) {
+    const isArchiveCall = paraType === 'archive';
+    const cleanType = ['project', 'area', 'resource'].includes(paraType) ? paraType : 'project';
+    const isArchived = Boolean(archived || isArchiveCall);
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+
+    const dup = (state.paraEntities || []).find(
+      (e) => e.paraType === cleanType && String(e.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (dup) {
+      normalizeParaEntityFields(dup);
+      if (dup.archived !== isArchived) {
+        dup.archived = isArchived;
+        dup.archivedAt = isArchived ? Date.now() : 0;
+      }
+      if (cleanType === 'project') {
+        if (status && ['active', 'hold', 'completed'].includes(status)) dup.status = status;
+        if (dueDate) dup.dueDate = String(dueDate).trim();
+        if (Number.isFinite(Number(progress)) && Number(progress) > 0) {
+          dup.progress = Math.max(0, Math.min(100, Math.round(Number(progress))));
+        }
+      }
+      dup.updatedAt = Date.now();
+      persistParaEntities();
+      return dup;
+    }
+
+    const now = Date.now();
+    const iconMap = { project: '🚀', area: '🧭', resource: '📚' };
+    const tagMap = { project: '#프로젝트', area: '#영역', resource: '#자료' };
+    const entity = normalizeParaEntityFields({
+      id: `para-${cleanType}-${genId()}`,
+      type: 'para-entity',
+      isVirtual: true,
+      paraType: cleanType,
+      archived: isArchived,
+      archivedAt: isArchived ? now : 0,
+      status: cleanType === 'project'
+        ? (['active', 'hold', 'completed'].includes(status) ? status : (isArchived ? 'completed' : 'active'))
+        : undefined,
+      dueDate: cleanType === 'project' ? String(dueDate || '').trim() : undefined,
+      progress: cleanType === 'project'
+        ? (isArchived ? 100 : Math.max(0, Math.min(100, Math.round(Number(progress) || 0))))
+        : undefined,
+      lifeGoalId: cleanType === 'project' ? String(lifeGoalId || '').trim() : undefined,
+      parentProjectId: cleanType === 'project' ? String(parentProjectId || '').trim() : undefined,
+      name: cleanName,
+      icon: iconMap[cleanType],
+      tag: tagMap[cleanType],
+      summary: String(summary || '').trim(),
+      createdAt: now,
+      updatedAt: now
+    });
+    state.paraEntities.push(entity);
+    persistParaEntities();
+    logChange({
+      category: 'project',
+      projectName: entity.name,
+      message: `${getParaCode(entity)} "${entity.name}" (${cleanType === 'project' ? '프로젝트' : (cleanType === 'area' ? '영역' : '자료')}) 생성`
+    });
+    return entity;
+  }
+
+  function updateParaEntity(entityId, patch = {}) {
+    const ent = findParaEntity(entityId);
+    if (!ent) return null;
+    if (patch.name !== undefined && String(patch.name).trim()) {
+      ent.name = String(patch.name).trim();
+    }
+    if (patch.summary !== undefined) {
+      ent.summary = String(patch.summary || '').trim();
+    }
+    if (patch.paraType && ['project', 'area', 'resource'].includes(patch.paraType)) {
+      ent.paraType = patch.paraType;
+    }
+    if (ent.paraType === 'project') {
+      if (patch.status && ['active', 'hold', 'completed'].includes(patch.status)) {
+        ent.status = patch.status;
+      }
+      if (patch.dueDate !== undefined) {
+        ent.dueDate = String(patch.dueDate || '').trim();
+      }
+      if (patch.progress !== undefined && Number.isFinite(Number(patch.progress))) {
+        ent.progress = Math.max(0, Math.min(100, Math.round(Number(patch.progress))));
+      }
+      if (patch.lifeGoalId !== undefined) ent.lifeGoalId = String(patch.lifeGoalId || '').trim();
+      if (patch.parentProjectId !== undefined) ent.parentProjectId = String(patch.parentProjectId || '').trim();
+      if (Array.isArray(patch.requirements)) ent.requirements = patch.requirements;
+      if (Array.isArray(patch.deliverableSpecs)) ent.deliverableSpecs = patch.deliverableSpecs;
+      if (Array.isArray(patch.evaluationCriteria)) ent.evaluationCriteria = patch.evaluationCriteria;
+      if (patch.ganttOrder !== undefined && Number.isFinite(Number(patch.ganttOrder))) ent.ganttOrder = Number(patch.ganttOrder);
+      if (patch.nextProjectId !== undefined) ent.nextProjectId = String(patch.nextProjectId || '').trim();
+    }
+    if (patch.archived !== undefined) {
+      ent.archived = Boolean(patch.archived);
+      ent.archivedAt = ent.archived ? (ent.archivedAt || Date.now()) : 0;
+      if (ent.paraType === 'project') {
+        if (ent.archived) {
+          ent.status = 'completed';
+          if (ent.progress < 100) ent.progress = 100;
+        } else if (ent.status === 'completed') {
+          ent.status = 'active';
+        }
+      }
+    }
+    ent.updatedAt = Date.now();
+    normalizeParaEntityFields(ent);
+    persistParaEntities();
+    return ent;
+  }
+
+  function completeAndArchiveProject(entityId) {
+    return updateParaEntity(entityId, {
+      status: 'completed',
+      progress: 100,
+      archived: true
+    });
+  }
+
+  function archiveParaEntity(entityId, archived = true) {
+    return Boolean(updateParaEntity(entityId, { archived: Boolean(archived) }));
+  }
+
+  function removeParaEntity(entityId) {
+    const before = (state.paraEntities || []).length;
+    state.paraEntities = (state.paraEntities || []).filter((e) => e.id !== entityId);
+    if (state.paraEntities.length !== before) {
+      persistParaEntities();
+      // 해당 가상 엔티티에 걸린 관계만 정리 (물리 파일은 그대로 보존)
+      const relBefore = state.relations.length;
+      state.relations = state.relations.filter((r) => r.sourceId !== entityId && r.targetId !== entityId);
+      if (state.relations.length !== relBefore) persistRelations();
+      return true;
+    }
+    return false;
+  }
+
+  function renameParaEntity(entityId, newName) {
+    const clean = String(newName || '').trim();
+    if (!clean) return false;
+    const ent = findParaEntity(entityId);
+    if (!ent) return false;
+    ent.name = clean;
+    persistParaEntities();
+    return true;
+  }
+
+  function getParaEntities(paraType, opts = {}) {
+    let list = [...(state.paraEntities || [])];
+    list.forEach((e) => normalizeParaEntityFields(e));
+    if (paraType === 'archive') {
+      list = list.filter((e) => Boolean(e.archived));
+      if (opts.subType) list = list.filter((e) => e.paraType === opts.subType);
+      return list;
+    }
+    if (paraType) {
+      list = list.filter((e) => e.paraType === paraType);
+    }
+    if (opts.onlyActive) {
+      list = list.filter((e) => !e.archived);
+    } else if (opts.onlyArchived) {
+      list = list.filter((e) => Boolean(e.archived));
+    }
+    return list;
+  }
+
+  // 레거시(v30~v31) 폴더형 PARA → 가상 엔티티로 변환. 물리 파일은 절대 삭제하지 않음.
+  function normalizeParaWorkspace() {
+    const fs = state.fileSystem;
+    if (!fs || !Array.isArray(fs.children)) return false;
+    if (!Array.isArray(state.paraEntities)) state.paraEntities = [];
+    if (!Array.isArray(state.relations)) state.relations = [];
+    let changed = false;
+
+    const collectDocs = (node, out = []) => {
+      (node.children || []).forEach((c) => {
+        if (c.type === 'doc') out.push(c);
+        else if (c.type === 'folder') collectDocs(c, out);
+      });
+      return out;
+    };
+
+    const legacyFolders = [];
+    const walk = (node) => {
+      (node.children || []).forEach((c) => {
+        if (c && c.type === 'folder') {
+          if (c.paraType && ['project', 'area', 'resource', 'archive'].includes(c.paraType)) legacyFolders.push(c);
+          walk(c);
+        }
+      });
+    };
+    walk(fs);
+
+    legacyFolders.forEach((folder) => {
+      const pType = folder.paraType;
+      const exists = state.paraEntities.some((e) => e.id === folder.id);
+      const entityId = folder.id;
+      if (!exists) {
+        const iconMap = { project: '🚀', area: '🧭', resource: '📚', archive: '📦' };
+        state.paraEntities.push({
+          id: entityId,
+          type: 'para-entity',
+          isVirtual: true,
+          paraType: pType,
+          name: folder.name,
+          icon: iconMap[pType],
+          tag: folder.tag || '',
+          summary: folder.summary || '',
+          createdAt: Date.now()
+        });
+      }
+      // 폴더 내부 물리 파일들은 엔티티와 관계로 연결
+      collectDocs(folder).forEach((doc) => {
+        const dup = state.relations.some((r) => r.type === pType &&
+          ((r.sourceId === doc.id && r.targetId === entityId) || (r.sourceId === entityId && r.targetId === doc.id)));
+        if (!dup && pType !== 'archive') {
+          state.relations.push({ id: `rel-${genId()}`, sourceId: doc.id, targetId: entityId, type: pType, label: '', createdAt: Date.now() });
+        } else if (!dup && pType === 'archive') {
+          state.relations.push({ id: `rel-${genId()}`, sourceId: doc.id, targetId: entityId, type: 'archive', label: '', createdAt: Date.now() });
+        }
+      });
+      // 물리 폴더는 일반 폴더로 남기되 ID 충돌 방지를 위해 새 ID 부여
+      folder.id = `folder-${genId()}`;
+      delete folder.paraType;
+      if (folder.icon === '🚀' || folder.icon === '🧭' || folder.icon === '📚' || folder.icon === '📦') folder.icon = '📁';
+      changed = true;
+    });
+
+    // 빈 폴더(레거시 자동 생성 스텁) 정리 — 파일이 남아 있으면 일반 폴더로 유지
+    const pruneEmpty = (node) => {
+      if (!Array.isArray(node.children)) return;
+      node.children.forEach(pruneEmpty);
+      const before = node.children.length;
+      node.children = node.children.filter((c) => {
+        if (c.type !== 'folder') return true;
+        const wasLegacy = c.paraRoot || String(c.id || '').startsWith('folder-') && legacyFolders.includes(c);
+        return !(wasLegacy && (!c.children || c.children.length === 0));
+      });
+      if (node.children.length !== before) changed = true;
+    };
+    pruneEmpty(fs);
+    // paraRoot 표식이 남은 비어있지 않은 폴더는 일반 폴더로 전환
+    (fs.children || []).forEach((c) => {
+      if (c.paraRoot) {
+        delete c.paraRoot;
+        changed = true;
+      }
+    });
+    if (cleanupEmptyAutoParaFolders(fs)) changed = true;
+    return changed;
+  }
+
+  function getUnassignedNodes(visibilityFilter = null) {
+    // 3개 영역(프로젝트 · 영역 · 리소스) 중 하나라도 연결되어 있으면(아카이브된 프로젝트/영역/리소스 포함) 미지정 즉시 해제
+    const validParaEntityIds = new Set(
+      (state.paraEntities || [])
+        .filter((e) => ['project', 'area', 'resource', 'archive'].includes(e.paraType))
+        .map((e) => e.id)
+    );
+    const linkedToParaSet = new Set();
+    (state.relations || []).forEach((r) => {
+      if (r.type === 'project' || r.type === 'area' || r.type === 'resource' || r.type === 'archive') {
+        if (validParaEntityIds.has(r.sourceId)) linkedToParaSet.add(r.targetId);
+        if (validParaEntityIds.has(r.targetId)) linkedToParaSet.add(r.sourceId);
+        // 엔티티와 직접 연결된 경우 모두 미지정 해제
+        linkedToParaSet.add(r.sourceId);
+        linkedToParaSet.add(r.targetId);
+      }
+    });
+
+    // 상위 폴더가 프로젝트/영역/자료/보관에 지정되어 있으면 그 하위 모든 문서도 예외 없이 자동 승계(미지정 해제)
+    const markFolderDescendantsAssigned = (node, inheritedAssigned = false) => {
+      if (!node) return;
+      const isAssignedHere = inheritedAssigned || (node.id !== 'root' && linkedToParaSet.has(node.id));
+      if (isAssignedHere && node.id !== 'root') linkedToParaSet.add(node.id);
+      if (Array.isArray(node.children)) {
+        node.children.forEach((child) => markFolderDescendantsAssigned(child, isAssignedHere));
+      }
+    };
+    markFolderDescendantsAssigned(state.fileSystem, false);
+
+    const allNodes = collectAllNodes(state.fileSystem);
+    return allNodes.filter((n) => {
+      if (!n || n.type !== 'doc') return false;
+      if (typeof visibilityFilter === 'function' && !visibilityFilter(n)) return false;
+      return !linkedToParaSet.has(n.id);
+    });
+  }
+
+  function createGuestDefaultData() {
+    return {
+      id: 'root',
+      name: '물리적 자료 보관소 (게스트)',
+      type: 'folder',
+      icon: '💾',
+      children: [
+        {
+          id: 'guest-welcome-folder',
+          name: '시작 가이드',
+          type: 'folder',
+          icon: '📁',
+          children: [
+            {
+              id: 'guest-welcome-note',
+              type: 'doc',
+              name: '오프라인 게스트 안내.md',
+              icon: '📘',
+              tag: '#오프라인 #게스트 #MD',
+              link: '',
+              summary:
+                '## 오프라인 게스트 모드입니다\n\n' +
+                '좌측 상단 **🧭 PARA 트리**는 관계 기반 가상 뷰이고, 하단 **💾 물리적 자료 보관소**가 실제 파일 본체입니다.\n\n' +
+                '- 물리적 파일은 한 곳에 안전하게 보관하고, 여러 **🚀 프로젝트 · 🧭 영역 · 📚 리소스**에 중복 없이 관계로 연결해 보세요.'
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  function createDefaultData() {
+    return {
+      id: 'root',
+      name: '물리적 자료 보관소',
+      type: 'folder',
+      icon: '💾',
+      children: [
+        {
+          id: 'welcome-folder',
+          name: '시작 가이드',
+          type: 'folder',
+          icon: '📁',
+          children: [
+            {
+              id: 'welcome-note',
+              type: 'doc',
+              name: 'Second Brain OS 사용법.md',
+              icon: '✨',
+              tag: '#가이드 #MD #PARA',
+              link: '',
+              summary:
+                '## 환영합니다!\n\n' +
+                '이 앱은 **🧭 PARA 가상 트리**와 **💾 물리적 자료 보관소(Google Drive 백업 본체)**가 분리된 차세대 Second Brain OS입니다.\n\n' +
+                '### 핵심 구조\n' +
+                '- **💾 물리적 자료 보관소**: 실제 파일 본체가 저장되고 Google Drive(`SecondBrainOS`)로 백업됩니다.\n' +
+                '- **🧭 PARA 트리**: 프로젝트·영역·리소스·아카이브를 선언하고 물리 파일을 관계로 연결하면, 각 프로젝트에서 관련 파일들이 **가상 뷰(허상)**로 보입니다.\n' +
+                '- **🕸️ 관계 맵**: 선언된 PARA 열매를 클릭하면 연결된 자료들이 옵시디언처럼 방사형으로 펼쳐집니다.'
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  function getUserKeys(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    const prefix = `brainOS_u_${encodeURIComponent(clean)}_`;
+    return {
+      db: `${prefix}DB`,
+      chat: `${prefix}chat`,
+      relations: `${prefix}relations`,
+      paraEntities: `${prefix}para_entities`,
+      pinnedApps: `${prefix}pinned_apps`,
+      syncMeta: `${prefix}sync_meta`,
+      globalTemplates: `${prefix}global_templates`,
+      lifeGoals: `${prefix}life_goals`,
+      gtdTagOptions: `${prefix}gtd_tags`,
+      weeklyReview: `${prefix}weekly_review`,
+      changeLogs: `${prefix}change_logs`
+    };
+  }
+
+  function loadSettings() {
+    const emptyKeys = { gemini: '', openai: '', anthropic: '', grok: '' };
+    const sessionKeys = global.BrainSecurity ? global.BrainSecurity.loadSessionKeys() : emptyKeys;
+    const defaults = {
+      keys: { ...emptyKeys, ...sessionKeys },
+      customModels: { gemini: '', openai: '', anthropic: '', grok: '' },
+      lastProvider: 'gemini',
+      lastModel: '',
+      localBridgeUrl: 'http://127.0.0.1:4820',
+      firebaseConfig: { ...DEFAULT_FIREBASE_CONFIG },
+      ownerEmail: ''
+    };
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      const savedFb = parsed.firebaseConfig || {};
+      const mergedFb = {
+        apiKey: String(savedFb.apiKey || '').trim(),
+        authDomain: String(savedFb.authDomain || '').trim(),
+        projectId: String(savedFb.projectId || '').trim(),
+        storageBucket: String(savedFb.storageBucket || '').trim(),
+        messagingSenderId: String(savedFb.messagingSenderId || '').trim(),
+        appId: String(savedFb.appId || '').trim()
+      };
+
+      // 보안 마이그레이션: 과거 localStorage에 평문 API 키가 남아있다면 세션 메모리로 이전하고 즉시 제거
+      let activeKeys = { ...emptyKeys, ...sessionKeys };
+      const legacyKeys = parsed.keys || {};
+      const hasLegacyPlaintext = Object.values(legacyKeys).some((v) => Boolean(String(v || '').trim()));
+      if (hasLegacyPlaintext) {
+        activeKeys = {
+          gemini: activeKeys.gemini || String(legacyKeys.gemini || '').trim(),
+          openai: activeKeys.openai || String(legacyKeys.openai || '').trim(),
+          anthropic: activeKeys.anthropic || String(legacyKeys.anthropic || '').trim(),
+          grok: activeKeys.grok || String(legacyKeys.grok || '').trim()
+        };
+        if (global.BrainSecurity) {
+          global.BrainSecurity.saveSessionKeys(activeKeys);
+        }
+        try {
+          const scrubbed = { ...parsed, keys: emptyKeys };
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(scrubbed));
+        } catch (_) {}
+      }
+
+      return {
+        ...defaults,
+        ...parsed,
+        keys: activeKeys,
+        customModels: { ...defaults.customModels, ...(parsed.customModels || {}) },
+        firebaseConfig: mergedFb
+      };
+    } catch (e) {
+      return defaults;
+    }
+  }
+
+  let syncMeta = {
+    updatedAt: 0,
+    lastSyncedAt: 0,
+    driveDbFileId: '',
+    hasUserEdits: false
+  };
+
+  const state = {
+    fileSystem: createLockedPlaceholderFS(),
+    currentFolder: null,
+    selectedItem: null,
+    undoStack: [],
+    clipboard: null,
+    settings: loadSettings(),
+    chatHistory: [],
+    relations: [],
+    paraEntities: [],
+    pinnedAppIds: [],
+    globalTemplates: [],
+    lifeGoals: JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS)),
+    gtdTagOptions: JSON.parse(JSON.stringify(DEFAULT_GTD_TAG_OPTIONS)),
+    weeklyReviewConfig: JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG)),
+    changeLogs: [],
+    attachedContextIds: []
+  };
+  state.currentFolder = state.fileSystem;
+
+  function getActiveUserEmail() {
+    return activeUserEmail;
+  }
+
+  function switchUser(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) {
+      clearActiveWorkspace();
+      return;
+    }
+
+    activeUserEmail = clean;
+    const keys = getUserKeys(clean);
+
+    // 1. 해당 계정 전용 DB 로드 (없으면 기존 단일 계정 레거시 DB 1회 마이그레이션 검토)
+    let loadedFS = null;
+    let loadedChat = [];
+    let hasLocalUserDb = false;
+
+    try {
+      const saved = localStorage.getItem(keys.db);
+      if (saved) {
+        loadedFS = JSON.parse(saved);
+        hasLocalUserDb = true;
+      } else {
+        // 기존 ownerEmail 또는 최초 사용자가 레거시 단일 DB를 보유한 경우 1회 안전 이전
+        const isGuest = clean === 'guest@local.offline';
+        const claimedBy = String(localStorage.getItem(LEGACY_CLAIMED_KEY) || '').trim().toLowerCase();
+        const prevOwner = String(state.settings.ownerEmail || '').trim().toLowerCase();
+        const legacyRaw = localStorage.getItem(LEGACY_V6_DB_KEY) || localStorage.getItem(LEGACY_DB_KEY);
+        const canClaimLegacy = !isGuest && Boolean(legacyRaw) && (
+          claimedBy === clean ||
+          (!claimedBy && (!prevOwner || prevOwner === clean))
+        );
+
+        if (canClaimLegacy) {
+          loadedFS = JSON.parse(legacyRaw);
+          localStorage.setItem(keys.db, JSON.stringify(loadedFS));
+          localStorage.setItem(LEGACY_CLAIMED_KEY, clean);
+          hasLocalUserDb = true;
+
+          const legacyChatRaw = localStorage.getItem(LEGACY_CHAT_KEY);
+          if (legacyChatRaw) {
+            try {
+              loadedChat = JSON.parse(legacyChatRaw) || [];
+              localStorage.setItem(keys.chat, JSON.stringify(loadedChat));
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (e) {
+      console.error('계정별 DB 로드 오류:', e);
+    }
+
+    if (!loadedFS) {
+      loadedFS = clean === 'guest@local.offline' ? createGuestDefaultData() : createDefaultData();
+    }
+
+    // 2. 해당 계정 전용 채팅 로드
+    if (loadedChat.length === 0) {
+      try {
+        const rawChat = localStorage.getItem(keys.chat);
+        loadedChat = rawChat ? JSON.parse(rawChat) : [];
+      } catch (_) {
+        loadedChat = [];
+      }
+    }
+
+    // 3. 해당 계정 전용 동기화 메타 로드 (타 계정의 driveDbFileId와 절대 섞이지 않음)
+    const defaultMeta = {
+      updatedAt: hasLocalUserDb ? Date.now() : 0,
+      lastSyncedAt: 0,
+      driveDbFileId: '',
+      hasUserEdits: hasLocalUserDb
+    };
+    try {
+      const rawMeta = localStorage.getItem(keys.syncMeta);
+      syncMeta = rawMeta ? { ...defaultMeta, ...JSON.parse(rawMeta) } : defaultMeta;
+    } catch (_) {
+      syncMeta = defaultMeta;
+    }
+
+    // 4. 해당 계정 전용 관계(Relations) 및 홈 화면 고정 앱 로드
+    let loadedRelations = [];
+    let loadedPinnedApps = [];
+    let loadedParaEntities = [];
+    let loadedGlobalTemplates = null;
+    let loadedLifeGoals = null;
+    let loadedGtdTags = null;
+    let loadedWeeklyReview = null;
+    let loadedChangeLogs = [];
+    try { const r = localStorage.getItem(keys.relations); if (r) loadedRelations = JSON.parse(r) || []; } catch (_) {}
+    try { const r = localStorage.getItem(keys.pinnedApps); if (r) loadedPinnedApps = JSON.parse(r) || []; } catch (_) {}
+    try { const r = localStorage.getItem(keys.paraEntities); if (r) loadedParaEntities = JSON.parse(r) || []; } catch (_) {}
+    try { const r = localStorage.getItem(keys.globalTemplates); if (r) loadedGlobalTemplates = JSON.parse(r); } catch (_) {}
+    try { const r = localStorage.getItem(keys.lifeGoals); if (r) loadedLifeGoals = JSON.parse(r); } catch (_) {}
+    try { const r = localStorage.getItem(keys.gtdTagOptions); if (r) loadedGtdTags = JSON.parse(r); } catch (_) {}
+    try { const r = localStorage.getItem(keys.weeklyReview); if (r) loadedWeeklyReview = JSON.parse(r); } catch (_) {}
+    try { const r = localStorage.getItem(keys.changeLogs); if (r) loadedChangeLogs = JSON.parse(r) || []; } catch (_) {}
+
+    state.fileSystem = loadedFS;
+    state.currentFolder = state.fileSystem;
+    state.selectedItem = null;
+    state.undoStack = [];
+    state.clipboard = null;
+    state.chatHistory = Array.isArray(loadedChat) ? loadedChat : [];
+    state.relations = Array.isArray(loadedRelations) ? loadedRelations : [];
+    state.paraEntities = Array.isArray(loadedParaEntities) ? loadedParaEntities : [];
+    state.pinnedAppIds = Array.isArray(loadedPinnedApps) ? loadedPinnedApps : [];
+    state.globalTemplates = Array.isArray(loadedGlobalTemplates)
+      ? loadedGlobalTemplates
+      : JSON.parse(JSON.stringify(DEFAULT_GLOBAL_TEMPLATES));
+    state.lifeGoals = Array.isArray(loadedLifeGoals) && loadedLifeGoals.length === 5
+      ? loadedLifeGoals
+      : JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS));
+    state.gtdTagOptions = loadedGtdTags && typeof loadedGtdTags === 'object'
+      ? {
+          contexts: Array.isArray(loadedGtdTags.contexts) && loadedGtdTags.contexts.length ? loadedGtdTags.contexts : [...DEFAULT_GTD_TAG_OPTIONS.contexts],
+          times: Array.isArray(loadedGtdTags.times) && loadedGtdTags.times.length ? loadedGtdTags.times : [...DEFAULT_GTD_TAG_OPTIONS.times],
+          energies: Array.isArray(loadedGtdTags.energies) && loadedGtdTags.energies.length ? loadedGtdTags.energies : [...DEFAULT_GTD_TAG_OPTIONS.energies]
+        }
+      : JSON.parse(JSON.stringify(DEFAULT_GTD_TAG_OPTIONS));
+    state.weeklyReviewConfig = loadedWeeklyReview && typeof loadedWeeklyReview === 'object'
+      ? {
+          ...DEFAULT_WEEKLY_REVIEW_CONFIG,
+          ...loadedWeeklyReview,
+          checklist: { ...DEFAULT_WEEKLY_REVIEW_CONFIG.checklist, ...(loadedWeeklyReview.checklist || {}) }
+        }
+      : JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG));
+    state.changeLogs = Array.isArray(loadedChangeLogs) ? loadedChangeLogs : [];
+    state.attachedContextIds = [];
+
+    // 이전 버전(폴더형 PARA) → 가상 PARA 엔티티 구조로 자동 마이그레이션 & 고유 넘버링 보장
+    const migrated = normalizeParaWorkspace();
+    const numbered = ensureParaNumbers();
+    if (migrated || numbered) {
+      try {
+        localStorage.setItem(keys.db, JSON.stringify(state.fileSystem));
+        localStorage.setItem(keys.relations, JSON.stringify(state.relations));
+        localStorage.setItem(keys.paraEntities, JSON.stringify(state.paraEntities));
+      } catch (_) {}
+    }
+  }
+
+  function clearActiveWorkspace() {
+    activeUserEmail = '';
+    syncMeta = {
+      updatedAt: 0,
+      lastSyncedAt: 0,
+      driveDbFileId: '',
+      hasUserEdits: false
+    };
+    state.fileSystem = createLockedPlaceholderFS();
+    state.currentFolder = state.fileSystem;
+    state.selectedItem = null;
+    state.undoStack = [];
+    state.clipboard = null;
+    state.chatHistory = [];
+    state.relations = [];
+    state.paraEntities = [];
+    state.pinnedAppIds = [];
+    state.globalTemplates = [];
+    state.lifeGoals = JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS));
+    state.gtdTagOptions = JSON.parse(JSON.stringify(DEFAULT_GTD_TAG_OPTIONS));
+    state.weeklyReviewConfig = JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG));
+    state.changeLogs = [];
+    state.attachedContextIds = [];
+  }
+
+  function getSyncMeta() {
+    return { ...syncMeta };
+  }
+
+  function setSyncMeta(patch) {
+    syncMeta = { ...syncMeta, ...(patch || {}) };
+    if (activeUserEmail) {
+      try {
+        localStorage.setItem(getUserKeys(activeUserEmail).syncMeta, JSON.stringify(syncMeta));
+      } catch (_) {}
+    }
+    return { ...syncMeta };
+  }
+
+  function genId() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function regenerateIds(node) {
+    node.id = genId();
+    if (node.children) node.children.forEach(regenerateIds);
+  }
+
+  function persistFS(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).db, JSON.stringify(state.fileSystem));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  function persistSettings() {
+    try {
+      // 보안: 평문 AI API 키는 절대 localStorage에 저장하지 않습니다.
+      const safeToPersist = {
+        ...state.settings,
+        keys: { gemini: '', openai: '', anthropic: '', grok: '' }
+      };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(safeToPersist));
+      if (global.BrainSecurity) {
+        global.BrainSecurity.saveSessionKeys(state.settings.keys);
+      }
+    } catch (_) {}
+  }
+
+  function persistChat(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).chat, JSON.stringify(state.chatHistory.slice(-60)));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  function persistRelations(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).relations, JSON.stringify(state.relations));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  function persistPinnedApps(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).pinnedApps, JSON.stringify(state.pinnedAppIds));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  const SYMMETRIC_REL_TYPES = ['project', 'area', 'resource', 'archive', 'related'];
+  const VALID_REL_TYPES = ['project', 'area', 'resource', 'archive', 'parent', 'related', 'reference'];
+
+  let _isPropagatingPara = false;
+
+  function addRelation({ sourceId, targetId, type = 'project', label = '', skipPropagate = false }) {
+    if (!sourceId || !targetId || sourceId === targetId) return null;
+    const cleanType = VALID_REL_TYPES.includes(type) ? type : 'related';
+    const cleanLabel = String(label || '').trim();
+    const isSym = SYMMETRIC_REL_TYPES.includes(cleanType);
+    const dup = state.relations.find((r) => {
+      if (isSym) {
+        return r.type === cleanType && (
+          (r.sourceId === sourceId && r.targetId === targetId) ||
+          (r.sourceId === targetId && r.targetId === sourceId)
+        );
+      }
+      return r.type === cleanType && r.sourceId === sourceId && r.targetId === targetId;
+    });
+    const sNode = resolveAnyNode(sourceId);
+    const tNode = resolveAnyNode(targetId);
+    let rel = dup;
+    if (dup) {
+      if (cleanLabel) {
+        dup.label = cleanLabel;
+        persistRelations();
+      }
+    } else {
+      rel = {
+        id: `rel-${genId()}`,
+        sourceId,
+        targetId,
+        type: cleanType,
+        label: cleanLabel,
+        createdAt: Date.now()
+      };
+      state.relations.push(rel);
+      persistRelations();
+      if (sNode && tNode) {
+        const projTarget = sNode.paraType === 'project' ? sNode : (tNode.paraType === 'project' ? tNode : null);
+        logChange({
+          category: 'relation',
+          projectName: projTarget?.name || '',
+          message: `관계 연결(${cleanType}): "${sNode.name}" ↔ "${tNode.name}"${cleanLabel ? ` (${cleanLabel})` : ''}`
+        });
+      }
+    }
+
+    // 상위 할일에 프로젝트/영역이 지정되면 하위 일들도 자연스럽게 동일 소속 상속
+    if (!skipPropagate && !_isPropagatingPara && sNode && tNode) {
+      _isPropagatingPara = true;
+      try {
+        if (cleanType === 'project' || cleanType === 'area') {
+          const docNode = sNode.type === 'doc' ? sNode : (tNode.type === 'doc' ? tNode : null);
+          const entNode = sNode.type === 'para-entity' ? sNode : (tNode.type === 'para-entity' ? tNode : null);
+          if (docNode && entNode) {
+            const descendants = getAllDescendantCards(docNode.id);
+            descendants.forEach((desc) => {
+              addRelation({ sourceId: desc.id, targetId: entNode.id, type: cleanType, skipPropagate: true });
+            });
+          }
+        } else if (cleanType === 'parent' && sNode.type === 'doc' && tNode.type === 'doc') {
+          const parentRels = getRelationsForNode(sNode.id);
+          const targets = [tNode, ...getAllDescendantCards(tNode.id)];
+          (parentRels.projects || []).forEach(({ node }) => {
+            if (node?.type === 'para-entity') {
+              targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'project', skipPropagate: true }));
+            }
+          });
+          (parentRels.areas || []).forEach(({ node }) => {
+            if (node?.type === 'para-entity') {
+              targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'area', skipPropagate: true }));
+            }
+          });
+        }
+      } finally {
+        _isPropagatingPara = false;
+      }
+    }
+
+    return rel;
+  }
+
+  function removeRelation(relId) {
+    const targetRel = (state.relations || []).find((r) => r.id === relId);
+    const before = state.relations.length;
+    state.relations = state.relations.filter((r) => r.id !== relId);
+    if (state.relations.length !== before) {
+      persistRelations();
+      if (targetRel) {
+        const sNode = resolveAnyNode(targetRel.sourceId);
+        const tNode = resolveAnyNode(targetRel.targetId);
+        if (sNode && tNode) {
+          logChange({
+            category: 'relation',
+            projectName: sNode.paraType === 'project' ? sNode.name : (tNode.paraType === 'project' ? tNode.name : ''),
+            message: `관계 해제(${targetRel.type}): "${sNode.name}" ↔ "${tNode.name}"`
+          });
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function getRelationsForNode(nodeId) {
+    const projects = [];
+    const areas = [];
+    const resources = [];
+    const parents = [];
+    const children = [];
+    const related = [];
+    const references = [];
+    const referencedBy = [];
+
+    const archives = [];
+    const seenProj = new Set();
+    const seenArea = new Set();
+    const seenRes = new Set();
+    const seenArch = new Set();
+    const pushParaEntry = (type, entry) => {
+      const id = entry?.node?.id;
+      if (!id) return;
+      if (type === 'project') { if (!seenProj.has(id)) { seenProj.add(id); projects.push(entry); } }
+      else if (type === 'area') { if (!seenArea.has(id)) { seenArea.add(id); areas.push(entry); } }
+      else if (type === 'resource') { if (!seenRes.has(id)) { seenRes.add(id); resources.push(entry); } }
+      else if (type === 'archive') { if (!seenArch.has(id)) { seenArch.add(id); archives.push(entry); } }
+    };
+
+    for (const r of state.relations) {
+      if (r.type === 'project' || r.type === 'area' || r.type === 'resource' || r.type === 'archive' || r.type === 'related') {
+        if (r.sourceId === nodeId || r.targetId === nodeId) {
+          const otherId = r.sourceId === nodeId ? r.targetId : r.sourceId;
+          const other = resolveAnyNode(otherId);
+          if (other) {
+            if (r.type === 'related') related.push({ rel: r, node: other });
+            else pushParaEntry(r.type, { rel: r, node: other });
+          }
+        }
+      } else if (r.type === 'parent') {
+        if (r.targetId === nodeId) {
+          const other = resolveAnyNode(r.sourceId);
+          if (other) parents.push({ rel: r, node: other });
+        } else if (r.sourceId === nodeId) {
+          const other = resolveAnyNode(r.targetId);
+          if (other) children.push({ rel: r, node: other });
+        }
+      } else if (r.type === 'reference') {
+        if (r.sourceId === nodeId) {
+          const other = resolveAnyNode(r.targetId);
+          if (other) references.push({ rel: r, node: other });
+        } else if (r.targetId === nodeId) {
+          const other = resolveAnyNode(r.sourceId);
+          if (other) referencedBy.push({ rel: r, node: other });
+        }
+      }
+    }
+
+    // 1) 탐색기 상위 폴더 → 하위 문서/폴더 PARA 지정 무조건 승계 (Doc/Folder 관점)
+    const fsPath = getPathToNode(nodeId);
+    if (Array.isArray(fsPath) && fsPath.length > 1) {
+      const ancestorIds = new Set(
+        fsPath.slice(0, -1)
+          .filter((n) => n && n.id && n.id !== 'root')
+          .map((n) => n.id)
+      );
+      if (ancestorIds.size > 0) {
+        for (const r of state.relations) {
+          if (r.type !== 'project' && r.type !== 'area' && r.type !== 'resource' && r.type !== 'archive') continue;
+          let ancId = '';
+          let otherId = '';
+          if (ancestorIds.has(r.sourceId)) { ancId = r.sourceId; otherId = r.targetId; }
+          else if (ancestorIds.has(r.targetId)) { ancId = r.targetId; otherId = r.sourceId; }
+          if (!ancId || !otherId) continue;
+          const other = resolveAnyNode(otherId);
+          if (other && other.type === 'para-entity') {
+            pushParaEntry(r.type, {
+              rel: { ...r, inheritedFromFolderId: ancId },
+              node: other,
+              inherited: true
+            });
+          }
+        }
+      }
+    }
+
+    // 2) PARA 엔티티 관점: 폴더가 연결되어 있으면 그 하위 모든 문서(doc)를 예외 없이 자동 포함
+    if (findParaEntity(nodeId)) {
+      const expandFoldersInBucket = (bucket, type) => {
+        const snapshot = bucket.slice();
+        snapshot.forEach(({ rel, node }) => {
+          if (node && node.type === 'folder') {
+            const descDocs = collectAllNodes(node).filter((c) => c && c.type === 'doc');
+            descDocs.forEach((doc) => {
+              pushParaEntry(type, {
+                rel: { ...rel, inheritedFromFolderId: node.id },
+                node: doc,
+                inherited: true
+              });
+            });
+          }
+        });
+      };
+      expandFoldersInBucket(projects, 'project');
+      expandFoldersInBucket(areas, 'area');
+      expandFoldersInBucket(resources, 'resource');
+      expandFoldersInBucket(archives, 'archive');
+    }
+
+    const all = [...projects, ...areas, ...resources, ...archives];
+    return { projects, areas, resources, archives, all, parents, children, related, references, referencedBy };
+  }
+
+  function collectAllNodes(currentNode = state.fileSystem, list = []) {
+    if (!currentNode) return list;
+    if (currentNode.id !== 'root') list.push(currentNode);
+    if (Array.isArray(currentNode.children)) {
+      currentNode.children.forEach((c) => collectAllNodes(c, list));
+    }
+    return list;
+  }
+
+  function getSortMode() {
+    try {
+      return localStorage.getItem('brainOS_sort_mode') || 'default';
+    } catch (_) {
+      return 'default';
+    }
+  }
+
+  function setSortMode(mode) {
+    try {
+      localStorage.setItem('brainOS_sort_mode', mode || 'default');
+    } catch (_) {}
+  }
+
+  function saveStateForUndo() {
+    state.undoStack.push(JSON.stringify(state.fileSystem));
+    if (state.undoStack.length > 30) state.undoStack.shift();
+  }
+
+  function findNodeAndParent(id, currentNode = state.fileSystem, parent = null) {
+    if (!currentNode) return null;
+    if (currentNode.id === id) return { node: currentNode, parent };
+    if (currentNode.children) {
+      for (const child of currentNode.children) {
+        const res = findNodeAndParent(id, child, currentNode);
+        if (res) return res;
+      }
+    }
+    return null;
+  }
+
+  function isDescendant(ancestorId, targetId) {
+    const found = findNodeAndParent(ancestorId);
+    if (!found) return false;
+    return Boolean(findNodeAndParent(targetId, found.node));
+  }
+
+  function getPathToNode(targetId, currentNode = state.fileSystem, path = []) {
+    const nextPath = [...path, currentNode];
+    if (currentNode.id === targetId) return nextPath;
+    if (currentNode.children) {
+      for (const child of currentNode.children) {
+        const res = getPathToNode(targetId, child, nextPath);
+        if (res) return res;
+      }
+    }
+    return null;
+  }
+
+  function searchNodes(query, currentNode = state.fileSystem, results = []) {
+    const q = query.trim().toLowerCase();
+    if (!q) return results;
+    if (currentNode.id !== 'root') {
+      const hay = `${currentNode.name || ''} ${currentNode.tag || ''} ${currentNode.summary || ''}`.toLowerCase();
+      if (hay.includes(q)) results.push(currentNode);
+    }
+    if (currentNode.children) {
+      currentNode.children.forEach((c) => searchNodes(q, c, results));
+    }
+    return results;
+  }
+
+  function collectDocsInFolder(folder, docs = []) {
+    if (!folder || !folder.children) return docs;
+    for (const child of folder.children) {
+      if (child.type === 'doc') docs.push(child);
+      else if (child.type === 'folder') collectDocsInFolder(child, docs);
+    }
+    return docs;
+  }
+
+  function getTheme() {
+    return localStorage.getItem(THEME_KEY) || 'light';
+  }
+
+  function setTheme(theme) {
+    localStorage.setItem(THEME_KEY, theme);
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+
+  function persistGlobalTemplates(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).globalTemplates, JSON.stringify(state.globalTemplates || []));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+    }
+  }
+
+  function getGlobalTemplates() {
+    if (!Array.isArray(state.globalTemplates) || state.globalTemplates.length === 0) {
+      state.globalTemplates = JSON.parse(JSON.stringify(DEFAULT_GLOBAL_TEMPLATES));
+    }
+    return state.globalTemplates;
+  }
+
+  function saveGlobalTemplate({ id = '', name = '', content = '' }) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const list = getGlobalTemplates();
+    const existing = id ? list.find((t) => t.id === id) : null;
+    if (existing) {
+      existing.name = cleanName;
+      existing.content = String(content ?? '');
+      existing.updatedAt = Date.now();
+      persistGlobalTemplates();
+      return existing;
+    }
+    const created = {
+      id: `gtpl-${genId()}`,
+      name: cleanName,
+      content: String(content ?? ''),
+      updatedAt: Date.now()
+    };
+    list.push(created);
+    persistGlobalTemplates();
+    return created;
+  }
+
+  function deleteGlobalTemplate(id) {
+    const list = getGlobalTemplates();
+    const before = list.length;
+    state.globalTemplates = list.filter((t) => t.id !== id);
+    if (state.globalTemplates.length !== before) {
+      persistGlobalTemplates();
+      return true;
+    }
+    return false;
+  }
+
+  function saveProjectTemplate(projectId, { id = '', name = '', content = '' }) {
+    const ent = findParaEntity(projectId);
+    const cleanName = String(name || '').trim();
+    if (!ent || !cleanName) return null;
+    normalizeParaEntityFields(ent);
+    if (!Array.isArray(ent.templates)) ent.templates = [];
+    const existing = id ? ent.templates.find((t) => t.id === id) : null;
+    if (existing) {
+      existing.name = cleanName;
+      existing.content = String(content ?? '');
+      existing.updatedAt = Date.now();
+    } else {
+      ent.templates.push({
+        id: `ptpl-${genId()}`,
+        name: cleanName,
+        content: String(content ?? ''),
+        updatedAt: Date.now()
+      });
+    }
+    ent.updatedAt = Date.now();
+    persistParaEntities();
+    return existing || ent.templates[ent.templates.length - 1];
+  }
+
+  function deleteProjectTemplate(projectId, tplId) {
+    const ent = findParaEntity(projectId);
+    if (!ent || !Array.isArray(ent.templates)) return false;
+    const before = ent.templates.length;
+    ent.templates = ent.templates.filter((t) => t.id !== tplId);
+    if (ent.templates.length !== before) {
+      ent.updatedAt = Date.now();
+      persistParaEntities();
+      return true;
+    }
+    return false;
+  }
+
+  // ---- Project Risk Management (A/B/C Severity + Scenario -> Markdown Sync) ----
+  function addProjectRisk(projectId, { scenario = '', risk = '', level = 'B', mitigation = '', status = 'monitoring' }) {
+    const ent = findParaEntity(projectId);
+    if (!ent) return null;
+    normalizeParaEntityFields(ent);
+    const cleanScenario = String(scenario || '').trim();
+    const cleanRisk = String(risk || '').trim();
+    if (!cleanScenario && !cleanRisk) return null;
+    const item = {
+      id: `risk-${genId()}`,
+      scenario: cleanScenario || '기본 시나리오',
+      risk: cleanRisk || cleanScenario,
+      level: ['A', 'B', 'C'].includes(level) ? level : 'B',
+      mitigation: String(mitigation || '').trim(),
+      status: ['monitoring', 'mitigating', 'resolved'].includes(status) ? status : 'monitoring',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    ent.risks.push(item);
+    ent.updatedAt = Date.now();
+    persistParaEntities();
+    return item;
+  }
+
+  function updateProjectRisk(projectId, riskId, patch = {}) {
+    const ent = findParaEntity(projectId);
+    if (!ent || !Array.isArray(ent.risks)) return null;
+    const item = ent.risks.find((r) => r.id === riskId);
+    if (!item) return null;
+    if (patch.scenario !== undefined) item.scenario = String(patch.scenario || '').trim();
+    if (patch.risk !== undefined) item.risk = String(patch.risk || '').trim();
+    if (patch.level && ['A', 'B', 'C'].includes(patch.level)) item.level = patch.level;
+    if (patch.mitigation !== undefined) item.mitigation = String(patch.mitigation || '').trim();
+    if (patch.status && ['monitoring', 'mitigating', 'resolved'].includes(patch.status)) item.status = patch.status;
+    item.updatedAt = Date.now();
+    ent.updatedAt = Date.now();
+    persistParaEntities();
+    return item;
+  }
+
+  function deleteProjectRisk(projectId, riskId) {
+    const ent = findParaEntity(projectId);
+    if (!ent || !Array.isArray(ent.risks)) return false;
+    const before = ent.risks.length;
+    ent.risks = ent.risks.filter((r) => r.id !== riskId);
+    if (ent.risks.length !== before) {
+      ent.updatedAt = Date.now();
+      persistParaEntities();
+      return true;
+    }
+    return false;
+  }
+
+  function renderRisksToMarkdown(ent) {
+    if (!ent) return '';
+    normalizeParaEntityFields(ent);
+    const code = getParaCode(ent);
+    const statusMap = { monitoring: '모니터링', mitigating: '대응 중', resolved: '해소됨' };
+    const levelLabel = {
+      A: '🔴 A등급 (고위험 · 즉시 대응)',
+      B: '🟠 B등급 (중위험 · 계획 수립)',
+      C: '🟢 C등급 (저위험 · 관찰)'
+    };
+    const grouped = { A: [], B: [], C: [] };
+    (ent.risks || []).forEach((r) => {
+      const lv = ['A', 'B', 'C'].includes(r.level) ? r.level : 'B';
+      grouped[lv].push(r);
+    });
+    const lines = [
+      `# ${code} ${ent.name} — 리스크 관리 (시나리오 분석)`,
+      '',
+      `- 최종 갱신: ${new Date().toLocaleString('ko-KR')}`,
+      `- 요약: **A등급 ${grouped.A.length}건** · **B등급 ${grouped.B.length}건** · **C등급 ${grouped.C.length}건**`,
+      ''
+    ];
+    ['A', 'B', 'C'].forEach((lv) => {
+      lines.push(`## ${levelLabel[lv]}`);
+      if (grouped[lv].length === 0) {
+        lines.push('- 등록된 리스크 없음');
+      } else {
+        lines.push('| 시나리오 | 예상 리스크 | 대응 방안 | 상태 |');
+        lines.push('|---|---|---|---|');
+        grouped[lv].forEach((r) => {
+          const escCell = (v) => String(v || '-').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+          lines.push(`| ${escCell(r.scenario)} | ${escCell(r.risk)} | ${escCell(r.mitigation)} | ${statusMap[r.status] || '모니터링'} |`);
+        });
+      }
+      lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  // ---- Unified Card Helpers (Role T/S/R/M, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
+  function getCardRole(doc) {
+    if (!doc) return 'S';
+    if (['T', 'S', 'R', 'M'].includes(doc.cardRole)) return doc.cardRole;
+    if (doc.cardKind === 'milestone') return 'M';
+    if (doc.cardKind === 'deliverable') return 'R';
+    if (doc.cardKind === 'task' || doc.cardKind === 'event' || doc.isTodayCore || /#할일|#todo\b/i.test(String(doc.tag || ''))) return 'T';
+    if (/#마일스톤|#milestone\b/i.test(String(doc.tag || ''))) return 'M';
+    if (/#산출물|#결과|#result\b/i.test(String(doc.tag || ''))) return 'R';
+    return 'S';
+  }
+
+  function setCardRole(doc, role, resultSubtype) {
+    if (!doc || !['T', 'S', 'R', 'M'].includes(role)) return false;
+    doc.cardRole = role;
+    if (role === 'T' && (!doc.cardKind || doc.cardKind === 'note')) doc.cardKind = 'task';
+    if (role === 'M') doc.cardKind = 'milestone';
+    if (role === 'R') {
+      doc.cardKind = 'deliverable';
+      if (resultSubtype && ['output', 'trial_error', 'mistake'].includes(resultSubtype)) {
+        doc.resultSubtype = resultSubtype;
+      } else if (!doc.resultSubtype) {
+        doc.resultSubtype = 'output';
+      }
+    }
+    if (role === 'S' && (doc.cardKind === 'deliverable' || doc.cardKind === 'milestone')) doc.cardKind = 'note';
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function setCardResultSubtype(doc, subtype) {
+    if (!doc || !['output', 'trial_error', 'mistake'].includes(subtype)) return false;
+    doc.cardRole = 'R';
+    doc.cardKind = 'deliverable';
+    doc.resultSubtype = subtype;
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function incrementCardReuse(docId) {
+    const doc = findNodeAndParent(docId)?.node;
+    if (!doc) return 0;
+    doc.reuseCount = Number(doc.reuseCount || 0) + 1;
+    touchNode(doc);
+    persistFS();
+    return doc.reuseCount;
+  }
+
+  function getRecommendedDeliverables(queryText = '', extraTags = []) {
+    const rawTokens = `${queryText || ''} ${(Array.isArray(extraTags) ? extraTags.join(' ') : String(extraTags || ''))}`
+      .toLowerCase()
+      .split(/[\s,#/_\-()\[\]]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+    const tokenSet = new Set(rawTokens);
+
+    const archivedProjects = getParaEntities('project', { onlyArchived: true });
+    const allProjects = getParaEntities('project');
+    const results = [];
+    const seenDoc = new Set();
+
+    const scanProjects = archivedProjects.length > 0 ? archivedProjects : allProjects;
+    scanProjects.forEach((proj) => {
+      const projHay = `${proj.name || ''} ${proj.summary || ''} ${proj.tag || ''}`.toLowerCase();
+      let projScore = 0;
+      tokenSet.forEach((tk) => {
+        if (projHay.includes(tk)) projScore += 3;
+      });
+
+      const docs = getProjectLinkedDocs(proj.id);
+      docs.forEach((doc) => {
+        if (seenDoc.has(doc.id)) return;
+        if (getCardRole(doc) !== 'R') return;
+        const docTags = getCardTags(doc).map((t) => t.toLowerCase());
+        const docHay = `${doc.name || ''} ${doc.summary || ''} ${docTags.join(' ')}`.toLowerCase();
+        let score = projScore + (proj.archived ? 2 : 0) + Math.min(3, Number(doc.reuseCount || 0));
+        tokenSet.forEach((tk) => {
+          if (docHay.includes(tk)) score += 4;
+        });
+        const citeBoost = getDeliverableCitationCount(doc.id) * 2;
+        if (tokenSet.size === 0 || (score + citeBoost) > (proj.archived ? 2 : 0)) {
+          seenDoc.add(doc.id);
+          results.push({ doc, project: proj, score: score + citeBoost, citations: getDeliverableCitationCount(doc.id) });
+        }
+      });
+    });
+
+    return results.sort((a, b) => (b.citations - a.citations) || (b.score - a.score) || (Number(b.doc.reuseCount || 0) - Number(a.doc.reuseCount || 0)));
+  }
+
+  // ---- Deliverable/Source Citation Count, Task <-> Reference Matching, Card <-> Requirement Linking, Difficulty & Urgency ----
+  function getDocReferencingTasks(refDocId, isVisibleFn = null) {
+    if (!refDocId) return [];
+    const seen = new Set();
+    const out = [];
+    (state.relations || []).forEach((r) => {
+      if (r.type !== 'reference') return;
+      let otherId = null;
+      if (r.targetId === refDocId) otherId = r.sourceId;
+      else if (r.sourceId === refDocId) otherId = r.targetId;
+      if (!otherId || seen.has(otherId)) return;
+      const node = findNodeAndParent(otherId)?.node;
+      if (!node || node.type !== 'doc') return;
+      if (typeof isVisibleFn === 'function' && !isVisibleFn(node)) return;
+      const role = getCardRole(node);
+      if (role === 'T' || role === 'M') {
+        seen.add(otherId);
+        out.push(node);
+      }
+    });
+    return out;
+  }
+
+  function getDeliverableCitationCount(docId) {
+    if (!docId) return 0;
+    const node = findNodeAndParent(docId)?.node;
+    const taskRefs = getDocReferencingTasks(docId).length;
+    const reuse = Number(node?.reuseCount || 0);
+    return taskRefs + reuse;
+  }
+
+  function getTaskReferencedDocs(taskDocId, isVisibleFn = null) {
+    if (!taskDocId) return [];
+    const seen = new Set();
+    const out = [];
+    (state.relations || []).forEach((r) => {
+      if (r.type !== 'reference') return;
+      let otherId = null;
+      if (r.sourceId === taskDocId) otherId = r.targetId;
+      else if (r.targetId === taskDocId) otherId = r.sourceId;
+      if (!otherId || seen.has(otherId)) return;
+      const node = findNodeAndParent(otherId)?.node;
+      if (!node || node.type !== 'doc') return;
+      if (typeof isVisibleFn === 'function' && !isVisibleFn(node)) return;
+      const role = getCardRole(node);
+      if (role === 'S' || role === 'R') {
+        seen.add(otherId);
+        out.push(node);
+      }
+    });
+    return out;
+  }
+
+  function toggleTaskReferenceDoc(taskDocId, refDocId) {
+    if (!taskDocId || !refDocId || taskDocId === refDocId) return false;
+    const existing = (state.relations || []).find(
+      (r) => r.type === 'reference' && (
+        (r.sourceId === taskDocId && r.targetId === refDocId) ||
+        (r.sourceId === refDocId && r.targetId === taskDocId)
+      )
+    );
+    if (existing) {
+      removeRelation(existing.id);
+      return false;
+    }
+    addRelation({ sourceId: taskDocId, targetId: refDocId, type: 'reference', label: '참조' });
+    return true;
+  }
+
+  function getCardLinkedRequirementIds(doc) {
+    if (!doc || !Array.isArray(doc.linkedReqIds)) return [];
+    return doc.linkedReqIds.filter(Boolean);
+  }
+
+  function toggleCardRequirementLink(doc, reqId) {
+    if (!doc || !reqId) return false;
+    if (!Array.isArray(doc.linkedReqIds)) doc.linkedReqIds = [];
+    const idx = doc.linkedReqIds.indexOf(reqId);
+    if (idx >= 0) {
+      doc.linkedReqIds.splice(idx, 1);
+      touchNode(doc);
+      persistFS();
+      return false;
+    }
+    doc.linkedReqIds.push(reqId);
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function getCardsLinkedToRequirement(projectId, reqId, isVisibleFn = null) {
+    if (!projectId || !reqId) return [];
+    const docs = getProjectLinkedDocs(projectId, isVisibleFn);
+    return docs.filter((d) => Array.isArray(d.linkedReqIds) && d.linkedReqIds.includes(reqId));
+  }
+
+  function setCardDifficulty(doc, diff) {
+    if (!doc) return;
+    doc.difficulty = ['easy', 'medium', 'hard'].includes(diff) ? diff : 'medium';
+    touchNode(doc);
+    persistFS();
+  }
+
+  function setCardUrgent(doc, flag) {
+    if (!doc) return;
+    doc.isUrgent = Boolean(flag);
+    touchNode(doc);
+    persistFS();
+  }
+
+  // ---- Life Goals (5), GTD Tags, Weekly Review, Project Hierarchy, Change Logs, Relation Export/Import ----
+  function persistLifeGoals() {
+    if (!activeUserEmail) return;
+    try { localStorage.setItem(getUserKeys(activeUserEmail).lifeGoals, JSON.stringify(state.lifeGoals || [])); } catch (_) {}
+    setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+  }
+
+  function saveLifeGoals(goalsArr) {
+    const clean = DEFAULT_LIFE_GOALS.map((def, idx) => {
+      const src = Array.isArray(goalsArr) ? (goalsArr[idx] || {}) : {};
+      return {
+        id: src.id || def.id,
+        title: String(src.title || '').trim(),
+        desc: String(src.desc || '').trim(),
+        color: src.color || def.color
+      };
+    });
+    state.lifeGoals = clean;
+    persistLifeGoals();
+    logChange({ category: 'goal', message: '인생 중요 목표 5가지 업데이트' });
+    return clean;
+  }
+
+  function getLifeGoalById(id) {
+    if (!id) return null;
+    return (state.lifeGoals || []).find((g) => g.id === id && g.title) || null;
+  }
+
+  function persistGtdTagOptions() {
+    if (!activeUserEmail) return;
+    try { localStorage.setItem(getUserKeys(activeUserEmail).gtdTagOptions, JSON.stringify(state.gtdTagOptions)); } catch (_) {}
+  }
+
+  function addCustomGtdTag(group, rawTag) {
+    if (!['contexts', 'times', 'energies'].includes(group)) return '';
+    let clean = String(rawTag || '').trim();
+    if (!clean) return '';
+    if (!clean.startsWith('@')) clean = `@${clean}`;
+    if (!state.gtdTagOptions[group]) state.gtdTagOptions[group] = [];
+    if (!state.gtdTagOptions[group].includes(clean)) {
+      state.gtdTagOptions[group].push(clean);
+      persistGtdTagOptions();
+    }
+    return clean;
+  }
+
+  function persistWeeklyReviewConfig() {
+    if (!activeUserEmail) return;
+    try { localStorage.setItem(getUserKeys(activeUserEmail).weeklyReview, JSON.stringify(state.weeklyReviewConfig)); } catch (_) {}
+  }
+
+  function updateWeeklyReviewConfig(patch = {}) {
+    state.weeklyReviewConfig = {
+      ...DEFAULT_WEEKLY_REVIEW_CONFIG,
+      ...(state.weeklyReviewConfig || {}),
+      ...patch,
+      checklist: {
+        ...DEFAULT_WEEKLY_REVIEW_CONFIG.checklist,
+        ...(state.weeklyReviewConfig?.checklist || {}),
+        ...(patch.checklist || {})
+      }
+    };
+    persistWeeklyReviewConfig();
+    return state.weeklyReviewConfig;
+  }
+
+  function getLocalYmd(d = new Date()) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function persistChangeLogs() {
+    if (!activeUserEmail) return;
+    try { localStorage.setItem(getUserKeys(activeUserEmail).changeLogs, JSON.stringify((state.changeLogs || []).slice(0, 400))); } catch (_) {}
+  }
+
+  function logChange({ category = 'general', projectName = '', message = '' }) {
+    if (!activeUserEmail || !message) return;
+    const now = new Date();
+    const entry = {
+      id: `log-${genId()}`,
+      date: getLocalYmd(now),
+      time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      ts: now.getTime(),
+      category: String(category || 'general'),
+      projectName: String(projectName || '').trim(),
+      message: String(message || '').trim()
+    };
+    if (!Array.isArray(state.changeLogs)) state.changeLogs = [];
+    state.changeLogs.unshift(entry);
+    if (state.changeLogs.length > 400) state.changeLogs.length = 400;
+    persistChangeLogs();
+  }
+
+  function getChangeLogsGroupedByDate(filterCat = 'all', query = '') {
+    const q = String(query || '').trim().toLowerCase();
+    const groups = new Map();
+    (state.changeLogs || []).forEach((log) => {
+      if (filterCat !== 'all' && log.category !== filterCat) return;
+      if (q && !`${log.projectName || ''} ${log.message || ''} ${log.date || ''}`.toLowerCase().includes(q)) return;
+      const d = log.date || '기타';
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d).push(log);
+    });
+    return Array.from(groups.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }
+
+  // ---- Project Hierarchy (Level 1 = Top, Drag & Drop Nesting / Unnesting) ----
+  function getProjectLevel(projectId) {
+    let level = 1;
+    let cur = findParaEntity(projectId);
+    const seen = new Set();
+    while (cur && cur.parentProjectId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const p = findParaEntity(cur.parentProjectId);
+      if (!p) break;
+      level++;
+      cur = p;
+      if (level > 10) break;
+    }
+    return level;
+  }
+
+  function isProjectAncestor(possibleAncestorId, targetId) {
+    let cur = findParaEntity(targetId);
+    const seen = new Set();
+    while (cur && cur.parentProjectId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.parentProjectId === possibleAncestorId) return true;
+      cur = findParaEntity(cur.parentProjectId);
+    }
+    return false;
+  }
+
+  function setProjectParent(childId, parentId = '') {
+    const child = findParaEntity(childId);
+    if (!child || child.paraType !== 'project') return false;
+    if (parentId && (parentId === childId || isProjectAncestor(childId, parentId))) return false;
+    child.parentProjectId = parentId ? String(parentId) : '';
+    child.updatedAt = Date.now();
+    persistParaEntities();
+    const parent = parentId ? findParaEntity(parentId) : null;
+    logChange({
+      category: 'project',
+      projectName: child.name,
+      message: parent
+        ? `프로젝트 계층 변경: "${child.name}" → "${parent.name}" 하위 (Lv.${getProjectLevel(child.id)})`
+        : `프로젝트 계층 해제: "${child.name}" 최상위 (Lv.1)`
+    });
+    return true;
+  }
+
+  // ---- GTD Next Actions & Current Running Tasks & Overdue->Waiting Auto-Sync ----
+  function isTaskCurrentlyRunning(doc, todayYmd = getLocalYmd()) {
+    if (!doc || doc.completed) return false;
+    if (getCardRole(doc) !== 'T') return false;
+    const s = String(doc.startDate || '').trim();
+    const e = String(doc.endDate || '').trim();
+    if (!s && !e) return false;
+    if (s && e) return todayYmd >= s && todayYmd <= e;
+    if (s) return todayYmd >= s;
+    return todayYmd <= e;
+  }
+
+  function addNextActionToDoc(doc, { text = '', context = '@PC', time = '@30분', energy = '@중간' }) {
+    if (!doc || !String(text || '').trim()) return null;
+    if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
+    const na = {
+      id: `na-${genId()}`,
+      text: String(text).trim(),
+      context: String(context || '@PC').trim(),
+      time: String(time || '@30분').trim(),
+      energy: String(energy || '@중간').trim(),
+      done: false,
+      createdAt: Date.now()
+    };
+    doc.nextActions.push(na);
+    touchNode(doc);
+    persistFS();
+    const rels = getRelationsForNode(doc.id);
+    const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+    logChange({
+      category: 'task',
+      projectName: proj?.name || '',
+      message: `다음 행동 추가 ("${doc.name.replace(/\.md$/i, '')}"): ${na.text} [${na.context} ${na.time} ${na.energy}]`
+    });
+    return na;
+  }
+
+  function toggleNextActionOnDoc(doc, naId) {
+    if (!doc || !Array.isArray(doc.nextActions)) return false;
+    const item = doc.nextActions.find((x) => x.id === naId);
+    if (!item) return false;
+    item.done = !item.done;
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function deleteNextActionOnDoc(doc, naId) {
+    if (!doc || !Array.isArray(doc.nextActions)) return false;
+    const before = doc.nextActions.length;
+    doc.nextActions = doc.nextActions.filter((x) => x.id !== naId);
+    if (doc.nextActions.length !== before) {
+      touchNode(doc);
+      persistFS();
+      return true;
+    }
+    return false;
+  }
+
+  function syncOverdueTasksToWaiting(todayYmd = getLocalYmd()) {
+    let movedCount = 0;
+    collectAllNodes(state.fileSystem).forEach((doc) => {
+      if (!doc || doc.type !== 'doc' || doc.completed) return;
+      if (getCardRole(doc) !== 'T') return;
+      if (doc.endDate && doc.endDate < todayYmd) {
+        if (doc.gtdStatus !== 'waiting' || !doc.missedToWaiting) {
+          doc.gtdStatus = 'waiting';
+          doc.missedToWaiting = true;
+          movedCount++;
+        }
+      } else if (doc.missedToWaiting && (!doc.endDate || doc.endDate >= todayYmd)) {
+        doc.missedToWaiting = false;
+        if (doc.gtdStatus === 'waiting' && !doc.delegatedTo) doc.gtdStatus = 'active';
+      }
+    });
+    if (movedCount > 0) persistFS({ silent: true });
+    return movedCount;
+  }
+
+  function getProjectOverdueMissedTasks(projectId, visibilityFilter = null, todayYmd = getLocalYmd()) {
+    return getProjectLinkedDocs(projectId, visibilityFilter).filter((d) =>
+      !d.completed && getCardRole(d) === 'T' && ((d.endDate && d.endDate < todayYmd) || d.missedToWaiting)
+    );
+  }
+
+  function getProjectNextActionEntries(projectId, visibilityFilter = null) {
+    const docs = projectId
+      ? getProjectLinkedDocs(projectId, visibilityFilter)
+      : collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc' && (!visibilityFilter || visibilityFilter(n)));
+    const entries = [];
+    const todayYmd = getLocalYmd();
+    docs.forEach((doc) => {
+      if (doc.completed) return;
+      const rels = getRelationsForNode(doc.id);
+      const proj = projectId
+        ? findParaEntity(projectId)
+        : ((rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null);
+      const running = isTaskCurrentlyRunning(doc, todayYmd);
+      // 1. Explicit sub nextActions on this doc
+      if (Array.isArray(doc.nextActions)) {
+        doc.nextActions.forEach((na) => {
+          if (na.done) return;
+          entries.push({
+            kind: 'sub-action',
+            id: na.id,
+            text: na.text,
+            context: na.context || '@PC',
+            time: na.time || '@30분',
+            energy: na.energy || '@중간',
+            doc,
+            project: proj,
+            isRunningTask: running
+          });
+        });
+      }
+      // 2. Standalone next action card (gtdStatus === 'next')
+      if (doc.gtdStatus === 'next' && getCardRole(doc) === 'T') {
+        entries.push({
+          kind: 'card-action',
+          id: `card-${doc.id}`,
+          text: String(doc.name || '').replace(/\.md$/i, ''),
+          context: doc.gtdContext || '@PC',
+          time: doc.gtdTime || '@30분',
+          energy: doc.gtdEnergy || '@중간',
+          doc,
+          project: proj,
+          isRunningTask: running
+        });
+      }
+    });
+    return entries;
+  }
+
+  // ---- Local Folder Relation File Export & Import (Skipping Missing Files Silently!) ----
+  function getNodeRelativePathString(nodeId) {
+    const pathNodes = getPathToNode(nodeId) || [];
+    if (pathNodes.length <= 1) return '';
+    return pathNodes.slice(1).map((n) => n.name).join('/');
+  }
+
+  function buildRelationsExportPayload() {
+    const docMetaById = {};
+    collectAllNodes(state.fileSystem).forEach((n) => {
+      if (!n || n.id === 'root') return;
+      docMetaById[n.id] = {
+        id: n.id,
+        name: n.name,
+        type: n.type,
+        relPath: getNodeRelativePathString(n.id),
+        cardRole: n.type === 'doc' ? getCardRole(n) : undefined,
+        resultSubtype: n.resultSubtype || undefined,
+        isTodayCore: Boolean(n.isTodayCore) || undefined,
+        customTags: Array.isArray(n.customTags) ? n.customTags : undefined,
+        startDate: n.startDate || undefined,
+        endDate: n.endDate || undefined,
+        gtdStatus: n.gtdStatus || undefined,
+        gtdContext: n.gtdContext || undefined,
+        gtdTime: n.gtdTime || undefined,
+        gtdEnergy: n.gtdEnergy || undefined,
+        nextActions: Array.isArray(n.nextActions) && n.nextActions.length ? n.nextActions : undefined,
+        extractStage: n.extractStage || undefined,
+        reuseCount: n.reuseCount || undefined
+      };
+    });
+
+    const exportedRelations = (state.relations || []).map((r) => {
+      const s = resolveAnyNode(r.sourceId);
+      const t = resolveAnyNode(r.targetId);
+      return {
+        id: r.id,
+        type: r.type,
+        label: r.label || '',
+        sourceKind: s?.type === 'para-entity' ? 'para' : 'node',
+        sourceId: r.sourceId,
+        sourcePath: s?.type === 'para-entity' ? s.id : getNodeRelativePathString(r.sourceId),
+        sourceName: s?.name || '',
+        targetKind: t?.type === 'para-entity' ? 'para' : 'node',
+        targetId: r.targetId,
+        targetPath: t?.type === 'para-entity' ? t.id : getNodeRelativePathString(r.targetId),
+        targetName: t?.name || ''
+      };
+    });
+
+    return {
+      format: 'secondbrain-relations-v1',
+      exportedAt: new Date().toISOString(),
+      paraEntities: state.paraEntities || [],
+      lifeGoals: state.lifeGoals || [],
+      fileMeta: Object.values(docMetaById),
+      relations: exportedRelations
+    };
+  }
+
+  function importRelationsExportPayload(payload) {
+    if (!payload || !Array.isArray(payload.relations)) {
+      throw new Error('올바른 관계 파일(.json) 형식이 아닙니다.');
+    }
+
+    // Build lookup index of existing files in current workspace/local folder
+    const allNodes = collectAllNodes(state.fileSystem);
+    const byId = new Map();
+    const byPath = new Map();
+    const byName = new Map();
+    allNodes.forEach((n) => {
+      byId.set(n.id, n);
+      const rp = getNodeRelativePathString(n.id).toLowerCase();
+      if (rp) byPath.set(rp, n);
+      const nm = String(n.name || '').toLowerCase();
+      if (nm && !byName.has(nm)) byName.set(nm, n);
+    });
+
+    // 1. Merge PARA entities
+    let paraAdded = 0;
+    const paraIdRemap = new Map();
+    (payload.paraEntities || []).forEach((ent) => {
+      if (!ent || !ent.name) return;
+      const existing = findParaEntity(ent.id) || (state.paraEntities || []).find(
+        (e) => e.paraType === ent.paraType && String(e.name).toLowerCase() === String(ent.name).toLowerCase()
+      );
+      if (existing) {
+        paraIdRemap.set(ent.id, existing.id);
+      } else {
+        const clone = normalizeParaEntityFields(JSON.parse(JSON.stringify(ent)));
+        state.paraEntities.push(clone);
+        paraIdRemap.set(ent.id, clone.id);
+        paraAdded++;
+      }
+    });
+    if (paraAdded > 0) {
+      ensureParaNumbers();
+      persistParaEntities();
+    }
+
+    // 2. Restore file metadata only for files that actually exist in current folder (ignore missing!)
+    let metaApplied = 0;
+    let missingFiles = 0;
+    (payload.fileMeta || []).forEach((fm) => {
+      const node = byId.get(fm.id)
+        || (fm.relPath ? byPath.get(String(fm.relPath).toLowerCase()) : null)
+        || (fm.name ? byName.get(String(fm.name).toLowerCase()) : null);
+      if (!node) {
+        missingFiles++;
+        return; // 지정 폴더에 파일이 없으면 무시하고 넘어감
+      }
+      if (fm.cardRole) node.cardRole = fm.cardRole;
+      if (fm.resultSubtype) node.resultSubtype = fm.resultSubtype;
+      if (fm.isTodayCore !== undefined) node.isTodayCore = Boolean(fm.isTodayCore);
+      if (Array.isArray(fm.customTags)) node.customTags = fm.customTags;
+      if (fm.startDate) node.startDate = fm.startDate;
+      if (fm.endDate) node.endDate = fm.endDate;
+      if (fm.gtdStatus) node.gtdStatus = fm.gtdStatus;
+      if (fm.gtdContext) node.gtdContext = fm.gtdContext;
+      if (fm.gtdTime) node.gtdTime = fm.gtdTime;
+      if (fm.gtdEnergy) node.gtdEnergy = fm.gtdEnergy;
+      if (Array.isArray(fm.nextActions)) node.nextActions = fm.nextActions;
+      if (fm.extractStage) node.extractStage = fm.extractStage;
+      if (fm.reuseCount) node.reuseCount = fm.reuseCount;
+      metaApplied++;
+    });
+
+    // 3. Restore relations only when BOTH endpoints exist (skip missing files silently!)
+    let relRestored = 0;
+    let relSkippedMissing = 0;
+    const resolveEndpoint = (kind, id, relPath, name) => {
+      if (kind === 'para') {
+        const mapped = paraIdRemap.get(id) || id;
+        return findParaEntity(mapped)?.id || null;
+      }
+      const node = byId.get(id)
+        || (relPath ? byPath.get(String(relPath).toLowerCase()) : null)
+        || (name ? byName.get(String(name).toLowerCase()) : null);
+      return node ? node.id : null;
+    };
+
+    (payload.relations || []).forEach((r) => {
+      const sId = resolveEndpoint(r.sourceKind, r.sourceId, r.sourcePath, r.sourceName);
+      const tId = resolveEndpoint(r.targetKind, r.targetId, r.targetPath, r.targetName);
+      if (!sId || !tId) {
+        relSkippedMissing++;
+        return; // 파일이 없으면 조용히 무시하고 넘어감
+      }
+      if (addRelation({ sourceId: sId, targetId: tId, type: r.type, label: r.label || '' })) {
+        relRestored++;
+      }
+    });
+
+    if (metaApplied > 0) persistFS();
+    logChange({
+      category: 'relation',
+      message: `관계 파일 불러오기: 관계 ${relRestored}건 복원 (미존재 파일 ${relSkippedMissing}건 무시)`
+    });
+    return { paraAdded, metaApplied, relRestored, relSkippedMissing, missingFiles };
+  }
+
+  function getActiveTodayCoreDocs() {
+    return collectAllNodes(state.fileSystem)
+      .filter((n) => n && n.type === 'doc' && Boolean(n.isTodayCore) && !n.completed)
+      .sort((a, b) => {
+        const oa = Number.isFinite(Number(a.coreOrder)) ? Number(a.coreOrder) : 9999;
+        const ob = Number.isFinite(Number(b.coreOrder)) ? Number(b.coreOrder) : 9999;
+        if (oa !== ob) return oa - ob;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+  }
+
+  function setCardTodayCore(doc, flag, timeStr) {
+    if (!doc) return false;
+    const nextFlag = Boolean(flag);
+    if (nextFlag && !doc.isTodayCore && !doc.completed) {
+      const current = getActiveTodayCoreDocs().filter((d) => d.id !== doc.id);
+      if (current.length >= 3) {
+        return false; // Max 3 Today's Core limit
+      }
+      doc.coreOrder = current.length;
+    }
+    doc.isTodayCore = nextFlag;
+    if (timeStr !== undefined) doc.coreTime = String(timeStr || '').trim();
+    if (doc.isTodayCore && !doc.cardRole) doc.cardRole = 'T';
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function moveTodayCoreOrder(docId, delta) {
+    const list = getActiveTodayCoreDocs();
+    const idx = list.findIndex((d) => d.id === docId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return false;
+    const [moved] = list.splice(idx, 1);
+    list.splice(targetIdx, 0, moved);
+    list.forEach((d, i) => { d.coreOrder = i; touchNode(d); });
+    persistFS();
+    return true;
+  }
+
+  function setCardNotice(doc, flag) {
+    if (!doc) return;
+    doc.isProjectNotice = Boolean(flag);
+    touchNode(doc);
+    persistFS();
+  }
+
+  // ---- Hierarchical PARA Card Numbering: [P-01-01-01], [A-01-01], [R-01-01], [AR-P-01-01], [AR-A-01-01], [AR-R-01-01] ----
+  function pad2(n) {
+    return String(Math.max(1, Number(n) || 1)).padStart(2, '0');
+  }
+
+  function getCardHierarchyCode(doc) {
+    if (!doc || doc.type !== 'doc') return '';
+    // Walk up parent chain to root doc
+    const chain = [];
+    const seen = new Set();
+    let cur = doc;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.unshift(cur);
+      if (cur.parentCardId) {
+        cur = findNodeAndParent(cur.parentCardId)?.node || null;
+      } else {
+        break;
+      }
+    }
+    const rootDoc = chain[0] || doc;
+    const rels = getRelationsForNode(rootDoc.id);
+    let primaryEnt = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node
+      || (rels.areas || []).find((x) => x.node?.type === 'para-entity')?.node
+      || (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node
+      || (rels.archives || []).find((x) => x.node?.type === 'para-entity')?.node
+      || null;
+
+    if (!primaryEnt) {
+      const allUnassigned = getUnassignedNodes()
+        .filter((d) => !d.parentCardId)
+        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      const rootIdx = Math.max(0, allUnassigned.findIndex((d) => d.id === rootDoc.id)) + 1;
+      const segs = ['IN', pad2(rootIdx)];
+      for (let i = 1; i < chain.length; i++) {
+        const siblings = getSubCards(chain[i - 1].id).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        const cIdx = Math.max(0, siblings.findIndex((s) => s.id === chain[i].id)) + 1;
+        segs.push(pad2(cIdx));
+      }
+      return `[${segs.join('-')}]`;
+    }
+
+    const baseType = primaryEnt.paraType || 'project';
+    const typeCode = baseType === 'area' ? 'A' : (baseType === 'resource' ? 'R' : 'P');
+    const prefix = primaryEnt.archived ? `AR-${typeCode}` : typeCode;
+    const sameList = getParaEntities(baseType, primaryEnt.archived ? { onlyArchived: true } : { onlyActive: true })
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const entIdx = Math.max(0, sameList.findIndex((e) => e.id === primaryEnt.id)) + 1;
+
+    // Root cards in this entity
+    const entDocs = getProjectLinkedDocs(primaryEnt.id);
+    const entIdSet = new Set(entDocs.map((d) => d.id));
+    const entRoots = entDocs
+      .filter((d) => !d.parentCardId || !entIdSet.has(d.parentCardId))
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const rootIdx = Math.max(0, entRoots.findIndex((d) => d.id === rootDoc.id)) + 1;
+
+    const segs = [prefix, pad2(entIdx), pad2(rootIdx)];
+    for (let i = 1; i < chain.length; i++) {
+      const siblings = getSubCards(chain[i - 1].id).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      const cIdx = Math.max(0, siblings.findIndex((s) => s.id === chain[i].id)) + 1;
+      segs.push(pad2(cIdx));
+    }
+    return `[${segs.join('-')}]`;
+  }
+
+  // ---- Built-in "세컨드 브레인" Project + v0.1 Requirements & Changelog MD Document ----
+  function ensureBuiltInVersionProject() {
+    const existingProj = getParaEntities('project', { onlyActive: false })
+      .find((p) => String(p.name || '').trim() === '세컨드 브레인');
+    const proj = existingProj || declareParaEntity({
+      paraType: 'project',
+      name: '세컨드 브레인',
+      summary: '세컨드 브레인 OS 버전별 요구사항 및 기능 개선 이력 관리 (v0.1~)',
+      status: 'active',
+      progress: 80
+    });
+    if (!proj) return null;
+
+    const docName = '세컨드브레인_v0.1_요구사항_및_수정사항.md';
+    const allDocs = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc');
+    const existingDoc = allDocs.find((d) => d.name === docName);
+    if (!existingDoc) {
+      const targetFolder = (state.fileSystem.children || []).find((c) => c.type === 'folder') || state.fileSystem;
+      if (!Array.isArray(targetFolder.children)) targetFolder.children = [];
+      const v01Content = [
+        '# 세컨드 브레인 v0.1 — 요구사항 및 수정사항 이력',
+        '',
+        '> 기준일: 2026-11-27 | 현재 버전: **v0.1**',
+        '',
+        '## v0.1 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 마크다운 에디터 | `-` 말머리 즉시 입력·종료(Backspace/Enter), 줄간격 통일, 글자크기·자간·정렬·표 툴바, 프리뷰 `\\` 수식·`@`/`@@` 호출, PDF 추출, 노란 테두리 제거 | Zed 분할 에디터에 말머리 모드, 타이포/정렬/표 툴바, 프리뷰 직접 `\\` 수식 & `@`/`@@` 팝업, PDF 인쇄 추출, `outline:none` 적용 | 완료 |',
+        '| 2 | 나만의 나무위키 | 자료(S) 카드와 통합, `@`=자료(위키) / `@@`=할일·마일스톤(기간·프로젝트 필터), 새창 열기, 자료 분류함 카테고리 연동 | 자료(S) 카드 ↔ 나무위키 양방향 연동, `@@` 필터 팝업, 독립 OS 윈도우 실행, Resource 분류 카테고리 동기화 | 완료 |',
+        '| 3 | 프로그램 UI | 멀티 프로세스 최소화 태스크바 (창 내려감/복원) | 하단 글래스 태스크바 상시 표시로 멀티 윈도우 전환·최소화·복원 지원 | 완료 |',
+        '| 4 | 탐색기 | 로켓 등 이모티콘 제거, `[P-00-00-00]`/`[AR-P-00]` 계층 넘버링, PARA 트리 `(+)/(-)` | PARA/파일 이모티콘 전면 제거, `getCardHierarchyCode()` 계층 넘버링 적용, `(+)`/`(-)` 토글 적용 | 완료 |',
+        '| 5 | 프로젝트 관리 | 새 프로젝트 모달 하단 잘림 수정, 평가기준·리스크 제거, 프로젝트 공지 최상단 고정 + 금색 테두리 | 모달 스크롤 수정, 평가기준/리스크 제거, `📢 프로젝트 공지` 최상단 고정 및 금색 테두리 구현 | 완료 |',
+        '| 6 | 변경이력 | 나무위키 문서 추가/제거 이력 포함 | 위키 생성·삭제 시 `BrainStore.logChange(wiki)` 자동 기록 | 완료 |',
+        '| 7 | 앱 정리 | PDF 변환기 앱 삭제 | 메뉴·도크·런처 및 `js/pdf-converter.js` 완전 제거 | 완료 |',
+        '| 8 | 라이트 모드 | 라이트 모드에서 탐색기 다크 고정 및 글자 가시성 개선 | 라이트/다크 테마 분기 스타일 적용으로 가시성 복구 | 완료 |',
+        '| 9 | 오늘의 핵심 | 1등 빨간·2등 금색·3등 파란 테두리 + 위아래 순서 이동 | 1/2/3등 테두리 색상 및 `↑`/`↓` 순서 이동 구현 | 완료 |',
+        '| 10 | 오늘의 핵심 제한 | 최대 3개 초과 등록 차단 | `setCardTodayCore` 및 빠른 입력에서 3개 초과 시 차단·안내 | 완료 |',
+        '| 11 | 수신함 UI | 카드 간격 확대 | 수신함 카드 간격(`gap`) 및 내부 여백 확대 | 완료 |',
+        '| 12 | 나무위키 핵심 | `핵심` 소제목 전용 구획 + `@` 링크 호버 시 핵심만 미리보기 | 위키 `핵심(coreSummary)` 구획 및 호버 프리뷰 카드 구현 | 완료 |'
+      ].join('\n');
+      const vDoc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: docName,
+        icon: '📄',
+        tag: '#v0.1 #요구사항 #수정사항',
+        customTags: ['v0.1', '요구사항', '수정사항'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.1 12대 기능 개선(마크다운·나무위키·탐색기 넘버링·프로젝트 공지·오늘의 핵심 1/2/3등) 통합 추적 문서',
+        summary: v01Content,
+        link: ''
+      });
+      targetFolder.children.unshift(vDoc);
+      addRelation({ sourceId: vDoc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.2 Changelog MD Document
+    const v02Name = '세컨드브레인_v0.2_요구사항_및_수정사항.md';
+    const allDocs2 = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc');
+    const targetFolder2 = (state.fileSystem.children || []).find((c) => c.type === 'folder') || state.fileSystem;
+    if (!Array.isArray(targetFolder2.children)) targetFolder2.children = [];
+
+    if (!allDocs2.some((d) => d.name === v02Name)) {
+      const v02Content = [
+        '# 세컨드 브레인 v0.2 — 요구사항 및 수정사항 이력',
+        '',
+        '> 기준일: 2026-11-27 | 현재 버전: **v0.2** | 보안 기준: **100% 오프라인 · CDR(무해화) 준수**',
+        '',
+        '## v0.2 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 마크다운 복사 | MD 내용 전체를 MD 문법 원문으로 클립보드 복사 | Zed 에디터 툴바 및 나만의 나무위키 상단에 `📋 MD 복사` 버튼 추가 | 완료 |',
+        '| 2 | 홈 구글캘린더 뷰 & 길이조절 | 일간·3일·7일·월 뷰 전환 + 시간블럭 길이 조절 | 홈 위젯 `일간/3일/7일/월` 전환 및 15분 단위 블록 하단 드래그 리사이즈 적용 | 완료 |',
+        '| 3 | 할일 → 캘린더 드래그 | 캘린더 상단·오늘의 핵심·수신함 할일 카드를 시간표로 드래그 배치 | `오늘·종일` 칩, `오늘의 핵심`, `수신함` 카드 모두 시간표 셀로 직접 드래그·드롭 배치 지원 | 완료 |',
+        '| 4 | 수신함 PARA 그루핑 | 프로젝트별·영역별·자료별·미분류 그루핑 | 홈 수신함 및 전체 수신함 뷰에 `프로젝트 / 영역 / 자료 / 미분류` 자동 그루핑 적용 | 완료 |',
+        '| 5 | QR 내보내기 · CSV 복원 | 오늘 변경이력 + 프로젝트·영역·자료·아카이브 QR 내보내기 및 다른 로컬 PC 복원 (CDR 안전) | 외부 통신 0건 순수 로컬 ISO/IEC 18004 QR 인코더 + 수식 인젝션 방어 RFC-4180 CSV 내보내기/멀티프레임 복원 엔진(`js/qr-sync.js`) 구현 | 완료 |',
+        '| 6 | AI 보고서 나무위키 규범 | AI에게 붙여넣어 보고서를 나무위키 규격으로 작성하는 가이드 카드 + 안전 HTML 삽입 | `AI_보고서_나무위키_작성_규범_가이드.md` 자료 카드 자동 생성 + CDR 무해화 HTML 렌더러(`html-render`, `<details>`) 적용 | 완료 |'
+      ].join('\n');
+      const v02Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v02Name,
+        icon: '',
+        tag: '#v0.2 #요구사항 #수정사항 #CDR',
+        customTags: ['v0.2', '요구사항', '수정사항', 'CDR'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.2 6대 개선(MD 원문 복사, 홈 캘린더 일/3일/7일/월·드래그·리사이즈, 수신함 PARA 그루핑, CDR 안전 오프라인 QR/CSV 복원, AI 보고서 규범 가이드)',
+        summary: v02Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v02Doc);
+      addRelation({ sourceId: v02Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed AI Report -> Personal Wiki Style Guide Card (Ready-to-paste Prompt + Safe HTML & CDR Rules)
+    const guideName = 'AI_보고서_나무위키_작성_규범_가이드.md';
+    if (!allDocs2.some((d) => d.name === guideName)) {
+      const guideContent = [
+        '# AI 보고서 → 나만의 나무위키 작성 규범 가이드',
+        '',
+        '> 아래 **[AI 복사용 프롬프트]**를 그대로 복사(우측 상단 `📋 MD 복사` 활용)해서 AI에게 붙여넣은 뒤, 주제나 원문을 주면 세컨드 브레인 나무위키에 즉시 스며드는 보고서가 생성됩니다.',
+        '',
+        '## 1. AI에게 그대로 붙여넣는 프롬프트 템플릿',
+        '',
+        '```markdown',
+        '당신은 내 개인 지식 베이스(세컨드 브레인 · 나만의 나무위키)에 저장할 기술/업무 보고서를 작성하는 전문가입니다.',
+        '아래 규범을 반드시 지켜 순수 마크다운(Markdown) 원문으로 출력해 주세요.',
+        '',
+        '[작성 규범]',
+        '1. 첫 문단에 반드시 `> 핵심 요약:`으로 시작하는 1~2줄 핵심 결론을 작성한다. (위키 상단 핵심란 및 링크 호버 미리보기용)',
+        '2. 제목 계층은 `# 문서 제목`, `## 대분류`, `### 소분류` 3단계까지만 사용한다. (우측 목차 TOC 자동 연동)',
+        '3. 목록은 `- ` 하이픈 말머리를 사용하고, 문단과 표 사이에는 빈 줄을 1줄씩 둔다.',
+        '4. 비교·일정·수치는 반드시 표준 마크다운 표(`| 항목 | 내용 | 비고 |`)로 정리한다.',
+        '5. 수식은 인라인 `$...$`, 블록 `$$ ... $$` LaTeX 문법을 사용한다.',
+        '6. 연관된 다른 지식/자료 문서는 `@[자료제목]`, 연관된 실행 할일은 `@@[할일제목]` 형식으로 표기한다.',
+        '7. 접기/펼치기나 강조 박스가 필요하면 아래 CDR 안전 정적 HTML만 제한적으로 사용한다:',
+        '   - `<details><summary>상세 보기</summary>내용</details>`',
+        '   - ```html-render 코드블록 안의 정적 `<table>`, `<div>`, `<span>`, `<mark>`, `<kbd>`',
+        '8. 보안(CDR) 금지 사항: `<script>`, `<iframe>`, `<object>`, `<embed>`, `<form>`, `onclick/onerror` 이벤트 속성, 외부 URL 리소스(`http://...`)는 절대 포함하지 않는다.',
+        '```',
+        '',
+        '## 2. HTML 삽입 가능 여부 및 CDR 보안 지침',
+        '',
+        '| 구분 | 허용 여부 | 설명 |',
+        '|---|---|---|',
+        '| `<details>` / `<summary>` | 허용 (안전) | 긴 부록·로그·참고 표를 접어두는 아코디언 UI로 자동 렌더링 |',
+        '| `html-render` 블록 내 정적 HTML | 허용 (자동 무해화) | `<div>`, `<span>`, `<table>`, `<mark>`, `<kbd>` 등 정적 구조 태그만 허용 |',
+        '| `<script>`, `<iframe>`, `on*` 속성 | **차단 (CDR 자동 제거)** | 사내 CDR 보안 정책 준수를 위해 실행형 태그·이벤트 핸들러·`javascript:` URI는 렌더링 전 DOM 파서에서 완전 제거 |',
+        '| 외부 네트워크 이미지/CDN 호출 | **권장 안 함** | 폐쇄망·사내망에서 깨지거나 외부 유출 위험이 있으므로 로컬 이미지 업로드(`🖼️ 이미지`) 사용 |',
+        '',
+        '## 3. 안전 HTML 접기 블록 예시 (실제 동작 확인)',
+        '',
+        '<details><summary>▶ 클릭하여 CDR 보안 준수 체크리스트 펼치기</summary><p>1. 외부 API·CDN 호출 0건 (오프라인 완결 동작)<br>2. QR/CSV 내보내기 시 수식 인젝션(=, +, -, @) 자동 무해화<br>3. HTML 렌더링 시 DOM 화이트리스트 기반 스크립트·이벤트 속성 완전 제거</p></details>'
+      ].join('\n');
+      const guideDoc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: guideName,
+        icon: '',
+        tag: '#AI가이드 #나무위키규범 #CDR보안',
+        customTags: ['AI가이드', '나무위키규범', 'CDR보안'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: 'AI에게 보고서를 요청할 때 붙여넣는 나무위키 표준 프롬프트 규범 및 CDR 안전 정적 HTML(<details>, html-render) 사용 가이드',
+        summary: guideContent,
+        link: ''
+      });
+      targetFolder2.children.unshift(guideDoc);
+      addRelation({ sourceId: guideDoc.id, targetId: proj.id, type: 'project', label: 'AI 작성 규범' });
+      persistFS();
+    }
+
+    // Seed "LaTeX 수식 기호 레퍼런스" from user's attached HTML into Personal Wiki ("공학 노트" Resource)
+    const latexRefName = 'LaTeX_수식_기호_레퍼런스.md';
+    if (!allDocs2.some((d) => d.name === latexRefName)) {
+      const existingEngRes = getParaEntities('resource', { onlyActive: false })
+        .find((r) => String(r.name || '').trim() === '공학 노트');
+      const engRes = existingEngRes || declareParaEntity({
+        paraType: 'resource',
+        name: '공학 노트',
+        summary: '열유체공학 · 수학 · LaTeX 수식 레퍼런스 모음'
+      });
+
+      const latexRefContent = [
+        '# LaTeX 수식 기호 레퍼런스',
+        '',
+        '> 열유체공학 전공 문서 및 일반 수학 공식을 작성할 때 필요한 핵심 **LaTeX 명령어 모음**입니다.',
+        '',
+        '## 1. 열유체 수식 기호',
+        '',
+        '유체역학 및 열전달에서 가장 빈번하게 쓰이는 기호, 유량(dot), 상태량, 무차원수 목록입니다.',
+        '',
+        '| 분류 | 명령어 | 기호 (렌더링) | 설명 |',
+        '|---|---|---|---|',
+        '| 유량 및 평균 | `\\dot{m}` | $\\dot{m}$ | 질량 유량 |',
+        '| 유량 및 평균 | `\\dot{V}` | $\\dot{V}$ | 체적 유량 (또는 $Q$) |',
+        '| 유량 및 평균 | `\\dot{Q}` | $\\dot{Q}$ | 열전달률 |',
+        '| 유량 및 평균 | `\\dot{W}` | $\\dot{W}$ | 일률, 동력 |',
+        '| 유량 및 평균 | `\\vec{V}` | $\\vec{V}$ | 속도 벡터 |',
+        '| 유량 및 평균 | `\\bar{h}` | $\\bar{h}$ | 평균 대류열전달계수 |',
+        '| 열전달 (Heat Transfer) | `q\'\'` 또는 `q^{\\prime\\prime}` | $q\'\'$ | 열유속 (단위 면적당) |',
+        '| 열전달 (Heat Transfer) | `k`, `h`, `U` | $k$, $h$, $U$ | 열전도율, 대류열전달계수, 총괄계수 |',
+        '| 열전달 (Heat Transfer) | `\\alpha`, `\\epsilon` | $\\alpha$, $\\epsilon$ | 열확산계수, 방사율 |',
+        '| 열전달 (Heat Transfer) | `\\sigma` | $\\sigma$ | 스테판-볼츠만 상수 |',
+        '| 유체역학 및 미적분 | `\\rho`, `\\mu`, `\\nu` | $\\rho$, $\\mu$, $\\nu$ | 밀도, 점성계수, 동점성계수 |',
+        '| 유체역학 및 미적분 | `\\tau_w` | $\\tau_w$ | 벽면 전단응력 |',
+        '| 유체역학 및 미적분 | `\\nabla P`, `\\Delta P_{friction}` | $\\nabla P$, $\\Delta P_{friction}$ | 압력 구배, 마찰 압력 강하 |',
+        '| 유체역학 및 미적분 | `\\frac{D\\vec{V}}{Dt}` | $\\frac{D\\vec{V}}{Dt}$ | 물질 도함수 |',
+        '| 상태량 및 무차원수 | `c_p`, `c_v` | $c_p$, $c_v$ | 정압 비열, 정적 비열 |',
+        '| 상태량 및 무차원수 | `\\eta_{th}`, `COP_{HP}` | $\\eta_{th}$, $COP_{HP}$ | 열효율, 성적계수 |',
+        '| 상태량 및 무차원수 | `\\mathrm{Re}`, `\\mathrm{Nu}` | $\\mathrm{Re}$, $\\mathrm{Nu}$ | 레이놀즈수, 누셀트수 (정자체) |',
+        '',
+        '## 2. 수학 대형 연산자 (Big Operators)',
+        '',
+        '| 분류 | 명령어 | 기호 (렌더링) | 설명 |',
+        '|---|---|---|---|',
+        '| 적분 (Integrals) | `\\int`, `\\iint`, `\\oint` | $\\int$, $\\iint$, $\\oint$ | 부정적분, 이중적분, 선적분 |',
+        '| 적분 (Integrals) | `\\int_{a}^{b}` | $\\int_{a}^{b}$ | 정적분 (아래끝 a, 위끝 b) |',
+        '| 적분 (Integrals) | `\\sum`, `\\prod` | $\\sum$, $\\prod$ | 합계(시그마), 연속 곱(파이) |',
+        '| 극한 및 논리 연산 | `\\lim_{x \\to \\infty}` | $\\lim_{x \\to \\infty}$ | 극한 (화살표 및 무한대) |',
+        '| 극한 및 논리 연산 | `\\bigcup`, `\\bigcap` | $\\bigcup$, $\\bigcap$ | 대형 합집합, 교집합 |',
+        '',
+        '## 💡 첨자 입력 시 필수 주의사항',
+        '',
+        '> 연산자 뒤에 아래첨자(`_`)와 위첨자(`^`)를 사용하여 범위를 지정할 때, 묶이는 조건이 2글자 이상이면 반드시 **중괄호 `{}`**로 감싸주어야 문자가 쪼개지지 않고 기호 위아래로 정확하게 배치됩니다.',
+        '',
+        '- **잘못된 예:** `\\sum_i=1^n`',
+        '- **올바른 예:** `\\sum_{i=1}^{n}` → $\\sum_{i=1}^{n}$'
+      ].join('\n');
+
+      const latexDoc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: latexRefName,
+        icon: '',
+        tag: '#수학 #열유체 #LaTeX #공학노트',
+        customTags: ['수학', '열유체', 'LaTeX', '공학노트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '열유체공학(유량·열전달·유체역학·무차원수) 및 수학 대형 연산자(적분·시그마·극한·집합) 핵심 LaTeX 명령어 레퍼런스',
+        summary: latexRefContent,
+        link: ''
+      });
+      targetFolder2.children.unshift(latexDoc);
+      if (engRes) addRelation({ sourceId: latexDoc.id, targetId: engRes.id, type: 'resource', label: '공학 노트' });
+      addRelation({ sourceId: latexDoc.id, targetId: proj.id, type: 'project', label: '수식 레퍼런스' });
+      persistFS();
+    }
+
+    // Seed v0.3 Changelog MD Document into Personal Wiki (auto-updated per release)
+    const v03Name = '세컨드브레인_v0.3_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => d.name === v03Name)) {
+      const v03Content = [
+        '# 세컨드 브레인 v0.3 — 요구사항 및 수정사항 이력',
+        '',
+        '> 기준일: 2026-11-27 | 현재 버전: **v0.3**',
+        '',
+        '## v0.3 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | QR 내보내기 | A4 그래픽 배치판에서 직접 드래그앤드랍으로 QR 위치·크기 구성 후 PDF 출력 | `210×297mm` 1:1 그래픽 A4 스테이지, 드래그 이동·모서리 크기 조절·빠른 프리셋·정확 좌표 PDF 인쇄 구현 | 완료 |',
+        '| 2 | 나만의 나무위키 | `핵심`에서 호버 안내 문구 제거, `핵심` 글자 장평 확대, 업데이트 이력 나무위키 자동 반영 | `핵심` 타이틀 정제 + 장평(`scaleX`·`letter-spacing`) 확대 + v0.3 이력 자동 등록 | 완료 |',
+        '| 3 | 빠른 메모 | 제목·시간 칸 제거, 넓은 기록 텍스트박스, 저장 후 세부 속성(자료/할일·기간·프로젝트) 지정 | 초간단 대형 텍스트박스 캡처 + 저장 직후 1클릭 세부 속성 지정 바 추가 | 완료 |',
+        '| 4 | 오늘의 핵심 · 오늘 할일 · 프로젝트 | 오늘의 핵심/오늘 할일 `⚙️ 표시` 설정 추가, 프로젝트 `진행중/대기중/완료` 탭 분리 + 프로젝트 `⚙️ 표시` 설정 | 위젯별 `⚙️ 표시` 체크박스 팝오버 및 프로젝트 3탭(진행중·대기중·완료) 분리 적용 | 완료 |',
+        '| 5 | 마크다운 프리뷰 수식 & 말머리 | 수식 클릭 시 아래/위첨자 직접 입력 + 첨자 크기 최적화, 프리뷰 말머리 Backspace 삭제 수정, 말머리 드롭다운(`-`, `1.`, `1)`, `i.`, `가.`, 체크박스) | 클릭형 수식 첨자 편집 팝오버, 첨자 `0.68em` 최적화, `<li>` Backspace 탈출 수정, 6종 목록 스타일 드롭다운 적용 | 완료 |',
+        '| 6 | 마크다운 소제목 · 스타일 | `#1 #2 #3` 레벨별 소제목(숫자 클수록 작게), `Ctrl+B` 굵게, 글자 색상 팔레트, 폰트 선택기 + 디자인 고도화 | `#1~#4` 실시간 소제목, 프리뷰/코드 `Ctrl+B`, 8색 글자 팔레트, 4종 폰트 선택기 및 모던 툴바 적용 | 완료 |'
+      ].join('\n');
+      const v03Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v03Name,
+        icon: '📘',
+        wikiIcon: '📘',
+        tag: '#v0.3 #업데이트 #세컨드브레인',
+        customTags: ['v0.3', '업데이트', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.3 업데이트: QR 그래픽 A4 드래그 배치 PDF, 빠른 메모 단순화, 오늘의핵심/프로젝트 표시설정 및 탭 분리, 마크다운 수식 첨자 클릭편집·6종 말머리·#1~#3 소제목·색상·폰트',
+        summary: v03Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v03Doc);
+      addRelation({ sourceId: v03Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.4 Changelog MD Document into Personal Wiki
+    const v04Name = '세컨드브레인_v0.4_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => d.name === v04Name)) {
+      const v04Content = [
+        '# 세컨드 브레인 v0.4 — 요구사항 및 수정사항 이력',
+        '',
+        '> 기준일: 2026-11-27 | 현재 버전: **v0.4**',
+        '',
+        '## v0.4 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 나무위키 편집 | 편집 시 작은 인라인 창 대신 MD 전용 새 OS 창으로 넓게 열기 | `✏️ 편집` 클릭 시 대형 독립 MD 에디터 창 실행 + 저장 시 나무위키 화면 실시간 동기화 | 완료 |',
+        '| 2 | 주석 · 출처 (각주) | 전문 문서처럼 본문에 `[1]` 각주 표시 및 문서 하단에 출처/주석 자동 정리 | `[1] 주석·출처` 툴바 버튼 + `[^1]` / `[^내용]` 문법 지원 + 하단 `각주 및 출처 (References)` 영역 렌더링 | 완료 |',
+        '| 3 | 말머리 단순화 & 자동 넘버링 | 말머리 드롭다운은 `-`, `○`, `☐` 3종만 유지, `1.`/`1)`/`가.`/`i.` 직접 타이핑 시 자동 목록 시작 | 3종 말머리 드롭다운 정리 + 프리뷰에서 `1.`, `1)`, `가.`, `i.`, `○` + Space 즉시 목록 변환 | 완료 |',
+        '| 4 | 디자인 고도화 | MD 편집기 · 나만의 나무위키 · 파일 탐색기 전체 UI 디자인 리파인 | 기능 100% 유지하면서 글래스 툴바, 카드 호버 입체감, 타이포그래피·간격·색감 전면 다듬기 | 완료 |'
+      ].join('\n');
+      const v04Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v04Name,
+        icon: '📘',
+        wikiIcon: '📘',
+        tag: '#v0.4 #업데이트 #세컨드브레인',
+        customTags: ['v0.4', '업데이트', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.4: 나무위키 독립 대형 MD 편집창, 전문 문서 주석/출처(각주), 3종 말머리+자동 넘버링, MD·위키·탐색기 디자인 리파인',
+        summary: v04Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v04Doc);
+      addRelation({ sourceId: v04Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.5 Changelog MD Document into Personal Wiki
+    const v05Name = '세컨드브레인_v0.5_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v05Name)) {
+      const v05Content = [
+        '# 세컨드 브레인 v0.5 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v0.5**',
+        '',
+        '## v0.5 QR 출력·인식 품질 개선 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 무손실 PNG 출력 | JPEG 압축으로 모듈 경계가 뭉개지는 현상 제거 | 모든 QR 캔버스 내보내기·인쇄 이미지를 100% 무손실 `image/png` + `image-rendering: pixelated`로 고정 | 완료 |',
+        '| 2 | 모듈 크기 & Quiet Zone | 모듈 크기 8~10px 이상 확대 + 최소 4모듈 이상 여백 확보 | 모듈당 10px 렌더링 + 5모듈 순백 Quiet Zone + A4 인쇄 기본 72mm 대형 배치 적용 | 완료 |',
+        '| 3 | QR당 데이터량 최적화 | 630B(V17) 고밀도 → 300~400자 저밀도로 분할 안정화 | QR 1개당 Base45 ~320자 분할로 버전(V9~V12) 저밀도 유지 및 모바일 카메라 인식률 극대화 | 완료 |',
+        '| 4 | 오류 정정 레벨 상향 | L(7%) → M(15%) / Q(25%) 지원 | ISO/IEC 18004 ECC Q(25%, 기본값) 및 M(15%) RS 블록 테이블 구현 및 UI 전환 옵션 제공 | 완료 |',
+        '| 5 | 조각 무결성 검증 | 문서 ID + CRC32 체크섬으로 누락·손상·혼합 자동 감지 | `SB1:<문서ID>:<번호/전체>:<CRC32>:<Base45>` 프레임 규격 적용, 손상·혼합·누락 번호 정확 안내 | 완료 |',
+        '| 6 | Gzip + Base45 + 영숫자 모드 | 본문 압축 후 QR 영숫자 모드로 저장 효율 극대화 | 오프라인 `CompressionStream(gzip)` + RFC 9285 Base45 + QR Alphanumeric Mode(`0b0010`, 5.5bit/자) 구현 | 완료 |',
+        '| 7 | 마크다운 표 중복 헤더 축약 | 반복되는 `|---|---|` 구분선 제거로 용량 절감 | 내보내기 시 구분선을 `|~|` 토큰으로 축약하고 복원 시 원본 마크다운 표로 자동 복구 | 완료 |',
+        '| 8 | 2열 A4 배치 & 드래그 편집 | 2열 배치 + 충분한 여백으로 인쇄 효율 및 인식률 향상 | A4 그래픽 드래그·리사이즈 편집기 기본 배치를 2열 72mm 그리드(페이지당 최대 6개, 다중 페이지)로 개선 | 완료 |'
+      ].join('\n');
+      const v05Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v05Name,
+        icon: '📱',
+        wikiIcon: '📱',
+        tag: '#v0.5 #QR개선 #업데이트 #세컨드브레인',
+        customTags: ['v0.5', 'QR개선', '업데이트', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.5: QR 무손실 PNG, 10px 모듈+5모듈 여백, ECC Q/M, CRC32+문서ID 검증, Gzip+Base45 영숫자 모드, 마크다운 표 축약, 2열 A4 배치',
+        summary: v05Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v05Doc);
+      addRelation({ sourceId: v05Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.6 Changelog MD Document into Personal Wiki
+    const v06Name = '세컨드브레인_v0.6_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v06Name)) {
+      const v06Content = [
+        '# 세컨드 브레인 v0.6 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v0.6**',
+        '',
+        '## v0.6 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 나무위키 AI 보고서 삽입 | AI에게 받은 HTML·PDF 보고서를 위키 문서 본문 안에 자연스럽게 삽입·열람 | `📎 보고서 삽입` 모달(HTML 코드/파일·PDF 파일 첨부) + `:::report[제목]{id=... type=...}:::` 및 `html-report` 코드펜스 지원 + 샌드박스 인라인 뷰어(높이 조절·새 창 크게 보기·다운로드·제거) 구현 | 완료 |',
+        '| 2 | 수신함·하위카드 깨짐 수정 | 상위 카드 테두리와 하위 카드 영역이 어긋나는 UI 깨짐 개선 | `.sb-inbox-item-wrap` 단일 통합 카드 컨테이너로 재구성해 상위 카드·하위 카드 테두리와 여백 정렬 수정 | 완료 |',
+        '| 3 | 구글 캘린더 새 창 실행 | 구글 캘린더 클릭 시 기존 화면을 덮지 않고 독립 새 창으로 열기 | 사이드바·대시보드·수신함·독의 모든 캘린더 진입점을 `openGoogleCalendarWindow()` OS 멀티 윈도우로 연결 | 완료 |',
+        '| 4 | QR 출력 페이지 지정 | QR PDF 내보내기 시 몇 페이지를 출력할지 시작~끝 페이지 입력 | QR 내보내기 모달에 `📄 출력 페이지 지정 (시작 ~ 끝)` 입력 추가 및 선택 페이지 범위만 인쇄하도록 적용 | 완료 |',
+        '| 5 | 기간별 변경이력 & 스마트 병합 | 기간을 지정해 변경이력·변동 항목을 내보내고 기존 프로젝트·자료에 변경사항 스마트 반영 | `일별 변경 이력`에 기간 선택(`시작일~종료일`, 오늘/7일/30일 프리셋) 내보내기 추가 + 복원 시 기존 프로젝트·자료·카드 자동 매칭 후 변경 필드만 반영하고 중복 이력 자동 제외 | 완료 |'
+      ].join('\n');
+      const v06Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v06Name,
+        icon: '🚀',
+        wikiIcon: '🚀',
+        tag: '#v0.6 #보고서임베드 #스마트병합 #업데이트 #세컨드브레인',
+        customTags: ['v0.6', '보고서임베드', '스마트병합', '업데이트', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.6: 나무위키 HTML·PDF AI 보고서 인라인 삽입, 상위/하위 카드 테두리 깨짐 수정, 구글 캘린더 OS 새 창, QR 출력 페이지 범위 지정, 기간별 변경이력 내보내기 및 기존 항목 스마트 병합',
+        summary: v06Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v06Doc);
+      addRelation({ sourceId: v06Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.7 Changelog MD Document into Personal Wiki
+    const v07Name = '세컨드브레인_v0.7_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v07Name)) {
+      const v07Content = [
+        '# 세컨드 브레인 v0.7 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v0.7**',
+        '',
+        '## v0.7 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 나무위키 새 문서 & 작업창 확대 | `+` 새 문서 추가 시에도 좁은 인라인 대신 대형 MD 새 창으로 시작 + `핵심` 고정 공간 축소 방안 | `+` 클릭 시 즉시 대형 독립 MD 창(프리뷰 직접편집 모드) 실행 + 위키 `핵심` 영역 접기/펼치기(`접기 ▴`/`펼치기 ▾`) 토글 추가 | 완료 |',
+        '| 2 | 점선 네모박스(□) 비주얼 수식편집기 | 적분(`∫`)·시그마(`∑`)·분수·행렬 등에 점선 네모박스(`□`)를 클릭해 숫자를 바로 입력하는 수식 편집 경험 | 네이버/한글 스타일 `∑ 비주얼 수식 편집기`(점선 네모박스 직접 입력 + Tab 이동 + 실시간 LaTeX 동기화) 및 프리뷰 내 적분(`∫`) 클릭 시 위·아래 점선박스 즉시 입력 팝오버 구현 | 완료 |',
+        '| 3 | 네이버 블로그 스타일 MD 툴바 UI | 직관적이고 깔끔한 2단 도구 리본(1단: 아이콘+라벨 삽입 리본 / 2단: 서식·폰트·크기·정렬 바)으로 전면 개편 | 1단 삽입 리본(사진·표·수식·주석·구분선·소스코드·@자료·@@할일·클립→MD + 우측 모드/저장) 및 2단 슬림 서식 바 적용 | 완료 |'
+      ].join('\n');
+      const v07Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v07Name,
+        icon: '✨',
+        wikiIcon: '✨',
+        tag: '#v0.7 #수식편집기 #MD디자인 #업데이트 #세컨드브레인',
+        customTags: ['v0.7', '수식편집기', 'MD디자인', '업데이트', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.7: 나무위키 새 문서 독립 대형 MD창 + 핵심 접기/펼치기, 점선 네모박스(□) 비주얼 수식편집기 & 인라인 적분 입력, 네이버 블로그 스타일 2단 MD 툴바 UI',
+        summary: v07Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v07Doc);
+      addRelation({ sourceId: v07Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.8 Changelog MD Document into Personal Wiki
+    const v08Name = '세컨드브레인_v0.8_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v08Name)) {
+      const v08Content = [
+        '# 세컨드 브레인 v0.8 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v0.8**',
+        '',
+        '## v0.8 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 수식 선택·이어쓰기·정션박스 즉시 활성화 | 수식 입력 후 같은 줄 이어쓰기, 클릭 즉시 점선박스 팝오버 활성화 | `previewBody` 이벤트 위임 + 인라인 수식 뒤 공백 앵커 및 블록 수식 뒤 빈 줄 자동 배치 + 수식편집기 오픈 시 점선박스 즉시 활성화 | 완료 |',
+        '| 2 | MD 핵심박스 & 참조 자동 활성화 | MD 어느 위치든 `⭐ 핵심박스` 삽입 + 나무위키 참조 시 즉시 활성화 | `:::core ... :::` 문법 + 툴바 버튼 추가, 저장 시 `wikiCoreSummary` 자동 동기화로 `@문서` 호버 즉시 활성화 | 완료 |',
+        '| 3 | 프리뷰 `@자료`·`@@할일` + URL·유튜브 바로재생 | 프리뷰 모드에서 `@자료`/`@@할일` 자동완성 활성화 + URL 링크 및 유튜브 바로 재생 | 자동완성 팝업을 최상위 레이어로 이동 + `🔗 링크·유튜브` 버튼 + 유튜브 URL 감지 시 인라인 `▶ 바로 재생` 플레이어 카드 렌더링 | 완료 |',
+        '| 4 | 구분선 다음 줄 포커스 수정 | 구분선(`---`) 입력 후 다음 줄이 눌리지 않는 버그 해결 | 구분선 삽입 시 하단에 `<p><br></p>` 자동 생성 및 커서 즉시 이동 | 완료 |',
+        '| 5 | 네이버 스타일 표 편집기 | 행·열 `+` 추가, 다중 셀 드래그 선택 후 셀 병합·행/열 분할·너비/높이 맞춤·좌/중/우 정렬·표 스타일 선택 | `.zed-tbl-block` 상단/좌측 `+` 바, 드래그 셀 선택(연녹색), 플로팅 표 도구(병합·분할·맞춤·정렬·5종 스타일·삭제) 구현 | 완료 |',
+        '| 6 | 나무위키 `제목없음` 즉시 생성 & 제목 연동 | 팝업 없이 `제목없음` 생성 + 새 문서 템플릿에 핵심 칸 포함 + MD `# 제목` 변경 시 위키 제목 연동 | `+` 클릭 시 팝업 없이 `제목없음` + `:::core` 템플릿으로 대형 MD 창 즉시 실행 + `# 제목` 편집 시 파일·창·위키 제목 자동 연동 | 완료 |',
+        '| 7 | 드래그 글자 주석·출처 & 구분선 적층 버그 수정 | 드래그한 글자 뒤에 주석 생성 + 주석 아래 구분선 적층 버그 수정 | 프리뷰 선택 범위 끝에 `[^N]` 자동 부착 + `domToMarkdown` 각주 정의 보존 및 각주 상단에 구분선 삽입 고정 | 완료 |',
+        '| 8 | 사진 캡션(`그림 1.`)·드래그 크기조절·앨범·`@@@` 파란 상호참조 | 사진 하단 이름·자동 넘버링, 상하/좌우/대각선 드래그 리사이즈, `2×2`/`1×4` 앨범, `@@@그림`/`@@@표` 파란색 클릭 이동 | `<figure>` 자동 넘버링+편집 캡션+3방향 리사이즈 핸들, `사진 ▾` 앨범 삽입, `@@@` 자동완성 및 파란색 클릭 점프 링크 구현 | 완료 |'
+      ].join('\n');
+      const v08Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v08Name,
+        icon: '💎',
+        wikiIcon: '💎',
+        tag: '#v0.8 #표편집기 #사진앨범 #상호참조 #유튜브 #업데이트',
+        customTags: ['v0.8', '표편집기', '사진앨범', '상호참조', '유튜브', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.8: 수식 이어쓰기·정션박스 즉시활성화, MD 핵심박스, 프리뷰 @/@@/@@@·유튜브 바로재생, 네이버 스타일 표편집기, 제목없음 즉시생성·제목연동, 사진 캡션·리사이즈·2×2/1×4 앨범',
+        summary: v08Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v08Doc);
+      addRelation({ sourceId: v08Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v0.9 Changelog MD Document into Personal Wiki
+    const v09Name = '세컨드브레인_v0.9_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v09Name)) {
+      const v09Content = [
+        '# 세컨드 브레인 v0.9 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v0.9**',
+        '',
+        '## v0.9 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 참조자료·산출물 매칭 필터 & 인용수 정렬 | 자료 분류(미분류 + 분류별) 필터링 및 인용수 순 정렬 | 카드 속성 매칭 섹션에 `전체`/`미분류`/리소스별 필터 칩 추가 및 인용수 내림차순 정렬 적용 | 완료 |',
+        '| 2 | 나무위키 하단 인용 현황 | 문서 최하단에 현재 문서를 인용 중인 프로젝트·자료·문서 표시 | `.dg-citations-sec` 섹션 자동 생성 (연결 프로젝트·소속 자료·백링크 위키·참조 할일 1클릭 이동) | 완료 |',
+        '| 3 | 주간회의 리포트 생성 시각 | 자료·프로젝트·할일 생성 시각 추가 | 주간회의 리포트 테이블·CSV·MD에 `생성 시각 (YYYY-MM-DD HH:MM)` 기본 컬럼 추가 | 완료 |',
+        '| 4 | 나무위키 카드 속성 연동 & 위키 메인 홈 그래프 | 위키 내 카드 DB 속성 변경 연동 + 태그·카테고리·상호참조 그래프 메인 홈 화면 | 헤더 `⚙️ 속성` DB 실시간 동기화 버튼 + 좌측 `🏡 나만의 나무위키` 홈 전환(SVG 상호참조 지식 그래프·카테고리·태그 클라우드) 구현 | 완료 |',
+        '| 5 | HTML·PDF 보고서 형광펜·강조·포스트잇 | 첨부 HTML/PDF 보고서에서 형광펜 강조 및 드래그 포스트잇 사용 | 보고서 카드에 3색 형광펜(`🖍️ 노랑/초록/파랑`) + 드래그 가능한 영구 `📌 포스트잇` 레이어 구현 | 완료 |',
+        '| 6 | 나무위키 새 창 보기 & 전체 PDF 출력 | 독립 새 창 문서 열람 + 첨부 HTML/PDF 전체(스크롤 미잘림) PDF 출력 | `↗ 새 창` OS 윈도우 뷰어 + `🖨️ PDF` 전체 흐름 확장 인쇄 구현 | 완료 |',
+        '| 7 | 우측 상단 글로벌 빠른 메모 새 창 | 헤더 우측 상단에 기본 UI와 어우러지는 빠른 메모 플로팅 새 창 추가 | `#btn-global-quick-memo`(`Alt+N`) 버튼 및 플로팅 빠른 메모 OS 창(즉시 저장·할일/자료/프로젝트 지정·최근 메모) 구현 | 완료 |',
+        '| 8 | 물리적 자료 보관소 폴더 레벨 `−`/`+` 조절 | 탐색기 폴더 트리 하위 펼침 레벨 조절 | `물리적 자료 보관소` 헤더에 `−` / `L1~전체` / `＋` 깊이 조절 버튼 구현 | 완료 |',
+        '| 9 | PARA 리소스 전용 워크스페이스 | PARA 트리에서 리소스 클릭 시 탐색기 대신 유의미한 리소스 전용 화면 표시 | `renderResourceDetailView` 구현 (KPI 4종·활용 프로젝트·태그 필터·인용수 순 지식 카드·즉시 문서 생성) | 완료 |'
+      ].join('\n');
+      const v09Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v09Name,
+        icon: '🌟',
+        wikiIcon: '🌟',
+        tag: '#v0.9 #위키홈 #리소스워크스페이스 #빠른메모 #업데이트',
+        customTags: ['v0.9', '위키홈', '리소스워크스페이스', '빠른메모', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v0.9: 참조자료 분류필터·인용수 정렬, 위키 하단 인용현황·속성연동·홈 지식그래프·새창·전체PDF, 보고서 형광펜·포스트잇, 우측상단 빠른메모 새창, 탐색기 폴더레벨 ±, 전용 리소스 워크스페이스',
+        summary: v09Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v09Doc);
+      addRelation({ sourceId: v09Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.0 Changelog MD Document into Personal Wiki
+    const v10Name = '세컨드브레인_v1.0_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v10Name)) {
+      const v10Content = [
+        '# 세컨드 브레인 v1.0 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-28 | 현재 버전: **v1.0**',
+        '',
+        '## v1.0 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | 대시보드 기본 위젯 정리 & 비대칭 배치 자유도 | 인생중요목표·진행중 프로젝트 기본 제거(선택 추가 가능) + 좌 길게 1개·우 짧게 2개 등 비대칭 배치 지원 | `인생 중요 목표`·`요약 KPI`·`진행 중 프로젝트`를 선택형 위젯으로 전환, `⇕ 2행/1행` 스팬 토글 + `좌 길게 + 우 2단` 등 4종 배치 프리셋 + `grid-auto-flow: dense` 적용 | 완료 |',
+        '| 2 | QR 목표 출력 페이지 수 자동 분배 | 44개 QR을 16페이지로 설정 시 페이지당 QR 개수를 자동 축소 분배 | `#sb-qr-target-pages` 입력 시 `perPage = ceil(total / targetPages)`로 자동 분배하고 A4 배치판 및 PDF 인쇄에 실시간 반영 | 완료 |',
+        '| 3 | 스마트 활성 창 새로고침 (`F5` / `Ctrl+R`) | 전체 페이지 리로드 대신 현재 활성화된 새 창 또는 활성 화면만 새로고침 | `F5`/`Ctrl+R` 인터셉트 → 포커스된 OS 창(`getFocusedWindow`) 또는 현재 활성 뷰만 부드럽게 갱신 (`Ctrl+Shift+R`로 전체 리로드 유지) | 완료 |',
+        '| 4 | 나무위키 `⚙️ 속성` 및 `📝 빠른 메모` 안정화 | 위키 `⚙️ 속성` 클릭 시 카드 속성 모달 정상 표시 및 우측 상단 빠른 메모 즉시 작동 | `paraDashboard.openCardProps` 직접 연동(`z-index: 21000`) 및 `window.BrainStore` 참조 수정 완료 | 완료 |',
+        '| 5 | 오늘의 핵심 · 오늘 할일 속성 & 핵심 승격/강등 | 오늘 할일 클릭 시 카드 속성 모달 열기 + 주요업무(오늘의 핵심)로 올리기/내리기 버튼 추가 | 오늘 할일 행 클릭 → 카드 속성 모달, 우측 `☆/★` 버튼으로 주요업무 즉시 승격/강등 지원 | 완료 |'
+      ].join('\n');
+      const v10Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v10Name,
+        icon: '🏆',
+        wikiIcon: '🏆',
+        tag: '#v1.0 #대시보드자유배치 #스마트새로고침 #QR분배 #업데이트',
+        customTags: ['v1.0', '대시보드자유배치', '스마트새로고침', 'QR분배', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.0: 대시보드 기본 위젯 정리 & 비대칭 2행 배치, QR 목표 페이지 수 자동 분배, F5/Ctrl+R 활성 창 스마트 새로고침, 오늘 할일 속성 및 주요업무 올리기/내리기',
+        summary: v10Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v10Doc);
+      addRelation({ sourceId: v10Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.1 Changelog MD Document into Personal Wiki
+    const v11Name = '세컨드브레인_v1.1_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v11Name)) {
+      const v11Content = [
+        '# 세컨드 브레인 v1.1 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-23 | 현재 버전: **v1.1**',
+        '',
+        '## v1.1 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | MD ↔ 엑셀 표 삽입 (영역 드래그) | 표 삽입 클릭 시 엑셀 시트 연동, 드래그한 영역만 선택해 다시 표 삽입 클릭 시 마크다운 표로 삽입 | `⊞ 표 삽입` 토글로 내장 엑셀 시트 실행 + `getSelectedRange()`로 드래그 영역만 정확히 추출해 수식 계산 결과 포함 마크다운 표 삽입 | 완료 |',
+        '| 2 | MD 화이트/다크 모드 | 마크다운 에디터를 화이트모드·다크모드로 나눠서 보기/편집 지원 | MD 툴바에 `☀️ 라이트 / 🌙 다크` 전환 버튼 추가 및 `localStorage` 상태 유지 | 완료 |',
+        '| 3 | 마크다운 표 테두리 그리기 | 표 전체 및 선택 셀의 테두리(전체/외곽/가로/없음/상·하·좌·우/색상) 직접 그리기 | 표 편집 메뉴에 테두리 프리셋·방향별 토글·색상 피커 추가 및 HTML 표 직렬화 보존 | 완료 |',
+        '| 4 | `@@` 문서 참조 요약 썸네일 | MD에서 `@@`으로 문서 참조 시 링크에 요약 썸네일 미리보기 표시 | `attachWikiCoreHover`를 `@`·`@@` 전체로 확장하고 핵심 요약 + 본문 첫 이미지 썸네일 표시 | 완료 |',
+        '| 5 | 나무위키 가로 이미지 & 액자 텍스트 제거 | 가로로 배치한 이미지가 위키에서 세로로 커지지 않고 가로 배열 유지 + 사진앨범 액자 텍스트 제거 | `renderWikiMarkdown`에 `:::album` 및 한 줄 다중 이미지 가로 그리드 렌더링 추가, 액자 상단 `사진 앨범` 문구 제거 | 완료 |',
+        '| 6 | 각주(참조) 상단 삽입 시 자동 순번 재정렬 | 1, 2번 위에 새 참조를 추가하면 3번이 위에 뜨는 문제 해결 | 문서 위→아래 등장 순서대로 `[1], [2], [3]...` 및 하단 References 목록 자동 재넘버링 적용 | 완료 |'
+      ].join('\n');
+      const v11Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v11Name,
+        icon: '✨',
+        wikiIcon: '✨',
+        tag: '#v1.1 #MD엑셀표 #MD라이트다크 #표테두리 #각주순번 #업데이트',
+        customTags: ['v1.1', 'MD엑셀표', 'MD라이트다크', '표테두리', '각주순번', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.1: MD↔엑셀 드래그 영역 표 삽입, MD 화이트/다크 모드, 표 테두리 그리기, @@ 요약 썸네일, 나무위키 가로 이미지 유지 및 액자 텍스트 제거, 각주 상단 삽입 자동 순번 재정렬',
+        summary: v11Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v11Doc);
+      addRelation({ sourceId: v11Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed AI App Compatibility Guide MD Document into Personal Wiki
+    const aiGuideName = '세컨드브레인_AI_앱_개발_호환성_가이드.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === aiGuideName)) {
+      const aiGuideContent = [
+        '# 세컨드 브레인 AI 앱 개발 호환성 가이드',
+        '',
+        ':::core',
+        '다른 AI(ChatGPT, Claude, Gemini 등)에게 세컨드 브레인 OS 안에서 바로 실행할 새 앱(HTML)을 만들어 달라고 요청할 때 참고·복사해 전달하는 공식 호환성 규격서입니다. 생성된 코드는 상단 `앱 ▾ → ＋ 앱 추가 → ✨ AI 새 앱 붙여넣기`에 붙여넣으면 즉시 등록·실행됩니다.',
+        ':::',
+        '',
+        '## 1. AI에게 복사해서 붙여넣을 프롬프트 템플릿',
+        '',
+        '```text',
+        '아래 "세컨드 브레인 OS HTML 앱 호환 규격"을 100% 준수하는 단일 HTML 파일 앱을 만들어줘.',
+        '- 모든 HTML, CSS, JavaScript를 단일 .html 파일 하나에 인라인으로 포함할 것 (외부 CDN/폰트/스크립트 링크 금지, 완전 오프라인 동작).',
+        '- 앱은 sandboxed iframe (Blob URL) 안에서 실행되므로 window.top / window.parent 접근, target="_top" / target="_parent" 링크, 상대경로 페이지 이동(location.href = "index.html")을 절대 사용하지 말 것.',
+        '- 내부 단계/섹션 이동은 <a href="#section-id"> 또는 버튼 클릭 시 DOM 표시/숨김(display/class 토글) 및 element.scrollIntoView()로 처리할 것.',
+        '- 상태 저장이 필요하면 localStorage 키에 고유 접두사(예: sb_app_<앱이름>_)를 사용하고 try/catch로 감쌀 것.',
+        '- iframe 창 크기가 자유롭게 리사이즈되므로 반응형 레이아웃(width: 100%, min-height: 100vh, box-sizing: border-box)과 깔끔한 타이포그래피를 적용할 것.',
+        '- 내가 원하는 앱 기능: [여기에 원하는 앱 설명 입력]',
+        '```',
+        '',
+        '## 2. 필수 호환성 규격 체크리스트',
+        '',
+        '| 항목 | 필수 규칙 | 금지 사항 |',
+        '|---|---|---|',
+        '| 파일 구조 | 단일 `<!DOCTYPE html>` 파일에 `<style>` + `<script>` 모두 인라인 포함 | 외부 CSS/JS 파일 분리, 외부 CDN(`unpkg`, `jsdelivr`, Google Fonts 등) 필수 의존 |',
+        '| 오프라인 동작 | 100% 로컬 브라우저(오프라인·폐쇄망)에서 즉시 실행 | 로그인·외부 API 서버가 없으면 화면이 깨지는 구조 |',
+        '| 내부 링크/이동 | `#id` 앵커 스크롤 또는 JS 상태 기반 탭/스텝 전환 (`button` 권장) | `target="_top"`, `window.top.location`, 상대경로 이동(`href="page2.html"`) |',
+        '| 데이터 저장 | `localStorage` 사용 시 `sb_app_<영문앱명>_*` 고유 키 + `try/catch` | `brainOS_*` 시스템 예약 키 덮어쓰기 |',
+        '| 레이아웃/UI | `100%` 유동 폭, 다크/라이트 가독성 확보, 깔끔한 미니멀 스타일 | 고정 폭(`width: 1400px`)으로 가로 스크롤 유발 |',
+        '| 내보내기/불러오기 | 데이터 백업이 필요하면 JSON/CSV 다운로드 및 파일 입력(`<input type="file">`) 제공 | 서버 DB 저장 전제 |',
+        '',
+        '## 3. 세컨드 브레인 OS 실행 환경 명세',
+        '',
+        '- **실행 방식**: `Blob URL` 기반 `<iframe>` 윈도우 (`openHtmlWindow`)',
+        '- **허용 권한(`sandbox`)**: `allow-scripts`, `allow-same-origin`, `allow-forms`, `allow-modals`, `allow-popups`, `allow-downloads`',
+        '- **보안 차단**: `allow-top-navigation` 비활성화 (앱 내부 링크나 스크립트가 메인 OS 창을 덮어쓰는 현상 원천 차단)',
+        '- **등록 위치**: `앱 ▾ → ＋ 앱 추가 → ✨ AI 새 앱 붙여넣기`에 코드 붙여넣기 → 물리 저장소 `내 앱` 폴더에 `.html` 자동 저장 및 앱 메뉴 고정',
+        '',
+        '## 4. 최소 호환 템플릿 예시',
+        '',
+        '```html',
+        '<!DOCTYPE html>',
+        '<html lang="ko">',
+        '<head>',
+        '  <meta charset="UTF-8">',
+        '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
+        '  <title>내 미니 앱</title>',
+        '  <style>',
+        '    * { box-sizing: border-box; }',
+        '    body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }',
+        '    .card { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; }',
+        '  </style>',
+        '</head>',
+        '<body>',
+        '  <div class="card">',
+        '    <h1 style="margin-top:0;">🧩 내 미니 앱</h1>',
+        '    <p>오프라인에서 바로 동작하는 단일 HTML 앱 템플릿입니다.</p>',
+        '  </div>',
+        '  <script>',
+        '    const STORAGE_KEY = "sb_app_demo_v1";',
+        '    // 여기에 앱 로직 작성',
+        '  </script>',
+        '</body>',
+        '</html>',
+        '```'
+      ].join('\n');
+      const aiGuideDoc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: aiGuideName,
+        icon: '🤖',
+        wikiIcon: '🤖',
+        tag: '#AI앱가이드 #호환성 #HTML앱 #개발규격 #세컨드브레인',
+        customTags: ['AI앱가이드', '호환성', 'HTML앱', '개발규격', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: 'AI에게 세컨드 브레인 OS 호환 단일 HTML 앱을 제작 요청할 때 참고·복사해 전달하는 공식 개발 호환성 가이드 및 프롬프트 템플릿',
+        summary: aiGuideContent,
+        link: ''
+      });
+      targetFolder2.children.unshift(aiGuideDoc);
+      addRelation({ sourceId: aiGuideDoc.id, targetId: proj.id, type: 'project', label: '개발 가이드' });
+      persistFS();
+    }
+
+    // Seed v1.2 Changelog MD Document into Personal Wiki
+    const v12Name = '세컨드브레인_v1.2_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v12Name)) {
+      const v12Content = [
+        '# 세컨드 브레인 v1.2 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-23 | 현재 버전: **v1.2**',
+        '',
+        '## v1.2 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | `@@@` 표/그림 참조 범위 제한 | `@@@` 자동완성 표/그림 참조 기능을 현재 편집 중인 문서로만 국한 | `js/zed-markdown-editor.js`의 `getCrossRefItems`에서 타 위키 문서 스캔 제거, 현재 문서의 그림·표만 노출 | 완료 |',
+        '| 2 | HTML 앱 내부 링크 이동 버그 수정 | HTML 앱에서 순서/앵커 링크 클릭 시 메인 윈도우 대기화면으로 돌아가는 버그 수정 | `js/app.js` `openHtmlWindow` iframe에 `sandbox`(상위 창 이동 차단) 적용 + capture-phase 클릭 인터셉터로 `#id` 내부 스크롤 및 상대경로 이탈 차단 | 완료 |',
+        '| 3 | QR 추출 제거 → 자료구조 DB CSV 전환 | QR코드 생성/인쇄 기능 제거하고 자료구조 DB CSV 내보내기·복원으로 단순화 | `js/qr-sync.js` 내보내기/복원 모달을 UTF-8 CSV 미리보기·`.csv` 다운로드·복사·스마트병합 복원으로 개편, 대시보드/프로젝트/이력 버튼 문구 CSV로 통일 | 완료 |',
+        '| 4 | AI 새 앱 코드 붙여넣기 & 호환성 가이드 | `＋ 앱 추가`에서 AI가 생성한 HTML 코드를 붙여넣어 즉시 앱 등록 + 나무위키에 AI 호환성 가이드 `.md` 문서 등록 | `#pin-app-modal`에 `✨ AI 새 앱 붙여넣기` 탭 추가(`내 앱` 폴더 자동 저장·고정·즉시 실행) + `세컨드브레인_AI_앱_개발_호환성_가이드.md` 위키 자동 시딩 | 완료 |'
+      ].join('\n');
+      const v12Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v12Name,
+        icon: '✨',
+        wikiIcon: '✨',
+        tag: '#v1.2 #표참조제한 #HTML링크수정 #CSVDB #AI앱추가 #업데이트',
+        customTags: ['v1.2', '표참조제한', 'HTML링크수정', 'CSVDB', 'AI앱추가', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.2: @@@ 현재 문서 표/그림 참조 제한, HTML 앱 내부 링크 이탈 버그 수정, QR 제거 및 자료구조 DB CSV 내보내기/복원 전환, AI 새 앱 코드 붙여넣기 등록 및 AI 호환성 가이드 위키 문서 추가',
+        summary: v12Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v12Doc);
+      addRelation({ sourceId: v12Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.3 Changelog MD Document into Personal Wiki
+    const v13Name = '세컨드브레인_v1.3_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v13Name)) {
+      const v13Content = [
+        '# 세컨드 브레인 v1.3 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-23 | 현재 버전: **v1.3**',
+        '',
+        '## v1.3 수정사항 추적 표',
+        '',
+        '| 번호 | 영역 | 요구사항 | 조치 내역 | 상태 |',
+        '|---|---|---|---|---|',
+        '| 1 | `@@` 문서 참조 인라인 핵심 박스 | `@@` 문서 참조 시 마우스 호버 썸네일이 아니라, 링크 바로 아래에 네모난 핵심 요약 박스가 표시되어 참조 문서의 핵심 내용이 바로 보이도록 변경 | `js/zed-markdown-editor.js` 및 `js/personal-wiki.js`에서 `@@[문서명]` 렌더링 및 자동완성 삽입 시 링크 하단에 `.zed-card-ref-box`/`.dg-card-ref-box` 핵심 요약 박스 즉시 표시(마크다운 저장 시 원본 `@@[문서명]` 유지) | 완료 |'
+      ].join('\n');
+      const v13Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v13Name,
+        icon: '✨',
+        wikiIcon: '✨',
+        tag: '#v1.3 #문서참조 #핵심박스 #업데이트',
+        customTags: ['v1.3', '문서참조', '핵심박스', '업데이트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.3: @@ 문서 참조 시 링크 바로 아래에 참조 문서의 핵심 내용이 담긴 네모 박스(핵심 요약 카드)를 인라인으로 표시',
+        summary: v13Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v13Doc);
+      addRelation({ sourceId: v13Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.4 Changelog MD Document into Personal Wiki
+    const v14Name = '세컨드브레인_v1.4_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v14Name)) {
+      const v14Content = [
+        '# 세컨드 브레인 v1.4 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.4**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.4: 나만의 위키 메인 홈 즉시 열기, 대시보드 그래프 위젯 2종(위키/프로젝트), AI 핵심 요약 요청 버튼, 수신함→오늘의 핵심/오늘 할일 드래그 자동 전환, 위젯 4방향 상대 배치(좌·우 6:6), 할일(T) 업무절차도 다이어그램 & @@ 참조 네모박스, 로컬연결_실행.bat PowerShell 인코딩(UTF-8 BOM) 버그 수정',
+        ':::',
+        '',
+        '## v1.4 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 나만의 위키 실행 시 메인 화면 바로 열기 | 나만의 위키 진입 시 특정 문서 링크가 아니면 즉시 위키 메인 홈(상호참조 지식 그래프·카테고리·태그 클라우드)이 열리도록 변경 (`isHomeMode`, `openHomeInMounted`) | 통과 |',
+        '| 2 | 프로젝트·나무위키 상호참조 그래프 대시보드 위젯 | `🧩 위젯 · 배치 설정`에 `🕸️ 나무위키 상호참조 그래프` 및 `🔀 프로젝트 관계·절차 그래프`(프로젝트 선택 드롭다운 포함) 위젯 2종 추가 | 통과 |',
+        '| 3 | 요약 AI에게 핵심 요약 요청 | 위키 핵심 박스 및 MD 핵심박스 헤더에 `✨ AI 요약 요청` 버튼 추가 (API 키 연동 시 LLM 자동 요약, 오프라인 시 스마트 핵심 추출 + AI 프롬프트 클립보드 복사) | 통과 |',
+        '| 4 | 수신함 카드 → 오늘의 핵심 / 오늘 할일 드래그 자동 이동 | 수신함 카드를 오늘 할일 또는 오늘의 핵심 칸으로 드래그·드롭하면 자동으로 할일(`T`) 전환 + 오늘 날짜 지정(핵심 칸 드롭 시 핵심 승격까지) 처리 | 통과 |',
+        '| 5 | 위젯 드래그 4방향(위/아래/왼쪽/오른쪽) 상대 위치 배치 | 위젯 드래그 시 커서 위치에 따라 상·하(파란 바) / 좌·우(초록 바) 상대 위치를 활성화하며, 좌·우 드롭 시 두 위젯을 자동으로 2열 나란히(`cols: 6`) 배치 | 통과 |',
+        '| 6 | 할일(T) 업무절차도 다이어그램 & 위키 참조 네모박스 | 카드 속성 모달에 `🔀 업무 절차도` 섹션 추가(상위 프로젝트/카드 자동 표시 · 업무 목적 서술 · 완료 단계 다이어그램 `[상위] → [1] → [2]` · `⇄ 동급 레벨 프로세스` 양방향 연결). 나무위키/MD에서 할일 참조(`@@[할일]`) 호버/표시 시 핵심 대신 업무절차도 네모박스 표시 | 통과 |',
+        '| 7 | `로컬연결_실행.bat` 실행 오류 해결 | Windows PowerShell 5.1이 UTF-8 BOM 없는 한글 `.ps1` 파일을 ANSI로 오인해 파싱 오류로 중단되던 문제를 `local-bridge.ps1` UTF-8 BOM 변환 및 `.bat` 실행 경로 안정화로 해결 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/ai-client.js` — `BrainAI.requestCoreSummary()` LLM/오프라인 스마트 요약 추가',
+        '- `js/personal-wiki.js` — 위키 메인 홈 즉시 열기, AI 요약 버튼, 할일 업무절차도 호버/인라인 네모박스',
+        '- `js/zed-markdown-editor.js` — MD 핵심박스 AI 요약 버튼 및 할일 `@@` 업무절차도 박스 연동',
+        '- `js/para-dashboard.js` — 그래프 위젯 2종, 4방향 위젯 드래그 배치, 수신함→오늘/핵심 드래그 자동 전환',
+        '- `js/gtd-secondbrain.js` — 카드 속성 모달 `🔀 업무 절차도` 섹션 및 양방향 동급 프로세스 연결',
+        '- `js/app.js` — 위키 창 재진입 시 홈 화면 복귀 처리',
+        '- `js/store.js` — v1.4 나무위키 업데이트 이력 자동 시드 등록',
+        '- `css/style.css` — 4방향 드롭 바, 그래프 위젯, AI 요약 버튼, 업무절차도 다이어그램/툴팁 스타일',
+        '- `index.html` — 스크립트/스타일 캐시 버전 갱신',
+        '- `local-bridge/local-bridge.ps1`, `local-bridge.ps1`, `로컬연결_실행.bat`, `local-bridge/로컬연결_실행.bat` — UTF-8 BOM 적용 및 실행 경로 안정화'
+      ].join('\n');
+      const v14Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v14Name,
+        icon: '🚀',
+        wikiIcon: '🚀',
+        tag: '#v1.4 #업데이트 #위키 #그래프 #업무절차도 #로컬브릿지',
+        customTags: ['v1.4', '업데이트', '위키', '그래프', '업무절차도', '로컬브릿지'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.4: 위키 메인 홈 즉시 열기, 대시보드 그래프 위젯 2종, AI 핵심 요약 요청, 수신함→오늘/핵심 드래그 자동 전환, 위젯 4방향 배치(6:6), 할일 업무절차도 다이어그램 & @@ 참조 네모박스, 로컬연결_실행.bat 오류 수정',
+        summary: v14Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v14Doc);
+      addRelation({ sourceId: v14Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.5 Changelog MD Document into Personal Wiki
+    const v15Name = '세컨드브레인_v1.5_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v15Name)) {
+      const v15Content = [
+        '# 세컨드 브레인 v1.5 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.5**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.5: 할일(T) 업무절차도를 2D SVG 벡터 다이어그램(▲ 상위 프로젝트/업무 · ◀ 이전 단계 → ★ 현재 업무 → ▶ 다음 단계 · ▼ 하위 카드 순서 배열)으로 고도화하고, 벡터에서 빈 칸 클릭으로 카드 직접 지정 및 지정된 카드 클릭 시 해당 카드 속성 모달 즉시 열기 구현',
+        ':::',
+        '',
+        '## v1.5 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 2D 벡터(SVG) 업무절차도 다이어그램 | 현재 업무를 중앙에 두고 위(상위 프로젝트/업무), 좌·우(이전 단계 `prevStepId` → 현재 → 다음 단계 `nextStepId`), 아래(하위 실행 카드 `[1] → [2] → [3]` 순서 배열)를 그래픽 SVG 벡터로 렌더링 | 통과 |',
+        '| 2 | 벡터 내 직접 지정 및 즉시 속성 열기 | 빈 벡터 노드를 클릭하면 인라인 카드 검색·지정 피커(새 하위 카드 생성 포함)가 열리며, 이전/다음 단계는 양방향 자동 연동. 지정된 벡터 카드를 클릭하면 즉시 해당 카드의 속성 모달로 이동 | 통과 |',
+        '| 3 | 위키/MD `@@` 참조 및 프로젝트 그래프 연동 | 나무위키·MD `@@[할일]` 호버/인라인 네모박스에서도 동일한 2D SVG 벡터 업무절차도 표시, 프로젝트 관계·절차 그래프 위젯에도 `prevStepId → nextStepId` 수평 절차 화살표 반영 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/personal-wiki.js` — 공통 2D SVG 벡터 렌더러 `build2DWorkflowSvg()` 및 `buildTaskWorkflowPreviewHtml()` 업그레이드',
+        '- `js/gtd-secondbrain.js` — 카드 속성 모달 2D 벡터 인터랙션(클릭 지정/양방향 연결/즉시 속성 열기/인라인 피커)',
+        '- `js/para-dashboard.js` — 프로젝트 관계·절차 그래프 위젯에 `prevStepId → nextStepId` 화살표 추가',
+        '- `css/style.css` — 2D SVG 벡터 노드·화살표·인라인 피커·다크/라이트 테마 스타일',
+        '- `js/store.js`, `index.html` — v1.5 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v15Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v15Name,
+        icon: '🧭',
+        wikiIcon: '🧭',
+        tag: '#v1.5 #업데이트 #2D벡터 #업무절차도 #SVG',
+        customTags: ['v1.5', '업데이트', '2D벡터', '업무절차도', 'SVG'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.5: 2D SVG 벡터 업무절차도(상위/이전·다음/하위 순서), 벡터 내 카드 직접 지정 및 클릭 시 해당 카드 속성 즉시 열기',
+        summary: v15Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v15Doc);
+      addRelation({ sourceId: v15Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.6 Changelog MD Document into Personal Wiki
+    const v16Name = '세컨드브레인_v1.6_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v16Name)) {
+      const v16Content = [
+        '# 세컨드 브레인 v1.6 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.6**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.6: 오늘 할일 하단 바로 추가 폼 추가, 오늘의 핵심 전체폭 3열 직사각형 + 2D 업무흐름도 인라인 플로팅, 오늘 할일 전체폭 정사각형 카드 그리드, 오늘의 핵심 vs 오늘 할일 ⚙️ 표시(업무흐름도 ON/OFF 포함) 완전 분리 관리',
+        ':::',
+        '',
+        '## v1.6 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 오늘 할일 바로 추가 폼 | `📌 오늘 할일` 하단에 제목·목표 시각 입력 및 Enter 즉시 추가 폼(`#sb-today-task-quick-form`) 추가 (자동으로 할일 `T` + 오늘 날짜 지정) | 통과 |',
+        '| 2 | 오늘의 핵심 전체폭 3열 직사각형 + 2D 업무흐름도 | `top3` 위젯을 전체폭(`cols >= 10`)으로 확장 시 오늘의 핵심 3가지를 1줄 3열 직사각형 카드로 배치하고 하단에 2D SVG 업무흐름도를 바로 표시 | 통과 |',
+        '| 3 | 오늘 할일 전체폭 정사각형 카드 그리드 + 2D 업무흐름도 | 전체폭 확장 시 오늘 할일 카드들을 정사각형 그리드 카드로 배치하고 선택 시 2D SVG 업무흐름도를 카드 내부에 바로 표시 | 통과 |',
+        '| 4 | 오늘의 핵심 vs 오늘 할일 보기 설정 별도 관리 | `top3MetaOpts`와 `todayTaskMetaOpts`를 별도 `localStorage` 키 및 별도 `⚙️ 표시` 팝오버로 분리하고 각각 `🔀 업무흐름도 (2D)` 토글 지원 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/para-dashboard.js` — `todayTaskMetaOpts` 분리, `#sb-today-task-quick-form` 추가, 전체폭 `.is-wide-top3` 및 2D 업무흐름도 카드 슬롯 렌더링',
+        '- `css/style.css` — 전체폭 3열 직사각형 오늘의 핵심 / 정사각형 오늘 할일 그리드 및 2D 업무흐름도 슬롯 스타일',
+        '- `js/store.js`, `index.html` — v1.6 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v16Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v16Name,
+        icon: '📐',
+        wikiIcon: '📐',
+        tag: '#v1.6 #업데이트 #오늘할일 #오늘의핵심 #업무흐름도 #전체폭',
+        customTags: ['v1.6', '업데이트', '오늘할일', '오늘의핵심', '업무흐름도', '전체폭'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.6: 오늘 할일 바로 추가, 전체폭 3열 직사각형 핵심/정사각형 오늘할일 + 2D 업무흐름도 인라인 표시, 핵심·오늘할일 표시 설정 완전 분리',
+        summary: v16Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v16Doc);
+      addRelation({ sourceId: v16Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.7 Changelog MD Document into Personal Wiki
+    const v17Name = '세컨드브레인_v1.7_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v17Name)) {
+      const v17Content = [
+        '# 세컨드 브레인 v1.7 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.7**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.7: 오늘의 핵심·오늘 할일 카드 보기 설정을 텍스트 기반 ⬆️ 상위카드 / ↳ 하위카드 표시로 변경, 보기 항목 해제 시 줄·카드 높이를 자동 축소해 가시성 개선, MD/위키 @@[할일] 2D 업무절차도 기본 크기 축소(320px) 및 S/M/L 버튼·드래그 리사이즈 추가',
+        ':::',
+        '',
+        '## v1.7 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 대시보드 카드 상위/하위카드 텍스트 보기 설정 | 오늘의 핵심 및 오늘 할일의 `⚙️ 표시` 메뉴에서 SVG 대신 `⬆️ 상위카드`, `↳ 하위카드` 텍스트 칩으로 각각 독립 표시/숨김(클릭 시 해당 카드 속성 바로 열기) | 통과 |',
+        '| 2 | 보기 설정 해제 시 줄·카드 높이 자동 축소 | 고정 높이/정사각형 비율을 제거하고 `.is-compact-row` 및 `height: auto`를 적용해 표시 항목을 끌수록 카드·줄 높이가 콤팩트하게 줄어들도록 개선 | 통과 |',
+        '| 3 | MD/위키 `@@[할일]` 업무절차도 크기 축소 및 조절 | 기본 표시 폭을 320px로 축소하고 헤더에 `S`(240px) / `M`(320px) / `L`(480px) 크기 버튼(localStorage 저장) 및 가로 드래그 리사이즈(`resize: horizontal`) 지원 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/para-dashboard.js` — `parentCard`/`subCards` 독립 옵션 및 클릭 가능한 상위·하위 텍스트 라인 렌더링',
+        '- `js/personal-wiki.js` — MD/위키 업무절차도 기본 320px 축소, `S`/`M`/`L` 크기 조절 버튼 및 영구 저장',
+        '- `css/style.css` — 보기 해제 시 동적 줄 높이(`.is-compact-row`), 상위/하위 칩 스타일, 업무절차도 리사이즈 스타일',
+        '- `js/store.js`, `index.html` — v1.7 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v17Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v17Name,
+        icon: '🎚️',
+        wikiIcon: '🎚️',
+        tag: '#v1.7 #업데이트 #상위하위카드 #가시성 #크기조절',
+        customTags: ['v1.7', '업데이트', '상위하위카드', '가시성', '크기조절'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.7: 핵심·오늘할일 상위/하위카드 텍스트 보기 설정 및 줄 높이 자동 축소, MD/위키 @@[할일] 업무절차도 320px 기본 축소 + S/M/L·드래그 크기 조절',
+        summary: v17Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v17Doc);
+      addRelation({ sourceId: v17Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.8 Changelog MD Document into Personal Wiki
+    const v18Name = '세컨드브레인_v1.8_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v18Name)) {
+      const v18Content = [
+        '# 세컨드 브레인 v1.8 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.8**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.8: MD 문서 표의 + 행/열 추가 바를 일반 보기/호버 시 숨기고 표를 직접 클릭했을 때만 활성화하도록 변경, 열려 있는 MD 편집기에 로컬 .md 파일 또는 카드 드래그 시 바로 열리도록 지원',
+        ':::',
+        '',
+        '## v1.8 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | MD 표 `+` 버튼 클릭 시에만 활성화 | `.zed-tbl-colbar`/`.zed-tbl-rowbar`의 기본 표시 및 `:hover` 활성화를 제거하고, 표 블록(`.zed-tbl-block`)을 직접 클릭해 `.is-tbl-active`가 부여된 경우에만 `+` 바가 나타나도록 변경 | 통과 |',
+        '| 2 | 열린 MD 편집기에 `.md` 파일 드래그하여 바로 열기 | MD 편집기 창(`.zed-editor-root`) 전역에 드래그·드롭 핸들러를 추가해 로컬 `.md`/`.markdown`/`.txt` 파일 또는 내부 카드 드래그 시 즉시 MD 편집기에서 열리도록 구현 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/zed-markdown-editor.js` — 표 클릭 시 `.is-tbl-active` 토글 및 `.zed-editor-root` `.md` 파일/카드 드래그·드롭 열기 지원',
+        '- `js/app.js` — `onOpenDroppedMd` 콜백 연결(로컬 MD 파일 자동 가져오기 및 즉시 열기)',
+        '- `css/style.css` — 표 `+` 바 클릭 전용 표시 및 MD 편집기 드롭 하이라이트 스타일',
+        '- `js/store.js`, `index.html` — v1.8 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v18Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v18Name,
+        icon: '📝',
+        wikiIcon: '📝',
+        tag: '#v1.8 #업데이트 #MD편집기 #표 #드래그열기',
+        customTags: ['v1.8', '업데이트', 'MD편집기', '표', '드래그열기'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.8: MD 표 + 행/열 바를 표 클릭 시에만 표시, 열린 MD 편집기에 .md 파일 드래그 시 바로 열기 지원',
+        summary: v18Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v18Doc);
+      addRelation({ sourceId: v18Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.9 Changelog MD Document into Personal Wiki
+    const v19Name = '세컨드브레인_v1.9_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v19Name)) {
+      const v19Content = [
+        '# 세컨드 브레인 v1.9 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.9**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.9: MD 편집기 및 나만의 나무위키에 섹션 단위 스마트 자동 넘버링 엔진 도입 — 번호 항목 사이에 하위 불릿(-)이나 빈 줄이 끼어도 1→2→3→4 연속 번호가 자동 유지되며 WYSIWYG 저장 시에도 번호와 들여쓰기가 손실 없이 보존됨',
+        ':::',
+        '',
+        '## v1.9 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | MD 하위 불릿/빈 줄 사이 스마트 자동 넘버링 | 섹션 단위 `sectionOlCounters`를 도입해 `1.` → `- 하위` → `1.`(또는 `2.`) → `- 하위` → `1.`(또는 `3.`) 패턴을 자동으로 `1. → 2. → 3. → 4.` 연속 번호(`<ol start="N">`)로 인식·렌더링 (`#` 제목 또는 `---` 구분선에서만 1로 리셋) | 통과 |',
+        '| 2 | 들여쓰기 계층 및 WYSIWYG 왕복 저장 보존 | 번호 항목 아래 불릿에 `.zed-sub-ul` 시각 들여쓰기를 자동 적용하고, `serializeVisualToMarkdown`이 `start`/`data-ol-start` 및 들여쓰기를 그대로 마크다운으로 보존하도록 수정 | 통과 |',
+        '| 3 | 나만의 나무위키 동일 넘버링 엔진 적용 | `js/personal-wiki.js`의 `renderWikiMarkdown`에도 동일한 섹션 단위 스마트 자동 넘버링과 하위 불릿 들여쓰기 적용 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/zed-markdown-editor.js` — 섹션 단위 스마트 OL 넘버링(`dec`/`paren`/`roman`/`hangul`) + 계층 들여쓰기 + WYSIWYG 직렬화 보존',
+        '- `js/personal-wiki.js` — 위키 마크다운 렌더러 스마트 OL 자동 넘버링 및 `.dg-sub-ul` 지원',
+        '- `css/style.css` — `.zed-sub-ul`, `.zed-sub-ol`, `.dg-sub-ul`, `.dg-ol-dec` 들여쓰기 스타일',
+        '- `js/store.js`, `index.html` — v1.9 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v19Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v19Name,
+        icon: '🔢',
+        wikiIcon: '🔢',
+        tag: '#v1.9 #업데이트 #MD편집기 #자동넘버링 #리스트',
+        customTags: ['v1.9', '업데이트', 'MD편집기', '자동넘버링', '리스트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.9: MD/위키 하위 불릿·빈 줄이 섞인 번호 목록의 스마트 자동 넘버링(1→2→3→4 연속 유지) 및 WYSIWYG 왕복 보존',
+        summary: v19Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v19Doc);
+      addRelation({ sourceId: v19Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.10 Changelog MD Document into Personal Wiki
+    const v110Name = '세컨드브레인_v1.10_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v110Name)) {
+      const v110Content = [
+        '# 세컨드 브레인 v1.10 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.10**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.10: 수신함(Inbox)에 문서 확장자(pptx/ppt, xlsx/xls/xlsm/csv, md/markdown, docx/doc, hwpx/hwp, pdf, html/htm 및 확장자 없는 메모 카드)만 표시하고, .js/.css/.json/.ps1/.bat 등 코드·시스템 파일은 탐색기에서만 보이도록 필터링 적용',
+        ':::',
+        '',
+        '## v1.10 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 수신함 문서 확장자 전용 필터링 | `js/para-dashboard.js`에 `isInboxAllowedDoc()` 필터를 도입해 `pptx/ppt`, `xlsx/xls/xlsm/csv`, `md/markdown`, `docx/doc`, `hwpx/hwp`, `pdf`, `html/htm` 및 확장자 없는 일반 카드만 수신함(`getUnifiedInboxData`, `computeInboxPeriodBuckets`)에 표시하고 `.js` 등 코드 파일은 탐색기 전용으로 분리 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/para-dashboard.js` — `INBOX_ALLOWED_EXT_RE` 및 `isInboxAllowedDoc()` 필터 추가',
+        '- `js/store.js`, `index.html` — v1.10 나무위키 업데이트 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v110Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v110Name,
+        icon: '📥',
+        wikiIcon: '📥',
+        tag: '#v1.10 #업데이트 #수신함 #필터링 #확장자',
+        customTags: ['v1.10', '업데이트', '수신함', '필터링', '확장자'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.10: 수신함에 문서 확장자(pptx/xlsx/md/docx/hwpx/pdf/html 등)만 표시하고 .js 등 코드 파일은 탐색기에서만 표시되도록 필터링',
+        summary: v110Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v110Doc);
+      addRelation({ sourceId: v110Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v1.11 Changelog MD Document into Personal Wiki
+    const v111Name = '세컨드브레인_v1.11_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v111Name)) {
+      const v111Content = [
+        '# 세컨드 브레인 v1.11 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-29 | 현재 버전: **v1.11**',
+        '',
+        ':::core',
+        '세컨드 브레인 v1.11: 탐색기 상위 폴더가 프로젝트·영역·자료·보관(PARA)에 지정되어 있으면 그 하위의 모든 문서와 하위 폴더가 예외 없이 상위 폴더의 PARA 지정을 자동 승계하도록 코어 관계 엔진(getRelationsForNode, getUnassignedNodes) 업그레이드',
+        ':::',
+        '',
+        '## v1.11 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 탐색기 상위 폴더 → 하위 문서 PARA 무조건 승계 | `js/store.js`의 `getRelationsForNode()`에서 파일시스템 경로(`getPathToNode`) 상 모든 상위 폴더의 `project`/`area`/`resource`/`archive` 연결을 하위 문서에 자동 승계하고, PARA 엔티티 조회 시에도 연결된 폴더 하위의 모든 문서를 예외 없이 포함하도록 구현 | 통과 |',
+        '| 2 | 상위 폴더 지정 시 하위 문서 수신함 미지정 자동 해제 | `getUnassignedNodes()`에서 PARA에 지정된 폴더의 모든 하위 문서를 재귀적으로 할당 처리해, 상위 폴더가 지정된 문서가 수신함 미지정으로 남지 않도록 보완 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/store.js` — `getRelationsForNode()` 양방향 폴더 승계 로직 및 `getUnassignedNodes()` 재귀 하위 승계 + v1.11 나무위키 이력 시드',
+        '- `index.html` — `js/store.js` 캐시 버전 갱신'
+      ].join('\n');
+      const v111Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v111Name,
+        icon: '🗂️',
+        wikiIcon: '🗂️',
+        tag: '#v1.11 #업데이트 #탐색기 #상위폴더 #승계 #PARA',
+        customTags: ['v1.11', '업데이트', '탐색기', '상위폴더', '승계', 'PARA'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v1.11: 탐색기 상위 폴더의 프로젝트·영역·자료·보관 지정을 하위 모든 문서가 예외 없이 자동 승계(대시보드·위키·수신함·프로젝트 상세 전역 반영)',
+        summary: v111Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v111Doc);
+      addRelation({ sourceId: v111Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+    return proj;
+  }
+
+  function getCardTags(doc) {
+    if (!doc) return [];
+    const set = new Set();
+    if (Array.isArray(doc.customTags)) {
+      doc.customTags.forEach((t) => {
+        const c = String(t || '').trim().replace(/^#+/, '');
+        if (c) set.add(c);
+      });
+    }
+    const raw = String(doc.tag || '');
+    const matches = raw.match(/#[^\s#]+/g) || [];
+    matches.forEach((m) => {
+      const c = m.replace(/^#+/, '').trim();
+      if (c && !['MD', '수신함', '일일메모', 'Excel', '시트'].includes(c)) set.add(c);
+    });
+    return Array.from(set);
+  }
+
+  function setCardTags(doc, tagsArr) {
+    if (!doc) return;
+    const clean = Array.from(new Set(
+      (Array.isArray(tagsArr) ? tagsArr : String(tagsArr || '').split(/[,\s]+/))
+        .map((t) => String(t || '').trim().replace(/^#+/, ''))
+        .filter(Boolean)
+    ));
+    doc.customTags = clean;
+    doc.tag = clean.map((t) => `#${t}`).join(' ');
+    touchNode(doc);
+    persistFS();
+  }
+
+  function getSubCards(parentCardId, visibilityFilter = null) {
+    if (!parentCardId) return [];
+    const map = new Map();
+    // 1. Direct parentCardId property
+    collectAllNodes(state.fileSystem).forEach((n) => {
+      if (!n || n.type !== 'doc' || n.id === parentCardId) return;
+      if (n.parentCardId === parentCardId) {
+        if (typeof visibilityFilter !== 'function' || visibilityFilter(n)) {
+          map.set(n.id, n);
+        }
+      }
+    });
+    // 2. Relation DB parent -> child links
+    (state.relations || []).forEach((r) => {
+      if (r.type === 'parent' && r.sourceId === parentCardId) {
+        const child = findNodeAndParent(r.targetId)?.node;
+        if (child && child.type === 'doc' && child.id !== parentCardId) {
+          if (typeof visibilityFilter !== 'function' || visibilityFilter(child)) {
+            map.set(child.id, child);
+          }
+        }
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  }
+
+  function getAllDescendantCards(parentCardId, visibilityFilter = null) {
+    if (!parentCardId) return [];
+    const visited = new Set([parentCardId]);
+    const result = [];
+    const queue = [parentCardId];
+    while (queue.length > 0) {
+      const curId = queue.shift();
+      const children = getSubCards(curId, visibilityFilter);
+      for (const ch of children) {
+        if (!ch || visited.has(ch.id)) continue;
+        visited.add(ch.id);
+        result.push(ch);
+        queue.push(ch.id);
+      }
+    }
+    return result;
+  }
+
+  function syncCardParaRelations(docId, { projectIds, areaIds, resourceIds } = {}) {
+    const doc = findNodeAndParent(docId)?.node;
+    if (!doc) return { added: 0, removed: 0, propagatedSubCount: 0 };
+    const descendants = getAllDescendantCards(doc.id);
+    let added = 0;
+    let removed = 0;
+
+    const syncOneType = (paraType, desiredIds) => {
+      if (!Array.isArray(desiredIds)) return;
+      const desiredSet = new Set(desiredIds.filter(Boolean));
+      const existingRels = (state.relations || []).filter((r) => {
+        if (r.type !== paraType) return false;
+        if (r.sourceId !== doc.id && r.targetId !== doc.id) return false;
+        const otherId = r.sourceId === doc.id ? r.targetId : r.sourceId;
+        return Boolean(findParaEntity(otherId));
+      });
+      const existingEntityIds = new Set();
+      existingRels.forEach((r) => {
+        const otherId = r.sourceId === doc.id ? r.targetId : r.sourceId;
+        existingEntityIds.add(otherId);
+        if (!desiredSet.has(otherId)) {
+          removeRelation(r.id);
+          removed += 1;
+        }
+      });
+      desiredSet.forEach((eid) => {
+        if (!existingEntityIds.has(eid) && findParaEntity(eid)) {
+          addRelation({ sourceId: doc.id, targetId: eid, type: paraType });
+          added += 1;
+        } else if (existingEntityIds.has(eid) && (paraType === 'project' || paraType === 'area')) {
+          // Ensure existing descendants also inherit currently connected projects/areas
+          descendants.forEach((desc) => {
+            addRelation({ sourceId: desc.id, targetId: eid, type: paraType, skipPropagate: true });
+          });
+        }
+      });
+    };
+
+    syncOneType('project', projectIds);
+    syncOneType('area', areaIds);
+    syncOneType('resource', resourceIds);
+    touchNode(doc);
+    persistFS();
+    return { added, removed, propagatedSubCount: descendants.length };
+  }
+
+  function linkSubCard(parentDoc, childDoc, { inheritPara = true } = {}) {
+    if (!parentDoc || !childDoc || parentDoc.id === childDoc.id) return false;
+    childDoc.parentCardId = parentDoc.id;
+    addRelation({ sourceId: parentDoc.id, targetId: childDoc.id, type: 'parent', label: childDoc.cardRole === 'R' ? '산출물' : '하위 카드' });
+    if (inheritPara) {
+      const parentRels = getRelationsForNode(parentDoc.id);
+      const targets = [childDoc, ...getAllDescendantCards(childDoc.id)];
+      (parentRels.projects || []).forEach(({ node }) => {
+        if (node?.type === 'para-entity') {
+          targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'project', skipPropagate: true }));
+        }
+      });
+      (parentRels.areas || []).forEach(({ node }) => {
+        if (node?.type === 'para-entity') {
+          targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'area', skipPropagate: true }));
+        }
+      });
+      (parentRels.resources || []).forEach(({ node }) => {
+        if (node?.type === 'para-entity') {
+          targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'resource', skipPropagate: true }));
+        }
+      });
+    }
+    touchNode(childDoc);
+    persistFS();
+    return true;
+  }
+
+  function updateCardSchedule(doc, { startDate, endDate, preservePlannedEnd = true } = {}) {
+    if (!doc) return false;
+    if (preservePlannedEnd && doc.endDate && !doc.plannedEndDate && endDate && endDate !== doc.endDate) {
+      doc.plannedEndDate = doc.endDate;
+    }
+    if (startDate !== undefined) doc.startDate = String(startDate || '').trim();
+    if (endDate !== undefined) doc.endDate = String(endDate || '').trim();
+    if (!doc.plannedEndDate && doc.endDate) doc.plannedEndDate = doc.endDate;
+    touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  function getProjectLinkedDocs(projectId, visibilityFilter = null) {
+    const map = new Map();
+    (state.relations || []).forEach((r) => {
+      if (r.sourceId === projectId || r.targetId === projectId) {
+        const otherId = r.sourceId === projectId ? r.targetId : r.sourceId;
+        const found = findNodeAndParent(otherId)?.node;
+        if (found && found.type === 'doc') {
+          if (typeof visibilityFilter !== 'function' || visibilityFilter(found)) {
+            map.set(found.id, found);
+          }
+        }
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  }
+
+  function touchNode(node) {
+    if (!node || typeof node !== 'object') return node;
+    const now = Date.now();
+    if (!node.createdAt) node.createdAt = now;
+    node.updatedAt = now;
+    return node;
+  }
+
+  function searchAll(query, visibilityFilter = null) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return { files: [], paraEntities: [], relations: [] };
+
+    const files = searchNodes(q).filter((n) => (typeof visibilityFilter === 'function' ? visibilityFilter(n) : true));
+    const paraEntities = (state.paraEntities || []).filter((e) => {
+      normalizeParaEntityFields(e);
+      const statusKo = e.status === 'active' ? '진행' : (e.status === 'hold' ? '보류' : (e.status === 'completed' ? '완료' : ''));
+      const typeKo = e.archived ? '보관 아카이브' : (e.paraType === 'project' ? '프로젝트' : (e.paraType === 'area' ? '영역' : '자료 리소스'));
+      const hay = `${e.name || ''} ${e.tag || ''} ${e.summary || ''} ${e.dueDate || ''} ${statusKo} ${typeKo}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const relations = [];
+    const seenRel = new Set();
+    (state.relations || []).forEach((rel) => {
+      const s = resolveAnyNode(rel.sourceId);
+      const t = resolveAnyNode(rel.targetId);
+      if (!s || !t) return;
+      if (typeof visibilityFilter === 'function' && (!visibilityFilter(s) || !visibilityFilter(t))) return;
+      const hay = `${rel.label || ''} ${rel.type || ''} ${s.name || ''} ${t.name || ''}`.toLowerCase();
+      if (hay.includes(q) && !seenRel.has(rel.id)) {
+        seenRel.add(rel.id);
+        relations.push({ rel, source: s, target: t });
+      }
+    });
+
+    return { files, paraEntities, relations };
+  }
+
+  global.BrainStore = {
+    DEFAULT_FIREBASE_CONFIG,
+    PARA_ROOTS,
+    state,
+    getActiveUserEmail,
+    switchUser,
+    clearActiveWorkspace,
+    normalizeParaWorkspace,
+    normalizeParaEntityFields,
+    findParaEntity,
+    resolveAnyNode,
+    persistParaEntities,
+    updateParaEntity,
+    completeAndArchiveProject,
+    archiveParaEntity,
+    removeParaEntity,
+    renameParaEntity,
+    declareParaEntity,
+    getParaEntities,
+    getUnassignedNodes,
+    ensureParaNumbers,
+    getParaCode,
+    getSbFolderName,
+    stripSbPrefix,
+    persistGlobalTemplates,
+    getGlobalTemplates,
+    saveGlobalTemplate,
+    deleteGlobalTemplate,
+    saveProjectTemplate,
+    deleteProjectTemplate,
+    addProjectRisk,
+    updateProjectRisk,
+    deleteProjectRisk,
+    renderRisksToMarkdown,
+    getCardRole,
+    setCardRole,
+    setCardResultSubtype,
+    incrementCardReuse,
+    getRecommendedDeliverables,
+    getDocReferencingTasks,
+    getDeliverableCitationCount,
+    getTaskReferencedDocs,
+    toggleTaskReferenceDoc,
+    getCardLinkedRequirementIds,
+    toggleCardRequirementLink,
+    getCardsLinkedToRequirement,
+    setCardDifficulty,
+    setCardUrgent,
+    createDefaultRequirementTemplate,
+    persistLifeGoals,
+    saveLifeGoals,
+    getLifeGoalById,
+    persistGtdTagOptions,
+    addCustomGtdTag,
+    persistWeeklyReviewConfig,
+    updateWeeklyReviewConfig,
+    getLocalYmd,
+    logChange,
+    getChangeLogsGroupedByDate,
+    getProjectLevel,
+    setProjectParent,
+    isTaskCurrentlyRunning,
+    addNextActionToDoc,
+    toggleNextActionOnDoc,
+    deleteNextActionOnDoc,
+    syncOverdueTasksToWaiting,
+    getProjectOverdueMissedTasks,
+    getProjectNextActionEntries,
+    buildRelationsExportPayload,
+    importRelationsExportPayload,
+    setCardTodayCore,
+    getActiveTodayCoreDocs,
+    moveTodayCoreOrder,
+    setCardNotice,
+    getCardHierarchyCode,
+    ensureBuiltInVersionProject,
+    getCardTags,
+    setCardTags,
+    getSubCards,
+    getAllDescendantCards,
+    syncCardParaRelations,
+    linkSubCard,
+    updateCardSchedule,
+    getProjectLinkedDocs,
+    touchNode,
+    searchAll,
+    genId,
+    regenerateIds,
+    persistFS,
+    persistSettings,
+    persistChat,
+    persistRelations,
+    persistPinnedApps,
+    addRelation,
+    removeRelation,
+    getRelationsForNode,
+    collectAllNodes,
+    getSortMode,
+    setSortMode,
+    getSyncMeta,
+    setSyncMeta,
+    saveStateForUndo,
+    findNodeAndParent,
+    isDescendant,
+    getPathToNode,
+    searchNodes,
+    collectDocsInFolder,
+    getTheme,
+    setTheme
+  };
+})(window);

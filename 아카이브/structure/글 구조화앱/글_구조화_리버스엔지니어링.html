@@ -1,0 +1,4430 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>글 구조화 &amp; 논리 리버스 엔지니어링 스튜디오</title>
+<style>
+:root {
+  --bg: #f6f4ee;
+  --surface: #ffffff;
+  --surface-warm: #fbf9f4;
+  --surface-cool: #f6f9fc;
+  --border: #e5e0d5;
+  --border-strong: #cfc8b8;
+  --text: #1f2937;
+  --text-muted: #6b7280;
+  --text-soft: #9ca3af;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 10px 28px rgba(15, 23, 42, 0.12);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  /* 7 Semantic Colors + Conclusion */
+  --c-claim-bg: #fee2e2;       --c-claim-bd: #fca5a5;       --c-claim-tx: #991b1b;       --c-claim-hl: rgba(248, 113, 113, 0.34);
+  --c-evidence-bg: #dcfce7;    --c-evidence-bd: #86efac;    --c-evidence-tx: #166534;    --c-evidence-hl: rgba(74, 222, 128, 0.34);
+  --c-reason-bg: #fef9c3;      --c-reason-bd: #fde047;      --c-reason-tx: #854d0e;      --c-reason-hl: rgba(250, 204, 21, 0.38);
+  --c-contrast-bg: #dbeafe;    --c-contrast-bd: #93c5fd;    --c-contrast-tx: #1e40af;    --c-contrast-hl: rgba(96, 165, 250, 0.34);
+  --c-cause-bg: #ffedd5;       --c-cause-bd: #fdba74;       --c-cause-tx: #9a3412;       --c-cause-hl: rgba(251, 146, 60, 0.35);
+  --c-problem-bg: #f3e8ff;     --c-problem-bd: #d8b4fe;     --c-problem-tx: #6b21a8;     --c-problem-hl: rgba(192, 132, 252, 0.34);
+  --c-bg-bg: #f1f5f9;          --c-bg-bd: #cbd5e1;          --c-bg-tx: #334155;          --c-bg-hl: rgba(148, 163, 184, 0.32);
+  --c-intent-bg: #eef2ff;      --c-intent-bd: #818cf8;      --c-intent-tx: #312e81;      --c-intent-hl: rgba(129, 140, 248, 0.34);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-x: hidden;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s, box-shadow 0.14s;
+}
+button:hover { background: #f8f7f3; border-color: var(--border-strong); }
+button:active { transform: translateY(0.5px); }
+button.primary { background: #1e293b; color: #fff; border-color: #1e293b; }
+button.primary:hover { background: #0f172a; }
+button.accent { background: #2563eb; color: #fff; border-color: #2563eb; }
+button.accent:hover { background: #1d4ed8; }
+button.danger { color: #b91c1c; border-color: #fecaca; background: #fff5f5; }
+button.danger:hover { background: #fee2e2; }
+button.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+button.sm { padding: 4px 8px; font-size: 12px; }
+button.xs { padding: 2px 6px; font-size: 11px; border-radius: 6px; }
+
+/* App Shell */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  height: 100vh;
+}
+
+/* Top Header */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  z-index: 30;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.brand-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #1e293b 0%, #3b82f6 100%);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+}
+.doc-title-chip {
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.nav-tab {
+  border: none;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.nav-tab:hover { background: rgba(255,255,255,0.7); color: var(--text); }
+.nav-tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Main Workspace */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.pane.hidden { display: none !important; }
+
+/* Split View */
+.pane-reader {
+  flex: 0 0 var(--reader-width, 44%);
+  min-width: 240px;
+  max-width: 82%;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+.pane-reader.full { flex: 1 1 100% !important; max-width: 100%; border-right: none; }
+.split-resizer {
+  flex: 0 0 6px;
+  background: transparent;
+  cursor: col-resize;
+  position: relative;
+  z-index: 25;
+  transition: background 0.14s;
+}
+.split-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.split-resizer:hover, .split-resizer.dragging {
+  background: rgba(37, 99, 235, 0.18);
+}
+.split-resizer:hover::after, .split-resizer.dragging::after {
+  background: #2563eb;
+}
+.split-resizer.hidden { display: none !important; }
+.pane-whiteboard {
+  flex: 1 1 auto;
+  min-width: 280px;
+  background: #f9f8f4;
+  position: relative;
+}
+.pane-whiteboard.full { flex: 1 1 100% !important; }
+.pane-reverse, .pane-diagram {
+  flex: 1 1 100%;
+  background: var(--bg);
+  overflow: auto;
+}
+
+/* Sub-Toolbars */
+.subbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  z-index: 15;
+}
+.subbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.divider-v {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+/* Unified Highlighter Color Picker */
+.hl-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hl-picker-trigger {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: var(--shadow-sm);
+}
+.hl-picker-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  min-width: 210px;
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+}
+.hl-picker-menu.open { display: flex; }
+.hl-picker-opt {
+  width: 100%;
+  justify-content: flex-start;
+  border: 1px solid transparent;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.hl-picker-opt:hover { filter: brightness(0.96); }
+.hl-picker-opt.active { box-shadow: inset 0 0 0 1.5px #1e293b; }
+.pen-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Inline Above-Text Post-it Memo in Reader */
+.reader-above-memos {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+.reader-memo-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #713f12;
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  border-left: 3px solid #eab308;
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.reader-memo-strip:hover { background: #fef08a; }
+.reader-memo-strip.memo-pink { background: #fce7f3; border-color: #f9a8d4; border-left-color: #ec4899; color: #831843; }
+.reader-memo-strip.memo-blue { background: #dbeafe; border-color: #93c5fd; border-left-color: #3b82f6; color: #1e3a8a; }
+.reader-memo-strip.memo-mint { background: #dcfce7; border-color: #86efac; border-left-color: #22c55e; color: #14532d; }
+.doc-item-memo-btn {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  opacity: 0;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  border-radius: 999px;
+  background: #fef9c3;
+  border: 1px solid #eab308;
+  color: #713f12;
+  transition: opacity 0.14s;
+  z-index: 4;
+}
+.doc-item:hover .doc-item-memo-btn { opacity: 1; }
+.module-gutter-tag { cursor: pointer; }
+.module-gutter-tag:hover { background: #e0e7ff; }
+@keyframes hlPulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.75); }
+  50% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+mark.hl-span.hl-flash {
+  box-shadow: 0 0 0 3px #2563eb;
+  animation: hlPulse 0.75s ease-in-out 2;
+}
+
+/* Relation Toolbar (Sketch exact 6) */
+.rel-pill {
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+.rel-pill:hover { background: #f8fafc; border-color: #94a3b8; }
+.rel-pill.active {
+  background: #1e293b;
+  color: #fff;
+  border-color: #1e293b;
+  box-shadow: 0 2px 8px rgba(30,41,59,0.22);
+}
+
+/* Reader Area */
+.reader-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.page-nav {
+  width: 92px;
+  border-right: 1px solid var(--border);
+  background: #f3f0e8;
+  overflow-y: auto;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.page-nav-item {
+  width: 100%;
+  justify-content: center;
+  padding: 6px 4px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  background: rgba(255,255,255,0.7);
+  border: 1px solid transparent;
+  color: var(--text-muted);
+}
+.page-nav-item.active {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-weight: 700;
+}
+.reader-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px 80px;
+  scroll-behavior: smooth;
+}
+.doc-page {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: 22px 26px 26px 32px;
+  margin: 0 auto 18px;
+  max-width: 780px;
+  position: relative;
+}
+.doc-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 8px;
+  margin-bottom: 14px;
+}
+.doc-item {
+  position: relative;
+  padding: 6px 10px 6px 14px;
+  margin: 4px 0;
+  border-radius: 8px;
+  transition: background 0.14s;
+  line-height: 1.8;
+  word-break: keep-all;
+}
+.doc-item.heading {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #111827;
+  margin-top: 12px;
+  margin-bottom: 6px;
+  line-height: 1.45;
+}
+.doc-item.quote {
+  border-left: 3px solid #94a3b8;
+  background: #f8fafc;
+  color: #334155;
+  font-style: italic;
+}
+.doc-item.list {
+  padding-left: 22px;
+}
+.doc-item.list::before {
+  content: "•";
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+}
+.doc-item.module-pick-hover:hover {
+  background: #eff6ff;
+  outline: 1.5px dashed #3b82f6;
+  cursor: pointer;
+}
+.doc-item.module-pick-start {
+  background: #dbeafe;
+  outline: 2px solid #2563eb;
+}
+.module-gutter-bar {
+  position: absolute;
+  left: -14px;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  border-radius: 4px;
+  background: #6366f1;
+}
+.module-gutter-tag {
+  position: absolute;
+  left: -14px;
+  top: -12px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+  padding: 0 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  z-index: 3;
+}
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin: 6px 0;
+}
+.doc-table td, .doc-table th {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.doc-table tr:first-child td {
+  background: #f8f6f0;
+  font-weight: 600;
+}
+
+/* Highlight Mark inside Reader */
+mark.hl-span {
+  padding: 1px 2px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: inherit;
+  transition: filter 0.12s, box-shadow 0.12s;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+mark.hl-span:hover {
+  filter: brightness(0.95);
+  box-shadow: 0 0 0 1.5px rgba(15,23,42,0.28);
+}
+mark.hl-span.hl-flash {
+  box-shadow: 0 0 0 3px #2563eb;
+}
+.hl-role-mini {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+  margin-right: 3px;
+  vertical-align: 1px;
+  user-select: none;
+}
+
+/* Mode Banner */
+.mode-banner {
+  padding: 7px 14px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  color: #1e40af;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mode-banner.hidden { display: none; }
+.mode-banner.expand { background: #fef3c7; border-color: #fde68a; color: #92400e; }
+.mode-banner.connect { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+
+/* Floating Selection Popover */
+.sel-popover {
+  position: fixed;
+  z-index: 200;
+  background: #1e293b;
+  color: #fff;
+  padding: 6px 8px;
+  border-radius: 11px;
+  box-shadow: var(--shadow-lg);
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 390px;
+}
+.sel-popover.visible { display: flex; }
+.sel-pop-btn {
+  border: none;
+  background: rgba(255,255,255,0.12);
+  color: #fff;
+  padding: 4px 7px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 4px;
+}
+.sel-pop-btn:hover { background: rgba(255,255,255,0.24); }
+
+/* Whiteboard Canvas */
+.wb-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background-color: #fbfaf6;
+  background-image: radial-gradient(#dcd6c8 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.wb-viewport {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+.wb-svg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4000px;
+  height: 3000px;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 2;
+}
+.wb-svg-layer .rel-hit {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.wb-svg-layer .rel-badge-g {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+/* Whiteboard Module Card (Sketch Aesthetic + Shapes + Resize + 4 Ports) */
+.wb-module {
+  position: absolute;
+  width: 320px;
+  min-width: 220px;
+  min-height: 150px;
+  background: var(--surface-warm);
+  border: 1.5px solid #dfd8ca;
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+  padding: 14px;
+  z-index: 4;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+.wb-module.tint-cool { background: var(--surface-cool); border-color: #d4e0ee; }
+.wb-module.tint-mint { background: #f4faf6; border-color: #cde6d5; }
+.wb-module.tint-lav  { background: #f8f5fc; border-color: #dfd3f2; }
+.wb-module.mod-shape-rect { border-radius: 4px; }
+.wb-module.mod-shape-pill { border-radius: 36px; padding: 18px 20px; }
+.wb-module.mod-shape-note { border-radius: 4px 20px 4px 4px; border-left-width: 6px; }
+.wb-module.mod-shape-dashed { border-style: dashed; border-width: 2px; }
+.wb-module.connect-source { box-shadow: 0 0 0 3px #4f46e5; border-color: #4f46e5; }
+.wb-module.drop-over { box-shadow: 0 0 0 3px #2563eb; background: #eff6ff; }
+
+/* 4-Side Connection Ports (Top / Right / Bottom / Left) */
+.conn-port {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #4f46e5;
+  z-index: 12;
+  cursor: crosshair;
+  opacity: 0.42;
+  transition: transform 0.12s, opacity 0.12s, background 0.12s;
+}
+.wb-module:hover > .conn-port,
+.wb-block:hover > .conn-port,
+.wb-intent-card:hover > .conn-port,
+.conn-port:hover,
+.wb-wrap.port-dragging .conn-port {
+  opacity: 1;
+}
+.conn-port:hover {
+  background: #4f46e5;
+  transform: scale(1.35);
+}
+.conn-port.port-top    { top: -6px; left: 50%; margin-left: -6px; }
+.conn-port.port-bottom { bottom: -6px; left: 50%; margin-left: -6px; }
+.conn-port.port-left   { left: -6px; top: 50%; margin-top: -6px; }
+.conn-port.port-right  { right: -6px; top: 50%; margin-top: -6px; }
+.wb-block > .conn-port { width: 10px; height: 10px; border-width: 1.8px; }
+.wb-block > .conn-port.port-top    { top: -5px; margin-left: -5px; }
+.wb-block > .conn-port.port-bottom { bottom: -5px; margin-left: -5px; }
+.wb-block > .conn-port.port-left   { left: -5px; margin-top: -5px; }
+.wb-block > .conn-port.port-right  { right: -5px; margin-top: -5px; }
+
+/* Resize Handle for Modules & Free Post-its */
+.wb-resize-handle {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  opacity: 0.45;
+  background: linear-gradient(135deg, transparent 45%, #64748b 45%, #64748b 56%, transparent 56%, transparent 72%, #64748b 72%, #64748b 83%, transparent 83%);
+  border-radius: 0 0 8px 0;
+  z-index: 10;
+}
+.wb-resize-handle:hover { opacity: 1; }
+
+/* Quick Delete & Quick Memo Buttons on Cards */
+.quick-del-btn {
+  padding: 0 5px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  opacity: 0.55;
+}
+.quick-del-btn:hover {
+  opacity: 1;
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+.wb-block-memo-strip {
+  margin-top: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(254, 249, 195, 0.92);
+  border: 1px solid #fde047;
+  font-size: 11px;
+  color: #713f12;
+  line-height: 1.4;
+}
+
+/* Free Whiteboard Post-it Note */
+.wb-postit {
+  position: absolute;
+  width: 210px;
+  min-width: 150px;
+  min-height: 120px;
+  background: #fef9c3;
+  border: 1.5px solid #eab308;
+  border-radius: 4px 14px 4px 4px;
+  box-shadow: 0 6px 16px rgba(113, 63, 18, 0.14);
+  padding: 8px 10px 14px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+}
+.wb-postit.pi-pink { background: #fce7f3; border-color: #ec4899; }
+.wb-postit.pi-blue { background: #dbeafe; border-color: #3b82f6; }
+.wb-postit.pi-mint { background: #dcfce7; border-color: #22c55e; }
+.wb-postit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  cursor: grab;
+  font-size: 11px;
+  font-weight: 700;
+  color: #713f12;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px dashed rgba(0,0,0,0.14);
+  user-select: none;
+}
+.wb-postit-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 70px;
+  border: none;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #1f2937;
+}
+
+.wb-module-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: grab;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed rgba(100,116,139,0.22);
+  user-select: none;
+}
+.wb-module-head:active { cursor: grabbing; }
+.wb-module-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #1f2937;
+  line-height: 1.3;
+}
+.wb-module-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.wb-module-span-badge {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  background: rgba(99, 102, 241, 0.1);
+  color: #4338ca;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.wb-module-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 54px;
+}
+.wb-module-footer {
+  margin-top: 10px;
+  padding-top: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Whiteboard Block Card + Shapes */
+.wb-block {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: #fff;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.14s;
+  user-select: none;
+}
+.wb-block:hover {
+  box-shadow: 0 3px 10px rgba(15,23,42,0.09);
+  transform: translateY(-1px);
+}
+.wb-block.selected {
+  box-shadow: 0 0 0 2.5px #1e293b;
+}
+.wb-block.connect-source {
+  box-shadow: 0 0 0 3px #4f46e5;
+}
+/* Shapes */
+.wb-block.shape-rect { border-radius: 3px; }
+.wb-block.shape-pill { border-radius: 999px; padding: 10px 18px; text-align: center; }
+.wb-block.shape-diamond {
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  padding: 24px 28px;
+  text-align: center;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.wb-block.shape-hexagon {
+  clip-path: polygon(8% 0%, 92% 0%, 100% 50%, 92% 100%, 8% 100%, 0% 50%);
+  padding: 12px 22px;
+  text-align: center;
+}
+.wb-block.shape-note {
+  border-radius: 4px 16px 4px 4px;
+  border-left-width: 5px;
+}
+
+.wb-block-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.wb-block-role {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.wb-block-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.wb-block-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.wb-internal-line {
+  width: 2px;
+  height: 10px;
+  background: rgba(120, 113, 108, 0.35);
+  margin: -6px auto;
+  border-radius: 2px;
+}
+
+/* Paraphrase Cluster Badge */
+.para-cluster-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #1e293b;
+  color: #fff;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+/* Author Intent Anchor Card on Whiteboard */
+.wb-intent-card {
+  position: absolute;
+  width: 340px;
+  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
+  color: #fff;
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-lg);
+  z-index: 5;
+  border: 2px solid #818cf8;
+}
+.wb-intent-card.connect-source { box-shadow: 0 0 0 3px #f59e0b, var(--shadow-lg); }
+.wb-intent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: grab;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #c7d2fe;
+}
+.wb-intent-text {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+/* Unassigned Tray */
+.unassigned-tray {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+  padding: 8px 12px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+}
+.unassigned-tray.empty { display: none; }
+.tray-chip {
+  flex-shrink: 0;
+  max-width: 210px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  font-size: 12px;
+  cursor: grab;
+}
+
+/* Inspector Drawer */
+.inspector {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 310px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: -4px 0 18px rgba(15,23,42,0.08);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.18s ease;
+}
+.inspector.open { transform: translateX(0); }
+.inspector-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+}
+.inspector-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.field-input, .field-textarea, .field-select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: #fcfbf9;
+  font-size: 13px;
+}
+.field-textarea { resize: vertical; min-height: 68px; line-height: 1.5; }
+.shape-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.shape-opt {
+  padding: 6px 4px;
+  font-size: 11.5px;
+  justify-content: center;
+}
+.shape-opt.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+
+/* Reverse-Engineering View */
+.re-container {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px 20px 64px;
+}
+.re-hero {
+  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%);
+  color: #fff;
+  border-radius: 18px;
+  padding: 22px 26px;
+  box-shadow: var(--shadow-lg);
+  margin-bottom: 20px;
+}
+.re-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.re-score-pill {
+  background: rgba(255,255,255,0.16);
+  border: 1px solid rgba(255,255,255,0.28);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.re-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.re-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+}
+.re-logic-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+.re-tree-item {
+  border-left: 3px solid var(--border-strong);
+  padding: 8px 12px;
+  margin: 8px 0;
+  background: #faf9f5;
+  border-radius: 0 10px 10px 0;
+}
+
+/* Diagram View */
+.diagram-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.diagram-stage {
+  padding: 20px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: calc(100vh - 120px);
+  overflow: auto;
+}
+.diagram-svg-box {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  padding: 16px;
+  max-width: 100%;
+  overflow: auto;
+}
+
+/* Modals */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 300;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  width: 100%;
+  max-width: 560px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 15px;
+}
+.modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.modal-foot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: #1e293b;
+  color: #fff;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s, transform 0.18s;
+  z-index: 400;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* PDF Original Preview Box */
+.pdf-preview-wrap {
+  margin: 0 auto 16px;
+  max-width: 780px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.pdf-preview-wrap embed, .pdf-preview-wrap iframe {
+  width: 100%;
+  height: 460px;
+  border: none;
+  display: block;
+}
+
+/* Responsive */
+@media (max-width: 920px) {
+  .workspace { flex-direction: column; }
+  .pane-reader { flex: 0 0 46%; border-right: none; border-bottom: 1px solid var(--border); }
+  .pane-whiteboard { flex: 1 1 54%; }
+  .page-nav { width: 68px; }
+}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+      <div class="brand">
+        <span class="brand-badge">🧩</span>
+        <span>글 구조화 스튜디오</span>
+      </div>
+      <span id="docTitleChip" class="doc-title-chip" title="현재 문서">회의 안건 사전 구조화 도입 제안서</span>
+    </div>
+
+    <nav class="nav-tabs" aria-label="작업 뷰 전환">
+      <button class="nav-tab active" data-view="split">분할 작업</button>
+      <button class="nav-tab" data-view="reader">문서 리더</button>
+      <button class="nav-tab" data-view="whiteboard">화이트보드</button>
+      <button class="nav-tab" data-view="reverse">리버스 엔지니어링</button>
+      <button class="nav-tab" data-view="diagram">다이어그램</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <label class="button-like" style="display:inline-flex;">
+        <button id="btnOpenFile" type="button" class="primary">📂 파일 열기</button>
+        <input id="fileInput" type="file" accept=".pdf,.md,.txt,.hwpx,.docx,.pptx" style="display:none;">
+      </label>
+      <button id="btnPasteText" type="button">📝 텍스트 입력</button>
+      <button id="btnExportJson" type="button" title="작업 프로젝트 JSON 저장">💾 저장</button>
+      <button id="btnImportJson" type="button" title="JSON 프로젝트 불러오기">📥 불러오기</button>
+      <input id="jsonInput" type="file" accept=".json" style="display:none;">
+      <button id="btnLoadSample" type="button" title="예시 문서 및 구조 초기화">✨ 예시</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Pane: Document Reader -->
+    <section id="paneReader" class="pane pane-reader">
+      <div class="subbar" id="readerToolbar">
+        <div class="subbar-group" id="penPalette"></div>
+        <span class="divider-v"></span>
+        <div class="subbar-group">
+          <button id="btnModuleSpanMode" type="button" class="sm" title="문서에서 시작 문단과 끝 문단을 클릭해 페이지 경계를 넘는 모듈 구획을 만듭니다">📦 모듈 구획</button>
+          <button id="btnTogglePdfPreview" type="button" class="sm" style="display:none;">📄 원본 PDF 보기</button>
+        </div>
+      </div>
+
+      <div id="readerModeBanner" class="mode-banner hidden">
+        <span id="readerModeText"></span>
+        <button id="btnCancelReaderMode" type="button" class="xs">취소</button>
+      </div>
+
+      <div class="reader-body">
+        <aside id="pageNav" class="page-nav" aria-label="페이지 목록"></aside>
+        <div id="readerScroll" class="reader-scroll">
+          <div id="pdfPreviewWrap" class="pdf-preview-wrap" style="display:none;"></div>
+          <div id="docPagesContainer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Draggable Split Resizer -->
+    <div id="splitResizer" class="split-resizer" title="좌우로 드래그해 창 크기 조절"></div>
+
+    <!-- Right Pane: Whiteboard -->
+    <section id="paneWhiteboard" class="pane pane-whiteboard">
+      <div class="subbar" id="wbToolbar">
+        <div class="subbar-group" id="relToolbar"></div>
+        <span class="divider-v"></span>
+        <div class="subbar-group">
+          <button id="btnAddModule" type="button" class="sm">＋ 모듈</button>
+          <button id="btnAddBlockManual" type="button" class="sm">＋ 블록</button>
+          <button id="btnAddPostit" type="button" class="sm" title="화이트보드 빈 공간에 자유 포스트잇 메모 추가">📌 포스트잇</button>
+          <button id="btnParaphraseMerge" type="button" class="sm" title="선택된 2개 이상의 블록을 동일 의미(패러프레이징) 그룹으로 묶습니다">🔗 패러프레이징 묶기</button>
+          <button id="btnAutoLayout" type="button" class="sm">⚡ 자동 정렬</button>
+          <button id="btnZoomOut" type="button" class="xs">－</button>
+          <span id="zoomLabel" style="font-size:11.5px;font-weight:700;min-width:38px;text-align:center;">100%</span>
+          <button id="btnZoomIn" type="button" class="xs">＋</button>
+        </div>
+      </div>
+
+      <div id="wbModeBanner" class="mode-banner connect hidden">
+        <span id="wbModeText"></span>
+        <button id="btnCancelConnect" type="button" class="xs">연결 취소</button>
+      </div>
+
+      <div id="wbWrap" class="wb-wrap">
+        <div id="wbViewport" class="wb-viewport">
+          <svg id="wbSvg" class="wb-svg-layer" viewBox="0 0 4000 3000">
+            <defs>
+              <marker id="arrowHead" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="#334155"></path>
+              </marker>
+              <marker id="arrowHeadStart" markerWidth="10" markerHeight="10" refX="2" refY="5" orient="auto">
+                <path d="M 9 1 L 1 5 L 9 9 z" fill="#334155"></path>
+              </marker>
+              <marker id="arrowHeadAccent" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="#4f46e5"></path>
+              </marker>
+            </defs>
+            <g id="wbRelationsLayer"></g>
+            <path id="wbDragPreviewLine" d="" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arrowHeadAccent)" style="display:none;"></path>
+          </svg>
+          <div id="wbNodesLayer"></div>
+        </div>
+
+        <!-- Unassigned Blocks Tray -->
+        <div id="unassignedTray" class="unassigned-tray empty"></div>
+
+        <!-- Inspector Drawer -->
+        <aside id="inspector" class="inspector" aria-label="속성 편집기">
+          <div class="inspector-head">
+            <span id="inspectorTitle">속성 편집</span>
+            <button id="btnCloseInspector" type="button" class="xs">✕</button>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Reverse Engineering Pane -->
+    <section id="paneReverse" class="pane pane-reverse hidden">
+      <div id="reverseContainer" class="re-container"></div>
+    </section>
+
+    <!-- Diagram Pane -->
+    <section id="paneDiagram" class="pane pane-diagram hidden">
+      <div class="diagram-toolbar">
+        <div class="subbar-group">
+          <strong>다이어그램 배치:</strong>
+          <button class="sm diag-layout-btn active" data-layout="flow">흐름도 (좌→우)</button>
+          <button class="sm diag-layout-btn" data-layout="pyramid">의도 피라미드 (상→하)</button>
+        </div>
+        <div class="subbar-group">
+          <button id="btnDownloadSvg" type="button" class="sm primary">🖼 SVG 이미지 저장</button>
+          <button id="btnCopyMermaid" type="button" class="sm">📋 Mermaid 코드 복사</button>
+        </div>
+      </div>
+      <div class="diagram-stage">
+        <div id="diagramSvgBox" class="diagram-svg-box"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Floating Selection Popover -->
+<div id="selPopover" class="sel-popover"></div>
+
+<!-- Paste Text / Markdown Modal -->
+<div id="pasteModal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <span>📝 긴 글 / 마크다운 직접 붙여넣기</span>
+      <button id="btnClosePasteModal" type="button" class="xs">✕</button>
+    </div>
+    <div class="modal-body">
+      <div>
+        <label class="field-label">문서 제목</label>
+        <input id="pasteTitleInput" class="field-input" placeholder="예: 2026년 신규 사업 전략 보고서">
+      </div>
+      <div>
+        <label class="field-label">본문 내용 (<code>---</code> 로 페이지를 나눌 수 있으며, 긴 글은 자동으로 페이지 분할됩니다)</label>
+        <textarea id="pasteBodyInput" class="field-textarea" style="min-height:240px;" placeholder="여기에 분석할 글이나 마크다운을 붙여넣으세요..."></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCancelPaste" type="button">취소</button>
+      <button id="btnConfirmPaste" type="button" class="primary">문서 열기</button>
+    </div>
+  </div>
+</div>
+
+<!-- Paraphrase Group Modal -->
+<div id="paraModal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <span>🔗 패러프레이징(동일 논지) 묶기</span>
+      <button id="btnCloseParaModal" type="button" class="xs">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="margin:0;font-size:12.5px;color:var(--text-muted);">선택한 블록들이 같은 의미를 다르게 표현(패러프레이징)하고 있다면, 하나의 대표 논지로 통합합니다.</p>
+      <div>
+        <label class="field-label">통합 대표 문장 (핵심 요약)</label>
+        <input id="paraSummaryInput" class="field-input" placeholder="예: 사전 공유 없이는 본회의 효율이 떨어진다">
+      </div>
+      <div id="paraPreviewList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnCancelPara" type="button">취소</button>
+      <button id="btnConfirmPara" type="button" class="primary">하나로 묶기</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="toast"></div>
+
+<script>
+(function() {
+  'use strict';
+
+  // =========================================================================
+  // 1. Constants & Semantic Palette (7 Colors + Conclusion + 6 Relations)
+  // =========================================================================
+  const STORAGE_KEY = 'sb_app_textstruct_v1';
+
+  const COLORS = [
+    { id: 'claim',            label: '주장 · 빨강',      short: '주장',      dot: '#ef4444', bg: '#fee2e2', bd: '#fca5a5', tx: '#991b1b', hl: 'rgba(248,113,113,0.34)' },
+    { id: 'evidence',         label: '근거 · 초록',      short: '근거',      dot: '#16a34a', bg: '#dcfce7', bd: '#86efac', tx: '#166534', hl: 'rgba(74,222,128,0.34)' },
+    { id: 'reason',           label: '이유 · 노랑',      short: '이유',      dot: '#ca8a04', bg: '#fef9c3', bd: '#fde047', tx: '#854d0e', hl: 'rgba(250,204,21,0.40)' },
+    { id: 'contrast',         label: '대조 · 파랑',      short: '대조',      dot: '#2563eb', bg: '#dbeafe', bd: '#93c5fd', tx: '#1e40af', hl: 'rgba(96,165,250,0.34)' },
+    { id: 'cause_effect',     label: '원인–결과 · 주황', short: '원인–결과', dot: '#ea580c', bg: '#ffedd5', bd: '#fdba74', tx: '#9a3412', hl: 'rgba(251,146,60,0.36)' },
+    { id: 'problem_solution', label: '문제–해결 · 보라', short: '문제–해결', dot: '#7c3aed', bg: '#f3e8ff', bd: '#d8b4fe', tx: '#6b21a8', hl: 'rgba(192,132,252,0.34)' },
+    { id: 'background',       label: '부연/배경 · 회색', short: '부연/배경', dot: '#64748b', bg: '#f1f5f9', bd: '#cbd5e1', tx: '#334155', hl: 'rgba(148,163,184,0.32)' },
+    { id: 'conclusion',       label: '결론/의도 · 남색', short: '결론/의도', dot: '#4f46e5', bg: '#eef2ff', bd: '#818cf8', tx: '#312e81', hl: 'rgba(129,140,248,0.34)' }
+  ];
+
+  const RELATIONS = [
+    { id: 'complement', symbol: '+',      label: '+ 보완·합치기',      desc: '서로 내용을 보완하거나 합쳐 논지를 강화함', bidirectional: false },
+    { id: 'contrast',   symbol: '−',      label: '− 대립·빼기',        desc: '대립·반박하거나 한쪽을 제외함',              bidirectional: false },
+    { id: 'imply',      symbol: '→',      label: '→ 이끌림·인과·순서', desc: '앞의 내용이 뒤의 결론·제안으로 이어짐',      bidirectional: false },
+    { id: 'sequence',   symbol: '①②③',   label: '①②③ 차례',          desc: '단계적 순서나 나열 관계',                    bidirectional: false },
+    { id: 'mutual',     symbol: '↔',      label: '↔ 상호·대조의 왕복', desc: '상호 작용하거나 대조적으로 비교됨',          bidirectional: true  },
+    { id: 'include',    symbol: '⊂',      label: '⊂ 포함·하위',        desc: '상위 개념에 포함되거나 하위 근거로 뒷받침함', bidirectional: false }
+  ];
+
+  const SHAPES = [
+    { id: 'card',    label: '둥근 카드' },
+    { id: 'rect',    label: '직사각형' },
+    { id: 'pill',    label: '캡슐/타원' },
+    { id: 'diamond', label: '마름모' },
+    { id: 'hexagon', label: '육각형' },
+    { id: 'note',    label: '노트형' }
+  ];
+
+  const MODULE_TINTS = [
+    { id: 'warm', label: '웜 아이보리', cls: '' },
+    { id: 'cool', label: '쿨 블루',     cls: 'tint-cool' },
+    { id: 'mint', label: '민트 그린',   cls: 'tint-mint' },
+    { id: 'lav',  label: '라벤더',      cls: 'tint-lav' }
+  ];
+
+  function getColor(id) { return COLORS.find(c => c.id === id) || COLORS[0]; }
+  function getRel(id) { return RELATIONS.find(r => r.id === id) || RELATIONS[2]; }
+  function uid(prefix) { return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6); }
+  function esc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function circledNum(n) {
+    const arr = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩','⑪','⑫','⑬','⑭','⑮'];
+    return arr[n - 1] || `(${n})`;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  // =========================================================================
+  // 2. Sample Project (Inspired by User's Sketch + Multi-page Demo)
+  // =========================================================================
+  function createSampleState() {
+    const doc = {
+      title: '회의 안건 사전 구조화 도입 제안서',
+      fileType: 'md',
+      pages: [
+        {
+          id: 'p1',
+          label: '페이지 1',
+          items: [
+            { id: 'p1_i0', type: 'heading', text: '1. 현황 진단: 왜 우리 회의는 늘 길어지는가' },
+            { id: 'p1_i1', type: 'paragraph', text: '최근 분기별 팀 회의를 돌아보면 회의가 안건 없이 길어지는 문제가 반복되고 있습니다. 예정된 30분을 훌쩍 넘겨 1시간 이상 이어지는 경우가 대부분입니다.' },
+            { id: 'p1_i2', type: 'paragraph', text: '가장 큰 원인은 참석자가 즉석에서 보고를 만들기 때문입니다. 사전에 정리된 문서가 없다 보니 각자 기억에 의존해 현황을 말로 풀어내느라 핵심 논의에 진입하기까지 20분 이상이 소모됩니다.' },
+            { id: 'p1_i3', type: 'paragraph', text: '게다가 회의 참석자가 매번 조금씩 바뀌거나 이전 맥락을 잊어버려 같은 설명이 매회 반복되는 비효율이 누적되고 있습니다.' }
+          ]
+        },
+        {
+          id: 'p2',
+          label: '페이지 2',
+          items: [
+            { id: 'p2_i0', type: 'heading', text: '2. 개선 제안: 전날 구조화된 안건 공유' },
+            { id: 'p2_i1', type: 'paragraph', text: '이러한 비효율을 해소하기 위해 앞으로는 안건을 전날 구조로 받아 두자는 원칙을 제안합니다. 모든 발제자는 회의 24시간 전까지 핵심 주장과 근거를 3줄 이내로 정리해 공유합니다.' },
+            { id: 'p2_i2', type: 'paragraph', text: '미리 문서로 구조가 있으면 발언이 짧아집니다. 참석자들이 배경 설명을 미리 읽고 들어오기 때문에 불필요한 상황 전달을 건너뛸 수 있습니다.' },
+            { id: 'p2_i3', type: 'paragraph', text: '반면 구두 공유만으로는 설명이 반복됩니다. 말로만 전달된 안건은 듣는 사람마다 해석이 달라 다시 질문하고 되짚는 시간이 필연적으로 발생합니다.' },
+            { id: 'p2_i4', type: 'paragraph', text: '결국 사전 구조화를 정착시키면 본회의는 결정만 내리는 자리로 전환됩니다. 궁극적으로 우리 팀은 회의 시간을 절반으로 줄이고 실행 속도를 높여야 합니다.' }
+          ]
+        }
+      ]
+    };
+
+    const m1 = { id: 'mod_1', number: 1, title: '현황', subtitle: '문제에서 출발하는 구획', x: 40, y: 60, tint: 'warm', span: { startPage: 0, startItem: 0, endPage: 0, endItem: 3 } };
+    const m2 = { id: 'mod_2', number: 2, title: '제안', subtitle: '주장에서 내려가는 구획', x: 430, y: 60, tint: 'cool', span: { startPage: 1, startItem: 0, endPage: 1, endItem: 4 } };
+
+    const blocks = [
+      {
+        id: 'blk_1', color: 'problem_solution', title: '회의가 안건 없이 길어진다', shape: 'card', moduleId: 'mod_1',
+        ranges: [{ pageIdx: 0, itemIdx: 1, start: 18, end: 32, text: '회의가 안건 없이 길어지는' }],
+        paraphraseGroupId: null, isConclusion: false
+      },
+      {
+        id: 'blk_2', color: 'evidence', title: '참석자가 즉석에서 보고를 만든다', shape: 'card', moduleId: 'mod_1',
+        ranges: [{ pageIdx: 0, itemIdx: 2, start: 9, end: 26, text: '참석자가 즉석에서 보고를 만들기' }],
+        paraphraseGroupId: null, isConclusion: false
+      },
+      {
+        id: 'blk_3', color: 'background', title: '같은 설명이 매회 반복된다', shape: 'card', moduleId: 'mod_1',
+        ranges: [{ pageIdx: 0, itemIdx: 3, start: 36, end: 50, text: '같은 설명이 매회 반복되는' }],
+        paraphraseGroupId: 'pg_1', isConclusion: false
+      },
+      {
+        id: 'blk_4', color: 'claim', title: '안건을 전날 구조로 받아 두자', shape: 'card', moduleId: 'mod_2',
+        ranges: [{ pageIdx: 1, itemIdx: 1, start: 22, end: 38, text: '안건을 전날 구조로 받아 두자' }],
+        paraphraseGroupId: null, isConclusion: false
+      },
+      {
+        id: 'blk_5', color: 'reason', title: '구조가 있으면 발언이 짧아진다', shape: 'card', moduleId: 'mod_2',
+        ranges: [{ pageIdx: 1, itemIdx: 2, start: 7, end: 24, text: '구조가 있으면 발언이 짧아집니다' }],
+        paraphraseGroupId: null, isConclusion: false
+      },
+      {
+        id: 'blk_6', color: 'contrast', title: '구두 공유만으로는 설명이 반복된다', shape: 'card', moduleId: 'mod_2',
+        ranges: [{ pageIdx: 1, itemIdx: 3, start: 3, end: 22, text: '구두 공유만으로는 설명이 반복됩니다' }],
+        paraphraseGroupId: 'pg_1', isConclusion: false
+      },
+      {
+        id: 'blk_7', color: 'cause_effect', title: '사전 구조화 → 본회의는 결정만', shape: 'card', moduleId: 'mod_2',
+        ranges: [{ pageIdx: 1, itemIdx: 4, start: 3, end: 29, text: '사전 구조화를 정착시키면 본회의는 결정만 내리는' }],
+        paraphraseGroupId: null, isConclusion: false
+      }
+    ];
+
+    const paraphraseGroups = [
+      {
+        id: 'pg_1',
+        summary: '사전 문서 구조가 없으면 동일한 설명이 계속 반복된다',
+        blockIds: ['blk_3', 'blk_6']
+      }
+    ];
+
+    const relations = [
+      { id: 'rel_1', fromType: 'module', fromId: 'mod_1', fromSide: 'right', toType: 'module', toId: 'mod_2', toSide: 'left', relType: 'imply', label: '현황 문제 → 개선 제안' },
+      { id: 'rel_2', fromType: 'block',  fromId: 'blk_3', fromSide: 'right', toType: 'block',  toId: 'blk_6', toSide: 'left', relType: 'mutual', label: '동일 문제의 대조 확인' },
+      { id: 'rel_3', fromType: 'module', fromId: 'mod_2', fromSide: 'right', toType: 'intent', toId: 'intent_root', toSide: 'left', relType: 'imply', label: '핵심 실행 전략' }
+    ];
+
+    const postits = [
+      {
+        id: 'pi_1',
+        kind: 'block',
+        blockId: 'blk_4',
+        pageIdx: 1,
+        itemIdx: 1,
+        color: 'yellow',
+        text: '내 의견: 전날 공유 마감 시간을 오후 4시로 못 박으면 실효성이 더 높아질 듯'
+      },
+      {
+        id: 'pi_2',
+        kind: 'free',
+        color: 'yellow',
+        text: '💡 전체 검토 메모\n현황(모듈①)과 제안(모듈②)이 잘 맞물려 있음. 실행 지표(회의 시간 단축률)만 추가하면 완벽.',
+        x: 820,
+        y: 300,
+        width: 240,
+        height: 135
+      }
+    ];
+
+    return {
+      doc,
+      modules: [m1, m2],
+      blocks,
+      paraphraseGroups,
+      relations,
+      postits,
+      intent: {
+        title: '작성자의 최종 의도 (결론)',
+        statement: '사전 안건 구조화를 의무화해 본회의를 결정 중심의 고효율 회의로 전환하고 팀 실행 속도를 높이자.',
+        sourceBlockId: 'blk_4',
+        x: 820,
+        y: 120
+      }
+    };
+  }
+
+  const MODULE_SHAPES = [
+    { id: 'card',   label: '둥근 카드', cls: '' },
+    { id: 'rect',   label: '직사각형',  cls: 'mod-shape-rect' },
+    { id: 'pill',   label: '캡슐형',    cls: 'mod-shape-pill' },
+    { id: 'note',   label: '노트형',    cls: 'mod-shape-note' },
+    { id: 'dashed', label: '점선 구획', cls: 'mod-shape-dashed' }
+  ];
+
+  const POSTIT_COLORS = [
+    { id: 'yellow', label: '노랑', cls: '',       memoCls: '' },
+    { id: 'pink',   label: '핑크', cls: 'pi-pink', memoCls: 'memo-pink' },
+    { id: 'blue',   label: '하늘', cls: 'pi-blue', memoCls: 'memo-blue' },
+    { id: 'mint',   label: '민트', cls: 'pi-mint', memoCls: 'memo-mint' }
+  ];
+
+  // =========================================================================
+  // 3. Persistent State Management (SB OS Compatible)
+  // =========================================================================
+  let state = null;
+  let pdfPreviewUrl = null;
+
+  const ui = {
+    view: 'split', // split | reader | whiteboard | reverse | diagram
+    activePen: 'claim', // color id or null (select only)
+    hlMenuOpen: false,
+    readerMode: 'highlight', // highlight | moduleSpan | expandRange
+    moduleSpanStart: null, // { pageIdx, itemIdx }
+    editingModuleSpanId: null, // when changing an existing module's span
+    expandTargetBlockId: null,
+    activeRelBrush: 'imply', // default relation when dragging port dots
+    connectMode: null, // null or { relType, fromType, fromId }
+    selectedBlockIds: [],
+    inspectorTarget: null, // { type: 'block'|'module'|'relation'|'intent', id }
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    readerWidthPct: 44,
+    diagramLayout: 'flow', // flow | pyramid
+    activePageIdx: 0
+  };
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.doc && Array.isArray(parsed.doc.pages)) {
+          state = parsed;
+          if (!state.paraphraseGroups) state.paraphraseGroups = [];
+          if (!state.postits) state.postits = [];
+          if (!state.intent) state.intent = { title: '작성자의 최종 의도', statement: '', sourceBlockId: null, x: 820, y: 120 };
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('localStorage load failed:', e);
+    }
+    state = createSampleState();
+  }
+
+  function deleteBlockById(blkId) {
+    state.blocks = state.blocks.filter(b => b.id !== blkId);
+    state.relations = state.relations.filter(r => !(r.fromType === 'block' && r.fromId === blkId) && !(r.toType === 'block' && r.toId === blkId));
+    state.postits = (state.postits || []).filter(p => p.blockId !== blkId);
+    state.paraphraseGroups.forEach(g => { g.blockIds = g.blockIds.filter(bid => bid !== blkId); });
+    state.paraphraseGroups = state.paraphraseGroups.filter(g => g.blockIds.length >= 2);
+    ui.selectedBlockIds = ui.selectedBlockIds.filter(x => x !== blkId);
+    if (ui.inspectorTarget && ui.inspectorTarget.type === 'block' && ui.inspectorTarget.id === blkId) {
+      closeInspector();
+    }
+    saveState();
+    renderAll();
+    showToast('블록이 삭제되었습니다.');
+  }
+
+  function scrollToBlockSource(blkId) {
+    const blk = state.blocks.find(b => b.id === blkId);
+    if (!blk || !blk.ranges || !blk.ranges.length) return;
+    if (ui.view === 'whiteboard') setView('split');
+    const r = blk.ranges[0];
+    ui.activePageIdx = r.pageIdx;
+    document.querySelectorAll('.page-nav-item').forEach((b, i) => b.classList.toggle('active', i === r.pageIdx));
+    const marks = document.querySelectorAll(`mark.hl-span[data-block-id="${CSS.escape(blkId)}"]`);
+    if (marks.length) {
+      marks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      marks.forEach(m => {
+        m.classList.remove('hl-flash');
+        void m.offsetWidth;
+        m.classList.add('hl-flash');
+        setTimeout(() => m.classList.remove('hl-flash'), 1600);
+      });
+    } else {
+      const pgEl = document.getElementById(`doc-page-${r.pageIdx}`);
+      if (pgEl) pgEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.warn('localStorage save failed:', e);
+    }
+  }
+
+  // =========================================================================
+  // 4. Pure Vanilla JS Offline File Parsers (ZIP / HWPX / DOCX / PPTX / PDF / MD)
+  // =========================================================================
+  async function inflateRaw(uint8) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('이 브라우저는 내장 DecompressionStream을 지원하지 않습니다.');
+    }
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(uint8);
+    writer.close();
+    const out = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(out);
+  }
+
+  async function inflateZlib(uint8) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('이 브라우저는 내장 DecompressionStream을 지원하지 않습니다.');
+    }
+    const ds = new DecompressionStream('deflate');
+    const writer = ds.writable.getWriter();
+    writer.write(uint8);
+    writer.close();
+    const out = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(out);
+  }
+
+  // Pure JS ZIP Reader (No external JSZip needed!)
+  async function readZipEntries(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const view = new DataView(arrayBuffer);
+    // Find End of Central Directory (PK\x05\x06)
+    let eocdOffset = -1;
+    const minOff = Math.max(0, bytes.length - 65558);
+    for (let i = bytes.length - 22; i >= minOff; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset < 0) throw new Error('올바른 ZIP 기반 문서(HWPX/DOCX/PPTX)가 아닙니다.');
+
+    const cdCount = view.getUint16(eocdOffset + 10, true);
+    const cdOffset = view.getUint32(eocdOffset + 16, true);
+    const decoder = new TextDecoder('utf-8');
+    const entries = {};
+
+    let ptr = cdOffset;
+    for (let i = 0; i < cdCount; i++) {
+      if (view.getUint32(ptr, true) !== 0x02014b50) break;
+      const method = view.getUint16(ptr + 10, true);
+      const compSize = view.getUint32(ptr + 20, true);
+      const nameLen = view.getUint16(ptr + 28, true);
+      const extraLen = view.getUint16(ptr + 30, true);
+      const commentLen = view.getUint16(ptr + 32, true);
+      const localHeaderOff = view.getUint32(ptr + 42, true);
+      const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+      ptr += 46 + nameLen + extraLen + commentLen;
+
+      entries[name] = {
+        name,
+        method,
+        compSize,
+        localHeaderOff,
+        async text() {
+          const lhNameLen = view.getUint16(localHeaderOff + 26, true);
+          const lhExtraLen = view.getUint16(localHeaderOff + 28, true);
+          const dataStart = localHeaderOff + 30 + lhNameLen + lhExtraLen;
+          const slice = bytes.subarray(dataStart, dataStart + compSize);
+          let raw;
+          if (method === 0) raw = slice;
+          else if (method === 8) raw = await inflateRaw(slice);
+          else throw new Error('지원하지 않는 ZIP 압축 방식: ' + method);
+          return new TextDecoder('utf-8').decode(raw);
+        }
+      };
+    }
+    return entries;
+  }
+
+  function getByLocalName(root, localName) {
+    const out = [];
+    const all = root.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].localName === localName) out.push(all[i]);
+    }
+    return out;
+  }
+  function getDirectByLocalName(parent, localName) {
+    const out = [];
+    for (let n = parent.firstElementChild; n; n = n.nextElementSibling) {
+      if (n.localName === localName) out.push(n);
+    }
+    return out;
+  }
+
+  // HWPX Parser (Adapted from myplanner-main/apps/ocr-extractor)
+  async function parseHwpx(arrayBuffer, fileName) {
+    const entries = await readZipEntries(arrayBuffer);
+    const parser = new DOMParser();
+    const secNames = Object.keys(entries)
+      .filter(n => /^Contents\/section\d+\.xml$/i.test(n))
+      .sort((a, b) => parseInt(a.match(/(\d+)/)[1], 10) - parseInt(b.match(/(\d+)/)[1], 10));
+
+    if (!secNames.length) throw new Error('HWPX 본문 섹션을 찾지 못했습니다.');
+    const pages = [];
+
+    function extractAllT(node) {
+      return getByLocalName(node, 't').map(t => t.textContent || '').join('').trim();
+    }
+    function extractTable(tbl) {
+      const rows = [];
+      for (const tr of getDirectByLocalName(tbl, 'tr')) {
+        const row = [];
+        for (const tc of getDirectByLocalName(tr, 'tc')) {
+          const ps = getByLocalName(tc, 'p').map(extractAllT).filter(Boolean);
+          row.push(ps.join(' / '));
+        }
+        if (row.some(Boolean)) rows.push(row);
+      }
+      return rows;
+    }
+
+    let pageCounter = 1;
+    for (let s = 0; s < secNames.length; s++) {
+      const xml = await entries[secNames[s]].text();
+      const doc = parser.parseFromString(xml, 'application/xml');
+      const root = doc.documentElement;
+      const items = [];
+      let idx = 0;
+
+      for (let node = root.firstElementChild; node; node = node.nextElementSibling) {
+        if (node.localName !== 'p') continue;
+        const tbls = getByLocalName(node, 'tbl');
+        if (tbls.length > 0) {
+          let directTxt = '';
+          for (let r = node.firstElementChild; r; r = r.nextElementSibling) {
+            if (r.localName === 'run') {
+              for (let ch = r.firstElementChild; ch; ch = ch.nextElementSibling) {
+                if (ch.localName === 't') directTxt += ch.textContent || '';
+              }
+            }
+          }
+          if (directTxt.trim()) items.push({ id: `hw_${s}_${idx++}`, type: 'paragraph', text: directTxt.trim() });
+          for (const tbl of tbls) {
+            const rows = extractTable(tbl);
+            if (rows.length) items.push({ id: `hw_${s}_${idx++}`, type: 'table', text: rows.map(r => r.join(' | ')).join('\n'), rows });
+          }
+        } else {
+          const t = extractAllT(node);
+          if (t) {
+            const isHead = t.length < 45 && (/^(\d+\.|[가-힣]\.|[ⅠⅡⅢⅣⅤ]|제\s*\d+|#)/.test(t));
+            items.push({ id: `hw_${s}_${idx++}`, type: isHead ? 'heading' : 'paragraph', text: t });
+          }
+        }
+      }
+
+      // Split long sections into readable pages (14 items per page)
+      for (let i = 0; i < items.length; i += 14) {
+        pages.push({
+          id: `p_${pageCounter}`,
+          label: `페이지 ${pageCounter}`,
+          items: items.slice(i, i + 14)
+        });
+        pageCounter++;
+      }
+    }
+    return { title: fileName.replace(/\.hwpx$/i, ''), fileType: 'hwpx', pages: pages.length ? pages : [{ id: 'p1', label: '페이지 1', items: [{ id: 'e1', type: 'paragraph', text: '추출된 텍스트가 없습니다.' }] }] };
+  }
+
+  // DOCX Parser
+  async function parseDocx(arrayBuffer, fileName) {
+    const entries = await readZipEntries(arrayBuffer);
+    if (!entries['word/document.xml']) throw new Error('DOCX 본문(word/document.xml)을 찾지 못했습니다.');
+    const xml = await entries['word/document.xml'].text();
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const body = getByLocalName(doc, 'body')[0];
+    if (!body) throw new Error('DOCX 본문 구조를 읽을 수 없습니다.');
+
+    const pages = [];
+    let currentItems = [];
+    let idx = 0;
+    const flushPage = () => {
+      if (currentItems.length) {
+        pages.push({ id: `p_${pages.length + 1}`, label: `페이지 ${pages.length + 1}`, items: currentItems });
+        currentItems = [];
+      }
+    };
+
+    for (let node = body.firstElementChild; node; node = node.nextElementSibling) {
+      if (node.localName === 'p') {
+        const hasPageBreak = getByLocalName(node, 'br').some(b => b.getAttribute('w:type') === 'page' || b.getAttribute('type') === 'page');
+        const pStyle = getByLocalName(node, 'pStyle')[0];
+        const styleVal = pStyle ? (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '') : '';
+        const text = getByLocalName(node, 't').map(t => t.textContent || '').join('').trim();
+        if (text) {
+          const isHeading = /heading|제목|title/i.test(styleVal);
+          currentItems.push({ id: `dx_${idx++}`, type: isHeading ? 'heading' : 'paragraph', text });
+        }
+        if (hasPageBreak || currentItems.length >= 14) flushPage();
+      } else if (node.localName === 'tbl') {
+        const rows = [];
+        for (const tr of getDirectByLocalName(node, 'tr')) {
+          const row = [];
+          for (const tc of getDirectByLocalName(tr, 'tc')) {
+            const ps = getByLocalName(tc, 'p').map(p => getByLocalName(p, 't').map(t => t.textContent || '').join('').trim()).filter(Boolean);
+            row.push(ps.join(' / '));
+          }
+          if (row.some(Boolean)) rows.push(row);
+        }
+        if (rows.length) {
+          currentItems.push({ id: `dx_${idx++}`, type: 'table', text: rows.map(r => r.join(' | ')).join('\n'), rows });
+        }
+      }
+    }
+    flushPage();
+    return { title: fileName.replace(/\.docx$/i, ''), fileType: 'docx', pages: pages.length ? pages : [{ id: 'p1', label: '페이지 1', items: [{ id: 'e1', type: 'paragraph', text: '추출된 텍스트가 없습니다.' }] }] };
+  }
+
+  // PPTX Parser (Adapted from myplanner-main/apps/ocr-extractor)
+  async function parsePptx(arrayBuffer, fileName) {
+    const entries = await readZipEntries(arrayBuffer);
+    const parser = new DOMParser();
+
+    let slidePaths = [];
+    try {
+      if (entries['ppt/presentation.xml'] && entries['ppt/_rels/presentation.xml.rels']) {
+        const presDoc = parser.parseFromString(await entries['ppt/presentation.xml'].text(), 'application/xml');
+        const relsDoc = parser.parseFromString(await entries['ppt/_rels/presentation.xml.rels'].text(), 'application/xml');
+        const relMap = {};
+        for (const rel of relsDoc.getElementsByTagName('Relationship')) {
+          const id = rel.getAttribute('Id');
+          const tgt = rel.getAttribute('Target') || '';
+          if (id && tgt) relMap[id] = tgt.startsWith('ppt/') ? tgt : 'ppt/' + tgt.replace(/^\/|^\.\//, '');
+        }
+        for (const sld of getByLocalName(presDoc, 'sldId')) {
+          const rId = sld.getAttribute('r:id') || sld.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+          if (rId && relMap[rId] && entries[relMap[rId]]) slidePaths.push(relMap[rId]);
+        }
+      }
+    } catch (_) {}
+
+    if (!slidePaths.length) {
+      slidePaths = Object.keys(entries)
+        .filter(n => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
+        .sort((a, b) => parseInt(a.match(/(\d+)/)[1], 10) - parseInt(b.match(/(\d+)/)[1], 10));
+    }
+
+    const pages = [];
+    for (let i = 0; i < slidePaths.length; i++) {
+      const xml = await entries[slidePaths[i]].text();
+      const doc = parser.parseFromString(xml, 'application/xml');
+      const items = [];
+      let idx = 0;
+
+      const spNodes = getByLocalName(doc, 'sp');
+      const collected = [];
+      for (const sp of spNodes) {
+        const ph = getByLocalName(sp, 'ph')[0];
+        const phType = ph ? (ph.getAttribute('type') || '') : '';
+        if (phType === 'sldNum' || phType === 'ftr' || phType === 'dt') continue;
+        const offs = getByLocalName(sp, 'off')[0];
+        const y = offs ? parseInt(offs.getAttribute('y') || '0', 10) : 9999999;
+        const x = offs ? parseInt(offs.getAttribute('x') || '0', 10) : 0;
+        const paras = getByLocalName(sp, 'p')
+          .map(p => getByLocalName(p, 't').map(t => t.textContent || '').join('').trim())
+          .filter(Boolean);
+        if (!paras.length) continue;
+        const isTitle = phType === 'title' || phType === 'ctrTitle';
+        collected.push({ x, y, isTitle, paras });
+      }
+      collected.sort((a, b) => (Math.abs(a.y - b.y) > 150000 ? a.y - b.y : a.x - b.x));
+      for (const c of collected) {
+        if (c.isTitle) {
+          items.push({ id: `pp_${i}_${idx++}`, type: 'heading', text: c.paras.join(' ') });
+        } else {
+          for (const p of c.paras) {
+            items.push({ id: `pp_${i}_${idx++}`, type: 'paragraph', text: p });
+          }
+        }
+      }
+
+      // Tables
+      for (const tbl of getByLocalName(doc, 'tbl')) {
+        const rows = [];
+        for (const tr of getDirectByLocalName(tbl, 'tr')) {
+          const row = [];
+          for (const tc of getDirectByLocalName(tr, 'tc')) {
+            const ps = getByLocalName(tc, 'p').map(p => getByLocalName(p, 't').map(t => t.textContent || '').join('').trim()).filter(Boolean);
+            row.push(ps.join(' / '));
+          }
+          if (row.some(Boolean)) rows.push(row);
+        }
+        if (rows.length) items.push({ id: `pp_${i}_${idx++}`, type: 'table', text: rows.map(r => r.join(' | ')).join('\n'), rows });
+      }
+
+      pages.push({
+        id: `p_${i + 1}`,
+        label: `슬라이드 ${i + 1}`,
+        items: items.length ? items : [{ id: `pp_${i}_empty`, type: 'paragraph', text: '(텍스트 없는 슬라이드)' }]
+      });
+    }
+    return { title: fileName.replace(/\.pptx$/i, ''), fileType: 'pptx', pages };
+  }
+
+  // Markdown / Plain Text Parser
+  function parseMarkdownText(rawText, title) {
+    const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+    const rawPages = normalized.split(/\n---+\n/);
+    const pages = [];
+    let pageNum = 1;
+
+    for (const chunk of rawPages) {
+      const lines = chunk.split('\n');
+      const items = [];
+      let idx = 0;
+      let paraBuf = [];
+
+      const flushPara = () => {
+        if (paraBuf.length) {
+          const t = paraBuf.join(' ').trim();
+          if (t) items.push({ id: `md_${pageNum}_${idx++}`, type: 'paragraph', text: t });
+          paraBuf = [];
+        }
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) { flushPara(); continue; }
+        if (/^#{1,6}\s+/.test(line)) {
+          flushPara();
+          items.push({ id: `md_${pageNum}_${idx++}`, type: 'heading', text: line.replace(/^#{1,6}\s+/, '').trim() });
+        } else if (/^>\s?/.test(line)) {
+          flushPara();
+          items.push({ id: `md_${pageNum}_${idx++}`, type: 'quote', text: line.replace(/^>\s?/, '').trim() });
+        } else if (/^[-*+]\s+/.test(line)) {
+          flushPara();
+          items.push({ id: `md_${pageNum}_${idx++}`, type: 'list', text: line.replace(/^[-*+]\s+/, '').trim() });
+        } else {
+          paraBuf.push(line);
+        }
+      }
+      flushPara();
+
+      // Auto-paginate long single-chunk docs every 12 items
+      if (items.length > 14 && rawPages.length === 1) {
+        for (let i = 0; i < items.length; i += 12) {
+          pages.push({ id: `p_${pageNum}`, label: `페이지 ${pageNum}`, items: items.slice(i, i + 12) });
+          pageNum++;
+        }
+      } else if (items.length) {
+        pages.push({ id: `p_${pageNum}`, label: `페이지 ${pageNum}`, items });
+        pageNum++;
+      }
+    }
+
+    return {
+      title: title || '새 문서',
+      fileType: 'md',
+      pages: pages.length ? pages : [{ id: 'p1', label: '페이지 1', items: [{ id: 'e1', type: 'paragraph', text: '내용이 비어 있습니다.' }] }]
+    };
+  }
+
+  // Pure Vanilla JS Offline PDF Text Extractor (FlateDecode + ToUnicode CMap + BT/ET)
+  async function parsePdfOffline(arrayBuffer, fileName) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const latin = new TextDecoder('latin1').decode(bytes);
+
+    // Collect streams and decompress FlateDecode
+    const streams = [];
+    const cmap = new Map();
+    const streamRegex = /<<([\s\S]*?)>>\s*stream\r?\n/g;
+    let match;
+
+    while ((match = streamRegex.exec(latin)) !== null) {
+      const dict = match[1];
+      const start = match.index + match[0].length;
+      const endIdx = latin.indexOf('endstream', start);
+      if (endIdx < 0) break;
+
+      let end = endIdx;
+      while (end > start && (bytes[end - 1] === 10 || bytes[end - 1] === 13)) end--;
+      const rawSlice = bytes.subarray(start, end);
+      let decodedStr = '';
+
+      try {
+        if (/\/FlateDecode/.test(dict)) {
+          const out = await inflateZlib(rawSlice);
+          decodedStr = new TextDecoder('latin1').decode(out);
+        } else if (!/\/DCTDecode|\/JPXDecode|\/CCITTFaxDecode/.test(dict)) {
+          decodedStr = new TextDecoder('latin1').decode(rawSlice);
+        }
+      } catch (_) {
+        continue;
+      }
+
+      if (!decodedStr) continue;
+
+      // Parse ToUnicode CMap if present
+      if (decodedStr.includes('beginbfchar') || decodedStr.includes('beginbfrange')) {
+        parseCMap(decodedStr, cmap);
+      } else if (decodedStr.includes('BT') && decodedStr.includes('ET')) {
+        streams.push(decodedStr);
+      }
+    }
+
+    function hexToUnicode(hex) {
+      let out = '';
+      for (let i = 0; i < hex.length; i += 4) {
+        const code = parseInt(hex.slice(i, i + 4), 16);
+        if (!isNaN(code)) out += String.fromCharCode(code);
+      }
+      return out;
+    }
+
+    function parseCMap(text, map) {
+      const bfCharBlocks = text.match(/beginbfchar[\s\S]*?endbfchar/g) || [];
+      for (const blk of bfCharBlocks) {
+        const re = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+        let m;
+        while ((m = re.exec(blk)) !== null) {
+          map.set(m[1].toUpperCase(), hexToUnicode(m[2]));
+        }
+      }
+      const bfRangeBlocks = text.match(/beginbfrange[\s\S]*?endbfrange/g) || [];
+      for (const blk of bfRangeBlocks) {
+        const re = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+        let m;
+        while ((m = re.exec(blk)) !== null) {
+          const s = parseInt(m[1], 16);
+          const e = parseInt(m[2], 16);
+          let dst = parseInt(m[3], 16);
+          const padLen = m[1].length;
+          for (let c = s; c <= e && c - s < 512; c++, dst++) {
+            map.set(c.toString(16).toUpperCase().padStart(padLen, '0'), String.fromCharCode(dst));
+          }
+        }
+      }
+    }
+
+    function decodePdfLiteral(str) {
+      return str
+        .replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t')
+        .replace(/\\\(/g, '(').replace(/\\\)/g, ')').replace(/\\\\/g, '\\')
+        .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+    }
+
+    function decodePdfHex(hexStr) {
+      const clean = hexStr.replace(/\s+/g, '').toUpperCase();
+      if (clean.startsWith('FEFF')) return hexToUnicode(clean.slice(4));
+      if (cmap.size > 0) {
+        let out = '';
+        let matched = 0;
+        for (let i = 0; i < clean.length; ) {
+          if (i + 4 <= clean.length && cmap.has(clean.slice(i, i + 4))) {
+            out += cmap.get(clean.slice(i, i + 4));
+            i += 4; matched++;
+          } else if (i + 2 <= clean.length && cmap.has(clean.slice(i, i + 2))) {
+            out += cmap.get(clean.slice(i, i + 2));
+            i += 2; matched++;
+          } else {
+            i += 2;
+          }
+        }
+        if (matched > 0) return out;
+      }
+      // Fallback: 2-byte UTF-16BE if looks Korean/Unicode, else ASCII
+      let ascii = '';
+      for (let i = 0; i < clean.length; i += 2) {
+        const b = parseInt(clean.slice(i, i + 2), 16);
+        if (b >= 32 && b < 127) ascii += String.fromCharCode(b);
+      }
+      return ascii;
+    }
+
+    function extractTextFromContentStream(cs) {
+      const lines = [];
+      const btBlocks = cs.match(/BT[\s\S]*?ET/g) || [];
+      for (const blk of btBlocks) {
+        let line = '';
+        // Match Tj or TJ
+        const opRe = /(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>|\[[\s\S]*?\])\s*(Tj|TJ|'|")/g;
+        let m;
+        while ((m = opRe.exec(blk)) !== null) {
+          const arg = m[1];
+          const op = m[2];
+          if (op === 'TJ' && arg.startsWith('[')) {
+            const innerRe = /\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>|-?\d+(?:\.\d+)?/g;
+            let im;
+            while ((im = innerRe.exec(arg)) !== null) {
+              const tok = im[0];
+              if (tok.startsWith('(')) line += decodePdfLiteral(tok.slice(1, -1));
+              else if (tok.startsWith('<')) line += decodePdfHex(tok.slice(1, -1));
+              else if (parseFloat(tok) < -180) line += ' ';
+            }
+          } else if (arg.startsWith('(')) {
+            line += decodePdfLiteral(arg.slice(1, -1));
+          } else if (arg.startsWith('<')) {
+            line += decodePdfHex(arg.slice(1, -1));
+          }
+        }
+        const cleaned = line.replace(/\s+/g, ' ').trim();
+        if (cleaned && cleaned.length > 1) lines.push(cleaned);
+      }
+      return lines;
+    }
+
+    const pages = [];
+    for (let i = 0; i < streams.length; i++) {
+      const lines = extractTextFromContentStream(streams[i]);
+      if (!lines.length) continue;
+      // Group adjacent short lines into readable paragraphs
+      const items = [];
+      let buf = [];
+      let idx = 0;
+      for (const l of lines) {
+        buf.push(l);
+        if (/[.!?다요함임음]\s*$/.test(l) || buf.join(' ').length > 140) {
+          items.push({ id: `pdf_${i}_${idx++}`, type: 'paragraph', text: buf.join(' ').trim() });
+          buf = [];
+        }
+      }
+      if (buf.length) items.push({ id: `pdf_${i}_${idx++}`, type: 'paragraph', text: buf.join(' ').trim() });
+      pages.push({ id: `p_${pages.length + 1}`, label: `페이지 ${pages.length + 1}`, items });
+    }
+
+    if (!pages.length) {
+      pages.push({
+        id: 'p_1',
+        label: '페이지 1',
+        items: [{
+          id: 'pdf_fallback_0',
+          type: 'paragraph',
+          text: '이 PDF는 이미지(스캔) 기반이거나 특수 압축 폰트를 사용하여 오프라인 자동 텍스트 추출이 제한됩니다. 상단의 [📄 원본 PDF 보기]로 문서를 확인하시거나, 텍스트를 복사해 [📝 텍스트 입력]으로 붙여넣어 바로 구조화할 수 있습니다.'
+        }]
+      });
+    }
+
+    return { title: fileName.replace(/\.pdf$/i, ''), fileType: 'pdf', pages };
+  }
+
+  async function handleFileUpload(file) {
+    if (!file) return;
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    try {
+      if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); pdfPreviewUrl = null; }
+      let parsedDoc;
+      if (ext === 'md' || ext === 'txt') {
+        const text = await file.text();
+        parsedDoc = parseMarkdownText(text, file.name.replace(/\.(md|txt)$/i, ''));
+      } else if (ext === 'hwpx') {
+        parsedDoc = await parseHwpx(await file.arrayBuffer(), file.name);
+      } else if (ext === 'docx') {
+        parsedDoc = await parseDocx(await file.arrayBuffer(), file.name);
+      } else if (ext === 'pptx') {
+        parsedDoc = await parsePptx(await file.arrayBuffer(), file.name);
+      } else if (ext === 'pdf') {
+        const buf = await file.arrayBuffer();
+        pdfPreviewUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+        parsedDoc = await parsePdfOffline(buf, file.name);
+      } else {
+        showToast('지원 형식: PDF, MD, TXT, HWPX, DOCX, PPTX');
+        return;
+      }
+
+      state = {
+        doc: parsedDoc,
+        modules: [],
+        blocks: [],
+        paraphraseGroups: [],
+        relations: [],
+        intent: { title: '작성자의 최종 의도 (결론)', statement: '문서의 핵심 의도를 입력하거나 결론 문장을 하이라이트하세요.', sourceBlockId: null, x: 760, y: 120 }
+      };
+      ui.activePageIdx = 0;
+      ui.selectedBlockIds = [];
+      ui.inspectorTarget = null;
+      saveState();
+      renderAll();
+      showToast(`"${parsedDoc.title}" 불러오기 완료 (${parsedDoc.pages.length}개 페이지)`);
+    } catch (err) {
+      console.error(err);
+      showToast('파일 파싱 오류: ' + (err.message || err));
+    }
+  }
+
+  // =========================================================================
+  // 5. Document Reader Rendering & 7-Color Highlighting + Range Expansion
+  // =========================================================================
+  function isItemInModuleSpan(pageIdx, itemIdx, mod) {
+    if (!mod || !mod.span) return false;
+    const { startPage, startItem, endPage, endItem } = mod.span;
+    const cur = pageIdx * 10000 + itemIdx;
+    const s = startPage * 10000 + startItem;
+    const e = endPage * 10000 + endItem;
+    const lo = Math.min(s, e), hi = Math.max(s, e);
+    return cur >= lo && cur <= hi;
+  }
+
+  function findModulesCoveringItem(pageIdx, itemIdx) {
+    return state.modules.filter(m => isItemInModuleSpan(pageIdx, itemIdx, m));
+  }
+
+  function renderHighlightedItemHtml(text, pageIdx, itemIdx) {
+    // Collect all ranges targeting this (pageIdx, itemIdx)
+    const segs = [];
+    for (const blk of state.blocks) {
+      for (const r of (blk.ranges || [])) {
+        if (r.pageIdx === pageIdx && r.itemIdx === itemIdx && r.end > r.start) {
+          segs.push({
+            start: Math.max(0, Math.min(text.length, r.start)),
+            end: Math.max(0, Math.min(text.length, r.end)),
+            blockId: blk.id,
+            color: blk.color
+          });
+        }
+      }
+    }
+    if (!segs.length) return esc(text);
+
+    segs.sort((a, b) => a.start - b.start || b.end - a.end);
+    let html = '';
+    let cursor = 0;
+    for (const s of segs) {
+      if (s.end <= cursor) continue;
+      const st = Math.max(cursor, s.start);
+      if (st > cursor) html += esc(text.slice(cursor, st));
+      const c = getColor(s.color);
+      const piece = text.slice(st, s.end);
+      const badge = (st === s.start) ? `<span class="hl-role-mini" style="background:${c.bg};color:${c.tx};border:1px solid ${c.bd};">${esc(c.short)}</span>` : '';
+      html += `<mark class="hl-span" data-block-id="${esc(s.blockId)}" style="background:${c.hl};border-bottom:2px solid ${c.dot};" title="${esc(c.label)} (클릭해 블록 편집)">${badge}${esc(piece)}</mark>`;
+      cursor = s.end;
+    }
+    if (cursor < text.length) html += esc(text.slice(cursor));
+    return html;
+  }
+
+  function renderReader() {
+    document.getElementById('docTitleChip').textContent = state.doc.title || '제목 없음';
+
+    // PDF preview toggle button
+    const btnPdf = document.getElementById('btnTogglePdfPreview');
+    const pdfWrap = document.getElementById('pdfPreviewWrap');
+    if (pdfPreviewUrl && state.doc.fileType === 'pdf') {
+      btnPdf.style.display = 'inline-flex';
+      if (!pdfWrap.innerHTML) {
+        pdfWrap.innerHTML = `<embed src="${pdfPreviewUrl}" type="application/pdf">`;
+      }
+    } else {
+      btnPdf.style.display = 'none';
+      pdfWrap.style.display = 'none';
+      pdfWrap.innerHTML = '';
+    }
+
+    // Page nav
+    const nav = document.getElementById('pageNav');
+    nav.innerHTML = state.doc.pages.map((p, idx) => `
+      <button type="button" class="page-nav-item ${ui.activePageIdx === idx ? 'active' : ''}" data-page-idx="${idx}">
+        ${esc(p.label)}
+      </button>
+    `).join('');
+
+    // Pages
+    const container = document.getElementById('docPagesContainer');
+    const pagesHtml = state.doc.pages.map((page, pIdx) => {
+      const itemsHtml = page.items.map((item, iIdx) => {
+        const coveringMods = findModulesCoveringItem(pIdx, iIdx);
+        const modBars = coveringMods.map((m, mi) => {
+          const isStart = m.span && m.span.startPage === pIdx && m.span.startItem === iIdx;
+          const leftOff = -14 - mi * 7;
+          return `<span class="module-gutter-bar" style="left:${leftOff}px;" title="모듈 ${circledNum(m.number)} ${esc(m.title)}"></span>` +
+                 (isStart ? `<span class="module-gutter-tag" data-click-mod-tag="${esc(m.id)}" style="left:${leftOff}px;" title="클릭해 모듈 구획·속성 편집">모듈 ${circledNum(m.number)} ${esc(m.title)}</span>` : '');
+        }).join('');
+
+        // Post-it memos attached to this paragraph OR to any block whose range is in this paragraph
+        const itemPostits = (state.postits || []).filter(pi => {
+          if (pi.kind === 'doc' && pi.pageIdx === pIdx && pi.itemIdx === iIdx) return true;
+          if (pi.kind === 'block' && pi.blockId) {
+            const blk = state.blocks.find(b => b.id === pi.blockId);
+            if (blk && blk.ranges && blk.ranges.some(r => r.pageIdx === pIdx && r.itemIdx === iIdx)) return true;
+          }
+          return false;
+        });
+
+        const aboveMemosHtml = itemPostits.length ? `
+          <div class="reader-above-memos">
+            ${itemPostits.map(pi => {
+              const pc = POSTIT_COLORS.find(x => x.id === pi.color) || POSTIT_COLORS[0];
+              const blkTag = pi.kind === 'block' ? '<span style="font-weight:800;margin-right:4px;">[블록 의견]</span>' : '';
+              return `<div class="reader-memo-strip ${pc.memoCls}" data-edit-postit="${esc(pi.id)}" title="클릭해 메모 수정">
+                <span>📌 ${blkTag}${esc(pi.text)}</span>
+                <button type="button" class="quick-del-btn" data-del-postit="${esc(pi.id)}" title="메모 삭제">✕</button>
+              </div>`;
+            }).join('')}
+          </div>
+        ` : '';
+
+        const addMemoBtn = `<button type="button" class="doc-item-memo-btn" data-add-doc-postit="${pIdx}:${iIdx}" title="이 문단 위쪽에 작은 글씨 의견 메모(포스트잇) 남기기">+📌 메모</button>`;
+
+        const isPickHover = ui.readerMode === 'moduleSpan' ? 'module-pick-hover' : '';
+        const isPickStart = (ui.readerMode === 'moduleSpan' && ui.moduleSpanStart && ui.moduleSpanStart.pageIdx === pIdx && ui.moduleSpanStart.itemIdx === iIdx) ? 'module-pick-start' : '';
+
+        if (item.type === 'table' && Array.isArray(item.rows)) {
+          const rowsHtml = item.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+          return `<div class="doc-item ${isPickHover} ${isPickStart}" data-page-idx="${pIdx}" data-item-idx="${iIdx}">
+            ${modBars}${addMemoBtn}${aboveMemosHtml}
+            <table class="doc-table">${rowsHtml}</table>
+          </div>`;
+        }
+
+        const contentHtml = renderHighlightedItemHtml(item.text, pIdx, iIdx);
+        return `<div class="doc-item ${esc(item.type)} ${isPickHover} ${isPickStart}" data-page-idx="${pIdx}" data-item-idx="${iIdx}">
+          ${modBars}${addMemoBtn}${aboveMemosHtml}
+          <span class="doc-item-text">${contentHtml}</span>
+        </div>`;
+      }).join('');
+
+      return `<article class="doc-page" id="doc-page-${pIdx}">
+        <div class="doc-page-header">
+          <strong>${esc(page.label)}</strong>
+          <span>${page.items.length}개 문단</span>
+        </div>
+        ${itemsHtml}
+      </article>`;
+    }).join('');
+
+    container.innerHTML = pagesHtml;
+
+    // Mode banner
+    const banner = document.getElementById('readerModeBanner');
+    const bannerTxt = document.getElementById('readerModeText');
+    banner.classList.remove('hidden', 'expand');
+    if (ui.readerMode === 'moduleSpan') {
+      const modPrefix = ui.editingModuleSpanId ? '구획 변경' : '새 모듈 구획 지정';
+      bannerTxt.textContent = ui.moduleSpanStart
+        ? `📦 [${modPrefix}] 끝 문단을 클릭하세요 (시작: 페이지 ${ui.moduleSpanStart.pageIdx + 1}, 문단 ${ui.moduleSpanStart.itemIdx + 1} — 다른 페이지도 가능)`
+        : `📦 [${modPrefix}] 시작 문단을 클릭한 뒤, 끝 문단(다른 페이지 포함)을 클릭하세요.`;
+    } else if (ui.readerMode === 'expandRange' && ui.expandTargetBlockId) {
+      const blk = state.blocks.find(b => b.id === ui.expandTargetBlockId);
+      banner.classList.add('expand');
+      bannerTxt.textContent = `➕ 범위 확장/추가 모드: "${blk ? blk.title.slice(0, 26) : ''}" 블록에 합칠 텍스트를 드래그하세요.`;
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  function renderPenPalette() {
+    const pal = document.getElementById('penPalette');
+    const curColor = ui.activePen ? getColor(ui.activePen) : null;
+    const triggerStyle = curColor
+      ? `background:${curColor.bg};border-color:${curColor.bd};color:${curColor.tx};`
+      : `background:#ffffff;border-color:var(--border-strong);color:var(--text);`;
+    const triggerLabel = curColor
+      ? `<span class="pen-dot" style="background:${curColor.dot};"></span>🖍 형광펜 · ${esc(curColor.short)} ▾`
+      : `🖱 선택 모드 (드래그 시 색상 선택) ▾`;
+
+    pal.innerHTML = `
+      <div class="hl-picker-wrap">
+        <button type="button" id="btnHlPickerTrigger" class="hl-picker-trigger" style="${triggerStyle}" title="형광펜 색상을 한곳에서 선택·변경합니다">
+          ${triggerLabel}
+        </button>
+        <div id="hlPickerMenu" class="hl-picker-menu ${ui.hlMenuOpen ? 'open' : ''}">
+          <button type="button" class="hl-picker-opt ${ui.activePen === null ? 'active' : ''}" data-pen="" style="background:#f8fafc;">
+            🖱 선택 모드 (드래그 후 팝업 선택)
+          </button>
+          ${COLORS.map(c => `
+            <button type="button" class="hl-picker-opt ${ui.activePen === c.id ? 'active' : ''}" data-pen="${c.id}" style="background:${c.bg};border-color:${c.bd};color:${c.tx};">
+              <span class="pen-dot" style="background:${c.dot};"></span>${esc(c.label)}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Compute plain-text character offset inside .doc-item-text (ignoring .hl-role-mini badges)
+  function getTextOffsetInItem(containerEl, targetNode, targetOffset) {
+    let offset = 0;
+    const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.parentElement && node.parentElement.closest('.hl-role-mini')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let current;
+    while ((current = walker.nextNode())) {
+      if (current === targetNode) {
+        return offset + targetOffset;
+      }
+      offset += current.nodeValue.length;
+    }
+    return offset;
+  }
+
+  let pendingSelection = null;
+
+  function captureReaderSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    const startItemEl = range.startContainer.nodeType === 1
+      ? range.startContainer.closest('.doc-item')
+      : range.startContainer.parentElement && range.startContainer.parentElement.closest('.doc-item');
+    const endItemEl = range.endContainer.nodeType === 1
+      ? range.endContainer.closest('.doc-item')
+      : range.endContainer.parentElement && range.endContainer.parentElement.closest('.doc-item');
+
+    if (!startItemEl || !endItemEl) return null;
+
+    const pIdx = parseInt(startItemEl.dataset.pageIdx, 10);
+    const iIdx = parseInt(startItemEl.dataset.itemIdx, 10);
+    const epIdx = parseInt(endItemEl.dataset.pageIdx, 10);
+    const eiIdx = parseInt(endItemEl.dataset.itemIdx, 10);
+
+    // Same paragraph selection
+    if (pIdx === epIdx && iIdx === eiIdx) {
+      const textWrap = startItemEl.querySelector('.doc-item-text');
+      if (!textWrap) return null;
+      const start = getTextOffsetInItem(textWrap, range.startContainer, range.startOffset);
+      const end = getTextOffsetInItem(textWrap, range.endContainer, range.endOffset);
+      const rawText = state.doc.pages[pIdx].items[iIdx].text;
+      const s = Math.max(0, Math.min(start, end));
+      const e = Math.min(rawText.length, Math.max(start, end));
+      const quote = rawText.slice(s, e).trim();
+      if (!quote) return null;
+      return {
+        ranges: [{ pageIdx: pIdx, itemIdx: iIdx, start: s, end: e, text: quote }],
+        quote,
+        rect: range.getBoundingClientRect()
+      };
+    }
+
+    // Multi-paragraph / cross-page selection!
+    const startKey = pIdx * 10000 + iIdx;
+    const endKey = epIdx * 10000 + eiIdx;
+    const lo = Math.min(startKey, endKey);
+    const hi = Math.max(startKey, endKey);
+    const ranges = [];
+    const quotes = [];
+    state.doc.pages.forEach((pg, pi) => {
+      pg.items.forEach((it, ii) => {
+        const k = pi * 10000 + ii;
+        if (k >= lo && k <= hi && it.text) {
+          ranges.push({ pageIdx: pi, itemIdx: ii, start: 0, end: it.text.length, text: it.text });
+          quotes.push(it.text);
+        }
+      });
+    });
+    if (!ranges.length) return null;
+    return {
+      ranges,
+      quote: quotes.join(' '),
+      rect: range.getBoundingClientRect()
+    };
+  }
+
+  function applyHighlightSelection(selInfo, colorId) {
+    if (!selInfo || !selInfo.ranges.length) return;
+
+    // Expand existing block range mode
+    if (ui.readerMode === 'expandRange' && ui.expandTargetBlockId) {
+      const blk = state.blocks.find(b => b.id === ui.expandTargetBlockId);
+      if (blk) {
+        for (const nr of selInfo.ranges) {
+          const existing = blk.ranges.find(r => r.pageIdx === nr.pageIdx && r.itemIdx === nr.itemIdx);
+          if (existing) {
+            existing.start = Math.min(existing.start, nr.start);
+            existing.end = Math.max(existing.end, nr.end);
+            existing.text = state.doc.pages[nr.pageIdx].items[nr.itemIdx].text.slice(existing.start, existing.end);
+          } else {
+            blk.ranges.push(nr);
+          }
+        }
+        blk.title = blk.ranges.map(r => r.text).join(' / ').slice(0, 120);
+        ui.readerMode = 'highlight';
+        ui.expandTargetBlockId = null;
+        saveState();
+        renderAll();
+        openInspector('block', blk.id);
+        showToast('하이라이트 범위가 확장/합쳐졌습니다.');
+        return;
+      }
+    }
+
+    // Auto-assign to module if the first range lies inside a module span
+    const first = selInfo.ranges[0];
+    const covering = findModulesCoveringItem(first.pageIdx, first.itemIdx);
+    const autoModId = covering.length ? covering[covering.length - 1].id : null;
+
+    const newBlk = {
+      id: uid('blk'),
+      color: colorId,
+      title: selInfo.quote.length > 90 ? selInfo.quote.slice(0, 90) + '…' : selInfo.quote,
+      shape: 'card',
+      moduleId: autoModId,
+      ranges: selInfo.ranges,
+      paraphraseGroupId: null,
+      isConclusion: colorId === 'conclusion'
+    };
+    state.blocks.push(newBlk);
+
+    // If conclusion highlighter was used, sync with Author's Intent!
+    if (colorId === 'conclusion') {
+      state.intent.statement = selInfo.quote;
+      state.intent.sourceBlockId = newBlk.id;
+      showToast('🎯 결론/작성자 의도로 하이라이트 및 등록되었습니다.');
+    } else {
+      const c = getColor(colorId);
+      showToast(`"${c.short}" 블록이 화이트보드에 생성되었습니다.`);
+    }
+
+    saveState();
+    renderAll();
+  }
+
+  function showSelectionPopover(selInfo) {
+    const pop = document.getElementById('selPopover');
+    pendingSelection = selInfo;
+    pop.innerHTML = COLORS.map(c => `
+      <button type="button" class="sel-pop-btn" data-pop-color="${c.id}">
+        <span class="pen-dot" style="background:${c.dot};"></span>${esc(c.short)}
+      </button>
+    `).join('') + `<button type="button" class="sel-pop-btn" data-pop-postit="1" style="background:#fef08a;color:#713f12;">📌 의견 메모</button>`;
+    const top = Math.max(8, selInfo.rect.top - 48);
+    const left = Math.max(8, Math.min(window.innerWidth - 420, selInfo.rect.left));
+    pop.style.top = top + 'px';
+    pop.style.left = left + 'px';
+    pop.classList.add('visible');
+  }
+
+  function hideSelectionPopover() {
+    document.getElementById('selPopover').classList.remove('visible');
+    pendingSelection = null;
+  }
+
+  // =========================================================================
+  // 6. Whiteboard Rendering, 4-Side Ports, Resize, Relations (SVG), Post-its
+  // =========================================================================
+  function renderRelToolbar() {
+    const bar = document.getElementById('relToolbar');
+    bar.innerHTML = RELATIONS.map(r => {
+      const isAct = (ui.connectMode && ui.connectMode.relType === r.id) || (!ui.connectMode && ui.activeRelBrush === r.id);
+      return `<button type="button" class="rel-pill ${isAct ? 'active' : ''}" data-rel-type="${r.id}" title="${esc(r.desc)} · 점(포트)을 드래그하거나 클릭해 연결">${esc(r.label)}</button>`;
+    }).join('');
+  }
+
+  function getParaphraseGroupForBlock(blockId) {
+    return state.paraphraseGroups.find(g => g.blockIds.includes(blockId)) || null;
+  }
+
+  function renderPortsHtml(nodeType, nodeId) {
+    return ['top', 'right', 'bottom', 'left'].map(side =>
+      `<span class="conn-port port-${side}" data-port-type="${nodeType}" data-port-id="${esc(nodeId)}" data-port-side="${side}" title="드래그해 다른 점과 논리 연결 (${getRel(ui.activeRelBrush).label})"></span>`
+    ).join('');
+  }
+
+  function renderBlockCardHtml(blk) {
+    const c = getColor(blk.color);
+    const isSel = ui.selectedBlockIds.includes(blk.id);
+    const isConnSrc = ui.connectMode && ui.connectMode.fromType === 'block' && ui.connectMode.fromId === blk.id;
+    const pg = getParaphraseGroupForBlock(blk.id);
+    const blkPostits = (state.postits || []).filter(p => p.kind === 'block' && p.blockId === blk.id);
+    const pageLabel = blk.ranges && blk.ranges.length
+      ? `p.${blk.ranges[0].pageIdx + 1}${blk.ranges.length > 1 ? ` (+${blk.ranges.length - 1})` : ''}`
+      : '직접 추가';
+
+    return `
+      <div class="wb-block shape-${esc(blk.shape || 'card')} ${isSel ? 'selected' : ''} ${isConnSrc ? 'connect-source' : ''}"
+           data-block-id="${esc(blk.id)}"
+           draggable="true"
+           style="background:${c.bg};border-color:${c.bd};">
+        ${renderPortsHtml('block', blk.id)}
+        <div class="wb-block-top">
+          <span class="wb-block-role" style="color:${c.tx};">${esc(c.label)}</span>
+          <div style="display:flex;align-items:center;gap:3px;">
+            ${pg ? `<span class="para-cluster-badge" title="패러프레이징 통합: ${esc(pg.summary)}">🔗 ×${pg.blockIds.length}</span>` : ''}
+            <button type="button" class="quick-del-btn" data-quick-memo-block="${esc(blk.id)}" title="이 블록에 의견 포스트잇 쓰기 (본문 위에도 표시)">📌</button>
+            <input type="checkbox" class="blk-select-chk" data-chk-block="${esc(blk.id)}" ${isSel ? 'checked' : ''} title="다중 선택 (패러프레이징 묶기)">
+            <button type="button" class="quick-del-btn" data-quick-del-block="${esc(blk.id)}" title="블록 즉시 삭제">✕</button>
+          </div>
+        </div>
+        <div class="wb-block-text">${esc(blk.title)}</div>
+        ${blkPostits.map(pi => `<div class="wb-block-memo-strip">📌 ${esc(pi.text)}</div>`).join('')}
+        <div class="wb-block-meta">
+          <span>${esc(pageLabel)}</span>
+          <span>${SHAPES.find(s => s.id === (blk.shape || 'card'))?.label || '카드'}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderWhiteboard() {
+    const vp = document.getElementById('wbViewport');
+    vp.style.transform = `translate(${ui.panX}px, ${ui.panY}px) scale(${ui.zoom})`;
+    document.getElementById('zoomLabel').textContent = Math.round(ui.zoom * 100) + '%';
+
+    // Connect mode banner
+    const wbBanner = document.getElementById('wbModeBanner');
+    const wbBannerTxt = document.getElementById('wbModeText');
+    if (ui.connectMode) {
+      const r = getRel(ui.connectMode.relType);
+      wbBanner.classList.remove('hidden');
+      wbBannerTxt.textContent = ui.connectMode.fromId
+        ? `🔗 [${r.label}] 도착 대상(모듈·블록·의도 카드)을 클릭하거나, 위/아래/좌/우 점을 직접 드래그해 연결하세요.`
+        : `🔗 [${r.label}] 출발 대상을 클릭하거나, 모듈·블록의 위/아래/좌/우 점을 드래그해 연결하세요.`;
+    } else {
+      wbBanner.classList.add('hidden');
+    }
+
+    const nodesLayer = document.getElementById('wbNodesLayer');
+    let html = '';
+
+    // 1. Modules
+    for (const mod of state.modules) {
+      const tintCls = (MODULE_TINTS.find(t => t.id === mod.tint) || MODULE_TINTS[0]).cls;
+      const shapeCls = (MODULE_SHAPES.find(s => s.id === (mod.shape || 'card')) || MODULE_SHAPES[0]).cls;
+      const isConnSrc = ui.connectMode && ui.connectMode.fromType === 'module' && ui.connectMode.fromId === mod.id;
+      const modBlocks = state.blocks.filter(b => b.moduleId === mod.id);
+      const hasSubEvidence = modBlocks.some(b => b.color === 'evidence' || b.color === 'background');
+
+      const spanTxt = mod.span
+        ? (mod.span.startPage === mod.span.endPage
+            ? `p.${mod.span.startPage + 1} 구획`
+            : `p.${mod.span.startPage + 1} ~ p.${mod.span.endPage + 1} 다중페이지`)
+        : '';
+
+      const blocksHtml = modBlocks.length
+        ? modBlocks.map((b, idx) => (idx > 0 ? '<div class="wb-internal-line"></div>' : '') + renderBlockCardHtml(b)).join('')
+        : `<div style="text-align:center;padding:18px 8px;color:var(--text-soft);font-size:12px;border:1px dashed var(--border-strong);border-radius:10px;">블록을 여기로 드래그하거나<br>문서에서 하이라이트하세요</div>`;
+
+      const wStyle = mod.width ? `width:${mod.width}px;` : '';
+      const hStyle = mod.minHeight ? `min-height:${mod.minHeight}px;` : '';
+
+      html += `
+        <div class="wb-module ${tintCls} ${shapeCls} ${isConnSrc ? 'connect-source' : ''}"
+             data-module-id="${esc(mod.id)}"
+             style="left:${mod.x}px;top:${mod.y}px;${wStyle}${hStyle}">
+          ${renderPortsHtml('module', mod.id)}
+          <div class="wb-module-head" data-drag-module="${esc(mod.id)}">
+            <div>
+              <div class="wb-module-title">모듈 ${circledNum(mod.number)} ${esc(mod.title)}</div>
+              ${mod.subtitle ? `<div class="wb-module-sub">${esc(mod.subtitle)}</div>` : ''}
+              ${spanTxt ? `<span class="wb-module-span-badge">📑 ${esc(spanTxt)}</span>` : ''}
+            </div>
+            <button type="button" class="xs" data-edit-module="${esc(mod.id)}" title="모듈 모양·크기·구획 편집">⚙</button>
+          </div>
+          <div class="wb-module-body" data-drop-module="${esc(mod.id)}">
+            ${blocksHtml}
+          </div>
+          ${hasSubEvidence ? `<div class="wb-module-footer">⊂ 하위 근거와 배경 포함</div>` : ''}
+          <div class="wb-resize-handle" data-resize-module="${esc(mod.id)}" title="드래그해 모듈 크기 자유 조절"></div>
+        </div>
+      `;
+    }
+
+    // 2. Author's Intent Anchor Card
+    const isIntentSrc = ui.connectMode && ui.connectMode.fromType === 'intent';
+    html += `
+      <div class="wb-intent-card ${isIntentSrc ? 'connect-source' : ''}"
+           data-intent-card="intent_root"
+           style="left:${state.intent.x || 820}px;top:${state.intent.y || 120}px;">
+        ${renderPortsHtml('intent', 'intent_root')}
+        <div class="wb-intent-head" data-drag-intent="intent_root">
+          <span>🎯 ${esc(state.intent.title || '작성자의 최종 의도 (결론)')}</span>
+          <button type="button" class="xs" data-edit-intent="1" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3);">편집</button>
+        </div>
+        <div class="wb-intent-text">${esc(state.intent.statement || '작성자의 핵심 결론/의도를 입력하세요.')}</div>
+      </div>
+    `;
+
+    // 3. Free Whiteboard Post-its
+    const freePostits = (state.postits || []).filter(p => p.kind === 'free');
+    for (const pi of freePostits) {
+      const pc = POSTIT_COLORS.find(x => x.id === pi.color) || POSTIT_COLORS[0];
+      html += `
+        <div class="wb-postit ${pc.cls}" data-postit-id="${esc(pi.id)}"
+             style="left:${pi.x || 120}px;top:${pi.y || 340}px;width:${pi.width || 220}px;height:${pi.height || 130}px;">
+          <div class="wb-postit-head" data-drag-postit="${esc(pi.id)}">
+            <span>📌 자유 포스트잇</span>
+            <div style="display:flex;align-items:center;gap:3px;">
+              <button type="button" class="quick-del-btn" data-cycle-postit-color="${esc(pi.id)}" title="색상 변경">🎨</button>
+              <button type="button" class="quick-del-btn" data-del-postit="${esc(pi.id)}" title="포스트잇 삭제">✕</button>
+            </div>
+          </div>
+          <textarea class="wb-postit-textarea" data-postit-text="${esc(pi.id)}" placeholder="자유롭게 메모나 아이디어를 적으세요...">${esc(pi.text || '')}</textarea>
+          <div class="wb-resize-handle" data-resize-postit="${esc(pi.id)}" title="드래그해 크기 조절"></div>
+        </div>
+      `;
+    }
+
+    nodesLayer.innerHTML = html;
+
+    // 4. Unassigned Blocks Tray
+    const unassigned = state.blocks.filter(b => !b.moduleId || !state.modules.some(m => m.id === b.moduleId));
+    const tray = document.getElementById('unassignedTray');
+    if (unassigned.length) {
+      tray.classList.remove('empty');
+      tray.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--text-muted);flex-shrink:0;">미분류 블록 (${unassigned.length}) · 모듈로 드래그:</span>` +
+        unassigned.map(b => {
+          const c = getColor(b.color);
+          return `<div class="tray-chip" draggable="true" data-block-id="${esc(b.id)}" style="background:${c.bg};border-color:${c.bd};">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+              <span style="font-size:10px;font-weight:800;color:${c.tx};">${esc(c.label)}</span>
+              <button type="button" class="quick-del-btn" data-quick-del-block="${esc(b.id)}" title="삭제">✕</button>
+            </div>
+            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(b.title)}</div>
+          </div>`;
+        }).join('');
+    } else {
+      tray.classList.add('empty');
+      tray.innerHTML = '';
+    }
+
+    requestAnimationFrame(renderWhiteboardRelations);
+  }
+
+  function getPortPoint(rect, side) {
+    if (side === 'top')    return { x: rect.cx, y: rect.y, nx: 0, ny: -1 };
+    if (side === 'bottom') return { x: rect.cx, y: rect.y + rect.h, nx: 0, ny: 1 };
+    if (side === 'left')   return { x: rect.x, y: rect.cy, nx: -1, ny: 0 };
+    return { x: rect.x + rect.w, y: rect.cy, nx: 1, ny: 0 };
+  }
+
+  function getNodeRectInCanvas(type, id) {
+    const vp = document.getElementById('wbViewport');
+    let el = null;
+    if (type === 'module') el = vp.querySelector(`.wb-module[data-module-id="${CSS.escape(id)}"]`);
+    else if (type === 'block') el = vp.querySelector(`.wb-block[data-block-id="${CSS.escape(id)}"]`);
+    else if (type === 'intent') el = vp.querySelector(`.wb-intent-card`);
+    if (!el) return null;
+
+    const vpRect = vp.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const x = (r.left - vpRect.left) / ui.zoom;
+    const y = (r.top - vpRect.top) / ui.zoom;
+    const w = r.width / ui.zoom;
+    const h = r.height / ui.zoom;
+    return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+  }
+
+  function renderWhiteboardRelations() {
+    const layer = document.getElementById('wbRelationsLayer');
+    let svgHtml = '';
+
+    for (const rel of state.relations) {
+      const a = getNodeRectInCanvas(rel.fromType, rel.fromId);
+      const b = getNodeRectInCanvas(rel.toType, rel.toId);
+      if (!a || !b) continue;
+
+      const meta = getRel(rel.relType);
+      const isCrossBlock = rel.fromType === 'block' && rel.toType === 'block';
+
+      // Use explicit 4-side port if saved, else auto-pick closest side
+      let fromSide = rel.fromSide;
+      let toSide = rel.toSide;
+      if (!fromSide || !toSide) {
+        if (Math.abs(b.cx - a.cx) >= Math.abs(b.cy - a.cy)) {
+          fromSide = b.cx >= a.cx ? 'right' : 'left';
+          toSide = b.cx >= a.cx ? 'left' : 'right';
+        } else {
+          fromSide = b.cy >= a.cy ? 'bottom' : 'top';
+          toSide = b.cy >= a.cy ? 'top' : 'bottom';
+        }
+      }
+
+      const p1 = getPortPoint(a, fromSide);
+      const p2 = getPortPoint(b, toSide);
+      const dist = Math.max(48, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.38);
+      const c1x = p1.x + p1.nx * dist, c1y = p1.y + p1.ny * dist;
+      const c2x = p2.x + p2.nx * dist, c2y = p2.y + p2.ny * dist;
+      const d = `M ${p1.x} ${p1.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+
+      const mx = (p1.x + c1x + c2x + p2.x) / 4;
+      const my = (p1.y + c1y + c2y + p2.y) / 4;
+      const strokeColor = isCrossBlock ? '#4f46e5' : '#334155';
+      const dash = isCrossBlock ? 'stroke-dasharray="6 4"' : '';
+      const markerEnd = isCrossBlock ? 'url(#arrowHeadAccent)' : 'url(#arrowHead)';
+      const markerStart = meta.bidirectional ? 'marker-start="url(#arrowHeadStart)"' : '';
+
+      svgHtml += `
+        <g data-rel-id="${esc(rel.id)}">
+          <path class="rel-hit" d="${d}" fill="none" stroke="transparent" stroke-width="16" data-edit-rel="${esc(rel.id)}"></path>
+          <path d="${d}" fill="none" stroke="${strokeColor}" stroke-width="${isCrossBlock ? 2 : 2.4}" ${dash} marker-end="${markerEnd}" ${markerStart}></path>
+          <circle cx="${p1.x}" cy="${p1.y}" r="3.5" fill="${strokeColor}"></circle>
+          <g class="rel-badge-g" data-edit-rel="${esc(rel.id)}" transform="translate(${mx}, ${my})">
+            <rect x="-24" y="-13" width="48" height="26" rx="13" fill="#ffffff" stroke="${strokeColor}" stroke-width="1.5"></rect>
+            <text x="0" y="4" text-anchor="middle" font-size="12" font-weight="800" fill="${strokeColor}">${esc(meta.symbol)}</text>
+            ${rel.label ? `<text x="0" y="26" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">${esc(rel.label.slice(0, 18))}</text>` : ''}
+          </g>
+        </g>
+      `;
+    }
+    layer.innerHTML = svgHtml;
+  }
+
+  // =========================================================================
+  // 7. Inspector Drawer (Block Shape, Range Expand, Module, Relation, Intent)
+  // =========================================================================
+  function openInspector(type, id) {
+    ui.inspectorTarget = { type, id };
+    const drawer = document.getElementById('inspector');
+    const titleEl = document.getElementById('inspectorTitle');
+    const bodyEl = document.getElementById('inspectorBody');
+
+    if (type === 'block') {
+      const blk = state.blocks.find(b => b.id === id);
+      if (!blk) return closeInspector();
+      titleEl.textContent = '🧱 블록 편집';
+      const pg = getParaphraseGroupForBlock(blk.id);
+      const rangesInfo = (blk.ranges || []).map((r, idx) => `
+        <div style="font-size:11.5px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:6px 8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+            <strong>p.${r.pageIdx + 1} · 문단 ${r.itemIdx + 1}</strong>
+            <div style="display:flex;gap:3px;">
+              <button type="button" class="xs" data-expand-dir="prev" data-range-idx="${idx}" title="앞쪽 문장 더 포함">◀ 앞 확장</button>
+              <button type="button" class="xs" data-expand-dir="next" data-range-idx="${idx}" title="뒷쪽 문장 더 포함">뒤 확장 ▶</button>
+            </div>
+          </div>
+          <div style="color:var(--text-muted);">${esc(r.text.slice(0, 80))}${r.text.length > 80 ? '…' : ''}</div>
+        </div>
+      `).join('');
+
+      bodyEl.innerHTML = `
+        <div>
+          <label class="field-label">블록 요약 / 내용</label>
+          <textarea id="inspBlockTitle" class="field-textarea">${esc(blk.title)}</textarea>
+        </div>
+        <div>
+          <label class="field-label">논리 역할 (7색 + 결론)</label>
+          <select id="inspBlockColor" class="field-select">
+            ${COLORS.map(c => `<option value="${c.id}" ${blk.color === c.id ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">소속 모듈 (소주제)</label>
+          <select id="inspBlockModule" class="field-select">
+            <option value="">(미분류)</option>
+            ${state.modules.map(m => `<option value="${m.id}" ${blk.moduleId === m.id ? 'selected' : ''}>모듈 ${circledNum(m.number)} ${esc(m.title)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">도형 변경 (블록 모양)</label>
+          <div class="shape-grid">
+            ${SHAPES.map(s => `<button type="button" class="shape-opt ${(blk.shape || 'card') === s.id ? 'active' : ''}" data-set-shape="${s.id}">${esc(s.label)}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <label class="field-label">연결된 원문 하이라이트 (${(blk.ranges || []).length}개 범위)</label>
+          <div style="display:flex;flex-direction:column;gap:6px;">${rangesInfo || '<span style="font-size:12px;color:var(--text-soft);">직접 생성된 블록</span>'}</div>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+            <button type="button" id="btnStartExpandRange" class="sm accent">➕ 다른 텍스트 범위 추가 포함</button>
+            ${blk.ranges && blk.ranges.length ? `<button type="button" id="btnJumpToHighlight" class="sm">🔍 원문 위치 보기</button>` : ''}
+          </div>
+        </div>
+        ${pg ? `
+          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:10px;">
+            <div style="font-size:11.5px;font-weight:700;color:#3730a3;margin-bottom:4px;">🔗 패러프레이징 통합 그룹 (×${pg.blockIds.length})</div>
+            <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">${esc(pg.summary)}</div>
+            <button type="button" id="btnUngroupPara" class="xs danger">묶음 해제</button>
+          </div>
+        ` : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+          <button type="button" id="btnAddBlockPostit" class="sm" style="background:#fef9c3;border-color:#eab308;color:#713f12;">📌 의견 포스트잇 쓰기</button>
+          <button type="button" id="btnPromoteIntent" class="sm">🎯 작성자 의도로 지정</button>
+          <button type="button" id="btnDeleteBlock" class="sm danger">🗑 블록 삭제</button>
+        </div>
+      `;
+
+      document.getElementById('inspBlockTitle').oninput = e => { blk.title = e.target.value; saveState(); renderWhiteboard(); };
+      document.getElementById('inspBlockColor').onchange = e => {
+        blk.color = e.target.value;
+        blk.isConclusion = blk.color === 'conclusion';
+        saveState(); renderAll(); openInspector('block', blk.id);
+      };
+      document.getElementById('inspBlockModule').onchange = e => { blk.moduleId = e.target.value || null; saveState(); renderWhiteboard(); };
+      bodyEl.querySelectorAll('[data-set-shape]').forEach(btn => {
+        btn.onclick = () => { blk.shape = btn.dataset.setShape; saveState(); renderWhiteboard(); openInspector('block', blk.id); };
+      });
+      bodyEl.querySelectorAll('[data-expand-dir]').forEach(btn => {
+        btn.onclick = () => {
+          const rIdx = parseInt(btn.dataset.rangeIdx, 10);
+          const dir = btn.dataset.expandDir;
+          const r = blk.ranges[rIdx];
+          if (!r) return;
+          const fullText = state.doc.pages[r.pageIdx].items[r.itemIdx].text;
+          if (dir === 'prev') r.start = Math.max(0, r.start - 25);
+          else r.end = Math.min(fullText.length, r.end + 25);
+          r.text = fullText.slice(r.start, r.end).trim();
+          blk.title = blk.ranges.map(x => x.text).join(' / ').slice(0, 120);
+          saveState(); renderAll(); openInspector('block', blk.id);
+          showToast('하이라이트 범위를 확장했습니다.');
+        };
+      });
+      document.getElementById('btnStartExpandRange').onclick = () => {
+        ui.readerMode = 'expandRange';
+        ui.expandTargetBlockId = blk.id;
+        if (ui.view === 'whiteboard') setView('split');
+        renderReader();
+        showToast('문서에서 추가 포함할 텍스트를 드래그하세요.');
+      };
+      const btnJump = document.getElementById('btnJumpToHighlight');
+      if (btnJump) {
+        btnJump.onclick = () => scrollToBlockSource(blk.id);
+      }
+      const btnUngroup = document.getElementById('btnUngroupPara');
+      if (btnUngroup && pg) {
+        btnUngroup.onclick = () => {
+          state.paraphraseGroups = state.paraphraseGroups.filter(g => g.id !== pg.id);
+          state.blocks.forEach(b => { if (b.paraphraseGroupId === pg.id) b.paraphraseGroupId = null; });
+          saveState(); renderAll(); openInspector('block', blk.id);
+          showToast('패러프레이징 묶음이 해제되었습니다.');
+        };
+      }
+      document.getElementById('btnAddBlockPostit').onclick = () => {
+        const memo = prompt('이 블록에 남길 의견 메모를 입력하세요 (본문 텍스트 위쪽에도 작은 글씨로 표시됩니다):');
+        if (!memo || !memo.trim()) return;
+        if (!state.postits) state.postits = [];
+        const r0 = blk.ranges && blk.ranges[0];
+        state.postits.push({
+          id: uid('pi'),
+          kind: 'block',
+          blockId: blk.id,
+          pageIdx: r0 ? r0.pageIdx : 0,
+          itemIdx: r0 ? r0.itemIdx : 0,
+          color: 'yellow',
+          text: memo.trim()
+        });
+        saveState(); renderAll();
+        showToast('📌 의견 포스트잇이 본문 위쪽과 블록에 등록되었습니다.');
+      };
+      document.getElementById('btnPromoteIntent').onclick = () => {
+        state.intent.statement = blk.title;
+        state.intent.sourceBlockId = blk.id;
+        saveState(); renderAll();
+        showToast('🎯 작성자의 최종 의도로 반영되었습니다.');
+      };
+      document.getElementById('btnDeleteBlock').onclick = () => deleteBlockById(blk.id);
+    } else if (type === 'module') {
+      const mod = state.modules.find(m => m.id === id);
+      if (!mod) return closeInspector();
+      titleEl.textContent = `📦 모듈 ${circledNum(mod.number)} 편집`;
+      const spanDesc = mod.span
+        ? `페이지 ${mod.span.startPage + 1} 문단 ${mod.span.startItem + 1} ~ 페이지 ${mod.span.endPage + 1} 문단 ${mod.span.endItem + 1}`
+        : '문서 구획 미지정';
+
+      bodyEl.innerHTML = `
+        <div>
+          <label class="field-label">모듈 제목 (소주제)</label>
+          <input id="inspModTitle" class="field-input" value="${esc(mod.title)}">
+        </div>
+        <div>
+          <label class="field-label">보조 설명 (구획 성격)</label>
+          <input id="inspModSub" class="field-input" value="${esc(mod.subtitle || '')}" placeholder="예: 문제에서 출발하는 구획">
+        </div>
+        <div>
+          <label class="field-label">모듈 도형 모양</label>
+          <div class="shape-grid">
+            ${MODULE_SHAPES.map(s => `<button type="button" class="shape-opt ${(mod.shape || 'card') === s.id ? 'active' : ''}" data-set-mod-shape="${s.id}">${esc(s.label)}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <label class="field-label">모듈 크기 (우하단 모서리 드래그도 가능)</label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input id="inspModW" type="number" min="220" max="760" class="field-input" value="${mod.width || 320}" title="가로 폭(px)">
+            <span style="font-size:12px;color:var(--text-muted);">×</span>
+            <input id="inspModH" type="number" min="140" max="900" class="field-input" value="${mod.minHeight || 150}" title="최소 높이(px)">
+          </div>
+        </div>
+        <div>
+          <label class="field-label">카드 배경 톤</label>
+          <select id="inspModTint" class="field-select">
+            ${MODULE_TINTS.map(t => `<option value="${t.id}" ${(mod.tint || 'warm') === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px;">
+          <label class="field-label" style="margin-bottom:4px;">📑 문서 구획 범위</label>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">${esc(spanDesc)}</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" id="btnRepickModSpan" class="xs accent">🎯 구획 다시 지정</button>
+            ${mod.span ? `<button type="button" id="btnModSpanUp" class="xs">▲ 시작 위로</button>
+            <button type="button" id="btnModSpanDown" class="xs">▼ 끝 아래로</button>
+            <button type="button" id="btnClearModSpan" class="xs">구획 해제</button>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;padding-top:8px;border-top:1px solid var(--border);">
+          <button type="button" id="btnDeleteMod" class="sm danger">🗑 모듈 삭제 (내부 블록은 미분류 유지)</button>
+        </div>
+      `;
+      document.getElementById('inspModTitle').oninput = e => { mod.title = e.target.value; saveState(); renderWhiteboard(); renderReader(); };
+      document.getElementById('inspModSub').oninput = e => { mod.subtitle = e.target.value; saveState(); renderWhiteboard(); };
+      document.getElementById('inspModTint').onchange = e => { mod.tint = e.target.value; saveState(); renderWhiteboard(); };
+      document.getElementById('inspModW').oninput = e => { mod.width = Math.max(220, parseInt(e.target.value, 10) || 320); saveState(); renderWhiteboard(); };
+      document.getElementById('inspModH').oninput = e => { mod.minHeight = Math.max(140, parseInt(e.target.value, 10) || 150); saveState(); renderWhiteboard(); };
+      bodyEl.querySelectorAll('[data-set-mod-shape]').forEach(btn => {
+        btn.onclick = () => { mod.shape = btn.dataset.setModShape; saveState(); renderWhiteboard(); openInspector('module', mod.id); };
+      });
+      document.getElementById('btnRepickModSpan').onclick = () => {
+        ui.readerMode = 'moduleSpan';
+        ui.editingModuleSpanId = mod.id;
+        ui.moduleSpanStart = null;
+        if (ui.view === 'whiteboard') setView('split');
+        renderReader();
+        showToast('문서에서 모듈의 새 시작 문단과 끝 문단을 클릭하세요.');
+      };
+      const btnUp = document.getElementById('btnModSpanUp');
+      if (btnUp && mod.span) {
+        btnUp.onclick = () => {
+          if (mod.span.startItem > 0) mod.span.startItem--;
+          else if (mod.span.startPage > 0) { mod.span.startPage--; mod.span.startItem = Math.max(0, state.doc.pages[mod.span.startPage].items.length - 1); }
+          saveState(); renderAll(); openInspector('module', mod.id);
+        };
+      }
+      const btnDown = document.getElementById('btnModSpanDown');
+      if (btnDown && mod.span) {
+        btnDown.onclick = () => {
+          const curPage = state.doc.pages[mod.span.endPage];
+          if (curPage && mod.span.endItem < curPage.items.length - 1) mod.span.endItem++;
+          else if (mod.span.endPage < state.doc.pages.length - 1) { mod.span.endPage++; mod.span.endItem = 0; }
+          saveState(); renderAll(); openInspector('module', mod.id);
+        };
+      }
+      const btnClearSpan = document.getElementById('btnClearModSpan');
+      if (btnClearSpan) {
+        btnClearSpan.onclick = () => { mod.span = null; saveState(); renderAll(); openInspector('module', mod.id); };
+      }
+      document.getElementById('btnDeleteMod').onclick = () => {
+        state.blocks.forEach(b => { if (b.moduleId === mod.id) b.moduleId = null; });
+        state.relations = state.relations.filter(r => !(r.fromType === 'module' && r.fromId === mod.id) && !(r.toType === 'module' && r.toId === mod.id));
+        state.modules = state.modules.filter(m => m.id !== mod.id);
+        state.modules.forEach((m, i) => m.number = i + 1);
+        closeInspector(); saveState(); renderAll();
+        showToast('모듈이 삭제되었습니다.');
+      };
+    } else if (type === 'relation') {
+      const rel = state.relations.find(r => r.id === id);
+      if (!rel) return closeInspector();
+      titleEl.textContent = '🔗 논리 관계 편집';
+      bodyEl.innerHTML = `
+        <div>
+          <label class="field-label">논리 관계 유형</label>
+          <select id="inspRelType" class="field-select">
+            ${RELATIONS.map(r => `<option value="${r.id}" ${rel.relType === r.id ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">관계 설명 라벨</label>
+          <input id="inspRelLabel" class="field-input" value="${esc(rel.label || '')}" placeholder="예: 현황 문제 → 개선 제안">
+        </div>
+        <div style="display:flex;gap:6px;padding-top:8px;border-top:1px solid var(--border);">
+          <button type="button" id="btnFlipRel" class="sm">⇄ 방향 반전</button>
+          <button type="button" id="btnDeleteRel" class="sm danger">🗑 연결 삭제</button>
+        </div>
+      `;
+      document.getElementById('inspRelType').onchange = e => { rel.relType = e.target.value; saveState(); renderWhiteboardRelations(); };
+      document.getElementById('inspRelLabel').oninput = e => { rel.label = e.target.value; saveState(); renderWhiteboardRelations(); };
+      document.getElementById('btnFlipRel').onclick = () => {
+        const ft = rel.fromType, fi = rel.fromId;
+        rel.fromType = rel.toType; rel.fromId = rel.toId;
+        rel.toType = ft; rel.toId = fi;
+        saveState(); renderWhiteboardRelations();
+      };
+      document.getElementById('btnDeleteRel').onclick = () => {
+        state.relations = state.relations.filter(r => r.id !== rel.id);
+        closeInspector(); saveState(); renderAll();
+        showToast('연결이 삭제되었습니다.');
+      };
+    } else if (type === 'intent') {
+      titleEl.textContent = '🎯 작성자의 최종 의도 편집';
+      bodyEl.innerHTML = `
+        <div>
+          <label class="field-label">의도 카드 제목</label>
+          <input id="inspIntentTitle" class="field-input" value="${esc(state.intent.title || '작성자의 최종 의도 (결론)')}">
+        </div>
+        <div>
+          <label class="field-label">작성자의 핵심 의도 / 결론 문장</label>
+          <textarea id="inspIntentStmt" class="field-textarea" style="min-height:110px;">${esc(state.intent.statement || '')}</textarea>
+        </div>
+        <p style="font-size:12px;color:var(--text-muted);margin:0;">팁: 문서 리더에서 <strong>결론/의도(남색)</strong> 형광펜으로 하이라이트해도 자동으로 이곳에 반영됩니다.</p>
+      `;
+      document.getElementById('inspIntentTitle').oninput = e => { state.intent.title = e.target.value; saveState(); renderWhiteboard(); };
+      document.getElementById('inspIntentStmt').oninput = e => { state.intent.statement = e.target.value; saveState(); renderWhiteboard(); };
+    }
+
+    drawer.classList.add('open');
+  }
+
+  function closeInspector() {
+    ui.inspectorTarget = null;
+    document.getElementById('inspector').classList.remove('open');
+  }
+
+  // =========================================================================
+  // 8. Reverse-Engineering View (의도 역추적 & 유기적 연결도 분석)
+  // =========================================================================
+  function getNodeName(type, id) {
+    if (type === 'intent') return '🎯 작성자의 최종 의도';
+    if (type === 'module') {
+      const m = state.modules.find(x => x.id === id);
+      return m ? `모듈 ${circledNum(m.number)} ${m.title}` : '(삭제된 모듈)';
+    }
+    const b = state.blocks.find(x => x.id === id);
+    return b ? `[${getColor(b.color).short}] ${b.title.slice(0, 28)}` : '(삭제된 블록)';
+  }
+
+  function renderReverseEngineering() {
+    const container = document.getElementById('reverseContainer');
+
+    // Coherence score calculation: how many modules/blocks have paths toward intent or connected
+    const connectedModIds = new Set();
+    const connectedBlkIds = new Set();
+    for (const r of state.relations) {
+      if (r.fromType === 'module') connectedModIds.add(r.fromId);
+      if (r.toType === 'module') connectedModIds.add(r.toId);
+      if (r.fromType === 'block') connectedBlkIds.add(r.fromId);
+      if (r.toType === 'block') connectedBlkIds.add(r.toId);
+    }
+    const totalEntities = Math.max(1, state.modules.length + state.blocks.length);
+    const structuredEntities = connectedModIds.size + state.blocks.filter(b => b.moduleId || connectedBlkIds.has(b.id)).length;
+    const hasIntent = Boolean((state.intent.statement || '').trim());
+    const hasIntentLink = state.relations.some(r => r.toType === 'intent' || r.fromType === 'intent');
+    const score = Math.min(100, Math.round((structuredEntities / totalEntities) * 70 + (hasIntent ? 15 : 0) + (hasIntentLink ? 15 : 0)));
+
+    const orphanBlocks = state.blocks.filter(b => !b.moduleId && !connectedBlkIds.has(b.id));
+    const orphanMods = state.modules.filter(m => !connectedModIds.has(m.id));
+
+    // Supporting relations directly into intent
+    const intentRels = state.relations.filter(r => r.toType === 'intent');
+
+    const modCardsHtml = state.modules.map(m => {
+      const mBlocks = state.blocks.filter(b => b.moduleId === m.id);
+      const outRels = state.relations.filter(r => r.fromType === 'module' && r.fromId === m.id);
+      const inRels = state.relations.filter(r => r.toType === 'module' && r.toId === m.id);
+      const crossBlockRels = state.relations.filter(r =>
+        (r.fromType === 'block' && mBlocks.some(b => b.id === r.fromId)) ||
+        (r.toType === 'block' && mBlocks.some(b => b.id === r.toId))
+      );
+
+      return `
+        <div class="re-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <strong style="font-size:15px;">모듈 ${circledNum(m.number)} ${esc(m.title)}</strong>
+            ${m.span ? `<span class="wb-module-span-badge">p.${m.span.startPage + 1}${m.span.endPage > m.span.startPage ? `~${m.span.endPage + 1}` : ''}</span>` : ''}
+          </div>
+          ${m.subtitle ? `<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">${esc(m.subtitle)}</div>` : ''}
+
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">
+            ${outRels.map(r => `<span class="re-logic-badge">${esc(getRel(r.relType).label)} → ${esc(getNodeName(r.toType, r.toId))}</span>`).join('')}
+            ${inRels.map(r => `<span class="re-logic-badge" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;">${esc(getNodeName(r.fromType, r.fromId))} ${esc(getRel(r.relType).symbol)} 유입</span>`).join('')}
+            ${(!outRels.length && !inRels.length) ? `<span style="font-size:11.5px;color:#b45309;">⚠ 아직 다른 모듈/의도와 연결되지 않음</span>` : ''}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${mBlocks.map(b => {
+              const c = getColor(b.color);
+              const pg = getParaphraseGroupForBlock(b.id);
+              return `<div class="re-tree-item" style="border-left-color:${c.dot};background:${c.bg}55;">
+                <div style="font-size:11px;font-weight:800;color:${c.tx};display:flex;justify-content:space-between;">
+                  <span>${esc(c.label)}</span>
+                  ${pg ? `<span class="para-cluster-badge">패러프레이징 ×${pg.blockIds.length}</span>` : ''}
+                </div>
+                <div style="font-size:13px;font-weight:600;margin-top:2px;">${esc(b.title)}</div>
+              </div>`;
+            }).join('') || '<div style="font-size:12px;color:var(--text-soft);">포함된 블록 없음</div>'}
+          </div>
+
+          ${crossBlockRels.length ? `
+            <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;">
+              <div style="font-weight:700;color:#4338ca;margin-bottom:4px;">🔀 블록 간 교차 뒷받침 관계</div>
+              ${crossBlockRels.map(r => `
+                <div style="margin:3px 0;color:var(--text-muted);">
+                  ${esc(getNodeName(r.fromType, r.fromId))} <strong>${esc(getRel(r.relType).symbol)}</strong> ${esc(getNodeName(r.toType, r.toId))} ${r.label ? `(${esc(r.label)})` : ''}
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+
+    const paraHtml = state.paraphraseGroups.length ? `
+      <div class="re-card" style="margin-top:16px;">
+        <h3 style="margin:0 0 10px;font-size:15px;">🔗 패러프레이징(동일 논지) 통합 클러스터</h3>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${state.paraphraseGroups.map(g => `
+            <div style="background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-weight:700;color:#1e293b;margin-bottom:6px;">“${esc(g.summary)}”</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${g.blockIds.map(bid => {
+                  const b = state.blocks.find(x => x.id === bid);
+                  if (!b) return '';
+                  const c = getColor(b.color);
+                  return `<span style="font-size:12px;padding:3px 8px;border-radius:8px;background:${c.bg};border:1px solid ${c.bd};color:${c.tx};">${esc(b.title)}</span>`;
+                }).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    container.innerHTML = `
+      <div class="re-hero">
+        <div class="re-hero-top">
+          <div>
+            <div style="font-size:12px;font-weight:700;color:#c7d2fe;margin-bottom:4px;">🎯 REVERSE ENGINEERING · 작성자의 최종 의도</div>
+            <h2 style="margin:0;font-size:20px;line-height:1.45;">${esc(state.intent.statement || '작성자의 의도가 아직 입력되지 않았습니다.')}</h2>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="re-score-pill">논리 유기성 점수: ${score}점</span>
+            <button type="button" id="btnReEditIntent" class="sm" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3);">의도 수정</button>
+          </div>
+        </div>
+        <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;font-size:12.5px;color:#e0e7ff;">
+          <span>📦 소주제 모듈 ${state.modules.length}개</span>
+          <span>·</span>
+          <span>🧱 구조 블록 ${state.blocks.length}개</span>
+          <span>·</span>
+          <span>🔗 논리 연결 ${state.relations.length}개</span>
+          <span>·</span>
+          <span>🔁 패러프레이징 묶음 ${state.paraphraseGroups.length}개</span>
+        </div>
+        ${intentRels.length ? `
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.18);display:flex;flex-wrap:wrap;gap:8px;">
+            <span style="font-size:12px;color:#c7d2fe;font-weight:700;">최종 의도를 직접 뒷받침하는 논리:</span>
+            ${intentRels.map(r => `<span style="background:rgba(255,255,255,0.15);padding:3px 10px;border-radius:999px;font-size:12px;">${esc(getNodeName(r.fromType, r.fromId))} <strong>${esc(getRel(r.relType).label)}</strong></span>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+
+      ${(orphanBlocks.length || orphanMods.length) ? `
+        <div class="re-card" style="background:#fffbeb;border-color:#fde68a;margin-bottom:16px;">
+          <strong style="color:#92400e;">⚠ 유기적 연결 점검 알림</strong>
+          <div style="font-size:13px;color:#78350f;margin-top:4px;">
+            ${orphanMods.length ? `연결되지 않은 모듈 ${orphanMods.length}개 (${orphanMods.map(m => m.title).join(', ')})` : ''}
+            ${orphanMods.length && orphanBlocks.length ? ' / ' : ''}
+            ${orphanBlocks.length ? `모듈에 미배정된 고립 블록 ${orphanBlocks.length}개` : ''}
+            — 화이트보드에서 모듈과 작성자 의도로 논리를 연결해 글의 완결성을 점검하세요.
+          </div>
+        </div>
+      ` : ''}
+
+      <h3 style="margin:8px 0 4px;font-size:16px;">🧭 소주제 모듈별 의도 뒷받침 구조</h3>
+      <div class="re-grid">${modCardsHtml || '<div class="re-card">아직 생성된 모듈이 없습니다.</div>'}</div>
+      ${paraHtml}
+    `;
+
+    const btnEdit = document.getElementById('btnReEditIntent');
+    if (btnEdit) {
+      btnEdit.onclick = () => {
+        setView('whiteboard');
+        openInspector('intent', 'intent_root');
+      };
+    }
+  }
+
+  // =========================================================================
+  // 9. Diagram View (SVG Flowchart / Pyramid + Shape Rendering + Mermaid Export)
+  // =========================================================================
+  function renderShapeSvg(shape, x, y, w, h, fill, stroke) {
+    if (shape === 'rect') {
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+    }
+    if (shape === 'pill') {
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h/2}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+    }
+    if (shape === 'diamond') {
+      const cx = x + w/2, cy = y + h/2;
+      return `<polygon points="${cx},${y} ${x+w},${cy} ${cx},${y+h} ${x},${cy}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+    }
+    if (shape === 'hexagon') {
+      const dx = 16;
+      return `<polygon points="${x+dx},${y} ${x+w-dx},${y} ${x+w},${y+h/2} ${x+w-dx},${y+h} ${x+dx},${y+h} ${x},${y+h/2}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+    }
+    if (shape === 'note') {
+      return `<path d="M${x},${y} L${x+w-14},${y} L${x+w},${y+14} L${x+w},${y+h} L${x},${y+h} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+    }
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="11" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  }
+
+  function buildDiagramSvg() {
+    const isPyramid = ui.diagramLayout === 'pyramid';
+    const modW = 280, blkW = 248, blkH = 54, blkGap = 12, pad = 16, modGap = 76;
+    const modPositions = {};
+    const blkPositions = {};
+
+    let svgW = 1000, svgH = 600;
+    let body = '';
+
+    // Intent box position
+    let intentRect;
+    if (isPyramid) {
+      const totalModW = Math.max(1, state.modules.length) * (modW + modGap) - modGap;
+      svgW = Math.max(820, totalModW + 120);
+      intentRect = { x: (svgW - 420) / 2, y: 30, w: 420, h: 78 };
+
+      let maxH = 0;
+      state.modules.forEach((m, idx) => {
+        const mBlocks = state.blocks.filter(b => b.moduleId === m.id);
+        const mh = 68 + Math.max(1, mBlocks.length) * (blkH + blkGap) + 14;
+        const mx = (svgW - totalModW) / 2 + idx * (modW + modGap);
+        const my = 170;
+        modPositions[m.id] = { x: mx, y: my, w: modW, h: mh, cx: mx + modW/2, cy: my + mh/2 };
+        mBlocks.forEach((b, bi) => {
+          const bx = mx + pad, by = my + 58 + bi * (blkH + blkGap);
+          blkPositions[b.id] = { x: bx, y: by, w: blkW, h: blkH, cx: bx + blkW/2, cy: by + blkH/2 };
+        });
+        maxH = Math.max(maxH, my + mh + 50);
+      });
+      svgH = Math.max(520, maxH);
+    } else {
+      // Flow Left -> Right
+      let curX = 40, maxH = 420;
+      state.modules.forEach((m) => {
+        const mBlocks = state.blocks.filter(b => b.moduleId === m.id);
+        const mh = 68 + Math.max(1, mBlocks.length) * (blkH + blkGap) + 14;
+        const mx = curX, my = 50;
+        modPositions[m.id] = { x: mx, y: my, w: modW, h: mh, cx: mx + modW/2, cy: my + mh/2 };
+        mBlocks.forEach((b, bi) => {
+          const bx = mx + pad, by = my + 58 + bi * (blkH + blkGap);
+          blkPositions[b.id] = { x: bx, y: by, w: blkW, h: blkH, cx: bx + blkW/2, cy: by + blkH/2 };
+        });
+        curX += modW + modGap;
+        maxH = Math.max(maxH, my + mh + 60);
+      });
+      intentRect = { x: curX, y: Math.max(60, (maxH - 110) / 2), w: 300, h: 100 };
+      svgW = curX + 340;
+      svgH = maxH;
+    }
+
+    // Draw Modules & Blocks
+    for (const m of state.modules) {
+      const mp = modPositions[m.id];
+      const fill = m.tint === 'cool' ? '#f6f9fc' : m.tint === 'mint' ? '#f4faf6' : m.tint === 'lav' ? '#f8f5fc' : '#fbf9f4';
+      const stroke = m.tint === 'cool' ? '#cbd5e1' : '#dfd8ca';
+      body += `<rect x="${mp.x}" y="${mp.y}" width="${mp.w}" height="${mp.h}" rx="16" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+      body += `<text x="${mp.x + 16}" y="${mp.y + 26}" font-size="14" font-weight="800" fill="#1f2937">모듈 ${circledNum(m.number)} ${esc(m.title)}</text>`;
+      if (m.subtitle) {
+        body += `<text x="${mp.x + 16}" y="${mp.y + 44}" font-size="11" fill="#6b7280">${esc(m.subtitle.slice(0, 34))}</text>`;
+      }
+
+      const mBlocks = state.blocks.filter(b => b.moduleId === m.id);
+      for (const b of mBlocks) {
+        const bp = blkPositions[b.id];
+        const c = getColor(b.color);
+        body += renderShapeSvg(b.shape || 'card', bp.x, bp.y, bp.w, bp.h, c.bg, c.bd);
+        body += `<text x="${bp.x + 14}" y="${bp.y + 20}" font-size="10.5" font-weight="800" fill="${c.tx}">${esc(c.label)}</text>`;
+        const txt = b.title.length > 22 ? b.title.slice(0, 22) + '…' : b.title;
+        body += `<text x="${bp.x + 14}" y="${bp.y + 39}" font-size="12.5" font-weight="600" fill="#111827">${esc(txt)}</text>`;
+      }
+    }
+
+    // Draw Author Intent Box
+    body += `<rect x="${intentRect.x}" y="${intentRect.y}" width="${intentRect.w}" height="${intentRect.h}" rx="16" fill="#312e81" stroke="#818cf8" stroke-width="2"/>`;
+    body += `<text x="${intentRect.x + 16}" y="${intentRect.y + 26}" font-size="11.5" font-weight="700" fill="#c7d2fe">🎯 ${esc(state.intent.title || '작성자의 최종 의도')}</text>`;
+    const stmt = state.intent.statement || '';
+    const line1 = stmt.slice(0, 28);
+    const line2 = stmt.slice(28, 56) + (stmt.length > 56 ? '…' : '');
+    body += `<text x="${intentRect.x + 16}" y="${intentRect.y + 50}" font-size="13" font-weight="700" fill="#ffffff">${esc(line1)}</text>`;
+    if (line2) body += `<text x="${intentRect.x + 16}" y="${intentRect.y + 70}" font-size="13" font-weight="700" fill="#ffffff">${esc(line2)}</text>`;
+
+    // Draw Relations
+    const getPos = (t, id) => t === 'intent' ? { ...intentRect, cx: intentRect.x + intentRect.w/2, cy: intentRect.y + intentRect.h/2 } : (t === 'module' ? modPositions[id] : blkPositions[id]);
+    for (const rel of state.relations) {
+      const a = getPos(rel.fromType, rel.fromId);
+      const b = getPos(rel.toType, rel.toId);
+      if (!a || !b) continue;
+      const meta = getRel(rel.relType);
+      const isCross = rel.fromType === 'block' && rel.toType === 'block';
+      let x1, y1, x2, y2;
+      if (isPyramid && rel.toType === 'intent') {
+        x1 = a.cx; y1 = a.y; x2 = b.cx; y2 = b.y + b.h;
+      } else if (b.cx >= a.cx) {
+        x1 = a.x + a.w; y1 = a.cy; x2 = b.x; y2 = b.cy;
+      } else {
+        x1 = a.x; y1 = a.cy; x2 = b.x + b.w; y2 = b.cy;
+      }
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      const stroke = isCross ? '#4f46e5' : '#334155';
+      body += `<path d="M${x1},${y1} Q${mx},${y1} ${x2},${y2}" fill="none" stroke="${stroke}" stroke-width="2" ${isCross ? 'stroke-dasharray="5 4"' : ''} marker-end="url(#diagArrow)"/>`;
+      body += `<rect x="${mx - 20}" y="${my - 12}" width="40" height="24" rx="12" fill="#fff" stroke="${stroke}" stroke-width="1.4"/>`;
+      body += `<text x="${mx}" y="${my + 4}" text-anchor="middle" font-size="11.5" font-weight="800" fill="${stroke}">${esc(meta.symbol)}</text>`;
+    }
+
+    return `<svg id="exportableDiagramSvg" xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" style="font-family:-apple-system,BlinkMacSystemFont,'Malgun Gothic',sans-serif;">
+      <defs>
+        <marker id="diagArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+          <path d="M 1 1 L 9 5 L 1 9 z" fill="#334155"/>
+        </marker>
+      </defs>
+      <rect width="100%" height="100%" fill="#ffffff"/>
+      ${body}
+    </svg>`;
+  }
+
+  function renderDiagram() {
+    document.getElementById('diagramSvgBox').innerHTML = buildDiagramSvg();
+  }
+
+  function generateMermaidCode() {
+    const lines = [ui.diagramLayout === 'pyramid' ? 'flowchart TB' : 'flowchart LR'];
+    lines.push(`  intent["🎯 작성자 의도: ${(state.intent.statement || '').replace(/"/g, "'").slice(0, 45)}"]`);
+    for (const m of state.modules) {
+      lines.push(`  subgraph ${m.id}["모듈 ${circledNum(m.number)} ${m.title.replace(/"/g, "'")}"]`);
+      const mBlocks = state.blocks.filter(b => b.moduleId === m.id);
+      for (const b of mBlocks) {
+        const txt = `[${getColor(b.color).short}] ${b.title.replace(/"/g, "'").slice(0, 36)}`;
+        const shapeNode = b.shape === 'diamond' ? `{"${txt}"}` : b.shape === 'pill' ? `(["${txt}"])` : b.shape === 'hexagon' ? `{{"${txt}"}}` : `["${txt}"]`;
+        lines.push(`    ${b.id}${shapeNode}`);
+      }
+      lines.push('  end');
+    }
+    for (const r of state.relations) {
+      const f = r.fromType === 'intent' ? 'intent' : r.fromId;
+      const t = r.toType === 'intent' ? 'intent' : r.toId;
+      const sym = getRel(r.relType).symbol;
+      const arrow = getRel(r.relType).bidirectional ? '<-->' : '-->';
+      lines.push(`  ${f} ${arrow}|"${sym} ${(r.label || '').replace(/"/g, "'")}"| ${t}`);
+    }
+    return lines.join('\n');
+  }
+
+  // =========================================================================
+  // 10. View Switching & Global Render
+  // =========================================================================
+  function setView(viewName) {
+    ui.view = viewName;
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.view === viewName));
+    const pr = document.getElementById('paneReader');
+    const pw = document.getElementById('paneWhiteboard');
+    const pv = document.getElementById('paneReverse');
+    const pd = document.getElementById('paneDiagram');
+    const resizer = document.getElementById('splitResizer');
+
+    [pr, pw, pv, pd].forEach(p => { p.classList.add('hidden'); p.classList.remove('full'); });
+    resizer.classList.add('hidden');
+    if (viewName === 'split') {
+      pr.classList.remove('hidden'); pw.classList.remove('hidden'); resizer.classList.remove('hidden');
+    } else if (viewName === 'reader') {
+      pr.classList.remove('hidden'); pr.classList.add('full');
+    } else if (viewName === 'whiteboard') {
+      pw.classList.remove('hidden'); pw.classList.add('full');
+    } else if (viewName === 'reverse') {
+      pv.classList.remove('hidden'); renderReverseEngineering();
+    } else if (viewName === 'diagram') {
+      pd.classList.remove('hidden'); renderDiagram();
+    }
+    if (viewName === 'split' || viewName === 'whiteboard') {
+      requestAnimationFrame(renderWhiteboardRelations);
+    }
+  }
+
+  function renderAll() {
+    renderPenPalette();
+    renderRelToolbar();
+    renderReader();
+    renderWhiteboard();
+    if (ui.view === 'reverse') renderReverseEngineering();
+    if (ui.view === 'diagram') renderDiagram();
+  }
+
+  // =========================================================================
+  // 11. Event Bindings
+  // =========================================================================
+  function bindEvents() {
+    // Nav tabs
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => setView(btn.dataset.view));
+    });
+
+    // File open
+    document.getElementById('btnOpenFile').onclick = () => document.getElementById('fileInput').click();
+    document.getElementById('fileInput').onchange = e => {
+      if (e.target.files && e.target.files[0]) handleFileUpload(e.target.files[0]);
+      e.target.value = '';
+    };
+
+    // Paste Text Modal
+    const pasteModal = document.getElementById('pasteModal');
+    document.getElementById('btnPasteText').onclick = () => {
+      document.getElementById('pasteTitleInput').value = '';
+      document.getElementById('pasteBodyInput').value = '';
+      pasteModal.classList.add('open');
+    };
+    document.getElementById('btnClosePasteModal').onclick = () => pasteModal.classList.remove('open');
+    document.getElementById('btnCancelPaste').onclick = () => pasteModal.classList.remove('open');
+    document.getElementById('btnConfirmPaste').onclick = () => {
+      const title = document.getElementById('pasteTitleInput').value.trim() || '붙여넣은 문서';
+      const body = document.getElementById('pasteBodyInput').value.trim();
+      if (!body) { showToast('본문 내용을 입력하세요.'); return; }
+      if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); pdfPreviewUrl = null; }
+      state = {
+        doc: parseMarkdownText(body, title),
+        modules: [],
+        blocks: [],
+        paraphraseGroups: [],
+        relations: [],
+        intent: { title: '작성자의 최종 의도 (결론)', statement: '문서의 핵심 의도를 입력하거나 결론 문장을 하이라이트하세요.', sourceBlockId: null, x: 760, y: 120 }
+      };
+      pasteModal.classList.remove('open');
+      saveState(); renderAll();
+      showToast(`"${title}" 문서가 열렸습니다.`);
+    };
+
+    // Export / Import JSON
+    document.getElementById('btnExportJson').onclick = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(state.doc.title || 'text-structure').replace(/[\\/:*?"<>|]/g, '_')}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast('프로젝트 JSON 파일이 저장되었습니다.');
+    };
+    document.getElementById('btnImportJson').onclick = () => document.getElementById('jsonInput').click();
+    document.getElementById('jsonInput').onchange = async e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        if (!parsed.doc || !Array.isArray(parsed.doc.pages)) throw new Error('유효한 프로젝트 파일이 아닙니다.');
+        state = parsed;
+        saveState(); renderAll();
+        showToast('프로젝트를 불러왔습니다.');
+      } catch (err) { showToast('불러오기 실패: ' + err.message); }
+      e.target.value = '';
+    };
+
+    // Sample reset
+    document.getElementById('btnLoadSample').onclick = () => {
+      if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); pdfPreviewUrl = null; }
+      state = createSampleState();
+      closeInspector();
+      saveState(); renderAll();
+      showToast('예시 문서와 논리 구조를 불러왔습니다.');
+    };
+
+    // Split Pane Resizer (Drag left/right)
+    const splitResizer = document.getElementById('splitResizer');
+    const workspaceEl = document.querySelector('.workspace');
+    let isResizingSplit = false;
+    splitResizer.addEventListener('mousedown', e => {
+      e.preventDefault();
+      isResizingSplit = true;
+      splitResizer.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', e => {
+      if (!isResizingSplit) return;
+      const rect = workspaceEl.getBoundingClientRect();
+      const pct = Math.max(22, Math.min(78, ((e.clientX - rect.left) / rect.width) * 100));
+      ui.readerWidthPct = pct;
+      document.getElementById('paneReader').style.setProperty('--reader-width', pct + '%');
+      renderWhiteboardRelations();
+    });
+    window.addEventListener('mouseup', () => {
+      if (isResizingSplit) {
+        isResizingSplit = false;
+        splitResizer.classList.remove('dragging');
+      }
+    });
+
+    // Unified Highlighter Color Picker
+    document.getElementById('penPalette').addEventListener('click', e => {
+      if (e.target.closest('#btnHlPickerTrigger')) {
+        ui.hlMenuOpen = !ui.hlMenuOpen;
+        renderPenPalette();
+        return;
+      }
+      const opt = e.target.closest('.hl-picker-opt');
+      if (!opt) return;
+      ui.activePen = opt.dataset.pen || null;
+      ui.hlMenuOpen = false;
+      ui.readerMode = 'highlight';
+      ui.moduleSpanStart = null;
+      ui.editingModuleSpanId = null;
+      renderPenPalette();
+      renderReader();
+    });
+    document.addEventListener('click', e => {
+      if (ui.hlMenuOpen && !e.target.closest('#penPalette')) {
+        ui.hlMenuOpen = false;
+        renderPenPalette();
+      }
+    });
+
+    // Module Span Mode in Reader
+    document.getElementById('btnModuleSpanMode').onclick = () => {
+      ui.readerMode = ui.readerMode === 'moduleSpan' ? 'highlight' : 'moduleSpan';
+      ui.moduleSpanStart = null;
+      ui.editingModuleSpanId = null;
+      renderReader();
+    };
+    document.getElementById('btnCancelReaderMode').onclick = () => {
+      ui.readerMode = 'highlight';
+      ui.moduleSpanStart = null;
+      ui.editingModuleSpanId = null;
+      ui.expandTargetBlockId = null;
+      renderReader();
+    };
+    document.getElementById('btnTogglePdfPreview').onclick = () => {
+      const wrap = document.getElementById('pdfPreviewWrap');
+      wrap.style.display = wrap.style.display === 'none' ? 'block' : 'none';
+    };
+
+    // Page Navigation Click
+    document.getElementById('pageNav').addEventListener('click', e => {
+      const btn = e.target.closest('.page-nav-item');
+      if (!btn) return;
+      ui.activePageIdx = parseInt(btn.dataset.pageIdx, 10);
+      const target = document.getElementById(`doc-page-${ui.activePageIdx}`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.querySelectorAll('.page-nav-item').forEach(b => b.classList.toggle('active', b === btn));
+    });
+
+    // Reader Clicks (Above-text Post-it / Module Tag / Highlight click / Module Span selection)
+    const docContainer = document.getElementById('docPagesContainer');
+    docContainer.addEventListener('click', e => {
+      // Delete Post-it from Reader
+      const delPi = e.target.closest('[data-del-postit]');
+      if (delPi) {
+        e.stopPropagation();
+        const pid = delPi.dataset.delPostit;
+        state.postits = (state.postits || []).filter(p => p.id !== pid);
+        saveState(); renderAll();
+        showToast('포스트잇 메모가 삭제되었습니다.');
+        return;
+      }
+
+      // Edit Post-it in Reader
+      const editPi = e.target.closest('[data-edit-postit]');
+      if (editPi) {
+        const pi = (state.postits || []).find(p => p.id === editPi.dataset.editPostit);
+        if (!pi) return;
+        const next = prompt('의견 메모를 수정하세요:', pi.text);
+        if (next !== null && next.trim()) {
+          pi.text = next.trim();
+          saveState(); renderAll();
+        }
+        return;
+      }
+
+      // Add above-text Post-it to any paragraph (even unhighlighted)
+      const addDocPi = e.target.closest('[data-add-doc-postit]');
+      if (addDocPi) {
+        e.stopPropagation();
+        const [pIdx, iIdx] = addDocPi.dataset.addDocPostit.split(':').map(Number);
+        const memo = prompt('이 텍스트 위쪽에 작은 글씨로 남길 의견 메모(포스트잇)를 입력하세요:');
+        if (!memo || !memo.trim()) return;
+        if (!state.postits) state.postits = [];
+        state.postits.push({ id: uid('pi'), kind: 'doc', pageIdx: pIdx, itemIdx: iIdx, color: 'yellow', text: memo.trim() });
+        saveState(); renderAll();
+        showToast('📌 본문 위쪽에 의견 메모가 추가되었습니다.');
+        return;
+      }
+
+      // Click Module Gutter Tag -> Open Module Inspector for easy span/shape editing
+      const modTag = e.target.closest('[data-click-mod-tag]');
+      if (modTag) {
+        if (ui.view === 'reader') setView('split');
+        openInspector('module', modTag.dataset.clickModTag);
+        return;
+      }
+
+      const mark = e.target.closest('mark.hl-span');
+      if (mark && ui.readerMode === 'highlight') {
+        const blkId = mark.dataset.blockId;
+        if (ui.view === 'reader') setView('split');
+        openInspector('block', blkId);
+        return;
+      }
+
+      if (ui.readerMode === 'moduleSpan') {
+        const itemEl = e.target.closest('.doc-item');
+        if (!itemEl) return;
+        const pIdx = parseInt(itemEl.dataset.pageIdx, 10);
+        const iIdx = parseInt(itemEl.dataset.itemIdx, 10);
+        if (!ui.moduleSpanStart) {
+          ui.moduleSpanStart = { pageIdx: pIdx, itemIdx: iIdx };
+          renderReader();
+        } else {
+          const s = ui.moduleSpanStart;
+          const startKey = s.pageIdx * 10000 + s.itemIdx;
+          const endKey = pIdx * 10000 + iIdx;
+          const span = startKey <= endKey
+            ? { startPage: s.pageIdx, startItem: s.itemIdx, endPage: pIdx, endItem: iIdx }
+            : { startPage: pIdx, startItem: iIdx, endPage: s.pageIdx, endItem: s.itemIdx };
+
+          // Updating an existing module's span naturally
+          if (ui.editingModuleSpanId) {
+            const mod = state.modules.find(m => m.id === ui.editingModuleSpanId);
+            if (mod) {
+              mod.span = span;
+              for (const b of state.blocks) {
+                if (!b.moduleId && b.ranges && b.ranges.length && isItemInModuleSpan(b.ranges[0].pageIdx, b.ranges[0].itemIdx, mod)) {
+                  b.moduleId = mod.id;
+                }
+              }
+              ui.readerMode = 'highlight';
+              ui.moduleSpanStart = null;
+              ui.editingModuleSpanId = null;
+              saveState(); renderAll();
+              openInspector('module', mod.id);
+              showToast(`모듈 ${circledNum(mod.number)}의 구획이 변경되었습니다.`);
+              return;
+            }
+          }
+
+          const num = state.modules.length + 1;
+          const newMod = {
+            id: uid('mod'),
+            number: num,
+            title: `소주제 ${num}`,
+            subtitle: span.startPage === span.endPage ? `p.${span.startPage + 1} 구획` : `p.${span.startPage + 1}~p.${span.endPage + 1} 다중 페이지 구획`,
+            x: 40 + (num - 1) * 360,
+            y: 60,
+            tint: MODULE_TINTS[(num - 1) % MODULE_TINTS.length].id,
+            shape: 'card',
+            span
+          };
+          state.modules.push(newMod);
+          let absorbed = 0;
+          for (const b of state.blocks) {
+            if (!b.moduleId && b.ranges && b.ranges.length && isItemInModuleSpan(b.ranges[0].pageIdx, b.ranges[0].itemIdx, newMod)) {
+              b.moduleId = newMod.id;
+              absorbed++;
+            }
+          }
+          ui.readerMode = 'highlight';
+          ui.moduleSpanStart = null;
+          saveState(); renderAll();
+          openInspector('module', newMod.id);
+          showToast(`모듈 ${circledNum(num)} 생성 완료! (기존 블록 ${absorbed}개 자동 포함)`);
+        }
+      }
+    });
+
+    // Reader Text Drag -> Highlight
+    docContainer.addEventListener('mouseup', () => {
+      if (ui.readerMode === 'moduleSpan') return;
+      setTimeout(() => {
+        const selInfo = captureReaderSelection();
+        if (!selInfo) { hideSelectionPopover(); return; }
+        if (ui.readerMode === 'expandRange' && ui.expandTargetBlockId) {
+          applyHighlightSelection(selInfo, 'claim');
+          window.getSelection().removeAllRanges();
+          hideSelectionPopover();
+          return;
+        }
+        if (ui.activePen) {
+          applyHighlightSelection(selInfo, ui.activePen);
+          window.getSelection().removeAllRanges();
+          hideSelectionPopover();
+        } else {
+          showSelectionPopover(selInfo);
+        }
+      }, 10);
+    });
+
+    // Selection Popover click (7-Color Highlight OR Post-it Memo above text)
+    document.getElementById('selPopover').addEventListener('mousedown', e => {
+      const piBtn = e.target.closest('[data-pop-postit]');
+      if (piBtn && pendingSelection) {
+        e.preventDefault();
+        const r0 = pendingSelection.ranges[0];
+        const memo = prompt('선택한 텍스트 위쪽에 남길 의견 메모(포스트잇)를 입력하세요:');
+        if (memo && memo.trim()) {
+          if (!state.postits) state.postits = [];
+          state.postits.push({ id: uid('pi'), kind: 'doc', pageIdx: r0.pageIdx, itemIdx: r0.itemIdx, color: 'yellow', text: memo.trim() });
+          saveState(); renderAll();
+          showToast('📌 선택한 텍스트 위쪽에 의견 메모가 추가되었습니다.');
+        }
+        window.getSelection().removeAllRanges();
+        hideSelectionPopover();
+        return;
+      }
+      const btn = e.target.closest('.sel-pop-btn');
+      if (!btn || !pendingSelection) return;
+      e.preventDefault();
+      applyHighlightSelection(pendingSelection, btn.dataset.popColor);
+      window.getSelection().removeAllRanges();
+      hideSelectionPopover();
+    });
+    document.addEventListener('mousedown', e => {
+      if (!e.target.closest('#selPopover')) hideSelectionPopover();
+    });
+
+    // Relation Toolbar (Sets active port-drag brush + optional click-to-connect)
+    document.getElementById('relToolbar').addEventListener('click', e => {
+      const btn = e.target.closest('.rel-pill');
+      if (!btn) return;
+      const rType = btn.dataset.relType;
+      ui.activeRelBrush = rType;
+      if (ui.connectMode && ui.connectMode.relType === rType) {
+        ui.connectMode = null;
+      } else {
+        ui.connectMode = { relType: rType, fromType: null, fromId: null };
+      }
+      renderRelToolbar();
+      renderWhiteboard();
+    });
+    document.getElementById('btnCancelConnect').onclick = () => {
+      ui.connectMode = null;
+      renderRelToolbar();
+      renderWhiteboard();
+    };
+
+    // Add Module / Block / Free Post-it / Auto Layout / Zoom
+    document.getElementById('btnAddModule').onclick = () => {
+      const num = state.modules.length + 1;
+      const newMod = {
+        id: uid('mod'),
+        number: num,
+        title: `새 소주제 ${num}`,
+        subtitle: '구획 설명을 입력하세요',
+        x: 50 + ((num - 1) % 3) * 370,
+        y: 60 + Math.floor((num - 1) / 3) * 340,
+        tint: MODULE_TINTS[(num - 1) % MODULE_TINTS.length].id,
+        shape: 'card',
+        span: null
+      };
+      state.modules.push(newMod);
+      saveState(); renderAll();
+      openInspector('module', newMod.id);
+    };
+
+    document.getElementById('btnAddBlockManual').onclick = () => {
+      const blk = {
+        id: uid('blk'),
+        color: ui.activePen || 'claim',
+        title: '새 논리 블록 내용을 입력하세요',
+        shape: 'card',
+        moduleId: state.modules.length ? state.modules[state.modules.length - 1].id : null,
+        ranges: [],
+        paraphraseGroupId: null,
+        isConclusion: false
+      };
+      state.blocks.push(blk);
+      saveState(); renderAll();
+      openInspector('block', blk.id);
+    };
+
+    document.getElementById('btnAddPostit').onclick = () => {
+      if (!state.postits) state.postits = [];
+      const count = state.postits.filter(p => p.kind === 'free').length;
+      state.postits.push({
+        id: uid('pi'),
+        kind: 'free',
+        color: POSTIT_COLORS[count % POSTIT_COLORS.length].id,
+        text: '',
+        x: 120 + (count % 4) * 40,
+        y: 320 + (count % 4) * 30,
+        width: 220,
+        height: 130
+      });
+      saveState(); renderWhiteboard();
+      showToast('📌 자유 포스트잇이 추가되었습니다. 빈 공간을 더블클릭해도 생성됩니다.');
+    };
+
+    document.getElementById('btnAutoLayout').onclick = () => {
+      state.modules.forEach((m, idx) => {
+        m.x = 40 + idx * ((m.width || 320) + 70);
+        m.y = 60;
+      });
+      state.intent.x = 40 + state.modules.length * 390;
+      state.intent.y = 120;
+      ui.panX = 0; ui.panY = 0; ui.zoom = 1;
+      saveState(); renderWhiteboard();
+      showToast('화이트보드를 깔끔하게 정렬했습니다.');
+    };
+
+    document.getElementById('btnZoomIn').onclick = () => { ui.zoom = Math.min(1.6, +(ui.zoom + 0.1).toFixed(2)); renderWhiteboard(); };
+    document.getElementById('btnZoomOut').onclick = () => { ui.zoom = Math.max(0.5, +(ui.zoom - 0.1).toFixed(2)); renderWhiteboard(); };
+
+    // Paraphrase Merge
+    const paraModal = document.getElementById('paraModal');
+    document.getElementById('btnParaphraseMerge').onclick = () => {
+      if (ui.selectedBlockIds.length < 2) {
+        showToast('패러프레이징으로 묶을 블록 2개 이상을 체크박스로 선택하세요.');
+        return;
+      }
+      const chosen = state.blocks.filter(b => ui.selectedBlockIds.includes(b.id));
+      document.getElementById('paraSummaryInput').value = chosen[0].title;
+      document.getElementById('paraPreviewList').innerHTML = chosen.map(b => {
+        const c = getColor(b.color);
+        return `<div style="padding:7px 10px;border-radius:8px;background:${c.bg};border:1px solid ${c.bd};font-size:12.5px;">
+          <strong style="color:${c.tx};">${esc(c.short)}</strong> · ${esc(b.title)}
+        </div>`;
+      }).join('');
+      paraModal.classList.add('open');
+    };
+    document.getElementById('btnCloseParaModal').onclick = () => paraModal.classList.remove('open');
+    document.getElementById('btnCancelPara').onclick = () => paraModal.classList.remove('open');
+    document.getElementById('btnConfirmPara').onclick = () => {
+      const summary = document.getElementById('paraSummaryInput').value.trim();
+      if (!summary) { showToast('통합 대표 문장을 입력하세요.'); return; }
+      const gid = uid('pg');
+      const ids = ui.selectedBlockIds.slice();
+      state.paraphraseGroups.forEach(g => { g.blockIds = g.blockIds.filter(id => !ids.includes(id)); });
+      state.paraphraseGroups = state.paraphraseGroups.filter(g => g.blockIds.length >= 2);
+      state.paraphraseGroups.push({ id: gid, summary, blockIds: ids });
+      state.blocks.forEach(b => { if (ids.includes(b.id)) b.paraphraseGroupId = gid; });
+      ui.selectedBlockIds = [];
+      paraModal.classList.remove('open');
+      saveState(); renderAll();
+      showToast(`🔗 ${ids.length}개 블록을 패러프레이징 그룹으로 묶었습니다.`);
+    };
+
+    // Whiteboard Interactions (4-Side Port Drag-to-Connect, Resize, Move, Post-its, Quick Delete, Pan)
+    const wbWrap = document.getElementById('wbWrap');
+    const previewLine = document.getElementById('wbDragPreviewLine');
+    let dragState = null;
+
+    wbWrap.addEventListener('mousedown', e => {
+      // 1. 4-Side Connection Port Drag!
+      const portEl = e.target.closest('.conn-port');
+      if (portEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        const fromType = portEl.dataset.portType;
+        const fromId = portEl.dataset.portId;
+        const fromSide = portEl.dataset.portSide;
+        const rect = getNodeRectInCanvas(fromType, fromId);
+        if (!rect) return;
+        const p1 = getPortPoint(rect, fromSide);
+        dragState = { type: 'port', fromType, fromId, fromSide, x1: p1.x, y1: p1.y };
+        wbWrap.classList.add('port-dragging');
+        previewLine.style.display = 'block';
+        previewLine.setAttribute('d', `M ${p1.x} ${p1.y} L ${p1.x} ${p1.y}`);
+        return;
+      }
+
+      // 2. Module Resize Handle
+      const resMod = e.target.closest('[data-resize-module]');
+      if (resMod) {
+        e.preventDefault();
+        e.stopPropagation();
+        const mod = state.modules.find(m => m.id === resMod.dataset.resizeModule);
+        const modEl = resMod.closest('.wb-module');
+        if (!mod || !modEl) return;
+        dragState = { type: 'resizeModule', target: mod, el: modEl, startX: e.clientX, startY: e.clientY, origW: mod.width || modEl.offsetWidth, origH: mod.minHeight || modEl.offsetHeight };
+        return;
+      }
+
+      // 3. Free Post-it Resize Handle
+      const resPi = e.target.closest('[data-resize-postit]');
+      if (resPi) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pi = (state.postits || []).find(p => p.id === resPi.dataset.resizePostit);
+        const piEl = resPi.closest('.wb-postit');
+        if (!pi || !piEl) return;
+        dragState = { type: 'resizePostit', target: pi, el: piEl, startX: e.clientX, startY: e.clientY, origW: pi.width || piEl.offsetWidth, origH: pi.height || piEl.offsetHeight };
+        return;
+      }
+
+      // 4. Free Post-it Dragging
+      const dragPi = e.target.closest('[data-drag-postit]');
+      if (dragPi && !e.target.closest('button')) {
+        const pi = (state.postits || []).find(p => p.id === dragPi.dataset.dragPostit);
+        if (!pi) return;
+        dragState = { type: 'postit', target: pi, startX: e.clientX, startY: e.clientY, origX: pi.x || 120, origY: pi.y || 320 };
+        return;
+      }
+
+      // 5. Module dragging
+      const modHead = e.target.closest('[data-drag-module]');
+      if (modHead && !e.target.closest('button') && !ui.connectMode) {
+        const mod = state.modules.find(m => m.id === modHead.dataset.dragModule);
+        if (!mod) return;
+        dragState = { type: 'module', target: mod, startX: e.clientX, startY: e.clientY, origX: mod.x, origY: mod.y };
+        return;
+      }
+
+      // 6. Intent card dragging
+      const intHead = e.target.closest('[data-drag-intent]');
+      if (intHead && !e.target.closest('button') && !ui.connectMode) {
+        dragState = { type: 'intent', target: state.intent, startX: e.clientX, startY: e.clientY, origX: state.intent.x || 820, origY: state.intent.y || 120 };
+        return;
+      }
+
+      // 7. Canvas panning
+      if (e.target === wbWrap || e.target.id === 'wbViewport' || e.target.id === 'wbSvg') {
+        dragState = { type: 'pan', startX: e.clientX, startY: e.clientY, origX: ui.panX, origY: ui.panY };
+      }
+    });
+
+    // Double-click empty canvas -> spawn Free Post-it at exact spot
+    wbWrap.addEventListener('dblclick', e => {
+      if (e.target !== wbWrap && e.target.id !== 'wbViewport' && e.target.id !== 'wbSvg') return;
+      const vpRect = document.getElementById('wbViewport').getBoundingClientRect();
+      const x = Math.max(10, Math.round((e.clientX - vpRect.left) / ui.zoom - 100));
+      const y = Math.max(10, Math.round((e.clientY - vpRect.top) / ui.zoom - 40));
+      if (!state.postits) state.postits = [];
+      state.postits.push({ id: uid('pi'), kind: 'free', color: 'yellow', text: '', x, y, width: 220, height: 130 });
+      saveState(); renderWhiteboard();
+      showToast('📌 새 포스트잇이 생성되었습니다.');
+    });
+
+    // Live typing inside Free Post-it
+    wbWrap.addEventListener('input', e => {
+      const ta = e.target.closest('[data-postit-text]');
+      if (!ta) return;
+      const pi = (state.postits || []).find(p => p.id === ta.dataset.postitText);
+      if (pi) { pi.text = ta.value; saveState(); }
+    });
+
+    window.addEventListener('mousemove', e => {
+      if (!dragState) return;
+      if (dragState.type === 'port') {
+        const vpRect = document.getElementById('wbViewport').getBoundingClientRect();
+        const x2 = (e.clientX - vpRect.left) / ui.zoom;
+        const y2 = (e.clientY - vpRect.top) / ui.zoom;
+        const mx = (dragState.x1 + x2) / 2;
+        previewLine.setAttribute('d', `M ${dragState.x1} ${dragState.y1} Q ${mx} ${dragState.y1} ${x2} ${y2}`);
+        return;
+      }
+      const dx = (e.clientX - dragState.startX) / (dragState.type === 'pan' ? 1 : ui.zoom);
+      const dy = (e.clientY - dragState.startY) / (dragState.type === 'pan' ? 1 : ui.zoom);
+      if (dragState.type === 'pan') {
+        ui.panX = dragState.origX + dx;
+        ui.panY = dragState.origY + dy;
+        document.getElementById('wbViewport').style.transform = `translate(${ui.panX}px, ${ui.panY}px) scale(${ui.zoom})`;
+      } else if (dragState.type === 'module') {
+        dragState.target.x = Math.max(10, Math.round(dragState.origX + dx));
+        dragState.target.y = Math.max(10, Math.round(dragState.origY + dy));
+        const el = document.querySelector(`.wb-module[data-module-id="${CSS.escape(dragState.target.id)}"]`);
+        if (el) { el.style.left = dragState.target.x + 'px'; el.style.top = dragState.target.y + 'px'; }
+        renderWhiteboardRelations();
+      } else if (dragState.type === 'resizeModule') {
+        dragState.target.width = Math.max(220, Math.min(760, Math.round(dragState.origW + dx)));
+        dragState.target.minHeight = Math.max(140, Math.min(900, Math.round(dragState.origH + dy)));
+        dragState.el.style.width = dragState.target.width + 'px';
+        dragState.el.style.minHeight = dragState.target.minHeight + 'px';
+        renderWhiteboardRelations();
+      } else if (dragState.type === 'postit') {
+        dragState.target.x = Math.max(10, Math.round(dragState.origX + dx));
+        dragState.target.y = Math.max(10, Math.round(dragState.origY + dy));
+        const el = document.querySelector(`.wb-postit[data-postit-id="${CSS.escape(dragState.target.id)}"]`);
+        if (el) { el.style.left = dragState.target.x + 'px'; el.style.top = dragState.target.y + 'px'; }
+      } else if (dragState.type === 'resizePostit') {
+        dragState.target.width = Math.max(150, Math.min(520, Math.round(dragState.origW + dx)));
+        dragState.target.height = Math.max(100, Math.min(480, Math.round(dragState.origH + dy)));
+        dragState.el.style.width = dragState.target.width + 'px';
+        dragState.el.style.height = dragState.target.height + 'px';
+      } else if (dragState.type === 'intent') {
+        dragState.target.x = Math.max(10, Math.round(dragState.origX + dx));
+        dragState.target.y = Math.max(10, Math.round(dragState.origY + dy));
+        const el = document.querySelector('.wb-intent-card');
+        if (el) { el.style.left = dragState.target.x + 'px'; el.style.top = dragState.target.y + 'px'; }
+        renderWhiteboardRelations();
+      }
+    });
+
+    window.addEventListener('mouseup', e => {
+      if (!dragState) return;
+      if (dragState.type === 'port') {
+        wbWrap.classList.remove('port-dragging');
+        previewLine.style.display = 'none';
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        let toType = null, toId = null, toSide = null;
+        if (under) {
+          const tPort = under.closest('.conn-port');
+          if (tPort) {
+            toType = tPort.dataset.portType;
+            toId = tPort.dataset.portId;
+            toSide = tPort.dataset.portSide;
+          } else {
+            const tBlk = under.closest('.wb-block');
+            const tMod = under.closest('.wb-module');
+            const tInt = under.closest('.wb-intent-card');
+            if (tBlk) { toType = 'block'; toId = tBlk.dataset.blockId; }
+            else if (tMod) { toType = 'module'; toId = tMod.dataset.moduleId; }
+            else if (tInt) { toType = 'intent'; toId = 'intent_root'; }
+          }
+        }
+        if (toType && toId && !(toType === dragState.fromType && toId === dragState.fromId)) {
+          const relType = (ui.connectMode && ui.connectMode.relType) || ui.activeRelBrush || 'imply';
+          const newRel = {
+            id: uid('rel'),
+            fromType: dragState.fromType,
+            fromId: dragState.fromId,
+            fromSide: dragState.fromSide,
+            toType,
+            toId,
+            toSide: toSide || (dragState.fromSide === 'right' ? 'left' : dragState.fromSide === 'left' ? 'right' : dragState.fromSide === 'bottom' ? 'top' : 'bottom'),
+            relType,
+            label: ''
+          };
+          state.relations.push(newRel);
+          saveState(); renderAll();
+          openInspector('relation', newRel.id);
+          showToast(`🔗 ${getRel(relType).label} 점 연결 완료!`);
+        }
+        dragState = null;
+        return;
+      }
+      if (dragState.type !== 'pan') saveState();
+      dragState = null;
+    });
+
+    // Click inside Whiteboard (Quick Delete / Quick Memo / Connect Mode / Click Card -> Scroll Text)
+    wbWrap.addEventListener('click', e => {
+      // Quick Block Delete
+      const qDel = e.target.closest('[data-quick-del-block]');
+      if (qDel) {
+        e.stopPropagation();
+        deleteBlockById(qDel.dataset.quickDelBlock);
+        return;
+      }
+
+      // Quick Block Post-it Opinion
+      const qMemo = e.target.closest('[data-quick-memo-block]');
+      if (qMemo) {
+        e.stopPropagation();
+        const blk = state.blocks.find(b => b.id === qMemo.dataset.quickMemoBlock);
+        if (!blk) return;
+        const memo = prompt('이 블록에 남길 의견 메모를 입력하세요 (본문 위쪽에도 작은 글씨로 표시됩니다):');
+        if (!memo || !memo.trim()) return;
+        if (!state.postits) state.postits = [];
+        const r0 = blk.ranges && blk.ranges[0];
+        state.postits.push({ id: uid('pi'), kind: 'block', blockId: blk.id, pageIdx: r0 ? r0.pageIdx : 0, itemIdx: r0 ? r0.itemIdx : 0, color: 'yellow', text: memo.trim() });
+        saveState(); renderAll();
+        showToast('📌 의견 포스트잇이 등록되었습니다.');
+        return;
+      }
+
+      // Free Post-it Delete / Color Cycle
+      const delPi = e.target.closest('[data-del-postit]');
+      if (delPi) {
+        e.stopPropagation();
+        state.postits = (state.postits || []).filter(p => p.id !== delPi.dataset.delPostit);
+        saveState(); renderAll();
+        showToast('포스트잇이 삭제되었습니다.');
+        return;
+      }
+      const cycPi = e.target.closest('[data-cycle-postit-color]');
+      if (cycPi) {
+        e.stopPropagation();
+        const pi = (state.postits || []).find(p => p.id === cycPi.dataset.cyclePostitColor);
+        if (pi) {
+          const idx = POSTIT_COLORS.findIndex(c => c.id === pi.color);
+          pi.color = POSTIT_COLORS[(idx + 1) % POSTIT_COLORS.length].id;
+          saveState(); renderWhiteboard();
+        }
+        return;
+      }
+
+      // Checkbox multi-select
+      const chk = e.target.closest('.blk-select-chk');
+      if (chk) {
+        const bid = chk.dataset.chkBlock;
+        if (chk.checked) { if (!ui.selectedBlockIds.includes(bid)) ui.selectedBlockIds.push(bid); }
+        else ui.selectedBlockIds = ui.selectedBlockIds.filter(x => x !== bid);
+        renderWhiteboard();
+        return;
+      }
+
+      // Edit relation SVG
+      const relHit = e.target.closest('[data-edit-rel]');
+      if (relHit) {
+        openInspector('relation', relHit.dataset.editRel);
+        return;
+      }
+
+      // Edit module button
+      const editMod = e.target.closest('[data-edit-module]');
+      if (editMod) {
+        openInspector('module', editMod.dataset.editModule);
+        return;
+      }
+
+      // Edit intent button
+      if (e.target.closest('[data-edit-intent]')) {
+        openInspector('intent', 'intent_root');
+        return;
+      }
+
+      // Connect Mode handling
+      if (ui.connectMode) {
+        let targetType = null, targetId = null;
+        const blkEl = e.target.closest('.wb-block');
+        const modEl = e.target.closest('.wb-module');
+        const intEl = e.target.closest('.wb-intent-card');
+        if (blkEl) { targetType = 'block'; targetId = blkEl.dataset.blockId; }
+        else if (modEl) { targetType = 'module'; targetId = modEl.dataset.moduleId; }
+        else if (intEl) { targetType = 'intent'; targetId = 'intent_root'; }
+
+        if (targetType && targetId) {
+          if (!ui.connectMode.fromId) {
+            ui.connectMode.fromType = targetType;
+            ui.connectMode.fromId = targetId;
+            renderWhiteboard();
+          } else {
+            if (ui.connectMode.fromType === targetType && ui.connectMode.fromId === targetId) {
+              showToast('자기 자신과는 연결할 수 없습니다.');
+              return;
+            }
+            const newRel = {
+              id: uid('rel'),
+              fromType: ui.connectMode.fromType,
+              fromId: ui.connectMode.fromId,
+              toType: targetType,
+              toId: targetId,
+              relType: ui.connectMode.relType,
+              label: ''
+            };
+            state.relations.push(newRel);
+            ui.connectMode = null;
+            saveState();
+            renderRelToolbar();
+            renderWhiteboard();
+            openInspector('relation', newRel.id);
+            showToast(`🔗 ${getRel(newRel.relType).label} 연결이 생성되었습니다.`);
+          }
+          return;
+        }
+      }
+
+      // Normal block click -> Inspector + Auto Highlight & Scroll to Source Text!
+      const blkEl = e.target.closest('.wb-block');
+      if (blkEl) {
+        const bid = blkEl.dataset.blockId;
+        openInspector('block', bid);
+        scrollToBlockSource(bid);
+        return;
+      }
+      const trayChip = e.target.closest('.tray-chip');
+      if (trayChip) {
+        const bid = trayChip.dataset.blockId;
+        openInspector('block', bid);
+        scrollToBlockSource(bid);
+        return;
+      }
+    });
+
+    // Keyboard Delete shortcut for selected/inspected block
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Delete') return;
+      const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (ui.inspectorTarget && ui.inspectorTarget.type === 'block') {
+        deleteBlockById(ui.inspectorTarget.id);
+      }
+    });
+
+    // HTML5 Drag & Drop for Moving Blocks between Modules
+    let draggedBlockId = null;
+    wbWrap.addEventListener('dragstart', e => {
+      const el = e.target.closest('[data-block-id]');
+      if (!el) return;
+      draggedBlockId = el.dataset.blockId;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', draggedBlockId);
+    });
+    wbWrap.addEventListener('dragover', e => {
+      const modEl = e.target.closest('.wb-module');
+      if (modEl && draggedBlockId) {
+        e.preventDefault();
+        modEl.classList.add('drop-over');
+      }
+    });
+    wbWrap.addEventListener('dragleave', e => {
+      const modEl = e.target.closest('.wb-module');
+      if (modEl) modEl.classList.remove('drop-over');
+    });
+    wbWrap.addEventListener('drop', e => {
+      const modEl = e.target.closest('.wb-module');
+      if (!modEl || !draggedBlockId) return;
+      e.preventDefault();
+      modEl.classList.remove('drop-over');
+      const blk = state.blocks.find(b => b.id === draggedBlockId);
+      if (blk) {
+        blk.moduleId = modEl.dataset.moduleId;
+        saveState(); renderWhiteboard();
+        showToast('블록을 모듈로 이동했습니다.');
+      }
+      draggedBlockId = null;
+    });
+
+    // Close Inspector
+    document.getElementById('btnCloseInspector').onclick = closeInspector;
+
+    // Diagram Controls
+    document.querySelectorAll('.diag-layout-btn').forEach(btn => {
+      btn.onclick = () => {
+        ui.diagramLayout = btn.dataset.layout;
+        document.querySelectorAll('.diag-layout-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderDiagram();
+      };
+    });
+    document.getElementById('btnDownloadSvg').onclick = () => {
+      const svgStr = buildDiagramSvg();
+      const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(state.doc.title || 'diagram').replace(/[\\/:*?"<>|]/g, '_')}_diagram.svg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast('SVG 다이어그램이 다운로드되었습니다.');
+    };
+    document.getElementById('btnCopyMermaid').onclick = async () => {
+      const code = generateMermaidCode();
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast('Mermaid 다이어그램 코드가 클립보드에 복사되었습니다.');
+      } catch (_) {
+        showToast('복사 권한이 제한되어 콘솔에 출력했습니다.');
+        console.log(code);
+      }
+    };
+
+    // Re-render SVG arrows on window resize
+    window.addEventListener('resize', () => {
+      if (ui.view === 'split' || ui.view === 'whiteboard') renderWhiteboardRelations();
+    });
+  }
+
+  // =========================================================================
+  // 12. Boot
+  // =========================================================================
+  loadState();
+  bindEvents();
+  renderAll();
+  setView('split');
+})();
+</script>
+</body>
+</html>

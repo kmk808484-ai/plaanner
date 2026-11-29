@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <title>수진♥민구 아카이브 — 프라이빗 커플 프로토타입 v0.5</title>
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css?v=13.0" />
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Desktop Prototype Control Panel -->
+    <aside class="proto-panel" id="protoPanel">
+      <div class="proto-brand">
+        <div class="proto-badge">iOS PROTOTYPE v0.5</div>
+        <h1>수진♥민구 아카이브</h1>
+        <p>아이소메트릭 커플 마을 · 수진의 집/민구의 집 · 힙한 캐릭터 미리입어보기 · 버킷리스트</p>
+      </div>
+
+      <div class="proto-card">
+        <div class="proto-card-title">현재 접속 계정 전환 (실시간 양방향 테스트)</div>
+        <div class="persona-switch">
+          <button class="persona-btn active" data-user="A" id="btnUserA">
+            <span class="persona-avatar avatar-a">수</span>
+            <span>수진으로 보기</span>
+          </button>
+          <button class="persona-btn" data-user="B" id="btnUserB">
+            <span class="persona-avatar avatar-b">민</span>
+            <span>민구로 보기</span>
+          </button>
+        </div>
+        <p class="proto-hint">계정을 바꾸면 커플 마을·집 초인종 허락, 하트포인트 10P 선물, 채팅 발신자, 버킷리스트 작성자가 즉시 전환됩니다.</p>
+      </div>
+
+      <div class="proto-card">
+        <div class="proto-card-title">핵심 시나리오 빠른 체험</div>
+        <div class="proto-actions">
+          <button class="proto-action-btn" id="btnToggleWide" onclick="toggleWideAppMode()">
+            <span>🖥️</span> 인앱 화면 더 크게(와이드) 보기
+          </button>
+          <button class="proto-action-btn" id="btnSimChatMsg">
+            <span>💬</span> 상대방 새 채팅 메시지 도착 시뮬레이션
+          </button>
+          <button class="proto-action-btn" id="btnOpenCalc">
+            <span>🧮</span> 기념일 계산기 & 캘린더 바로 보기
+          </button>
+          <button class="proto-action-btn" id="btnSimClipboard">
+            <span>📋</span> 클립보드 인스타 링크 감지 팝업
+          </button>
+          <button class="proto-action-btn" id="btnSimReplay">
+            <span>▶️</span> 발자국 지도 경로 리플레이 바로 보기
+          </button>
+          <button class="proto-action-btn" id="btnExportJson">
+            <span>📦</span> 커플 전체 기록 JSON 백업
+          </button>
+          <button class="proto-action-btn danger" id="btnResetData">
+            <span>🔄</span> 샘플 데이터 초기화
+          </button>
+        </div>
+      </div>
+
+      <div class="proto-card proto-checklist">
+        <div class="proto-card-title">v0.5 업데이트 &amp; 구현 범위</div>
+        <ul>
+          <li><strong>🏘️ 아이소메트릭 마을 광장 &amp; 수진·민구의 집 (NEW)</strong> — 쿼터뷰 도트 감성 광장에서 둘이 만나고, 각자 집은 <code>🔔 초인종</code> 허락 후 입장 · 집 업그레이드 시 <strong>외관+내부 동시 변경</strong></li>
+          <li><strong>👗 힙한 캐릭터 &amp; 미리 입어보기 (NEW)</strong> — 헤어 10종 · 의상 12종 · 장신구 12종 · 구매 전 <code>미리 입어보기(피팅룸)</code>로 자유롭게 코디 상상</li>
+          <li><strong>🛋️ 아이소메트릭 가구 18종 &amp; 포인트 경제</strong> — 하루 10P 선물 + 일일퀘스트 10P로 가구 배치 &amp; 집 4단계 업그레이드</li>
+          <li><strong>✨ 버킷리스트 &amp; 🎬 영상·짤 보관함</strong> — 재밌는 짤·릴스 별도 저장 · 상태 이모티콘 톡 · 발자국 지도</li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- iPhone 15 Pro Frame -->
+    <main class="phone-stage">
+      <div class="iphone-frame" id="iphoneFrame">
+        <!-- iOS Status Bar -->
+        <header class="ios-statusbar">
+          <span class="status-time" id="statusTime">11:36</span>
+          <div class="dynamic-island">
+            <span class="island-dot"></span>
+          </div>
+          <div class="status-icons">
+            <button class="mobile-user-pill" id="mobileUserPill" title="계정 전환 (수진/민구)">수진</button>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="7" width="2.5" height="5" rx="0.8"/><rect x="4" y="5" width="2.5" height="7" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="9.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="12" rx="0.8"/></svg>
+            <svg width="22" height="12" viewBox="0 0 24 12" fill="none"><rect x="1" y="1" width="18" height="10" rx="2.5" stroke="currentColor" stroke-width="1.4"/><rect x="3" y="3" width="14" height="6" rx="1" fill="currentColor"/><path d="M21 4.2V7.8C22 7.4 22 4.6 21 4.2Z" fill="currentColor"/></svg>
+          </div>
+        </header>
+
+        <!-- Main Screen Viewport -->
+        <div class="app-viewport" id="appViewport">
+          <!-- TAB 1: HOME -->
+          <section class="tab-screen active" id="screen-home"></section>
+
+          <!-- TAB 2: HOMEWORK -->
+          <section class="tab-screen" id="screen-homework"></section>
+
+          <!-- TAB 3: COUPLE CHAT -->
+          <section class="tab-screen chat-screen" id="screen-chat"></section>
+
+          <!-- TAB 4: FOOTPRINT MAP -->
+          <section class="tab-screen map-screen" id="screen-map"></section>
+
+          <!-- TAB 5: TIMELINE, CALENDAR & D-DAY -->
+          <section class="tab-screen" id="screen-timeline"></section>
+        </div>
+
+        <!-- Floating Quick Record Button (hidden on Chat tab) -->
+        <button class="floating-fab" id="fabQuickAdd" aria-label="빠른 기록 추가" title="빠른 기록 추가">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+
+        <!-- 5-Tab iOS Bottom Navigation Bar -->
+        <nav class="bottom-nav" aria-label="메인 내비게이션">
+          <button class="nav-item active" data-tab="home">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
+            <span>홈</span>
+          </button>
+
+          <button class="nav-item" data-tab="homework">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
+            <span>버킷리스트</span>
+            <span class="nav-badge" id="homeworkBadge" hidden>0</span>
+          </button>
+
+          <button class="nav-item" data-tab="chat">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>
+            <span>채팅</span>
+            <span class="nav-badge" id="chatBadge" hidden>0</span>
+          </button>
+
+          <button class="nav-item" data-tab="map">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>
+            <span>발자국</span>
+          </button>
+
+          <button class="nav-item" data-tab="timeline">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M12 14.5c.8-1.1 2.4-.9 2.7.4.3 1.2-1.1 2.4-2.7 3.4-1.6-1-3-2.2-2.7-3.4.3-1.3 1.9-1.5 2.7-.4Z" fill="currentColor" stroke="none"/></svg>
+            <span>기록·기념일</span>
+          </button>
+        </nav>
+
+        <!-- iOS Home Indicator -->
+        <div class="ios-home-indicator"><span></span></div>
+
+        <!-- Overlay Layer -->
+        <div class="overlay-backdrop" id="overlayBackdrop" hidden></div>
+        <div class="sheet-container" id="sheetContainer" hidden></div>
+        <div class="detail-page" id="detailPage" hidden></div>
+        <div class="toast-host" id="toastHost"></div>
+        <div class="confetti-host" id="confettiHost"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="data.js?v=13.0"></script>
+  <script src="app.js?v=13.0"></script>
+</body>
+</html>
