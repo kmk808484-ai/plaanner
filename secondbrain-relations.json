@@ -1,0 +1,53 @@
+{
+  "format": "secondbrain-relations-v1",
+  "exportedAt": "2026-11-25T16:12:24.162Z",
+  "paraEntities": [],
+  "lifeGoals": [
+    {
+      "id": "lg-1",
+      "title": "",
+      "desc": "",
+      "color": "#4f46e5"
+    },
+    {
+      "id": "lg-2",
+      "title": "",
+      "desc": "",
+      "color": "#0ea5e9"
+    },
+    {
+      "id": "lg-3",
+      "title": "",
+      "desc": "",
+      "color": "#10b981"
+    },
+    {
+      "id": "lg-4",
+      "title": "",
+      "desc": "",
+      "color": "#f59e0b"
+    },
+    {
+      "id": "lg-5",
+      "title": "",
+      "desc": "",
+      "color": "#e11d48"
+    }
+  ],
+  "fileMeta": [
+    {
+      "id": "guest-welcome-folder",
+      "name": "시작 가이드",
+      "type": "folder",
+      "relPath": "시작 가이드"
+    },
+    {
+      "id": "guest-welcome-note",
+      "name": "오프라인 게스트 안내.md",
+      "type": "doc",
+      "relPath": "시작 가이드/오프라인 게스트 안내.md",
+      "cardRole": "S"
+    }
+  ],
+  "relations": []
+}

@@ -1,0 +1,1417 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>세컨드 브레인</title>
+  <link rel="stylesheet" href="css/style.css?v=72">
+</head>
+<body>
+  <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 -->
+  <div id="os-login-screen" class="os-login-screen">
+    <div class="os-login-clock-wrap">
+      <div id="login-clock" class="os-login-clock">00:00</div>
+      <div id="login-date" class="os-login-date"></div>
+    </div>
+
+    <div class="os-login-card">
+      <div class="os-login-avatar">🧠</div>
+      <h1 class="os-login-title">Second Brain OS</h1>
+      <p class="os-login-sub" id="login-subtitle">Google 계정으로 로그인하거나, 인터넷·실행기 없이 게스트 모드로 바로 시작할 수 있습니다.</p>
+
+      <div id="login-offline-badge" class="os-login-offline-badge" style="display:none;">
+        ✅ <b>.bat 실행 없이</b> 바로 오프라인 사용 가능<br>
+        <span>메모 · 마크다운 수식 · 엑셀 · Origin 그래프 · OCR 추출기 100% 동작</span>
+      </div>
+
+      <div id="login-file-warning" class="auth-notice-warn" style="display:none; text-align:left; margin-bottom:12px;">
+        ℹ️ <code>file://</code> 주소에서는 Google 로그인이 제한됩니다. 아래 <b>게스트로 시작</b>을 바로 이용하세요.
+      </div>
+
+      <div id="login-error-box" class="auth-notice-warn" style="display:none; text-align:left; margin-bottom:12px;"></div>
+
+      <div id="login-online-block">
+        <button type="button" class="btn btn-os-google" id="btn-os-google-login">
+          <span class="google-g-badge">G</span>
+          <span id="btn-os-google-text">Google 계정으로 로그인</span>
+        </button>
+
+        <div class="os-login-divider"><span>또는 오프라인 사용</span></div>
+      </div>
+
+      <button type="button" class="btn btn-os-guest" id="btn-os-guest-login">
+        <span>👤</span>
+        <span id="btn-os-guest-text">게스트로 시작 (오프라인 · AI 제외)</span>
+      </button>
+
+      <div id="login-online-tip" class="os-login-online-tip" style="display:none;">
+        ☁️ Google Drive 동기화·AI 기능이 필요할 때만 <code>local-bridge/로컬연결_실행.bat</code>을 실행하세요.
+      </div>
+
+      <div id="login-status-text" class="os-login-status"></div>
+
+      <div class="os-login-footer">
+        <button type="button" class="os-login-link-btn" id="btn-login-firebase-config">⚙️ Firebase 설정</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="os-window" class="os-locked">
+    <!-- 상단 타이틀 바 (미니멀 단일 헤더) -->
+    <header id="title-bar" class="sb-topbar">
+      <div class="title-group sb-topbar-left">
+        <button type="button" class="sb-brand-btn" id="btn-brand-home" title="세컨드 브레인 홈으로 이동">
+          <span class="sb-brand-badge">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="4.6" height="4.6" rx="1.2"/>
+              <rect x="8.9" y="2.5" width="4.6" height="4.6" rx="1.2"/>
+              <rect x="2.5" y="8.9" width="4.6" height="4.6" rx="1.2"/>
+              <rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1.2"/>
+            </svg>
+          </span>
+          <span class="sb-brand-name">세컨드 브레인</span>
+        </button>
+
+        <div class="os-nav-dropdown-wrap" id="os-nav-dropdown-wrap">
+          <div class="sb-mode-switch-group">
+            <button type="button" class="sb-mode-tab active" id="btn-mode-home" data-topmode="dashboard" title="PARA 대시보드 홈">홈</button>
+            <button type="button" class="sb-mode-tab" id="btn-mode-explorer" data-topmode="explorer" title="파일 탐색기 · 연결 DB">탐색기</button>
+            <button type="button" class="sb-mode-tab sb-mode-apps-trigger" id="btn-home-mode" title="내장 앱 및 고정 앱 메뉴">
+              <span id="home-mode-text">앱</span>
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
+          </div>
+          <div class="os-nav-menu" id="os-nav-menu" style="display:none;">
+            <button type="button" class="os-nav-item active" data-nav="dashboard">
+              <span class="sb-menu-svg"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5L8 2.8l5.5 4.7"/><path d="M4.2 6.8V13.2h7.6V6.8"/></svg></span>
+              <span>홈 대시보드</span>
+            </button>
+            <button type="button" class="os-nav-item" data-nav="explorer">
+              <span class="sb-menu-svg"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3" width="11.6" height="10" rx="1.5"/><line x1="6.2" y1="3" x2="6.2" y2="13"/></svg></span>
+              <span>파일 탐색기</span>
+            </button>
+            <div class="os-nav-divider"></div>
+            <button type="button" class="os-nav-item os-nav-apps-head" id="btn-nav-apps-toggle">
+              <span class="sb-menu-svg"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg></span>
+              <span class="sb-flex-1">내장 · 고정 앱</span>
+              <span id="nav-apps-arrow" class="sb-arrow-mini">▾</span>
+            </button>
+            <div class="os-nav-apps-list" id="os-nav-apps-list">
+              <div id="home-builtin-grid" class="os-nav-sublist">
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="relation-map">관계 맵</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="spreadsheet">엑셀 시트</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="origin">Origin 그래프</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="ocr-extractor">OCR 추출기</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="pdf-viewer">PDF 뷰어</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="weekly-report">주간회의 리포트</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="personal-wiki">나만의 나무위키</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="smart-paste-editor">Zed 스마트 에디터</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="screen-capture">화면 캡처</button>
+                <button type="button" class="os-nav-subitem home-app-tile" data-builtin="markdown">새 마크다운</button>
+              </div>
+              <div id="home-pinned-grid" class="os-nav-sublist"></div>
+              <button type="button" class="os-nav-subitem os-nav-add-app" id="btn-home-add-app">＋ 앱 추가</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 중앙 통합 검색 & 빠른 메모 -->
+      <div class="search-box sb-global-search-wrap" id="global-search-wrap">
+        <span class="search-icon">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><line x1="10.7" y1="10.7" x2="13.8" y2="13.8"/></svg>
+        </span>
+        <input type="text" id="global-search" placeholder="검색 또는 빠른 메모  Ctrl+K" autocomplete="off">
+        <button id="btn-clear-search" class="icon-btn-sm" style="display:none;" title="검색 초기화">✕</button>
+        <div id="global-search-popover" class="sb-search-popover" style="display:none;"></div>
+      </div>
+
+      <!-- 우측: 연결 상태 점 + 더보기 메뉴 + 계정 원형 버튼 -->
+      <div class="title-group sb-topbar-right">
+        <div class="sb-status-dots" title="연결 상태">
+          <button type="button" class="sb-dot-btn" id="btn-drive-sync" title="Google Drive 동기화 상태">
+            <span class="drive-dot" id="drive-status-dot"></span>
+            <span class="sr-only" id="drive-status-text">드라이브 미연결</span>
+          </button>
+          <button type="button" class="sb-dot-btn" id="btn-local-folder" title="로컬 폴더 자동 저장 상태">
+            <span class="folder-dot" id="local-folder-dot"></span>
+            <span class="sr-only" id="local-folder-text">로컬 폴더</span>
+          </button>
+          <button type="button" class="sb-dot-btn" id="btn-local-bridge" title="로컬 실행 브릿지 연결 상태">
+            <span class="bridge-dot" id="bridge-status-dot"></span>
+            <span class="sr-only" id="bridge-status-text">로컬 미연결</span>
+          </button>
+        </div>
+
+        <div class="sb-more-wrap" id="sb-more-wrap">
+          <button type="button" class="sb-icon-circle-btn" id="btn-more-menu" title="더보기 (설정 · 테마 · 패널 · 연결)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/>
+            </svg>
+          </button>
+          <div class="sb-more-menu" id="os-more-menu" style="display:none;">
+            <button type="button" class="sb-more-item" id="btn-theme">
+              <span id="theme-menu-label">다크 모드로 전환</span>
+            </button>
+            <button type="button" class="sb-more-item" id="btn-settings">
+              <span id="settings-btn-text">설정 · 백업 · 보안</span>
+            </button>
+            <div class="os-nav-divider"></div>
+            <button type="button" class="sb-more-item" id="btn-more-local-folder">
+              <span>로컬 폴더 자동 저장</span>
+              <span class="sb-more-badge" id="more-local-folder-badge">미연결</span>
+            </button>
+            <button type="button" class="sb-more-item" id="btn-more-drive-sync">
+              <span>Google Drive 동기화</span>
+              <span class="sb-more-badge" id="more-drive-badge">미연결</span>
+            </button>
+            <button type="button" class="sb-more-item" id="btn-more-local-bridge">
+              <span>로컬 실행 브릿지 확인</span>
+              <span class="sb-more-badge" id="more-bridge-badge">미연결</span>
+            </button>
+            <div class="os-nav-divider"></div>
+            <button type="button" class="sb-more-item" id="btn-sidebar">
+              <span>탐색기 좌측 트리 표시</span>
+            </button>
+            <button type="button" class="sb-more-item" id="btn-right-panel">
+              <span id="right-panel-btn-text">탐색기 우측 패널 표시</span>
+            </button>
+            <div class="os-nav-divider"></div>
+            <button type="button" class="sb-more-item" id="btn-lock-os">
+              <span>계정 전환 / 잠금 화면</span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" class="sb-top-qmemo-btn" id="btn-global-quick-memo" title="어디서나 빠른 메모 새 창 열기 (Alt+N)">
+          <span>📝</span><span>빠른 메모</span>
+        </button>
+        <button type="button" class="sb-avatar-btn" id="btn-google-auth" title="계정 정보 및 Google 로그인">
+          <span id="auth-btn-icon">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="5.6" r="2.6"/><path d="M3 13.4c.7-2.5 2.6-3.8 5-3.8s4.3 1.3 5 3.8"/></svg>
+          </span>
+          <span class="sr-only" id="auth-btn-text">Google 로그인</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 홈 대시보드 (PARA 사이드바 + 대시보드/수신함/프로젝트/영역/자료/보관/주간리뷰 + 일정 역산 신호등) -->
+    <section id="home-screen" class="home-screen sb-home-shell" style="display:none;">
+      <button type="button" class="sb-sidebar-float-open" id="btn-expand-home-sidebar" title="좌측 사이드바 펼치기" aria-label="사이드바 펼치기">☰</button>
+      <aside class="sb-home-sidebar" id="para-home-sidebar">
+        <div class="sb-sidebar-collapse-row">
+          <span class="sb-sidebar-mini-label">탐색 메뉴</span>
+          <button type="button" class="sb-icon-btn-xs" id="btn-collapse-home-sidebar" title="좌측 사이드바 숨기기">◀</button>
+        </div>
+        <nav class="sb-nav-list" id="para-nav-list" aria-label="PARA 주요 탐색"></nav>
+
+        <div class="sb-sidebar-group">
+          <div class="sb-sidebar-group-head">
+            <span>PARA 트리</span>
+            <button type="button" class="sb-icon-btn-xs" id="para-btn-add-para" title="새 프로젝트 추가">＋</button>
+          </div>
+          <div class="sb-mini-tree" id="para-home-mini-tree"></div>
+        </div>
+
+        <div class="sb-sidebar-group">
+          <div class="sb-sidebar-group-head">
+            <span>내 폴더</span>
+            <button type="button" class="sb-icon-btn-xs" id="para-btn-add-folder" title="새 폴더 만들기">＋</button>
+          </div>
+          <div class="sb-mini-tree" id="para-home-folders"></div>
+        </div>
+
+        <div class="sb-home-sidebar-foot">
+          <button type="button" class="sb-sidebar-status-btn" id="para-sidebar-status">API 키를 설정해 주세요</button>
+        </div>
+      </aside>
+
+      <div class="sb-home-main">
+        <div class="sb-home-container" id="para-main-canvas"></div>
+      </div>
+
+      <!-- 일정 역산 모달 -->
+      <div id="dfp-schedule-modal" class="modal-overlay" style="display:none;">
+        <div class="modal-card" style="max-width:560px; width:94%;">
+          <div class="modal-header">
+            <h3>📅 일정 역산</h3>
+            <button type="button" class="icon-btn-sm" id="dfp-close-schedule-modal">✕</button>
+          </div>
+          <div class="modal-body">
+            <form id="dfp-add-schedule-form" class="dfp-sched-form">
+              <div class="dfp-sched-type-row" id="dfp-sched-type-group">
+                <button type="button" class="dfp-seg-btn active" data-sched-type="once">일회성</button>
+                <button type="button" class="dfp-seg-btn" data-sched-type="recurring">반복</button>
+              </div>
+
+              <div id="dfp-sched-once-fields" class="dfp-sched-grid-3">
+                <div>
+                  <label class="dfp-field-label">날짜</label>
+                  <input type="date" id="dfp-sched-date" class="dfp-input">
+                </div>
+                <div>
+                  <label class="dfp-field-label">도착 시각</label>
+                  <input type="time" id="dfp-sched-time-once" class="dfp-input">
+                </div>
+                <div>
+                  <label class="dfp-field-label">일정명</label>
+                  <input type="text" id="dfp-sched-title-once" placeholder="일정명" class="dfp-input">
+                </div>
+              </div>
+
+              <div id="dfp-sched-rec-fields" style="display:none; flex-direction:column; gap:8px;">
+                <div>
+                  <label class="dfp-field-label">요일</label>
+                  <div id="dfp-weekday-group" class="dfp-weekday-row">
+                    <button type="button" data-weekday="1" class="dfp-day-chip active">월</button>
+                    <button type="button" data-weekday="2" class="dfp-day-chip active">화</button>
+                    <button type="button" data-weekday="3" class="dfp-day-chip active">수</button>
+                    <button type="button" data-weekday="4" class="dfp-day-chip active">목</button>
+                    <button type="button" data-weekday="5" class="dfp-day-chip active">금</button>
+                    <button type="button" data-weekday="6" class="dfp-day-chip">토</button>
+                    <button type="button" data-weekday="0" class="dfp-day-chip">일</button>
+                  </div>
+                </div>
+                <div class="dfp-sched-grid-2">
+                  <div>
+                    <label class="dfp-field-label">도착 시각</label>
+                    <input type="time" id="dfp-sched-time-rec" class="dfp-input">
+                  </div>
+                  <div>
+                    <label class="dfp-field-label">루틴명</label>
+                    <input type="text" id="dfp-sched-title-rec" placeholder="루틴명" class="dfp-input">
+                  </div>
+                </div>
+              </div>
+
+              <div class="dfp-sched-grid-3">
+                <div>
+                  <label class="dfp-field-label">이동(분)</label>
+                  <input type="number" id="dfp-sched-travel" min="0" max="600" value="30" class="dfp-input">
+                </div>
+                <div>
+                  <label class="dfp-field-label">준비(분)</label>
+                  <input type="number" id="dfp-sched-prep" min="0" max="600" value="60" class="dfp-input">
+                </div>
+                <div>
+                  <label class="dfp-field-label">버퍼(분)</label>
+                  <input type="number" id="dfp-sched-buffer" min="0" max="180" value="10" class="dfp-input">
+                </div>
+              </div>
+
+              <div id="dfp-reverse-preview" class="dfp-reverse-preview"></div>
+
+              <div style="display:flex; justify-content:flex-end;">
+                <button type="submit" class="dfp-btn-dark">등록</button>
+              </div>
+            </form>
+
+            <div style="margin-top:12px;">
+              <div id="dfp-schedule-list" class="dfp-schedule-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 메인 워크스페이스 -->
+    <div id="app-body">
+      <!-- 1. 좌측 사이드바 (PARA 트리 + 물리적 자료 보관소) -->
+      <aside id="sidebar">
+        <div class="sidebar-header">
+          <span id="sidebar-title">내 지식 저장소</span>
+        </div>
+
+        <div class="sidebar-split-trees">
+          <div class="sidebar-tree-section para-section">
+            <div class="sidebar-section-head">
+              <span>PARA 트리</span>
+            </div>
+            <ul class="tree-root para-tree-root" id="para-tree-root"></ul>
+          </div>
+
+          <div class="sidebar-tree-section physical-section">
+            <div class="sidebar-section-head">
+              <span>물리적 자료 보관소</span>
+              <div style="display:flex; align-items:center; gap:3px;">
+                <button type="button" class="icon-btn-sm" id="btn-tree-depth-dec" title="폴더 하위 레벨 접기 (−)">−</button>
+                <span id="tree-depth-lbl" style="font-size:0.68rem; color:var(--text-muted); min-width:22px; text-align:center;" title="현재 폴더 펼침 레벨">전체</span>
+                <button type="button" class="icon-btn-sm" id="btn-tree-depth-inc" title="폴더 하위 레벨 펼치기 (+)">＋</button>
+                <button class="icon-btn-sm" id="btn-quick-folder" title="현재 물리 폴더에 새 폴더">📁+</button>
+              </div>
+            </div>
+            <ul class="tree-root" id="tree-root"></ul>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="storage-hint" id="api-status-summary">API 키를 설정해 주세요</div>
+        </div>
+      </aside>
+      <div class="resizer" id="resizer-left"></div>
+
+      <!-- 2. 중앙 파일/메모 탐색기 -->
+      <main id="main">
+        <div id="path-bar">
+          <div id="breadcrumb"></div>
+          <div class="path-actions hip-action-bar">
+            <select id="sort-select" class="sort-select hip-sort" title="정렬 기준">
+              <option value="default">정렬 · 기본</option>
+              <option value="updated-desc">최근 수정순</option>
+              <option value="created-desc">생성일 최신순</option>
+              <option value="name-asc">이름순 ↑</option>
+              <option value="name-desc">이름역순 ↓</option>
+              <option value="type-asc">유형순</option>
+            </select>
+            <div class="hip-btn-group">
+              <button class="hip-btn hip-btn-folder" id="btn-new-folder" title="새 폴더 만들기">
+                <span class="hip-ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5h4l1.5 1.8H14v6.7H2V4.5z"/><line x1="8" y1="8.2" x2="8" y2="11.4"/><line x1="6.4" y1="9.8" x2="9.6" y2="9.8"/></svg></span>
+                <span>폴더</span>
+              </button>
+              <button class="hip-btn hip-btn-memo" id="btn-new-doc" title="새 마크다운 메모 만들기">
+                <span class="hip-ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="5.5" y1="6" x2="10.5" y2="6"/><line x1="5.5" y1="9" x2="9" y2="9"/></svg></span>
+                <span>메모</span>
+              </button>
+              <button class="hip-btn hip-btn-sheet" id="btn-new-sheet" title="새 엑셀 시트 만들기">
+                <span class="hip-ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.5" width="11.6" height="11" rx="2"/><line x1="2.2" y1="6.2" x2="13.8" y2="6.2"/><line x1="2.2" y1="9.8" x2="13.8" y2="9.8"/><line x1="6.8" y1="6.2" x2="6.8" y2="13.5"/></svg></span>
+                <span>시트</span>
+              </button>
+              <button class="hip-btn hip-btn-upload" id="btn-upload-file" title="이미지·PDF·PPT·Excel·HTML·MD 파일 업로드">
+                <span class="hip-ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="11" x2="8" y2="3.5"/><path d="M5 6.2L8 3.2l3 3"/><path d="M2.5 11.5v1.8h11v-1.8"/></svg></span>
+                <span>업로드</span>
+              </button>
+            </div>
+            <input type="file" id="file-upload-input" multiple style="display:none;">
+            <button class="hip-btn hip-btn-icon" id="btn-undo" title="실행 취소 (Ctrl+Z)">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.2 3.2 0 1 1 0 6.4H7"/><path d="M6.8 4L4.2 6.5L6.8 9"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="local-lock-banner" class="local-lock-banner" style="display:none;">
+          <span id="local-lock-banner-text">🔒 저장된 로컬 항목이 잠겨 있습니다. 내 구글 계정으로 로그인하면 볼 수 있습니다.</span>
+          <button type="button" class="btn-xs btn-local-unlock" id="btn-banner-google-login">🔑 Google 로그인</button>
+        </div>
+
+        <div id="offline-folder-banner" class="offline-folder-banner" style="display:none;">
+          <span id="offline-folder-banner-text">📂 오프라인으로 생성한 메모·엑셀 파일을 PC 로컬 폴더에 자동 저장할 수 있습니다.</span>
+          <div class="offline-folder-banner-actions">
+            <button type="button" class="btn-xs btn-local-folder-connect" id="btn-banner-pick-folder">📂 로컬 폴더 연결</button>
+            <button type="button" class="btn-xs" id="btn-banner-folder-settings">⚙️ 저장 옵션</button>
+            <button type="button" class="icon-btn-sm" id="btn-banner-dismiss-folder" title="배너 닫기">✕</button>
+          </div>
+        </div>
+
+        <div id="content-area"></div>
+
+        <!-- 우클릭 컨텍스트 메뉴 -->
+        <div id="context-menu">
+          <div class="menu-item" data-action="new-folder"><span>📁 새 폴더 만들기</span></div>
+          <div class="menu-item" data-action="new-doc"><span>📝 새 MD 메모 만들기</span></div>
+          <div class="menu-item" data-action="new-sheet"><span>📊 새 엑셀 시트 만들기</span></div>
+          <div class="menu-item" data-action="upload-file"><span>📤 파일 업로드 (이미지/PDF/PPT/Excel)</span></div>
+          <hr>
+          <div class="menu-item" data-action="open-local"><span>🚀 바로 열기 / 실행</span></div>
+          <div class="menu-item" data-action="save-to-pc"><span>💾 PC 로컬 파일로 저장</span></div>
+          <div class="menu-item" data-action="rename"><span>✏️ 이름 바꾸기</span><span class="shortcut">F2</span></div>
+          <div class="menu-item" data-action="add-relation"><span>🔗 연결 관계 추가</span></div>
+          <div class="menu-item" data-action="pin-home"><span>📱 홈 화면에 앱 고정</span></div>
+          <div class="menu-item ai-only" data-action="attach-ai"><span>🤖 AI 컨텍스트에 첨부</span></div>
+          <hr>
+          <div class="menu-item" data-action="select-all"><span>☑️ 전체 선택</span><span class="shortcut">Ctrl+A</span></div>
+          <div class="menu-item" data-action="cut"><span id="ctx-cut-label">✂️ 잘라내기</span><span class="shortcut">Ctrl+X</span></div>
+          <div class="menu-item" data-action="copy"><span id="ctx-copy-label">📄 복사</span><span class="shortcut">Ctrl+C</span></div>
+          <div class="menu-item" data-action="paste"><span>📋 붙여넣기</span><span class="shortcut">Ctrl+V</span></div>
+          <hr>
+          <div class="menu-item" data-action="undo"><span>↩️ 실행 취소</span><span class="shortcut">Ctrl+Z</span></div>
+          <div class="menu-item danger" data-action="delete"><span id="ctx-delete-label">🗑️ 삭제</span><span class="shortcut">Del</span></div>
+        </div>
+      </main>
+
+      <!-- 3. 우측 패널 (메모 상세 + Multi-AI 채팅 탭) -->
+      <div class="resizer" id="resizer-right"></div>
+      <aside id="right-panel">
+        <div class="panel-tabs hip-segmented-tabs">
+          <button class="panel-tab active" data-tab="preview" id="tab-preview">📝 상세</button>
+          <button class="panel-tab" data-tab="relations" id="tab-relations">
+            🗃️ 연결 DB
+            <span class="context-count-badge" id="relations-tab-badge" style="display:none;">0</span>
+          </button>
+          <button class="panel-tab ai-only" data-tab="chat" id="tab-chat">
+            ✨ AI
+            <span class="context-count-badge" id="context-count-badge" style="display:none;">0</span>
+          </button>
+        </div>
+
+        <!-- 탭 1: 메모 상세/편집 -->
+        <div id="panel-preview" class="panel-view active">
+          <div id="empty-state" class="empty-msg">
+            <div style="font-size: 2rem; margin-bottom: 6px; opacity: 0.7;">🧠</div>
+            <div>항목을 선택하세요</div>
+          </div>
+
+          <div id="multi-select-state" class="multi-select-state" style="display:none;">
+            <div class="multi-select-head">
+              <div class="multi-select-badge" id="multi-select-count">0개 항목 선택됨</div>
+              <div class="multi-select-sub">드래그하여 폴더로 한 번에 이동하거나 복사·삭제할 수 있습니다.</div>
+            </div>
+            <div id="multi-select-list" class="multi-select-list"></div>
+            <div class="detail-actions">
+              <div class="action-row">
+                <button type="button" class="btn btn-secondary" id="btn-multi-copy">📄 복사 (Ctrl+C)</button>
+                <button type="button" class="btn btn-secondary" id="btn-multi-cut">✂️ 잘라내기</button>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-secondary" id="btn-multi-save-pc">💾 선택 파일 PC 저장</button>
+                <button type="button" class="btn btn-danger-soft" id="btn-multi-delete">🗑️ 선택 삭제 (Del)</button>
+              </div>
+              <div class="action-row ai-only">
+                <button type="button" class="btn btn-ai-soft" id="btn-multi-attach-ai">🤖 선택 항목 모두 AI 첨부</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="detail-state" style="display: none;">
+            <div id="view-mode">
+              <div class="detail-header">
+                <div class="detail-icon" id="p-icon">📄</div>
+                <div class="detail-meta">
+                  <h3 id="p-title">제목</h3>
+                  <div class="detail-tags">
+                    <span id="p-tag" class="tag">#태그</span>
+                    <a id="p-link-badge" class="link-badge" target="_blank" rel="noopener noreferrer" style="display:none;">🔗 링크 열기</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Google Drive 첨부파일 미리보기 (이미지 / PDF / PPT 등) -->
+              <div id="drive-preview-box" class="drive-preview-box" style="display:none;"></div>
+
+              <div class="detail-summary-wrap">
+                <div id="p-summary" class="markdown-body"></div>
+              </div>
+
+              <!-- 파일 간 연결 관계 (상위 · 하위 · 연관) -->
+              <div id="detail-relations-box" class="detail-relations-box">
+                <div class="relations-head">
+                  <span class="relations-title">🔗 연결 관계 <span id="relations-count-badge"></span></span>
+                  <div class="relations-head-actions">
+                    <button type="button" class="btn-xs-inline" id="btn-goto-relation-db" title="오른쪽 연결 DB 탭에서 노션처럼 관리">🗃️ DB</button>
+                    <button type="button" class="btn-xs-inline" id="btn-open-relation-modal">＋ 연결</button>
+                    <button type="button" class="btn-xs-inline" id="btn-open-relation-map" title="시각적 관계 맵 보기">🕸️ 맵</button>
+                  </div>
+                </div>
+                <div id="detail-relations-list" class="detail-relations-list"></div>
+              </div>
+
+              <div class="detail-actions">
+                <div class="action-row" id="drive-action-row" style="display:none;">
+                  <button class="btn btn-drive" id="btn-drive-open">👁️ 바로 열기</button>
+                  <button class="btn btn-local" id="btn-drive-open-pc" style="flex:0 0 auto;" title="PC 연결 프로그램(파워포인트·엑셀·PDF 등)으로 열기">🖥️ PC앱</button>
+                  <button class="btn btn-secondary" id="btn-drive-webview" style="flex:0 0 auto;">☁️ 드라이브</button>
+                  <button class="btn btn-secondary" id="btn-drive-download" style="flex:0 0 auto;">⬇️</button>
+                </div>
+                <input type="file" id="reattach-file-input" style="display:none;">
+                <div class="action-row" id="sheet-action-row" style="display:none;">
+                  <button class="btn btn-sheet" id="btn-open-sheet">📊 엑셀 실행기로 열기</button>
+                </div>
+                <div class="action-row" id="md-action-row" style="display:none;">
+                  <button class="btn btn-md" id="btn-open-md-viewer">📖 MD 뷰어 열기</button>
+                  <button class="btn btn-secondary" id="btn-open-md-split" style="flex:0 0 auto;">⚡ 분할 편집</button>
+                </div>
+                <div class="action-row" id="local-action-row" style="display:none;">
+                  <button class="btn btn-local" id="btn-open-local">🚀 로컬에서 실행</button>
+                  <button class="btn btn-secondary" id="btn-reveal-local">📂 폴더 열기</button>
+                </div>
+                <div class="action-row">
+                  <button class="btn btn-secondary" id="btn-edit-note">✏️ 수정</button>
+                  <button class="btn btn-secondary" id="btn-save-item-pc" title="로컬 폴더 또는 PC 파일로 바로 저장">💾 PC 저장</button>
+                  <button class="btn btn-secondary ai-only" id="btn-copy-prompt">📋 프롬프트 복사</button>
+                </div>
+                <div class="action-row ai-only" id="detail-ai-row">
+                  <button class="btn btn-ai-soft" id="btn-ask-ai">🤖 이 메모로 AI 대화</button>
+                  <button class="btn btn-ai" id="btn-ai-summarize">✨ AI 자동 요약</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="edit-mode" style="display: none;">
+              <div class="edit-row">
+                <input type="text" id="edit-icon" class="edit-input icon-input" placeholder="📝" maxlength="4" title="아이콘">
+                <input type="text" id="edit-title" class="edit-input" placeholder="문서 제목">
+              </div>
+              <input type="text" id="edit-tag" class="edit-input" placeholder="#태그 (예: #아이디어 #개발)">
+              <div class="link-input-row">
+                <input type="text" id="edit-link" class="edit-input" placeholder="웹 URL 또는 로컬 경로 (예: C:\...\파일.xlsx)">
+                <button type="button" class="btn-sm" id="btn-pick-local-file" title="Windows 파일 탐색기에서 파일 선택">📂 파일 찾기</button>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="edit-local-private">
+                <span>🔒 내 구글 계정 로그인 시에만 표시 (로컬 비공개)</span>
+              </label>
+              <textarea id="edit-summary" class="edit-input edit-textarea" placeholder="마크다운 형식으로 메모와 인사이트를 작성하세요..."></textarea>
+              <div class="action-row">
+                <button class="btn btn-ai" id="btn-save-edit">💾 저장 (Ctrl+S)</button>
+                <button class="btn btn-secondary" id="btn-cancel-edit">취소</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 탭 2: 노션 스타일 연결 DB -->
+        <div id="panel-relations" class="panel-view">
+          <div class="reldb-wrap">
+            <!-- PARA 선언 바 (프로젝트 · 영역 · 자료 · 보관) -->
+            <div class="reldb-declare-bar">
+              <div class="reldb-declare-actions">
+                <button type="button" class="reldb-decl-btn decl-project" id="btn-declare-project">＋ 프로젝트</button>
+                <button type="button" class="reldb-decl-btn decl-area" id="btn-declare-area">＋ 영역</button>
+                <button type="button" class="reldb-decl-btn decl-resource" id="btn-declare-resource">＋ 자료</button>
+                <button type="button" class="reldb-decl-btn decl-archive" id="btn-declare-archive">＋ 보관</button>
+              </div>
+              <div id="reldb-declare-form" class="reldb-declare-form" style="display:none;">
+                <input type="text" id="reldb-declare-input" class="edit-input input-sm" placeholder="이름 입력 후 Enter..." autocomplete="off">
+                <button type="button" class="btn-xs-inline" id="btn-declare-confirm">선언</button>
+                <button type="button" class="icon-btn-sm" id="btn-declare-cancel">✕</button>
+              </div>
+            </div>
+
+            <!-- 현재 선택 파일의 Notion Property 관계 카드 -->
+            <div class="reldb-current-card" id="reldb-current-card">
+              <div class="reldb-current-head">
+                <div class="reldb-current-title" id="reldb-current-title">선택된 파일 없음</div>
+                <button type="button" class="btn-xs-inline" id="btn-reldb-open-map" title="전체 관계 그래프 보기">🕸️ 그래프</button>
+              </div>
+              <div id="reldb-props-body" class="reldb-props-body"></div>
+            </div>
+
+            <!-- 인라인 노션 스타일 관계 선택 팝오버 -->
+            <div id="reldb-inline-picker" class="reldb-inline-picker" style="display:none;">
+              <div class="reldb-picker-head">
+                <span id="reldb-picker-title">파일 연결 선택</span>
+                <button type="button" class="icon-btn-sm" id="btn-reldb-close-picker">✕</button>
+              </div>
+              <div class="reldb-picker-inputs">
+                <input type="text" id="reldb-picker-search" class="edit-input input-sm" placeholder="연결할 파일 검색..." autocomplete="off">
+                <input type="text" id="reldb-picker-label" class="edit-input input-sm" placeholder="관계 메모 라벨 (선택, 예: 근거 데이터)" autocomplete="off">
+              </div>
+              <div id="reldb-picker-list" class="reldb-picker-list"></div>
+            </div>
+
+            <!-- 전체 연결 DB 테이블 (노션 DB 뷰) -->
+            <div class="reldb-table-section">
+              <div class="reldb-table-head">
+                <span class="reldb-section-label">전체 연결 DB</span>
+                <div class="reldb-filter-pills" id="reldb-filter-pills">
+                  <button type="button" class="reldb-pill active" data-filter="all">전체</button>
+                  <button type="button" class="reldb-pill" data-filter="project">프로젝트</button>
+                  <button type="button" class="reldb-pill" data-filter="area">영역</button>
+                  <button type="button" class="reldb-pill" data-filter="resource">자료</button>
+                  <button type="button" class="reldb-pill" data-filter="archive">보관</button>
+                  <button type="button" class="reldb-pill reldb-pill-warn" data-filter="unassigned">수신함 <span id="reldb-unassigned-count"></span></button>
+                </div>
+              </div>
+              <input type="text" id="reldb-table-search" class="edit-input input-sm" placeholder="DB 내 파일명·라벨 필터..." autocomplete="off" style="margin-top:0; margin-bottom:8px;">
+              <div id="reldb-table-body" class="reldb-table-body"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 탭 3: Multi-AI 채팅 -->
+        <div id="panel-chat" class="panel-view">
+          <!-- 모델 선택 바 -->
+          <div class="chat-toolbar">
+            <div class="model-selector-row">
+              <select id="chat-provider" class="select-input" title="AI 제공자 선택">
+                <option value="gemini">✨ Gemini (Google)</option>
+                <option value="openai">🟢 OpenAI (GPT)</option>
+                <option value="anthropic">🟠 Claude (Anthropic)</option>
+                <option value="grok">⚡ Grok (xAI)</option>
+              </select>
+              <select id="chat-model" class="select-input" title="모델 선택"></select>
+            </div>
+            <div class="chat-toolbar-actions">
+              <button class="btn-xs" id="btn-attach-current" title="현재 선택한 메모를 컨텍스트에 추가">📎 현재 메모</button>
+              <button class="btn-xs" id="btn-attach-folder" title="현재 폴더의 모든 메모를 컨텍스트에 추가">📂 현재 폴더</button>
+              <button class="btn-xs" id="btn-new-chat" title="대화 초기화">🗑️ 새 대화</button>
+            </div>
+          </div>
+
+          <!-- 첨부된 세컨드 브레인 컨텍스트 칩 -->
+          <div id="attached-context-bar" class="context-bar" style="display:none;">
+            <div class="context-bar-label">컨텍스트:</div>
+            <div id="context-chips" class="context-chips"></div>
+          </div>
+
+          <!-- 대화 메시지 영역 -->
+          <div id="chat-messages" class="chat-messages">
+            <div class="chat-welcome">
+              <div class="chat-welcome-icon">🤖</div>
+              <h4>Multi-AI 세컨드 브레인</h4>
+              <p>Grok · Gemini · Claude · OpenAI 중 원하는 모델을 실시간으로 바꿔가며 대화하세요.</p>
+              <p class="chat-welcome-tip">💡 상단의 <b>📎 현재 메모</b> 또는 <b>📂 현재 폴더</b>를 누르면 내 메모를 바탕으로 답변합니다.</p>
+            </div>
+          </div>
+
+          <!-- 입력창 -->
+          <div class="chat-input-area">
+            <textarea id="chat-input" rows="2" placeholder="질문을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+            <button id="btn-send-chat" class="btn-send" title="전송">➤</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 하단 OS 작업표시줄 (최소화/열린 창 관리) -->
+    <footer id="os-taskbar" class="os-taskbar" style="display:none;"></footer>
+  </div>
+
+  <!-- 설정 모달 (API 키 & 데이터 백업/복원) -->
+  <div id="settings-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="settings-modal-title">⚙️ API 키 & 데이터 설정</h3>
+        <button class="icon-btn-sm" id="btn-close-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="security-notice ai-only" id="settings-ai-notice">
+          🔒 <b>보안 저장:</b> AI API 키는 평문으로 <code>localStorage</code>에 저장되지 않습니다. 기본은 <b>현재 세션 메모리</b>에만 보관되며, 원할 경우 <b>AES-256-GCM 암호화 금고</b>에 비밀번호로 잠가 저장할 수 있습니다.
+        </div>
+
+        <div class="settings-section ai-only" id="settings-ai-section">
+          <h4>AI API 키 보안 저장</h4>
+          <div class="sb-vault-bar" id="sb-vault-bar">
+            <select id="key-storage-mode" class="select-input">
+              <option value="session">세션 전용 (권장 · 탭 닫으면 자동 삭제)</option>
+              <option value="vault">암호화 금고 (AES-256-GCM · 비밀번호로 잠금 저장)</option>
+            </select>
+            <div class="sb-vault-pass-row" id="sb-vault-pass-row" style="display:none;">
+              <input type="password" id="key-vault-passphrase" class="edit-input input-sm" placeholder="금고 암호화/해제 비밀번호 (4자 이상)" autocomplete="new-password">
+              <button type="button" class="btn btn-secondary" id="btn-unlock-vault">금고 해제</button>
+              <button type="button" class="btn btn-secondary" id="btn-clear-vault">금고 삭제</button>
+            </div>
+            <div class="settings-desc" id="sb-vault-status-text"></div>
+          </div>
+
+          <div class="api-field">
+            <label for="key-gemini">
+              <span>✨ Google Gemini API Key</span>
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 발급 ↗</a>
+            </label>
+            <input type="password" id="key-gemini" class="edit-input" placeholder="AIza..." autocomplete="new-password">
+            <input type="text" id="custom-model-gemini" class="edit-input input-sm" placeholder="커스텀 모델명 (비워두면 기본 목록 사용, 예: gemini-4-hydrogen)" autocomplete="off">
+          </div>
+
+          <div class="api-field">
+            <label for="key-openai">
+              <span>🟢 OpenAI API Key</span>
+              <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">키 발급 ↗</a>
+            </label>
+            <input type="password" id="key-openai" class="edit-input" placeholder="sk-..." autocomplete="new-password">
+            <input type="text" id="custom-model-openai" class="edit-input input-sm" placeholder="커스텀 모델명 (선택, 예: gpt-4o)" autocomplete="off">
+          </div>
+
+          <div class="api-field">
+            <label for="key-anthropic">
+              <span>🟠 Anthropic (Claude) API Key</span>
+              <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">키 발급 ↗</a>
+            </label>
+            <input type="password" id="key-anthropic" class="edit-input" placeholder="sk-ant-..." autocomplete="new-password">
+            <input type="text" id="custom-model-anthropic" class="edit-input input-sm" placeholder="커스텀 모델명 (선택, 예: claude-sonnet-4-20250514)" autocomplete="off">
+          </div>
+
+          <div class="api-field">
+            <label for="key-grok">
+              <span>⚡ xAI (Grok) API Key</span>
+              <a href="https://console.x.ai/" target="_blank" rel="noopener">키 발급 ↗</a>
+            </label>
+            <input type="password" id="key-grok" class="edit-input" placeholder="xai-..." autocomplete="new-password">
+            <input type="text" id="custom-model-grok" class="edit-input input-sm" placeholder="커스텀 모델명 (선택, 예: grok-3)" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>🖥️ 로컬 프로그램 실행 브릿지</h4>
+          <p class="settings-desc">
+            메모에 로컬 파일·폴더·프로그램 경로를 넣어두면 Windows 연결 프로그램으로 바로 실행합니다.<br>
+            사용 전 <code>local-bridge/로컬연결_실행.bat</code> 파일을 더블클릭해 켜두세요.
+          </p>
+          <div class="link-input-row">
+            <input type="text" id="local-bridge-url" class="edit-input" placeholder="http://127.0.0.1:4820" autocomplete="off">
+            <button type="button" class="btn btn-secondary" id="btn-test-bridge" style="flex:0 0 auto;">🔌 연결 테스트</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>자동 백업 · 스냅샷 및 JSON 복원</h4>
+          <p class="settings-desc">가져오기 전 자동으로 안전 스냅샷을 남기며, 최근 백업 스냅샷에서 원클릭으로 되돌릴 수 있습니다. (파일·PARA·관계·일정·핵심할일 전체 포함, API 키 제외)</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-secondary" id="btn-save-snapshot-now">스냅샷 저장</button>
+            <button type="button" class="btn btn-secondary" id="btn-export-json">JSON 내보내기</button>
+            <button type="button" class="btn btn-secondary" id="btn-import-json">JSON 불러오기</button>
+            <input type="file" id="import-file-input" accept=".json" style="display:none;">
+          </div>
+          <div id="backup-snapshot-list" class="sb-snapshot-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-settings">닫기</button>
+        <button class="btn btn-ai" id="btn-save-settings">💾 설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 로컬 폴더 자동 저장 관리 모달 -->
+  <div id="local-folder-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📂 오프라인 로컬 폴더 자동 저장</h3>
+        <button class="icon-btn-sm" id="btn-close-local-folder">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="lf-status-card" class="auth-status-card">
+          <div class="auth-status-title" id="lf-status-title">⚪ 로컬 폴더 미연결</div>
+          <div class="auth-status-sub" id="lf-status-sub">PC의 원하는 폴더를 연결하면 오프라인에서 생성·수정한 메모(.md), 엑셀(.xlsx), 폴더 구조가 실시간으로 자동 저장됩니다.</div>
+        </div>
+
+        <div id="lf-notice-box" class="auth-notice-warn" style="display:none; margin-bottom:10px;"></div>
+
+        <div class="settings-section" style="margin-top:8px;">
+          <h4>📁 PC 폴더 연결</h4>
+          <div class="action-row" style="margin-bottom:8px;">
+            <button type="button" class="btn btn-ai" id="btn-lf-pick-fsa">📂 PC 로컬 폴더 선택</button>
+            <button type="button" class="btn btn-secondary" id="btn-lf-reconnect" style="display:none;">🔄 이전 폴더 다시 연결</button>
+          </div>
+          <div class="action-row" id="lf-bridge-row" style="display:none; margin-bottom:8px;">
+            <button type="button" class="btn btn-secondary" id="btn-lf-use-bridge">🖥️ 기본 로컬 폴더(offline-files) 연결</button>
+            <button type="button" class="btn btn-secondary" id="btn-lf-pick-bridge">📁 브릿지 폴더 변경</button>
+          </div>
+          <div class="action-row" id="lf-connected-actions" style="display:none;">
+            <button type="button" class="btn btn-secondary" id="btn-lf-sync-export">⬆️ 현재 파일 모두 저장</button>
+            <button type="button" class="btn btn-secondary" id="btn-lf-sync-import">⬇️ 폴더에서 불러오기</button>
+            <button type="button" class="btn btn-secondary" id="btn-lf-disconnect" style="flex:0 0 auto;">🔌 해제</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>🔗 로컬 폴더 관계 파일 추출 · 불러오기</h4>
+          <p class="settings-desc">파일 사본을 중복 복사하지 않고, 로컬 폴더 내 파일들의 PARA · 상하 · 다음행동 관계를 별도 관계 파일(<code>.secondbrain-relations.json</code>)로 추출해 저장·복원합니다. 불러올 때 폴더에 없는 파일의 관계는 자동으로 무시하고 넘어갑니다.</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-secondary" id="btn-lf-export-relations">⬆️ 관계 파일 추출(저장)</button>
+            <button type="button" class="btn btn-secondary" id="btn-lf-import-relations">⬇️ 관계 파일 불러오기</button>
+            <input type="file" id="lf-import-relations-input" accept=".json" style="display:none;">
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>💾 오프라인 자동 다운로드 백업</h4>
+          <p class="settings-desc">폴더 직접 연결을 지원하지 않는 환경(<code>file://</code> 직접 실행 등)에서도 새로 만들거나 저장(Ctrl+S)한 메모·엑셀 파일을 PC 다운로드 폴더로 자동 저장할 수 있습니다.</p>
+          <label class="checkbox-row">
+            <input type="checkbox" id="chk-lf-auto-download">
+            <span>⚡ 폴더 미연결 시 파일 생성·저장(Ctrl+S)할 때마다 PC로 자동 다운로드</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-local-folder">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase Google 로그인 & Google Drive 동기화 모달 -->
+  <div id="auth-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>☁️ Google 로그인 & Drive 동기화</h3>
+        <button class="icon-btn-sm" id="btn-close-auth">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="auth-status-card" class="auth-status-card">
+          <div class="auth-status-title" id="auth-status-title">🔒 잠김 상태</div>
+          <div class="auth-status-sub" id="auth-status-sub">내 구글 계정으로 로그인하면 내 드라이브(SecondBrainOS 폴더)에 메모·HTML·MD·이미지·PDF·PPT가 자동 동기화됩니다.</div>
+        </div>
+
+        <div id="auth-drive-error-box" class="auth-notice-warn" style="display:none; margin-bottom: 10px;"></div>
+
+        <div id="auth-signin-section" class="auth-signin-section">
+          <div id="auth-file-warning" class="auth-notice-warn" style="display:none;">
+            ⚠️ Google 로그인은 <code>file://</code> 주소에서 동작하지 않습니다.<br>
+            <b>local-bridge/로컬연결_실행.bat</b>을 실행해 <code>http://localhost:4820</code>으로 열거나 <b>GitHub Pages</b>에서 접속해 주세요.
+          </div>
+          <button type="button" class="btn btn-google-login" id="btn-firebase-google-login">
+            <span class="google-g-badge">G</span>
+            <span>Google 계정으로 로그인 (Drive 연결)</span>
+          </button>
+          <div id="auth-drive-actions" class="action-row" style="display:none; width:100%;">
+            <button type="button" class="btn btn-drive" id="btn-auth-drive-sync">🔄 지금 동기화</button>
+            <button type="button" class="btn btn-secondary" id="btn-auth-open-drive-folder">📂 내 드라이브 폴더 열기</button>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-google-signout" style="display:none; width:100%;">🔒 로그아웃 및 로컬 항목 다시 잠그기</button>
+        </div>
+
+        <div class="settings-section" style="margin-top: 14px;">
+          <div class="sb-modal-row-between">
+            <h4>Firebase 설정 (본인 프로젝트 직접 입력)</h4>
+            <button type="button" class="btn-sm" id="btn-reset-firebase-default" title="Firebase 설정 비우기">설정 초기화</button>
+          </div>
+          <div class="api-field">
+            <label for="auth-owner-email">
+              <span>📧 허용할 내 Google 이메일 (필수)</span>
+            </label>
+            <input type="email" id="auth-owner-email" class="edit-input" placeholder="예: myname@gmail.com" autocomplete="off">
+          </div>
+
+          <div class="api-field">
+            <label for="auth-firebase-paste">
+              <span>📋 firebaseConfig 통째로 붙여넣기 (자동 입력)</span>
+              <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase 콘솔 ↗</a>
+            </label>
+            <textarea id="auth-firebase-paste" class="edit-input" rows="3" placeholder="Firebase 콘솔에서 복사한 const firebaseConfig = { ... }; 를 그대로 붙여넣으면 아래 3칸이 자동 입력됩니다."></textarea>
+          </div>
+
+          <div class="api-field">
+            <label for="auth-fb-apikey"><span>🔑 apiKey</span></label>
+            <input type="text" id="auth-fb-apikey" class="edit-input input-sm" placeholder="AIzaSy..." autocomplete="off">
+          </div>
+          <div class="api-field">
+            <label for="auth-fb-authdomain"><span>🌐 authDomain</span></label>
+            <input type="text" id="auth-fb-authdomain" class="edit-input input-sm" placeholder="my-project.firebaseapp.com" autocomplete="off">
+          </div>
+          <div class="api-field">
+            <label for="auth-fb-projectid"><span>🆔 projectId</span></label>
+            <input type="text" id="auth-fb-projectid" class="edit-input input-sm" placeholder="my-project" autocomplete="off">
+          </div>
+
+          <details class="auth-guide-details">
+            <summary>📖 Firebase 로그인 & Google Drive API 설정 방법 (2분)</summary>
+            <ol class="auth-guide-list">
+              <li><a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase 콘솔</a>에서 프로젝트 생성 → 좌측 <b>빌드 → Authentication → 시작하기</b></li>
+              <li><b>로그인 방법(Sign-in method)</b>에서 <b>Google</b> 선택 → <b>사용 설정 ON</b> → 저장</li>
+              <li>프로젝트 설정(⚙️) → <b>내 앱 → 웹 앱(<code>&lt;/&gt;</code>) 추가</b> → 나오는 <code>firebaseConfig</code>를 복사해 위 칸에 붙여넣고 저장</li>
+              <li><b>[Google Drive 동기화 활성화]</b> <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Google Cloud 콘솔 (Drive API)</a>에서 위와 같은 Firebase 프로젝트를 선택한 뒤 <b>사용(Enable)</b> 클릭</li>
+              <li><b>[OAuth 테스트 사용자 등록]</b> Google Cloud 콘솔 → <b>API 및 서비스 → OAuth 동의 화면 → 대상(Audience)</b>에서 본인 구글 이메일을 테스트 사용자로 추가</li>
+              <li>GitHub Pages 사용 시: Firebase Authentication → 설정 → <b>승인된 도메인</b>에 <code>내아이디.github.io</code> 추가 (<code>localhost</code>는 기본 허용)</li>
+            </ol>
+          </details>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-auth">닫기</button>
+        <button class="btn btn-ai" id="btn-save-auth-config">💾 Firebase 설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 파일 간 연결 관계 추가 모달 -->
+  <div id="relation-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔗 파일 연결 관계 추가</h3>
+        <button class="icon-btn-sm" id="btn-close-relation-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="relation-source-badge" id="relation-source-label">기준 항목</div>
+
+        <div class="api-field">
+          <label for="relation-type-select"><span>관계 유형 (프로젝트 · 영역 · 리소스 · 상하)</span></label>
+          <select id="relation-type-select" class="select-input" style="width:100%; padding:8px 10px;">
+            <option value="project">🚀 프로젝트 연관 (프로젝트와 관련된 작업·자료 연결)</option>
+            <option value="area">🧭 영역 연관 (책임 영역·분야와 연결)</option>
+            <option value="resource">📚 리소스 연관 (참고 자료·지식 리소스와 연결)</option>
+            <option value="child">⬇️ 하위 항목으로 연결 (현재 항목이 상위 → 대상이 하위)</option>
+            <option value="parent">⬆️ 상위 항목으로 연결 (대상이 상위 → 현재 항목이 하위)</option>
+            <option value="related">🔗 일반 연관 관계 (양방향 연관)</option>
+            <option value="reference">📎 참조 자료로 연결 (현재 항목이 대상을 참고)</option>
+          </select>
+        </div>
+
+        <div class="api-field">
+          <label for="relation-label-input"><span>관계 설명 라벨 (선택)</span></label>
+          <input type="text" id="relation-label-input" class="edit-input" placeholder="예: 원본 데이터, 후속 보고서, 참고 논문...">
+        </div>
+
+        <div class="api-field">
+          <label for="relation-target-search"><span>대상 파일 / 폴더 선택</span></label>
+          <input type="text" id="relation-target-search" class="edit-input" placeholder="파일명 검색..." autocomplete="off">
+          <div id="relation-target-list" class="picker-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-relation-modal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 홈 화면 앱 추가 모달 -->
+  <div id="pin-app-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card" style="max-width: 620px; width: 92vw;">
+      <div class="modal-header">
+        <h3>📱 응용 프로그램 추가</h3>
+        <button class="icon-btn-sm" id="btn-close-pin-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pin-modal-tabs" role="tablist">
+          <button type="button" class="pin-modal-tab active" data-pin-tab="existing">📌 기존 파일 고정</button>
+          <button type="button" class="pin-modal-tab" data-pin-tab="ai-paste">✨ AI 새 앱 붙여넣기 (HTML)</button>
+        </div>
+
+        <div id="pin-tab-existing">
+          <p class="settings-desc" style="margin-top:8px;">기존 HTML 앱, 엑셀 시트, 마크다운 메모, 폴더를 앱 메뉴에 고정해 바로 실행할 수 있습니다.</p>
+          <input type="text" id="pin-app-search" class="edit-input" placeholder="HTML, 엑셀, MD 등 파일 검색..." autocomplete="off">
+          <div id="pin-app-list" class="picker-list"></div>
+        </div>
+
+        <div id="pin-tab-ai-paste" style="display:none; margin-top:10px;">
+          <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+            <input type="text" id="new-app-icon" class="edit-input" value="🧩" maxlength="4" title="앱 아이콘" style="width:56px; text-align:center; font-size:1.05rem;">
+            <input type="text" id="new-app-name" class="edit-input" placeholder="새 앱 이름 (예: 일일 루틴 타이머)" autocomplete="off" style="flex:1;">
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:8px;">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-ai-app-file">📂 .html 파일 불러오기</button>
+              <input type="file" id="new-app-file-inp" accept=".html,.htm,.txt" style="display:none;">
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-open-ai-app-guide" title="AI에게 새 앱 제작을 요청할 때 참고할 호환성 가이드 문서를 엽니다">📖 AI 호환성 가이드 보기</button>
+          </div>
+          <textarea id="new-app-html-code" class="ai-app-code-area" rows="11" placeholder="AI가 만들어준 단일 HTML 코드(&lt;!DOCTYPE html&gt;...)를 여기에 그대로 붙여넣으세요..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-pin-modal">닫기</button>
+        <button class="btn btn-ai" id="btn-create-ai-app" style="display:none;">🚀 새 앱 등록 &amp; 열기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PARA 프로젝트/영역/자료 생성·편집 모달 (마감일 · 상태 · 진행도 · 완료→보관) -->
+  <div id="para-entity-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-modal-compact">
+      <div class="modal-header">
+        <h3 id="pem-title">새 프로젝트 만들기</h3>
+        <button type="button" class="icon-btn-sm" id="pem-close-btn">✕</button>
+      </div>
+      <form id="pem-form">
+        <div class="modal-body">
+          <input type="hidden" id="pem-id">
+          <input type="hidden" id="pem-type" value="project">
+
+          <div class="api-field">
+            <label for="pem-name"><span>이름</span></label>
+            <input type="text" id="pem-name" class="edit-input" placeholder="예: 웹사이트 리뉴얼 프로젝트" required autocomplete="off">
+          </div>
+
+          <div class="sb-pem-project-grid" id="pem-project-fields">
+            <div class="api-field">
+              <label for="pem-due" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span>마감일</span>
+                <label class="sb-check-inline" style="font-size:0.76rem; font-weight:600; cursor:pointer;">
+                  <input type="checkbox" id="pem-sameday">
+                  <span>당일처리</span>
+                </label>
+              </label>
+              <input type="date" id="pem-due" class="edit-input">
+            </div>
+            <div class="api-field">
+              <label for="pem-status"><span>상태</span></label>
+              <select id="pem-status" class="select-input">
+                <option value="active">진행</option>
+                <option value="hold">보류</option>
+                <option value="completed">완료 (보관으로 이동)</option>
+              </select>
+            </div>
+            <div class="api-field sb-pem-prog-field">
+              <label for="pem-progress"><span>진행도</span><strong id="pem-progress-val">0%</strong></label>
+              <input type="range" id="pem-progress" min="0" max="100" step="5" value="0">
+            </div>
+            <div class="api-field">
+              <label for="pem-life-goal"><span>🎯 인생 중요 목표 연결</span></label>
+              <select id="pem-life-goal" class="select-input">
+                <option value="">연결 안 함</option>
+              </select>
+            </div>
+            <div class="api-field">
+              <label for="pem-parent-proj"><span>📂 상위 프로젝트 (계층 레벨)</span></label>
+              <select id="pem-parent-proj" class="select-input">
+                <option value="">최상위 프로젝트 (Lv.1)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="api-field">
+            <label for="pem-summary"><span>목표 · 요약 메모 (선택)</span></label>
+            <textarea id="pem-summary" class="edit-input" rows="3" placeholder="완료 기준이나 핵심 키워드를 적어 두면 과거 산출물이 자동 추천됩니다..."></textarea>
+          </div>
+
+          <!-- 표현(재사용): 과거 완료 프로젝트 R카드/산출물 자동 추천 -->
+          <div id="pem-reuse-box" class="sb-pem-reuse-box" style="display:none;">
+            <div class="sb-pem-reuse-head">♻️ 과거 산출물(R) 추천 — 체크하면 새 프로젝트로 불러와서 시작합니다</div>
+            <div id="pem-reuse-list" class="sb-pem-reuse-list"></div>
+          </div>
+        </div>
+        <div class="modal-footer sb-modal-foot-split">
+          <div class="sb-flex-gap-xs">
+            <button type="button" class="btn btn-secondary" id="pem-open-req-btn">5-Why 요구사항 분석</button>
+            <button type="button" class="btn btn-secondary" id="pem-complete-archive-btn" style="display:none;">완료 검증 · 보관</button>
+            <button type="button" class="btn btn-danger-soft" id="pem-delete-btn" style="display:none;">삭제</button>
+          </div>
+          <div class="sb-flex-gap-xs">
+            <button type="button" class="btn btn-secondary" id="pem-cancel-btn">취소</button>
+            <button type="submit" class="btn btn-ai">저장</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 할일 완료 처리 모달 (내부처리 다중 파일 업로드 vs 외부처리 MD 템플릿 메모장) -->
+  <div id="task-completion-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-tcm-modal">
+      <div class="modal-header">
+        <div class="sb-tcm-head-meta">
+          <h3>할일 완료 처리</h3>
+          <span class="sb-code-pill-xs" id="tcm-task-project-badge">프로젝트</span>
+        </div>
+        <button type="button" class="icon-btn-sm" id="tcm-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sb-tcm-target-line">대상 할일: <strong id="tcm-task-title"></strong></div>
+
+        <div class="sb-tcm-mode-tabs">
+          <button type="button" class="sb-tcm-tab active" id="tcm-tab-internal">내부처리 · 파일 업로드 (하위 산출물 DB 연결)</button>
+          <button type="button" class="sb-tcm-tab" id="tcm-tab-external">외부처리 · MD 템플릿 메모장</button>
+        </div>
+
+        <!-- 내부처리: 다중 파일 업로드 -->
+        <div id="tcm-panel-internal" class="sb-tcm-panel">
+          <div id="tcm-dropzone" class="sb-tcm-dropzone">
+            <p>산출물 파일을 여기로 드래그하거나 아래 버튼으로 <b>여러 파일</b>을 한 번에 선택하세요.</p>
+            <p class="sb-tcm-hint">업로드된 파일은 이 할일의 하위 산출물(<code>R</code>)로 DB 관계가 자동 연결되며, 로컬 폴더 연결 시 관계 파일(<code>.secondbrain-relations.json</code>)에 자동 기록됩니다.</p>
+            <button type="button" class="sb-btn-primary-sm" id="tcm-pick-files-btn">＋ 산출물 파일 선택 (다중 가능)</button>
+            <input type="file" id="tcm-file-input" multiple style="display:none;">
+          </div>
+          <div id="tcm-staged-list" class="sb-tcm-staged-list"></div>
+          <div class="api-field" style="margin-top:10px;">
+            <label for="tcm-int-note"><span>내부처리 요약 메모 (선택)</span></label>
+            <textarea id="tcm-int-note" class="edit-input" rows="3" placeholder="산출물 설명이나 특이사항을 간단히 남길 수 있습니다..."></textarea>
+          </div>
+        </div>
+
+        <!-- 외부처리: 글로벌/프로젝트별 MD 템플릿 + 대형 메모장 -->
+        <div id="tcm-panel-external" class="sb-tcm-panel is-hidden">
+          <div class="sb-tcm-tpl-bar">
+            <select id="tcm-template-select" class="select-input"></select>
+            <button type="button" class="sb-btn-subtle" id="tcm-save-tpl-btn">＋ 현재 내용 템플릿 저장</button>
+          </div>
+          <div class="api-field">
+            <label for="tcm-ext-title"><span>결과 문서 제목</span></label>
+            <input type="text" id="tcm-ext-title" class="edit-input" placeholder="외부처리 결과 문서 제목">
+          </div>
+          <div class="api-field">
+            <label for="tcm-ext-editor"><span>외부처리 결과 마크다운 기록</span></label>
+            <textarea id="tcm-ext-editor" class="edit-input sb-tcm-ext-editor" rows="12" placeholder="선택한 템플릿에 맞춰 외부 처리 결과를 자유롭게 작성하세요..."></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer sb-modal-foot-split">
+        <button type="button" class="sb-link-btn" id="tcm-quick-done-btn">첨부 없이 단순 완료</button>
+        <div class="sb-flex-gap-xs">
+          <button type="button" class="btn btn-secondary" id="tcm-cancel-btn">취소</button>
+          <button type="button" class="btn btn-ai" id="tcm-confirm-btn">완료 및 하위 산출물 연결</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GTD 명확화 (Clarify) 위자드 모달 -->
+  <div id="gtd-clarify-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-tcm-modal">
+      <div class="modal-header">
+        <h3>🧭 GTD 명확화 (Clarify)</h3>
+        <button type="button" class="icon-btn-sm" id="gcm-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sb-tcm-target-line">수신함 카드: <strong id="gcm-doc-title"></strong></div>
+        <div class="sb-gcm-question">1. 이 항목에 구체적인 <b>행동이 필요한가요?</b></div>
+        <div class="sb-tcm-mode-tabs">
+          <button type="button" class="sb-tcm-tab" id="gcm-btn-no-action">아니오 · 행동 필요 없음 (버림 / 참고 / 언젠가)</button>
+          <button type="button" class="sb-tcm-tab active" id="gcm-btn-yes-action">예 · 행동 필요 (2분 규칙 / 위임 / 다음 행동)</button>
+        </div>
+
+        <!-- 행동 필요 없음 -->
+        <div id="gcm-branch-no" class="sb-gcm-branch is-hidden">
+          <div class="sb-gcm-no-grid">
+            <div class="sb-gcm-opt-card">
+              <strong>🗑️ 버림</strong>
+              <p>지금도 나중에도 필요 없으면 즉시 삭제합니다.</p>
+              <button type="button" class="btn btn-danger-soft" id="gcm-act-trash">버림 (삭제)</button>
+            </div>
+            <div class="sb-gcm-opt-card">
+              <strong>📚 참고 (R/자료)</strong>
+              <select id="gcm-ref-resource-sel" class="select-input"></select>
+              <input type="text" id="gcm-ref-new-name" class="edit-input input-sm" placeholder="또는 새 자료 주제명...">
+              <button type="button" class="sb-btn-primary-sm" id="gcm-act-ref">참고 자료로 보관</button>
+            </div>
+            <div class="sb-gcm-opt-card">
+              <strong>☁️ 언젠가 (Someday)</strong>
+              <p>지금 당장은 아니지만 주간 리뷰 때 다시 훑어봅니다.</p>
+              <button type="button" class="sb-btn-subtle" id="gcm-act-someday">언젠가 목록으로</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 행동 필요 -->
+        <div id="gcm-branch-yes" class="sb-gcm-branch">
+          <div class="sb-gcm-2min-bar">
+            <div>
+              <strong>⚡ 2분 규칙</strong>
+              <span>2분 안에 끝나는 일이라면 분류하지 말고 지금 바로 해치우세요!</span>
+            </div>
+            <div class="sb-flex-gap-xs">
+              <span class="sb-meta-pill sb-clock-pill" id="gcm-2min-clock">02:00</span>
+              <button type="button" class="sb-btn-subtle" id="gcm-2min-start">▶ 2분 타이머</button>
+              <button type="button" class="sb-btn-primary-sm" id="gcm-2min-done">✓ 지금 완료!</button>
+            </div>
+          </div>
+
+          <div class="sb-gcm-delegate-bar">
+            <span>🤝 남이 할 일이면 위임(대기):</span>
+            <input type="text" id="gcm-delegate-who" class="sb-field-input" placeholder="위임 대상자 (예: 김 대리, 외부 업체)">
+            <button type="button" class="sb-btn-subtle" id="gcm-act-delegate">위임 → 대기 목록</button>
+          </div>
+
+          <div class="sb-gcm-next-box">
+            <div class="sb-card-head" style="margin-bottom:8px;">
+              <strong>🎯 다음 행동 정의 (2개 이상 입력 시 새 프로젝트 자동 생성!)</strong>
+              <button type="button" class="sb-btn-subtle" id="gcm-add-action-row">＋ 다음 행동 추가</button>
+            </div>
+            <div id="gcm-actions-list" class="sb-gcm-actions-list"></div>
+            <div id="gcm-multi-project-box" class="sb-gcm-proj-box">
+              <div id="gcm-multi-project-hint" class="sb-tcm-hint" style="margin-bottom:6px !important;"></div>
+              <div class="sb-composer-grid">
+                <select id="gcm-existing-proj-sel" class="sb-field-select"></select>
+                <input type="text" id="gcm-new-proj-name" class="sb-field-input" placeholder="새 프로젝트 이름 (2개 이상 시 자동 생성)">
+              </div>
+            </div>
+            <div class="sb-qm-foot" style="margin-top:10px; justify-content:flex-end;">
+              <button type="button" class="sb-btn-primary" id="gcm-commit-next-actions">🎯 다음 행동 확정 저장</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="gcm-cancel-btn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 자료 추출 4단계 점진적 요약 모달 (1원본 → 2굵게 → 3형광펜 → 4 3줄요약) -->
+  <div id="extract-reader-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-tcm-modal sb-ex-modal">
+      <div class="modal-header">
+        <div class="sb-tcm-head-meta">
+          <h3>✨ 자료 추출 (점진적 요약 1~4단계)</h3>
+          <span class="sb-code-pill-xs" id="exm-doc-title"></span>
+        </div>
+        <button type="button" class="icon-btn-sm" id="exm-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sb-ex-stepper" id="exm-stepper">
+          <div class="sb-ex-step" data-exstep="1">1. 원본</div>
+          <div class="sb-ex-step" data-exstep="2">2. 굵게 (드래그)</div>
+          <div class="sb-ex-step" data-exstep="3">3. 형광펜 (드래그)</div>
+          <div class="sb-ex-step" data-exstep="4">4. 3줄 요약</div>
+        </div>
+        <div class="sb-ex-guide" id="exm-stage-guide"></div>
+
+        <!-- 4단계: 맨 위 3줄 요약 입력 -->
+        <div id="exm-summary-box" class="sb-ex-summary-box is-hidden">
+          <div class="sb-pd-add-head">📝 내 말로 3줄 요약 (문서 맨 위에 고정됩니다)</div>
+          <input type="text" id="exm-sum-1" class="sb-field-input" placeholder="1줄: 핵심 주제 한 문장">
+          <input type="text" id="exm-sum-2" class="sb-field-input" placeholder="2줄: 가장 중요한 근거 / 인사이트">
+          <input type="text" id="exm-sum-3" class="sb-field-input" placeholder="3줄: 내 프로젝트에 어떻게 적용할지">
+        </div>
+
+        <div class="sb-ex-toolbar">
+          <button type="button" class="sb-btn-subtle is-hidden" id="exm-btn-apply-bold"><b>B</b> 선택한 문장 굵게</button>
+          <button type="button" class="sb-btn-subtle is-hidden" id="exm-btn-apply-hl">🖍️ 선택한 구절 형광펜</button>
+          <button type="button" class="sb-btn-subtle is-hidden" id="exm-back-stage2">↩️ 2단계(굵게)로 돌아가기</button>
+        </div>
+
+        <div id="exm-reader-body" class="sb-ex-reader-body"></div>
+      </div>
+      <div class="modal-footer sb-modal-foot-split">
+        <span class="sb-tcm-hint" style="margin:0 !important;">본문에서 문장을 마우스로 드래그하면 현재 단계 서식이 자동 적용됩니다.</span>
+        <button type="button" class="btn btn-ai" id="exm-next-stage-btn">단계 완료 →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 요구사항 분석 5-Why 대형 MD 편집창 & 판정 빼기 사이클 모달 -->
+  <div id="req-editor-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-req-modal">
+      <div class="modal-header">
+        <div class="sb-tcm-head-meta">
+          <h3>🔎 요구사항 분석 (5-Why · 본질 요구 · 판정)</h3>
+          <span class="sb-code-pill-xs" id="rem-proj-badge"></span>
+        </div>
+        <button type="button" class="icon-btn-sm" id="rem-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="api-field">
+          <label for="rem-title-inp"><span>요구사항 한 줄 제목</span></label>
+          <input type="text" id="rem-title-inp" class="edit-input" placeholder="처음 떠오른 요구 한 줄...">
+        </div>
+        <div class="api-field">
+          <label for="rem-md-editor"><span>5-Why 요구사항 분석 마크다운</span></label>
+          <textarea id="rem-md-editor" class="edit-input sb-req-md-editor" rows="16"></textarea>
+        </div>
+        <div class="sb-req-verdict-box">
+          <div class="sb-pd-add-head">## 판정 (빼기 단계 사이클)</div>
+          <div class="sb-req-verdict-opts">
+            <label class="sb-verdict-pill is-keep"><input type="radio" name="rem-verdict" value="keep" checked><span>유지 (본질과 같음)</span></label>
+            <label class="sb-verdict-pill is-reduce"><input type="radio" name="rem-verdict" value="reduce"><span>줄임 (본질에 맞게 다시 씀)</span></label>
+            <label class="sb-verdict-pill is-drop"><input type="radio" name="rem-verdict" value="drop"><span>삭제 (본질과 무관 · 제외)</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer sb-modal-foot-split">
+        <button type="button" class="btn btn-secondary" id="rem-cancel-btn">취소</button>
+        <div class="sb-flex-gap-xs">
+          <button type="button" class="btn btn-secondary" id="rem-save-btn">저장</button>
+          <button type="button" class="btn btn-ai" id="rem-save-next-btn">판정 저장 후 다음 요구사항으로 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 프로젝트 완료 검증 · 산출물 업로드 · 평가 · 아카이브 후속 선택 모달 -->
+  <div id="project-complete-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-tcm-modal">
+      <div class="modal-header">
+        <div class="sb-tcm-head-meta">
+          <h3>🏁 프로젝트 완료 검증 & 아카이브</h3>
+          <span class="sb-code-pill-xs" id="pcm-proj-title"></span>
+        </div>
+        <button type="button" class="icon-btn-sm" id="pcm-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sb-pcm-section">
+          <h4>1. 정의한 예상 산출물 파일 업로드</h4>
+          <div id="pcm-deliverables-list" class="sb-pcm-list"></div>
+        </div>
+        <div class="sb-pcm-section">
+          <h4>2. 평가 기준 달성 판정</h4>
+          <div id="pcm-eval-list" class="sb-pcm-list"></div>
+        </div>
+        <div class="sb-pcm-section">
+          <h4>3. 아카이브 후 후속 진행 선택</h4>
+          <div class="sb-pcm-radio-col">
+            <label class="sb-check-inline"><input type="radio" name="pcm-next-mode" value="archive-only" checked><span>📦 그냥 아카이브(보관)로만 보냄</span></label>
+            <label class="sb-check-inline"><input type="radio" name="pcm-next-mode" value="existing"><span>🔗 기존 다음 프로젝트 / 액션 선택</span></label>
+            <div id="pcm-existing-wrap" class="sb-pcm-sub-indent is-hidden">
+              <select id="pcm-existing-proj-sel" class="select-input"></select>
+            </div>
+            <label class="sb-check-inline"><input type="radio" name="pcm-next-mode" value="new"><span>🚀 새 후속 프로젝트 + 첫 다음 액션 바로 생성</span></label>
+            <div id="pcm-new-wrap" class="sb-pcm-sub-indent is-hidden">
+              <input type="text" id="pcm-new-proj-name" class="edit-input input-sm" placeholder="새 후속 프로젝트 이름...">
+              <input type="text" id="pcm-new-first-action" class="edit-input input-sm" placeholder="첫 번째 다음 액션 (선택)...">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="pcm-cancel-btn">취소</button>
+        <button type="button" class="btn btn-ai" id="pcm-confirm-btn">완료 확정 및 아카이브</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 인생 중요 목표 5가지 설정 모달 -->
+  <div id="life-goals-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-modal-compact" style="max-width:560px;">
+      <div class="modal-header">
+        <h3>🎯 인생 중요 목표 5가지 설정</h3>
+        <button type="button" class="icon-btn-sm" id="lgm-close-btn">✕</button>
+      </div>
+      <form id="lgm-form">
+        <div class="modal-body">
+          <p class="settings-desc">최대 5가지 핵심 인생 목표를 정해두면 각 프로젝트를 해당 목표와 연결해 방향성을 유지할 수 있습니다.</p>
+          <div class="sb-lgm-rows">
+            <div class="sb-lgm-row"><input type="color" id="lgm-color-0" value="#4f46e5"><input type="text" id="lgm-title-0" class="edit-input" placeholder="목표 1 제목 (예: 건강·체력)"><input type="text" id="lgm-desc-0" class="edit-input" placeholder="한 줄 설명"></div>
+            <div class="sb-lgm-row"><input type="color" id="lgm-color-1" value="#0ea5e9"><input type="text" id="lgm-title-1" class="edit-input" placeholder="목표 2 제목 (예: 커리어·전문성)"><input type="text" id="lgm-desc-1" class="edit-input" placeholder="한 줄 설명"></div>
+            <div class="sb-lgm-row"><input type="color" id="lgm-color-2" value="#10b981"><input type="text" id="lgm-title-2" class="edit-input" placeholder="목표 3 제목 (예: 재무적 자유)"><input type="text" id="lgm-desc-2" class="edit-input" placeholder="한 줄 설명"></div>
+            <div class="sb-lgm-row"><input type="color" id="lgm-color-3" value="#f59e0b"><input type="text" id="lgm-title-3" class="edit-input" placeholder="목표 4 제목 (예: 가족·관계)"><input type="text" id="lgm-desc-3" class="edit-input" placeholder="한 줄 설명"></div>
+            <div class="sb-lgm-row"><input type="color" id="lgm-color-4" value="#e11d48"><input type="text" id="lgm-title-4" class="edit-input" placeholder="목표 5 제목 (예: 창작·지식 자산화)"><input type="text" id="lgm-desc-4" class="edit-input" placeholder="한 줄 설명"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="lgm-cancel-btn">취소</button>
+          <button type="submit" class="btn btn-ai">목표 저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 카드 속성 · 소속 · 다음행동 · 명확화 모달 -->
+  <div id="card-props-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-modal-compact" style="max-width:660px; max-height:90vh; display:flex; flex-direction:column;">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <h3 id="cpm-header-title" style="margin:0;">📋 카드 속성 · 소속 설정</h3>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="cpm-open-content-top" title="마크다운/원본 파일 내용물 열기">📝 내용물 열기</button>
+          <button type="button" class="icon-btn-sm" id="cpm-close-btn">✕</button>
+        </div>
+      </div>
+      <div class="modal-body" id="cpm-body" style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:14px;">
+        <!-- Dynamic card properties form -->
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="cpm-btn-clarify">🧭 명확화 (GTD)</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="cpm-btn-extract">✨ 추출 1~4단계</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="cpm-btn-delete" style="color:#dc2626;">🗑️ 삭제</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="btn btn-secondary" id="cpm-cancel-btn">닫기</button>
+          <button type="button" class="btn btn-ai" id="cpm-save-btn">💾 속성 저장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OS 멀티 윈도우 레이어 (이동 · 크기조절 · 최소화 · 최대화 · 닫기) -->
+  <div id="os-window-layer" class="os-window-layer"></div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast-container"></div>
+
+  <!-- 스크립트 (file:// 및 GitHub Pages 모두 호환) -->
+  <script src="js/markdown.js?v=51"></script>
+  <script src="js/security-backup.js?v=40"></script>
+  <script src="js/store.js?v=79"></script>
+  <script src="js/ai-client.js?v=40"></script>
+  <script src="js/auth.js?v=39"></script>
+  <script src="js/drive-sync.js?v=39"></script>
+  <script src="js/local-bridge.js?v=48"></script>
+  <script src="js/local-folder-sync.js?v=50"></script>
+  <script src="js/window-manager.js?v=68"></script>
+  <script src="js/pdf-viewer.js?v=49"></script>
+  <script src="js/weekly-report.js?v=67"></script>
+  <script src="js/doc-postits.js?v=49"></script>
+  <script src="js/screen-capture.js?v=48"></script>
+  <script src="js/origin-plot.js?v=48"></script>
+  <script src="js/spreadsheet.js?v=39"></script>
+  <script src="js/spreadsheet-ui.js?v=49"></script>
+  <script src="js/personal-wiki.js?v=73"></script>
+  <script src="js/zed-markdown-editor.js?v=73"></script>
+  <script src="js/qr-sync.js?v=69"></script>
+  <script src="js/gtd-secondbrain.js?v=70"></script>
+  <script src="js/google-calendar.js?v=56"></script>
+  <script src="js/project-workspace.js?v=57"></script>
+  <script src="js/para-dashboard.js?v=74"></script>
+  <script src="js/app.js?v=71"></script>
+</body>
+</html>
+
