@@ -283,6 +283,17 @@
     function saveProjViewOpts() { try { localStorage.setItem(PROJ_OPTS_KEY, JSON.stringify(projViewOpts)); } catch (_) {} }
     let showProjOptsPop = false;
     let homeProjTab = 'active'; // 'active' | 'hold' | 'completed'
+    const COLLAPSED_PROJ_KEY = 'brainOS_collapsed_proj_ids_v1';
+    const collapsedProjIds = new Set((() => {
+      try {
+        const raw = localStorage.getItem(COLLAPSED_PROJ_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch (_) { return []; }
+    })());
+    function saveCollapsedProjIds() {
+      try { localStorage.setItem(COLLAPSED_PROJ_KEY, JSON.stringify(Array.from(collapsedProjIds))); } catch (_) {}
+    }
 
     function getPrimaryNextAction(doc) {
       const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : []).filter((a) => a && !a.done && String(a.text || '').trim());
@@ -1629,7 +1640,7 @@
                 <button type="button" class="sb-hi-tab${homeProjTab === 'hold' ? ' active' : ''}" data-hptab="hold">대기중 <span>${holdCnt}</span></button>
                 <button type="button" class="sb-hi-tab${homeProjTab === 'completed' ? ' active' : ''}" data-hptab="completed">완료 <span>${completedCnt}</span></button>
               </div>
-              <div id="sb-home-projects-body"></div>
+              <div id="sb-home-projects-body" class="sb-proj-scroll-body"></div>
             </div>
           `);
         }
@@ -2123,7 +2134,7 @@
         : (homeProjTab === 'hold'
           ? projects.filter((p) => p.status === 'hold')
           : projects.filter((p) => p.status !== 'hold'));
-      renderProjectsTableInto($('sb-home-projects-body'), homeProjList.slice(0, 8), true);
+      renderProjectsTableInto($('sb-home-projects-body'), homeProjList, true);
 
       canvas.querySelectorAll('[data-hptab]').forEach((b) => {
         b.addEventListener('click', () => { homeProjTab = b.dataset.hptab || 'active'; renderAll(); });
@@ -2893,21 +2904,39 @@
           roots.push(p);
         }
       });
+      const countDescProjs = (pid, seen = new Set()) => {
+        const kids = childrenByParent.get(pid) || [];
+        let total = 0;
+        kids.forEach((k) => {
+          if (seen.has(k.id)) return;
+          seen.add(k.id);
+          total += 1 + countDescProjs(k.id, seen);
+        });
+        return total;
+      };
       const flatHierarchy = [];
       const walkH = (list, visited = new Set()) => {
         list.forEach((p) => {
           if (visited.has(p.id)) return;
           visited.add(p.id);
           flatHierarchy.push(p);
-          if (childrenByParent.has(p.id)) walkH(childrenByParent.get(p.id), visited);
+          if (childrenByParent.has(p.id) && !collapsedProjIds.has(p.id)) {
+            walkH(childrenByParent.get(p.id), visited);
+          }
         });
       };
       walkH(roots);
 
+      const parentProjIds = Array.from(childrenByParent.keys());
+      const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
+
       container.innerHTML = `
         <div class="sb-proj-table">
           <div class="sb-proj-thead">
-            <span>프로젝트 (드래그로 상하관계 설정)</span>
+            <span style="display:flex; align-items:center; gap:6px;">
+              <span>프로젝트 (드래그로 상하관계 설정)</span>
+              ${parentProjIds.length > 0 ? `<button type="button" class="sb-proj-fold-all-btn" data-pact="toggle-all-fold" title="하위 프로젝트 전체 접기/펼치기">${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>` : ''}
+            </span>
             <span>진행도</span>
             <span>마감까지</span>
             <span>상태</span>
@@ -2923,15 +2952,21 @@
             const lv = Store.getProjectLevel(p.id);
             const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
             const indentPx = Math.min(lv - 1, 3) * 18;
+            const hasKids = (childrenByParent.get(p.id) || []).length > 0;
+            const isFolded = hasKids && collapsedProjIds.has(p.id);
+            const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
             return `
               <div class="sb-proj-row${missedCnt > 0 ? ' is-overdue-row' : ''}" draggable="true" data-pid="${esc(p.id)}">
                 <div class="sb-proj-name-wrap" style="padding-left:${indentPx}px">
-                  ${lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                  ${hasKids
+                    ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
+                    : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
                   <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 프로젝트 상세 열기 · 드래그하여 다른 프로젝트 하위로 이동">
                     <span class="sb-proj-dot ${missedCnt > 0 ? 'is-overdue' : (isHold ? 'is-hold' : 'is-active')}"></span>
                     ${projViewOpts.level ? `<span class="sb-lv-badge">Lv.${lv}</span>` : ''}
                     ${projViewOpts.code ? `<span class="sb-code-pill-xs">${esc(code)}</span>` : ''}
                     <span class="sb-proj-name">${esc(p.name)}</span>
+                    ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
                     ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
                     ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini">${linkedCnt}</span>` : ''}
                   </button>
@@ -2957,10 +2992,26 @@
         </div>
       `;
 
+      container.querySelector('[data-pact="toggle-all-fold"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (allCollapsed) parentProjIds.forEach((id) => collapsedProjIds.delete(id));
+        else parentProjIds.forEach((id) => collapsedProjIds.add(id));
+        saveCollapsedProjIds();
+        renderProjectsTableInto(container, projects, compact);
+      });
+
       container.querySelectorAll('.sb-proj-row').forEach((row) => {
         const pid = row.dataset.pid;
         const ent = Store.findParaEntity(pid);
         if (!ent) return;
+
+        row.querySelector('[data-pact="toggle-fold"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (collapsedProjIds.has(pid)) collapsedProjIds.delete(pid);
+          else collapsedProjIds.add(pid);
+          saveCollapsedProjIds();
+          renderProjectsTableInto(container, projects, compact);
+        });
 
         row.addEventListener('dragstart', (e) => {
           dragProjectId = pid;
@@ -4816,6 +4867,9 @@
       } else {
         renderParaStageView(canvas, activeView === 'project-detail' ? 'project' : activeView);
       }
+      if (global.BrainMobileView && typeof global.BrainMobileView.isActive === 'function' && global.BrainMobileView.isActive()) {
+        global.BrainMobileView.render();
+      }
     }
 
     // Bind sidebar "+ 새 폴더" button & footer settings click
@@ -4827,7 +4881,7 @@
     $('para-sidebar-status')?.addEventListener('click', () => hooks.openSettingsModal());
     document.addEventListener('click', () => closeQuickClassifyMenu());
 
-    return {
+    const api = {
       renderAll,
       refreshTrafficLightVisuals,
       setActiveView(v) {
@@ -4844,6 +4898,13 @@
       captureQuickMemo,
       computeKpis
     };
+
+    global.BrainParaDashboard.openCardProps = openCardProps;
+    global.BrainParaDashboard.openProjectModal = openProjectModal;
+    global.BrainParaDashboard.openProjectDetail = openProjectDetail;
+    global.BrainParaDashboard.renderAll = api.renderAll;
+
+    return api;
   }
 
   global.BrainParaDashboard = {

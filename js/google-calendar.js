@@ -112,6 +112,32 @@
       return token;
     }
 
+    function isGoogleCalendarImportedDoc(doc) {
+      if (!doc || doc.type !== 'doc') return false;
+      if (doc.sourceGoogleCalendar) return true;
+      const tagStr = String(doc.tag || '');
+      if (/#구글캘린더(?:\s|$)|#GoogleCalendar(?:\s|$)/i.test(tagStr)) return true;
+      if (Array.isArray(doc.customTags)) {
+        return doc.customTags.some((t) => {
+          const clean = String(t || '').trim().replace(/^#+/, '').toLowerCase();
+          return clean === '구글캘린더' || clean === 'googlecalendar';
+        });
+      }
+      return false;
+    }
+
+    function removeDocFromFileSystem(docId) {
+      const found = Store.findNodeAndParent(docId);
+      if (!found || !found.parent || !Array.isArray(found.parent.children)) return false;
+      const idx = found.parent.children.findIndex((c) => c && c.id === docId);
+      if (idx < 0) return false;
+      found.parent.children.splice(idx, 1);
+      if (Array.isArray(Store.state.relations)) {
+        Store.state.relations = Store.state.relations.filter((r) => r.sourceId !== docId && r.targetId !== docId);
+      }
+      return true;
+    }
+
     async function syncTwoWayGoogleCalendar({ onDone } = {}) {
       if (isGcalSyncing) return { ok: false };
       isGcalSyncing = true;
@@ -119,8 +145,10 @@
 
       const runWithToken = async (token) => {
         const now = new Date();
-        const rangeStart = addDays(now, -14);
-        const rangeEnd = addDays(now, 60);
+        const rangeStart = addDays(now, -30);
+        const rangeEnd = addDays(now, 180);
+        const startLimitYmd = ymdFromDate(rangeStart);
+        const endLimitYmd = ymdFromDate(rangeEnd);
         const timeMin = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate()).toISOString();
         const timeMax = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate(), 23, 59, 59).toISOString();
 
@@ -128,6 +156,7 @@
         const listUrl = `${GCAL_API_BASE}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250`;
         const listData = await gcalFetch(listUrl, token, { method: 'GET' });
         const remoteItems = Array.isArray(listData.items) ? listData.items : [];
+        const remoteIdSet = new Set();
 
         const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
         const byGoogleId = new Map();
@@ -135,6 +164,7 @@
 
         let pulledNew = 0;
         let pulledUpdated = 0;
+        let pulledDeleted = 0;
         const folder = typeof hooks.getOrCreateDailyMemoFolder === 'function'
           ? hooks.getOrCreateDailyMemoFolder()
           : Store.state.fileSystem;
@@ -142,6 +172,7 @@
 
         remoteItems.forEach((ev) => {
           if (!ev || ev.status === 'cancelled' || !ev.id) return;
+          remoteIdSet.add(ev.id);
           const title = String(ev.summary || '(제목 없는 일정)').trim();
           let startDate = '';
           let endDate = '';
@@ -185,8 +216,9 @@
               type: 'doc',
               name: safeName,
               icon: '📅',
-              tag: '#일정 #GoogleCalendar',
-              customTags: ['일정', 'GoogleCalendar'],
+              tag: '#구글캘린더 #일정 #GoogleCalendar',
+              customTags: ['구글캘린더', '일정', 'GoogleCalendar'],
+              sourceGoogleCalendar: true,
               cardRole: 'T',
               cardKind: 'task',
               isSchedule: true,
@@ -208,9 +240,22 @@
           }
         });
 
+        // 1-B) DELETE: 구글 캘린더에서 삭제되어 존재하지 않는 #구글캘린더 항목만 로컬에서 삭제
+        allDocs.forEach((d) => {
+          if (!isGoogleCalendarImportedDoc(d)) return;
+          const dStart = d.startDate || d.endDate || '';
+          const dEnd = d.endDate || d.startDate || '';
+          // 동기화 기간 범위 안의 항목(또는 날짜 없는 고아 항목)만 정리
+          const inWindow = !dStart || (dEnd >= startLimitYmd && dStart <= endLimitYmd);
+          if (!inWindow) return;
+          if (!d.googleEventId || !remoteIdSet.has(d.googleEventId)) {
+            if (removeDocFromFileSystem(d.id)) {
+              pulledDeleted++;
+            }
+          }
+        });
+
         // 2) PUSH: Second Brain -> Google Calendar
-        const startLimitYmd = ymdFromDate(rangeStart);
-        const endLimitYmd = ymdFromDate(rangeEnd);
         const tz = getLocalTzOffsetStr();
         const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
           .filter((d) => {
@@ -219,17 +264,24 @@
             const e = d.endDate || d.startDate || '';
             if (!s || !e) return false;
             if (e < startLimitYmd || s > endLimitYmd) return false;
-            const role = Store.getCardRole(d);
-            return role === 'T' || role === 'M' || Boolean(d.isSchedule);
+            // #구글캘린더로 가져온 일정이 로컬에서 수정되지 않았다면 다시 푸시하지 않음
+            if (isGoogleCalendarImportedDoc(d) && d.googleEventId && Number(d.updatedAt || 0) <= Number(d.googleSyncedAt || 0) + 1500) {
+              return false;
+            }
+            return true;
           })
-          .slice(0, 60);
+          .slice(0, 120);
 
         let pushedCreated = 0;
         let pushedUpdated = 0;
+        let pushFailed = 0;
+        let lastPushErrMsg = '';
 
         for (const doc of docsToPush) {
-          const sYmd = doc.startDate || doc.endDate;
-          const eYmd = doc.endDate || doc.startDate;
+          const rawS = doc.startDate || doc.endDate;
+          const rawE = doc.endDate || doc.startDate;
+          const sYmd = rawS <= rawE ? rawS : rawE;
+          const eYmd = rawE >= rawS ? rawE : rawS;
           const cleanName = String(doc.name || '할일').replace(/\.md$/i, '').trim();
           const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && String(a.text || '').trim());
           const descLines = [];
@@ -245,11 +297,21 @@
             const pad2 = (n) => String(n).padStart(2, '0');
             const stIso = `${sYmd}T${pad2(sh)}:${pad2(sm)}:00${tz}`;
             let enTime = String(doc.endTime || '').trim();
-            if (!/^\d{1,2}:\d{2}$/.test(enTime)) {
-              const endMins = Math.min(23 * 60 + 55, sh * 60 + sm + 60);
-              enTime = `${pad2(Math.floor(endMins / 60))}:${pad2(endMins % 60)}`;
+            let eh = sh;
+            let em = sm;
+            if (/^\d{1,2}:\d{2}$/.test(enTime)) {
+              [eh, em] = enTime.split(':').map(Number);
             }
-            const [eh, em] = enTime.split(':').map(Number);
+            // 같은 날짜에 종료 시간이 시작 시간 이하이면 자동으로 +60분 보정 (Google API 400 방지)
+            if (sYmd === eYmd && (eh * 60 + em <= sh * 60 + sm)) {
+              const endMins = Math.min(23 * 60 + 55, sh * 60 + sm + 60);
+              eh = Math.floor(endMins / 60);
+              em = endMins % 60;
+              if (eh * 60 + em <= sh * 60 + sm) {
+                eh = 23;
+                em = 59;
+              }
+            }
             const enIso = `${eYmd}T${pad2(eh)}:${pad2(em)}:00${tz}`;
             startObj = { dateTime: stIso };
             endObj = { dateTime: enIso };
@@ -266,8 +328,24 @@
             end: endObj
           };
 
+          const createRemoteEvent = async () => {
+            const created = await gcalFetch(GCAL_API_BASE, token, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(bodyObj)
+            });
+            if (created?.id) {
+              doc.googleEventId = created.id;
+              doc.googleEventLink = created.htmlLink || '';
+              doc.googleSyncedAt = Date.now();
+              pushedCreated++;
+            }
+          };
+
           if (doc.googleEventId) {
-            if (Number(doc.updatedAt || 0) > Number(doc.googleSyncedAt || 0) + 1500) {
+            const needsPush = Number(doc.updatedAt || 0) > Number(doc.googleSyncedAt || 0) + 1500
+              || (!isGoogleCalendarImportedDoc(doc) && !remoteIdSet.has(doc.googleEventId));
+            if (needsPush) {
               try {
                 await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(doc.googleEventId)}`, token, {
                   method: 'PATCH',
@@ -276,29 +354,42 @@
                 });
                 doc.googleSyncedAt = Date.now();
                 pushedUpdated++;
-              } catch (_) {}
+              } catch (err) {
+                if (err?.status === 401 || err?.status === 403) throw err;
+                if (err?.status === 404 || err?.status === 410) {
+                  // 구글 캘린더에서 삭제된 로컬 고유 일정이면 새로 다시 등록
+                  doc.googleEventId = '';
+                  try {
+                    await createRemoteEvent();
+                  } catch (e2) {
+                    if (e2?.status === 401 || e2?.status === 403) throw e2;
+                    pushFailed++;
+                    lastPushErrMsg = e2?.message || String(e2);
+                    console.warn('[GCal PUSH recreate error]', cleanName, e2);
+                  }
+                } else {
+                  pushFailed++;
+                  lastPushErrMsg = err?.message || String(err);
+                  console.warn('[GCal PUSH patch error]', cleanName, err);
+                }
+              }
             }
           } else {
             try {
-              const created = await gcalFetch(GCAL_API_BASE, token, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(bodyObj)
-              });
-              if (created?.id) {
-                doc.googleEventId = created.id;
-                doc.googleEventLink = created.htmlLink || '';
-                doc.googleSyncedAt = Date.now();
-                pushedCreated++;
-              }
-            } catch (_) {}
+              await createRemoteEvent();
+            } catch (err) {
+              if (err?.status === 401 || err?.status === 403) throw err;
+              pushFailed++;
+              lastPushErrMsg = err?.message || String(err);
+              console.warn('[GCal PUSH post error]', cleanName, err);
+            }
           }
         }
 
         lastGcalSyncAt = Date.now();
         Store.persistFS();
         hooks.saveAndRender?.();
-        return { ok: true, pulledNew, pulledUpdated, pushedCreated, pushedUpdated };
+        return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg };
       };
 
       try {
@@ -307,15 +398,17 @@
         try {
           res = await runWithToken(token);
         } catch (err) {
-          if (err?.status === 401 || (err?.status === 403 && /insufficient/i.test(`${err.reason} ${err.message}`))) {
+          if (err?.status === 401 || (err?.status === 403 && /insufficient|scope|permission/i.test(`${err.reason} ${err.message}`))) {
             token = await ensureCalendarToken(true);
             res = await runWithToken(token);
           } else {
             throw err;
           }
         }
+        const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
         hooks.showToast?.(
-          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건 · 보냄 ${res.pushedCreated + res.pushedUpdated}건)`
+          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${failPart})`
         );
         if (typeof onDone === 'function') onDone(res);
         return res;

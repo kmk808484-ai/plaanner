@@ -13,7 +13,8 @@
     return String(name || '').replace(/\.md$/i, '').trim();
   }
 
-  const openCategories = new Set(['미분류 자료', '전체']);
+  // Default: keep uncategorized collapsed so Resource categories stand out calmly
+  const openCategories = new Set(['전체']);
   let activeMountRefresh = null;
 
   function pickWikiIcon(doc, title, category) {
@@ -1001,8 +1002,10 @@
     let searchQuery = '';
     let isEditMode = false;
     let isHomeMode = !(hooks.initialDocId || hooks.initialTitle);
-    let homeCatFilter = 'all';
+    let homeCatFilter = 'resources'; // 기본 첫 화면은 자료별 분류 (미분류 분리)
     let homeTagFilter = 'all';
+    let savedHomeScrollTop = 0;
+    let savedLeftScrollTop = 0;
     let showIconPicker = false;
     const LEFT_HIDE_KEY = 'brainOS_wiki_left_hidden_v1';
     const CORE_HIDE_KEY = 'brainOS_wiki_core_collapsed_v1';
@@ -1096,8 +1099,12 @@
         allPages.forEach((p) => (p.tags || []).forEach((t) => tagCountMap.set(t, (tagCountMap.get(t) || 0) + 1)));
         const allTags = Array.from(tagCountMap.entries()).sort((a, b) => b[1] - a[1]);
 
+        const resourcePagesCount = allPages.filter((p) => p.categoryId !== 'uncategorized').length;
+        const uncatPagesCount = allPages.length - resourcePagesCount;
+
         const homeFiltered = allPages.filter((p) => {
-          if (homeCatFilter !== 'all' && p.categoryId !== homeCatFilter) return false;
+          if (homeCatFilter === 'resources' && p.categoryId === 'uncategorized') return false;
+          else if (homeCatFilter !== 'all' && homeCatFilter !== 'resources' && p.categoryId !== homeCatFilter) return false;
           if (homeTagFilter !== 'all' && !(p.tags || []).includes(homeTagFilter)) return false;
           if (q && !(p.title.toLowerCase().includes(q) || p.coreSummary.toLowerCase().includes(q))) return false;
           return true;
@@ -1168,9 +1175,10 @@
             <div class="dg-home-filters">
               <div class="dg-home-filter-row">
                 <span class="dg-home-flbl">카테고리</span>
-                <button type="button" class="sb-filter-chip${homeCatFilter === 'all' ? ' active' : ''}" data-wh-cat="all">전체 (${allPages.length})</button>
-                <button type="button" class="sb-filter-chip${homeCatFilter === 'uncategorized' ? ' active' : ''}" data-wh-cat="uncategorized">미분류</button>
+                <button type="button" class="sb-filter-chip${homeCatFilter === 'resources' ? ' active' : ''}" data-wh-cat="resources">📚 자료별 분류 (${resourcePagesCount})</button>
                 ${resources.map((r) => `<button type="button" class="sb-filter-chip${homeCatFilter === r.id ? ' active' : ''}" data-wh-cat="${esc(r.id)}">${esc(r.name)}</button>`).join('')}
+                <button type="button" class="sb-filter-chip${homeCatFilter === 'uncategorized' ? ' active' : ''}" data-wh-cat="uncategorized">📂 미분류 (${uncatPagesCount})</button>
+                <button type="button" class="sb-filter-chip${homeCatFilter === 'all' ? ' active' : ''}" data-wh-cat="all">전체 (${allPages.length})</button>
               </div>
               ${allTags.length > 0 ? `
                 <div class="dg-home-filter-row">
@@ -1570,26 +1578,44 @@
       });
 
       container.querySelector('#dg-btn-home')?.addEventListener('click', () => {
+        const leftNav = container.querySelector('.dg-left-nav, .dg-sidebar');
+        if (leftNav) savedLeftScrollTop = leftNav.scrollTop;
         isHomeMode = !isHomeMode;
         isEditMode = false;
         render();
+        if (isHomeMode) {
+          requestAnimationFrame(() => {
+            const mainEl = container.querySelector('.dg-center, .dg-main');
+            if (mainEl) mainEl.scrollTop = savedHomeScrollTop;
+          });
+        }
       });
       container.querySelector('#dg-home-new-btn')?.addEventListener('click', () => {
         container.querySelector('#dg-btn-new')?.click();
       });
       container.querySelectorAll('[data-wh-cat]').forEach((b) => {
-        b.addEventListener('click', () => { homeCatFilter = b.dataset.whCat || 'all'; render(); });
+        b.addEventListener('click', () => { homeCatFilter = b.dataset.whCat || 'resources'; savedHomeScrollTop = 0; render(); });
       });
       container.querySelectorAll('[data-wh-tag]').forEach((b) => {
-        b.addEventListener('click', () => { homeTagFilter = b.dataset.whTag || 'all'; render(); });
+        b.addEventListener('click', () => { homeTagFilter = b.dataset.whTag || 'all'; savedHomeScrollTop = 0; render(); });
       });
 
       container.querySelectorAll('[data-dg-page]').forEach((b) => {
         b.addEventListener('click', () => {
+          if (isHomeMode) {
+            const mainEl = container.querySelector('.dg-center, .dg-main');
+            if (mainEl) savedHomeScrollTop = mainEl.scrollTop;
+          }
+          const leftNav = container.querySelector('.dg-left-nav, .dg-sidebar');
+          if (leftNav) savedLeftScrollTop = leftNav.scrollTop;
           activePageId = b.dataset.dgPage;
           isHomeMode = false;
           isEditMode = false;
           render();
+          requestAnimationFrame(() => {
+            const nextLeft = container.querySelector('.dg-left-nav, .dg-sidebar');
+            if (nextLeft) nextLeft.scrollTop = savedLeftScrollTop;
+          });
         });
       });
 

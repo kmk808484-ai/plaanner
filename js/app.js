@@ -3648,11 +3648,17 @@
     if (elAuthModal.style.display === 'flex') {
       renderAuthModalContent();
     }
+    if (window.BrainMobileView?.isActive?.()) {
+      window.BrainMobileView.render();
+    }
   }
 
   function onAuthStateChanged() {
     updateAuthButtonUI();
     updateDriveStatusUI();
+    if (window.BrainMobileView?.isActive?.()) {
+      window.BrainMobileView.render();
+    }
 
     if (!isOwnerAuthenticated()) {
       hasSyncedDriveThisSession = false;
@@ -3680,9 +3686,18 @@
     $('auth-fb-apikey').value = fb.apiKey || '';
     $('auth-fb-authdomain').value = fb.authDomain || '';
     $('auth-fb-projectid').value = fb.projectId || '';
+    elAuthModal.style.zIndex = '26000';
     elAuthModal.style.display = 'flex';
     renderAuthModalContent();
   }
+
+  window.BrainAppAuth = {
+    openAuthModal,
+    login: () => performGoogleLoginFlow(false),
+    logout: () => logoutAndLockOS(),
+    syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
+    getFirebaseConfig: () => state.settings.firebaseConfig || {}
+  };
 
   function closeAuthModal() {
     elAuthModal.style.display = 'none';

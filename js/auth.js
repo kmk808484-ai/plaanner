@@ -127,6 +127,19 @@
     return global.location && global.location.protocol === 'file:';
   }
 
+  function isInAppBrowser() {
+    const ua = String(global.navigator?.userAgent || '');
+    return /KAKAOTALK|NAVER\(|Line\/|Instagram|FBAN|FBAV|DaumApps|Whale\/.*Mobile.*wv|; wv\)/i.test(ua);
+  }
+
+  function isMobileBrowser() {
+    const ua = String(global.navigator?.userAgent || '');
+    const uaMobile = /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    const coarse = typeof global.matchMedia === 'function' && global.matchMedia('(pointer: coarse)').matches;
+    const narrow = typeof global.innerWidth === 'number' && global.innerWidth <= 820;
+    return uaMobile || (coarse && narrow);
+  }
+
   function normalizeConfig(cfg) {
     const c = cfg || {};
     const out = {
@@ -260,6 +273,26 @@
 
     currentUser = formatFirebaseUser(firebaseAuth.currentUser);
 
+    // 모바일 signInWithRedirect 복귀 결과 처리 (사용자 + Drive/Calendar OAuth 토큰 저장)
+    try {
+      const redirRes = await firebaseAuth.getRedirectResult();
+      if (redirRes && redirRes.user) {
+        currentUser = formatFirebaseUser(redirRes.user);
+        if (currentUser && currentUser.email) {
+          saveLastAccount({ ...currentUser, isGuest: false });
+        }
+        const redirToken = redirRes?.credential?.accessToken || '';
+        if (redirToken && currentUser) {
+          saveDriveToken(redirToken, currentUser.email);
+        }
+        if (typeof stateChangeCallback === 'function' && currentUser) {
+          stateChangeCallback(currentUser);
+        }
+      }
+    } catch (redirErr) {
+      console.warn('[BrainAuth] getRedirectResult warning:', redirErr?.code || redirErr?.message || redirErr);
+    }
+
     unsubscribeAuth = firebaseAuth.onAuthStateChanged((fbUser) => {
       currentUser = formatFirebaseUser(fbUser);
       if (currentUser && currentUser.email) {
@@ -314,6 +347,22 @@
       provider.setCustomParameters(customParams);
     }
 
+    // 인앱 브라우저(카카오톡·네이버 등)는 Google OAuth 정책상 차단되므로 즉시 안내
+    if (isInAppBrowser()) {
+      throw new Error(
+        '카카오톡·네이버 등 인앱 브라우저에서는 Google 로그인이 차단됩니다. 우측 상단(또는 하단) 메뉴에서 [외부 브라우저(Chrome/Safari)로 열기]를 눌러 접속해 주세요.'
+      );
+    }
+
+    const preferRedirect = Boolean(options.useRedirect) || (isMobileBrowser() && !options.forcePopup);
+
+    if (preferRedirect) {
+      // 모바일 브라우저에서는 팝업 탭이 자동 종료되거나 window.opener가 끊기는 문제가 있어
+      // 현재 탭에서 안전하게 이동 후 복귀하는 signInWithRedirect를 사용합니다.
+      await firebaseAuth.signInWithRedirect(provider);
+      return null;
+    }
+
     try {
       const result = await firebaseAuth.signInWithPopup(provider);
       currentUser = formatFirebaseUser(result.user);
@@ -327,11 +376,15 @@
       return currentUser;
     } catch (err) {
       const code = err?.code || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        if (isMobileBrowser()) {
+          await firebaseAuth.signInWithRedirect(provider);
+          return null;
+        }
+        throw new Error('브라우저에서 로그인 팝업이 차단되었습니다. 팝업 차단을 해제하고 다시 시도해 주세요.');
+      }
       if (code === 'auth/popup-closed-by-user') {
         throw new Error('Google 로그인 창이 닫혔습니다.');
-      }
-      if (code === 'auth/popup-blocked') {
-        throw new Error('브라우저에서 로그인 팝업이 차단되었습니다. 팝업 차단을 해제하고 다시 시도해 주세요.');
       }
       if (code === 'auth/unauthorized-domain') {
         throw new Error(
@@ -400,6 +453,8 @@
     DRIVE_SCOPE,
     CALENDAR_SCOPE,
     isFileProtocol,
+    isMobileBrowser,
+    isInAppBrowser,
     isConfigComplete,
     parseFirebaseConfigText,
     init,

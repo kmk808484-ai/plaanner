@@ -663,6 +663,7 @@
         <section class="sb-card sb-pd-main-card">
           <div class="sb-subtabs" id="sb-pd-tabs">
             <button type="button" class="sb-subtab${detailTab === 'cards' ? ' active' : ''}" data-pd-tab="cards">구성 · 카드 트리 (${linkedDocs.length})</button>
+            <button type="button" class="sb-subtab${detailTab === 'process' ? ' active' : ''}" data-pd-tab="process">🔀 업무 프로세스</button>
             <button type="button" class="sb-subtab${detailTab === 'next-actions' ? ' active' : ''}" data-pd-tab="next-actions">다음 행동 (${naCount})</button>
             <button type="button" class="sb-subtab${detailTab === 'requirements' ? ' active' : ''}" data-pd-tab="requirements">요구사항 · 산출물 (${reqCount})</button>
             <button type="button" class="sb-subtab${detailTab === 'gantt' ? ' active' : ''}" data-pd-tab="gantt">간트차트 (${datedCount})</button>
@@ -700,6 +701,8 @@
       const body = $('sb-pd-tab-body');
       if (detailTab === 'cards') {
         renderProjectCardsTab(body, proj, linkedDocs, rerender);
+      } else if (detailTab === 'process') {
+        renderProjectProcessTab(body, proj, linkedDocs, rerender, { onBack, onOpenProjectModal, canvas });
       } else if (detailTab === 'next-actions') {
         renderProjectNextActionsTab(body, proj, linkedDocs, rerender);
       } else if (detailTab === 'requirements') {
@@ -709,6 +712,328 @@
       } else {
         renderProjectTemplatesTab(body, proj, rerender);
       }
+    }
+
+    // ---- Tab: 2D Project Business Process (Parent / Prev / Current / Next Project + Ordered Task Procedure Chain) ----
+    let pwProcPickerSlot = null; // null | 'parent' | 'prev' | 'next'
+    function renderProjectProcessTab(container, proj, linkedDocs, rerender, ctx = {}) {
+      if (!container || !proj) return;
+      const allProjs = Store.getParaEntities('project', { onlyActive: false }).filter((p) => p.id !== proj.id && !p.isTemplate);
+      const parentProj = proj.parentProjectId ? Store.findParaEntity(proj.parentProjectId) : null;
+      const prevProj = proj.prevProjectId ? Store.findParaEntity(proj.prevProjectId) : null;
+      const nextProj = proj.nextProjectId ? Store.findParaEntity(proj.nextProjectId) : null;
+
+      // Order project's T/M task cards along prevStepId -> nextStepId chain
+      const taskDocs = linkedDocs.filter((d) => ['T', 'M'].includes(Store.getCardRole(d)));
+      const byId = new Map(taskDocs.map((d) => [d.id, d]));
+      const heads = taskDocs.filter((d) => !d.prevStepId || !byId.has(d.prevStepId));
+      const orderedTasks = [];
+      const seen = new Set();
+      const walkChain = (cur) => {
+        let ptr = cur;
+        while (ptr && !seen.has(ptr.id)) {
+          seen.add(ptr.id);
+          orderedTasks.push(ptr);
+          ptr = ptr.nextStepId ? byId.get(ptr.nextStepId) : null;
+        }
+      };
+      heads.forEach(walkChain);
+      taskDocs.forEach((d) => { if (!seen.has(d.id)) walkChain(d); });
+
+      const getNa = (d) => {
+        const acts = Array.isArray(d?.nextActions) ? d.nextActions : [];
+        const open = acts.find((a) => a && !a.done && String(a.text || '').trim());
+        return open ? String(open.text).trim() : '';
+      };
+      const trunc = (s, n = 14) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+      // Build 2D Project Process SVG
+      const W = 620, H = 266, cx = 310;
+      const uid = `pwp_${Math.random().toString(36).slice(2, 7)}`;
+      const topBox = { x: 212, y: 10, w: 196, h: 42 };
+      const leftBox = { x: 14, y: 95, w: 160, h: 52 };
+      const midBox = { x: 216, y: 90, w: 188, h: 62 };
+      const rightBox = { x: 446, y: 95, w: 160, h: 52 };
+
+      const shownSteps = orderedTasks.slice(0, 4);
+      const totalBottom = shownSteps.length + 1;
+      const slotW = totalBottom >= 5 ? 108 : (totalBottom === 4 ? 128 : 142);
+      const slotGap = totalBottom >= 5 ? 12 : 18;
+      const rowW = totalBottom * slotW + Math.max(0, totalBottom - 1) * slotGap;
+      const rowX = Math.max(12, Math.round((W - rowW) / 2));
+      const subY = 198, subH = 52, busY = 175;
+
+      const svgParts = [`
+        <defs>
+          <marker id="${uid}_a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.2L9 5L0 8.8z" fill="#38bdf8"/></marker>
+          <marker id="${uid}_p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.2L9 5L0 8.8z" fill="#818cf8"/></marker>
+          <marker id="${uid}_s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 1.2L9 5L0 8.8z" fill="#10b981"/></marker>
+          <linearGradient id="${uid}_g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#0284c7"/></linearGradient>
+        </defs>
+        <text x="16" y="84" class="wf2d-axis-lbl">◀ 이전 프로젝트</text>
+        <text x="604" y="84" text-anchor="end" class="wf2d-axis-lbl">다음 프로젝트 ▶</text>
+        <text x="16" y="188" class="wf2d-axis-lbl">▼ 프로젝트 내부 업무 절차 (${orderedTasks.length}단계)</text>
+        <line x1="${cx}" y1="${topBox.y + topBox.h}" x2="${cx}" y2="${midBox.y - 3}" stroke="#818cf8" stroke-width="1.8" marker-end="url(#${uid}_p)" />
+        <line x1="${leftBox.x + leftBox.w}" y1="121" x2="${midBox.x - 3}" y2="121" stroke="${prevProj ? '#38bdf8' : 'rgba(148,163,184,0.45)'}" stroke-width="1.8" ${prevProj ? '' : 'stroke-dasharray="4 3"'} marker-end="url(#${uid}_a)" />
+        <line x1="${midBox.x + midBox.w}" y1="121" x2="${rightBox.x - 3}" y2="121" stroke="${nextProj ? '#38bdf8' : 'rgba(148,163,184,0.45)'}" stroke-width="1.8" ${nextProj ? '' : 'stroke-dasharray="4 3"'} marker-end="url(#${uid}_a)" />
+        <line x1="${cx}" y1="${midBox.y + midBox.h}" x2="${cx}" y2="${busY}" stroke="#10b981" stroke-width="1.6" />
+      `];
+
+      const subCenters = Array.from({ length: totalBottom }, (_, i) => rowX + i * (slotW + slotGap) + slotW / 2);
+      if (subCenters.length > 1) svgParts.push(`<line x1="${subCenters[0]}" y1="${busY}" x2="${subCenters[subCenters.length - 1]}" y2="${busY}" stroke="#10b981" stroke-width="1.4" opacity="0.65" />`);
+      subCenters.forEach((sx, i) => {
+        const isAdd = i >= shownSteps.length;
+        svgParts.push(`<line x1="${sx}" y1="${busY}" x2="${sx}" y2="${subY - 3}" stroke="${isAdd ? 'rgba(148,163,184,0.45)' : '#10b981'}" stroke-width="1.4" ${isAdd ? 'stroke-dasharray="3 3"' : ''} marker-end="url(#${uid}_s)" />`);
+      });
+      for (let i = 0; i < shownSteps.length - 1; i++) {
+        const x1 = rowX + i * (slotW + slotGap) + slotW;
+        const x2 = rowX + (i + 1) * (slotW + slotGap) - 3;
+        svgParts.push(`<line x1="${x1}" y1="${subY + subH / 2}" x2="${x2}" y2="${subY + subH / 2}" stroke="#10b981" stroke-width="1.5" marker-end="url(#${uid}_s)" />`);
+      }
+
+      // Top: Parent Project
+      if (parentProj) {
+        svgParts.push(`
+          <g class="wf2d-node is-parent is-clickable" data-pwp-open-proj="${esc(parentProj.id)}">
+            <rect x="${topBox.x}" y="${topBox.y}" width="${topBox.w}" height="${topBox.h}" rx="9" class="wf2d-rect-parent" />
+            <text x="${cx}" y="${topBox.y + 16}" text-anchor="middle" class="wf2d-kicker">⬆️ 상위 프로젝트</text>
+            <text x="${cx}" y="${topBox.y + 33}" text-anchor="middle" class="wf2d-label">${esc(trunc(parentProj.name, 18))}</text>
+          </g>
+          <g class="wf2d-mini-act is-del" data-pwp-clear="parent" title="상위 프로젝트 해제"><circle cx="${topBox.x + topBox.w - 4}" cy="${topBox.y + 4}" r="9" class="wf2d-act-bg"/><text x="${topBox.x + topBox.w - 4}" y="${topBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✕</text></g>
+        `);
+      } else {
+        svgParts.push(`<g class="wf2d-node is-empty is-clickable" data-pwp-pick="parent"><rect x="${topBox.x}" y="${topBox.y}" width="${topBox.w}" height="${topBox.h}" rx="9" class="wf2d-rect-empty"/><text x="${cx}" y="${topBox.y + 25}" text-anchor="middle" class="wf2d-empty-txt">＋ 상위 프로젝트 지정</text></g>`);
+      }
+
+      // Left: Prev Project
+      if (prevProj) {
+        svgParts.push(`
+          <g class="wf2d-node is-step is-clickable" data-pwp-open-proj="${esc(prevProj.id)}">
+            <rect x="${leftBox.x}" y="${leftBox.y}" width="${leftBox.w}" height="${leftBox.h}" rx="9" class="wf2d-rect-step" />
+            <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 19}" text-anchor="middle" class="wf2d-kicker">◀ 이전 프로젝트</text>
+            <text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 38}" text-anchor="middle" class="wf2d-label">${esc(trunc(prevProj.name, 14))}</text>
+          </g>
+          <g class="wf2d-mini-act is-del" data-pwp-clear="prev" title="이전 프로젝트 해제"><circle cx="${leftBox.x + leftBox.w - 4}" cy="${leftBox.y + 4}" r="9" class="wf2d-act-bg"/><text x="${leftBox.x + leftBox.w - 4}" y="${leftBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✕</text></g>
+        `);
+      } else {
+        svgParts.push(`<g class="wf2d-node is-empty is-clickable" data-pwp-pick="prev"><rect x="${leftBox.x}" y="${leftBox.y}" width="${leftBox.w}" height="${leftBox.h}" rx="9" class="wf2d-rect-empty"/><text x="${leftBox.x + leftBox.w / 2}" y="${leftBox.y + 30}" text-anchor="middle" class="wf2d-empty-txt">＋ 이전 프로젝트 지정</text></g>`);
+      }
+
+      // Center: Current Project
+      svgParts.push(`
+        <g class="wf2d-node is-current">
+          <rect x="${midBox.x}" y="${midBox.y}" width="${midBox.w}" height="${midBox.h}" rx="11" fill="url(#${uid}_g)" stroke="#c7d2fe" stroke-width="2" />
+          <text x="${cx}" y="${midBox.y + 23}" text-anchor="middle" fill="#e0e7ff" font-size="10" font-weight="700">🚀 ${esc(Store.getParaCode(proj))} · 진행 ${Number(proj.progress || 0)}%</text>
+          <text x="${cx}" y="${midBox.y + 44}" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700">${esc(trunc(proj.name, 15))}</text>
+        </g>
+      `);
+
+      // Right: Next Project
+      if (nextProj) {
+        svgParts.push(`
+          <g class="wf2d-node is-step is-clickable" data-pwp-open-proj="${esc(nextProj.id)}">
+            <rect x="${rightBox.x}" y="${rightBox.y}" width="${rightBox.w}" height="${rightBox.h}" rx="9" class="wf2d-rect-step" />
+            <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 19}" text-anchor="middle" class="wf2d-kicker">다음 프로젝트 ▶</text>
+            <text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 38}" text-anchor="middle" class="wf2d-label">${esc(trunc(nextProj.name, 14))}</text>
+          </g>
+          <g class="wf2d-mini-act is-del" data-pwp-clear="next" title="다음 프로젝트 해제"><circle cx="${rightBox.x + rightBox.w - 4}" cy="${rightBox.y + 4}" r="9" class="wf2d-act-bg"/><text x="${rightBox.x + rightBox.w - 4}" y="${rightBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✕</text></g>
+        `);
+      } else {
+        svgParts.push(`<g class="wf2d-node is-empty is-clickable" data-pwp-pick="next"><rect x="${rightBox.x}" y="${rightBox.y}" width="${rightBox.w}" height="${rightBox.h}" rx="9" class="wf2d-rect-empty"/><text x="${rightBox.x + rightBox.w / 2}" y="${rightBox.y + 30}" text-anchor="middle" class="wf2d-empty-txt">＋ 다음 프로젝트 지정</text></g>`);
+      }
+
+      // Bottom: Ordered Task Procedure Steps
+      shownSteps.forEach((st, idx) => {
+        const sx = rowX + idx * (slotW + slotGap);
+        const sName = String(st.name || '').replace(/\.md$/i, '');
+        const sNa = getNa(st);
+        const sMain = sNa ? `▶ ${sNa}` : sName;
+        const sSub = sNa ? sName : `[${idx + 1}] ${Store.getCardRole(st)}`;
+        svgParts.push(`
+          <g class="wf2d-node is-sub${st.completed ? ' is-done' : ''} is-clickable" data-pwp-open-doc="${esc(st.id)}">
+            <rect x="${sx}" y="${subY}" width="${slotW}" height="${subH}" rx="8" class="wf2d-rect-sub" />
+            <text x="${sx + slotW / 2}" y="${subY + 22}" text-anchor="middle" class="wf2d-label">${esc(trunc(sMain, slotW < 115 ? 9 : 11))}</text>
+            <text x="${sx + slotW / 2}" y="${subY + 40}" text-anchor="middle" class="wf2d-sub-outcome">${esc(trunc(sSub, slotW < 115 ? 11 : 13))}</text>
+            <title>[${idx + 1}] 다음행동: ${esc(sNa || '미지정')} / 결과: ${esc(sName)} (클릭하여 속성 열기)</title>
+          </g>
+        `);
+      });
+
+      const addX = rowX + shownSteps.length * (slotW + slotGap);
+      svgParts.push(`
+        <g class="wf2d-node is-empty is-clickable" data-pwp-focus-add="1">
+          <rect x="${addX}" y="${subY}" width="${slotW}" height="${subH}" rx="8" class="wf2d-rect-empty" />
+          <text x="${addX + slotW / 2}" y="${subY + 24}" text-anchor="middle" class="wf2d-empty-txt">＋ 절차 추가</text>
+          <text x="${addX + slotW / 2}" y="${subY + 40}" text-anchor="middle" class="wf2d-empty-sub">${orderedTasks.length > 4 ? `(외 +${orderedTasks.length - 4}단계)` : '새 단계 연결'}</text>
+        </g>
+      `);
+
+      const slotTitles = { parent: '⬆️ 상위 프로젝트 지정', prev: '◀ 이전 프로젝트 지정 (양방향)', next: '▶ 다음 프로젝트 지정 (양방향)' };
+
+      container.innerHTML = `
+        <div class="sb-pw-process-wrap" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="sb-cpm-field">
+            <label style="font-weight:700; font-size:0.82rem;">🎯 프로젝트 업무 목적 · 최종 결과</label>
+            <div style="display:flex; gap:6px; margin-top:4px;">
+              <textarea id="pw-proc-purpose" class="edit-input" rows="2" style="flex:1;" placeholder="이 프로젝트의 핵심 목적과 최종 산출 결과를 서술하세요...">${esc(proj.processPurpose || proj.summary || '')}</textarea>
+              <button type="button" class="sb-btn-primary-sm" id="pw-proc-save-purpose">저장</button>
+            </div>
+          </div>
+
+          <div class="sb-wf2d-canvas">
+            <svg class="wf2d-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${svgParts.join('')}</svg>
+          </div>
+
+          ${pwProcPickerSlot ? `
+            <div class="sb-wf2d-picker">
+              <div class="sb-wf2d-picker-head">
+                <strong>${slotTitles[pwProcPickerSlot] || '프로젝트 지정'}</strong>
+                <button type="button" class="sb-icon-btn-xs" id="pw-proc-picker-close">✕</button>
+              </div>
+              <div class="sb-cpm-chip-list" style="max-height:130px; overflow-y:auto;">
+                ${allProjs.length === 0
+                  ? `<span class="sb-muted-sm">선택할 다른 프로젝트가 없습니다.</span>`
+                  : allProjs.map((p) => `<button type="button" class="sb-cpm-para-chip" data-pwp-assign-proj="${esc(p.id)}">🚀 ${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="sb-cpm-section" style="margin:0;">
+            <div class="sb-cpm-sec-title">📋 전체 업무 절차 단계 (${orderedTasks.length}단계)</div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0;">
+              ${orderedTasks.length === 0
+                ? `<span class="sb-muted-sm">아직 등록된 업무 절차 단계가 없습니다. 아래에서 첫 단계를 추가하세요.</span>`
+                : orderedTasks.map((st, idx) => {
+                    const na = getNa(st);
+                    const sName = String(st.name || '').replace(/\.md$/i, '');
+                    return `${idx > 0 ? `<span class="wf2d-axis-lbl" style="font-size:0.9rem;">→</span>` : ''}<button type="button" class="sb-cpm-para-chip${st.completed ? ' active' : ''}" data-pwp-open-doc="${esc(st.id)}" title="클릭하여 속성 열기"><span>${st.completed ? '✓' : `[${idx + 1}]`} <b>${esc(na ? `▶ ${na}` : sName)}</b>${na ? ` <small style="opacity:0.7;">(${esc(sName)})</small>` : ''}</span></button>`;
+                  }).join('')}
+            </div>
+            <form id="pw-proc-add-step-form" style="display:flex; gap:6px; flex-wrap:wrap;">
+              <input type="text" id="pw-proc-step-title" class="edit-input input-sm" style="flex:1; min-width:160px;" placeholder="새 절차 단계 할일(결과) 제목...">
+              <input type="text" id="pw-proc-step-na" class="edit-input input-sm" style="flex:1; min-width:160px;" placeholder="⚡ 1:1 다음 행동 (선택)...">
+              <button type="submit" class="sb-btn-primary-sm">＋ 절차 단계 추가</button>
+            </form>
+          </div>
+        </div>
+      `;
+
+      container.querySelector('#pw-proc-save-purpose')?.addEventListener('click', () => {
+        const val = String(container.querySelector('#pw-proc-purpose')?.value || '').trim();
+        proj.processPurpose = val;
+        if (!proj.summary) proj.summary = val;
+        Store.persistParaEntities();
+        hooks.saveAndRender();
+        hooks.showToast('💾 프로젝트 업무 목적이 저장되었습니다.');
+      });
+
+      container.querySelectorAll('[data-pwp-open-doc]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const doc = Store.findNodeAndParent(el.getAttribute('data-pwp-open-doc'))?.node;
+          if (doc) hooks.openCardProps?.(doc);
+        });
+      });
+
+      container.querySelectorAll('[data-pwp-open-proj]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = el.getAttribute('data-pwp-open-proj');
+          if (pid && ctx.canvas) renderProjectDetailView(ctx.canvas, pid, { onBack: ctx.onBack, onOpenProjectModal: ctx.onOpenProjectModal });
+        });
+      });
+
+      container.querySelectorAll('[data-pwp-pick]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const slot = el.getAttribute('data-pwp-pick');
+          pwProcPickerSlot = pwProcPickerSlot === slot ? null : slot;
+          rerender();
+        });
+      });
+
+      container.querySelector('#pw-proc-picker-close')?.addEventListener('click', () => {
+        pwProcPickerSlot = null;
+        rerender();
+      });
+
+      container.querySelectorAll('[data-pwp-clear]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const dir = el.getAttribute('data-pwp-clear');
+          if (dir === 'parent') Store.setProjectParent(proj.id, '');
+          else if (dir === 'prev' && proj.prevProjectId) {
+            const oldP = Store.findParaEntity(proj.prevProjectId);
+            if (oldP && oldP.nextProjectId === proj.id) oldP.nextProjectId = '';
+            proj.prevProjectId = '';
+            Store.persistParaEntities();
+          } else if (dir === 'next' && proj.nextProjectId) {
+            const oldN = Store.findParaEntity(proj.nextProjectId);
+            if (oldN && oldN.prevProjectId === proj.id) oldN.prevProjectId = '';
+            proj.nextProjectId = '';
+            Store.persistParaEntities();
+          }
+          hooks.saveAndRender();
+          rerender();
+        });
+      });
+
+      container.querySelectorAll('[data-pwp-assign-proj]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.pwpAssignProj;
+          const target = Store.findParaEntity(targetId);
+          if (!target || !pwProcPickerSlot) return;
+          if (pwProcPickerSlot === 'parent') {
+            Store.setProjectParent(proj.id, target.id);
+          } else if (pwProcPickerSlot === 'prev') {
+            if (proj.prevProjectId) {
+              const oldP = Store.findParaEntity(proj.prevProjectId);
+              if (oldP && oldP.nextProjectId === proj.id) oldP.nextProjectId = '';
+            }
+            proj.prevProjectId = target.id;
+            target.nextProjectId = proj.id;
+            Store.persistParaEntities();
+          } else if (pwProcPickerSlot === 'next') {
+            if (proj.nextProjectId) {
+              const oldN = Store.findParaEntity(proj.nextProjectId);
+              if (oldN && oldN.prevProjectId === proj.id) oldN.prevProjectId = '';
+            }
+            proj.nextProjectId = target.id;
+            target.prevProjectId = proj.id;
+            Store.persistParaEntities();
+          }
+          pwProcPickerSlot = null;
+          hooks.saveAndRender();
+          hooks.showToast('🔀 프로젝트 업무 프로세스가 연결되었습니다.');
+          rerender();
+        });
+      });
+
+      container.querySelector('[data-pwp-focus-add]')?.addEventListener('click', () => {
+        container.querySelector('#pw-proc-step-title')?.focus();
+      });
+
+      container.querySelector('#pw-proc-add-step-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = String(container.querySelector('#pw-proc-step-title')?.value || '').trim();
+        const na = String(container.querySelector('#pw-proc-step-na')?.value || '').trim();
+        if (!title) return;
+        const created = createProjectCard(proj, { title, cardRole: 'T' });
+        if (created) {
+          if (na) Store.addNextActionToDoc(created, { text: na, context: '@PC', time: '@30분', energy: '@중간' });
+          const lastStep = orderedTasks[orderedTasks.length - 1];
+          if (lastStep && lastStep.id !== created.id) {
+            lastStep.nextStepId = created.id;
+            created.prevStepId = lastStep.id;
+            Store.touchNode(lastStep);
+            Store.touchNode(created);
+            Store.persistFS();
+          }
+          hooks.saveAndRender();
+          hooks.showToast(`🔀 "${title}" 절차 단계가 추가·연결되었습니다.`);
+          rerender();
+        }
+      });
     }
 
     // ---- Tab 1: Project Structure & Hierarchical Cards Tree ----

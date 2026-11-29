@@ -1,0 +1,7 @@
+{
+  "port": 4820,
+  "firebaseApiKey": "YOUR_FIREBASE_WEB_API_KEY",
+  "firebaseAuthDomain": "YOUR_PROJECT_ID.firebaseapp.com",
+  "firebaseProjectId": "YOUR_PROJECT_ID",
+  "allowedEmail": "your-email@gmail.com"
+}

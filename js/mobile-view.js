@@ -4,12 +4,25 @@
   const MOBILE_LAYOUT_KEY = 'brainOS_mobile_layout_v1';
   const MOBILE_MODE_OVERRIDE_KEY = 'brainOS_mobile_mode_override_v1';
 
+  // Share the exact same view-option keys as desktop dashboard so settings stay in sync
+  const TOP3_OPTS_KEY = 'brainOS_top3_meta_opts_v1';
+  const TODAY_TASK_OPTS_KEY = 'brainOS_today_task_meta_opts_v1';
+  const INBOX_OPTS_KEY = 'brainOS_inbox_meta_opts_v1';
+  const PROJ_OPTS_KEY = 'brainOS_proj_view_opts_v1';
+  const COLLAPSED_PROJ_KEY = 'brainOS_collapsed_proj_ids_v1';
+
+  const DEFAULT_TOP3_OPTS = { parentCard: true, subCards: true, project: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
+  const DEFAULT_TODAY_TASK_OPTS = { parentCard: false, subCards: false, project: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
+  const DEFAULT_INBOX_OPTS = { project: true, nextAction: true, energy: true, urgent: true, period: true, role: true, snippet: false };
+  const DEFAULT_PROJ_OPTS = { level: true, code: true, progress: true, dday: true, status: true, linkedCount: true, overdue: true };
+
   const DEFAULT_MOBILE_MODULES = [
     { id: 'quickmemo', icon: '📝', name: '빠른 메모', visible: true },
     { id: 'top3', icon: '⭐', name: '핵심 3가지', visible: true },
     { id: 'today', icon: '📌', name: '오늘 할일', visible: true },
     { id: 'inbox', icon: '📥', name: '수신함', visible: true },
     { id: 'projects', icon: '🚀', name: '프로젝트', visible: true },
+    { id: 'gantt', icon: '📊', name: '간트차트', visible: true },
     { id: 'calendar', icon: '📅', name: '구글 캘린더', visible: true },
     { id: 'wiki', icon: '🏡', name: '나만의 위키', visible: true },
     { id: 'markdown', icon: '✍️', name: '마크다운 편집기', visible: true }
@@ -28,6 +41,32 @@
   function getTodayYMD() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function loadJsonOpts(key, defaults) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) return { ...defaults, ...JSON.parse(raw) };
+    } catch (_) {}
+    return { ...defaults };
+  }
+
+  function saveJsonOpts(key, obj) {
+    try { localStorage.setItem(key, JSON.stringify(obj)); } catch (_) {}
+  }
+
+  function loadCollapsedProjSet() {
+    try {
+      const raw = localStorage.getItem(COLLAPSED_PROJ_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+
+  function saveCollapsedProjSet(set) {
+    try { localStorage.setItem(COLLAPSED_PROJ_KEY, JSON.stringify(Array.from(set))); } catch (_) {}
   }
 
   function getPrimaryNextAction(doc) {
@@ -84,9 +123,186 @@
     return narrow || ua;
   }
 
+  // ---- Lightweight Markdown Renderer for Mobile Reader (supports headings, tables, checklists, code, [[wiki links]]) ----
+  function renderSimpleMarkdown(mdText) {
+    const raw = String(mdText || '');
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    let inCode = false;
+    let codeBuf = [];
+    let inList = null; // 'ul' | 'ol'
+    let inTable = false;
+    let tableRows = [];
+
+    const inlineFmt = (str) => {
+      let s = esc(str);
+      // Inline code
+      s = s.replace(/`([^`]+)`/g, '<code class="sbm-md-code">$1</code>');
+      // Wiki links [[Title]]
+      s = s.replace(/\[\[([^\]]+)\]\]/g, (_, title) => {
+        const clean = title.split('|')[0].trim();
+        const label = (title.split('|')[1] || clean).trim();
+        return `<a href="#" class="sbm-wiki-link" data-m-wiki-title="${esc(clean)}">${esc(label)}</a>`;
+      });
+      // Markdown links [text](url)
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // Bold & Italic & Strike
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+      return s;
+    };
+
+    const flushList = () => {
+      if (inList) {
+        out.push(`</${inList}>`);
+        inList = null;
+      }
+    };
+
+    const flushTable = () => {
+      if (!inTable) return;
+      inTable = false;
+      if (tableRows.length) {
+        const head = tableRows[0];
+        const body = tableRows.slice(1).filter((r) => !r.every((c) => /^[-:\s]+$/.test(c)));
+        out.push('<div class="sbm-md-table-wrap"><table class="sbm-md-table"><thead><tr>'
+          + head.map((c) => `<th>${inlineFmt(c.trim())}</th>`).join('')
+          + '</tr></thead><tbody>'
+          + body.map((r) => '<tr>' + r.map((c) => `<td>${inlineFmt(c.trim())}</td>`).join('') + '</tr>').join('')
+          + '</tbody></table></div>');
+      }
+      tableRows = [];
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^```/.test(line.trim())) {
+        flushList();
+        flushTable();
+        if (inCode) {
+          out.push(`<pre class="sbm-md-pre"><code>${esc(codeBuf.join('\n'))}</code></pre>`);
+          inCode = false;
+          codeBuf = [];
+        } else {
+          inCode = true;
+          codeBuf = [];
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.push(line);
+        continue;
+      }
+
+      // Table row
+      if (/^\|.*\|$/.test(line.trim())) {
+        flushList();
+        inTable = true;
+        const cells = line.trim().slice(1, -1).split('|');
+        tableRows.push(cells);
+        continue;
+      } else if (inTable) {
+        flushTable();
+      }
+
+      if (!line.trim()) {
+        flushList();
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+        flushList();
+        out.push('<hr class="sbm-md-hr">');
+        continue;
+      }
+
+      // Headings
+      const hMatch = line.match(/^(#{1,6})\s+(.*)$/);
+      if (hMatch) {
+        flushList();
+        const lvl = hMatch[1].length;
+        out.push(`<h${lvl} class="sbm-md-h${lvl}">${inlineFmt(hMatch[2])}</h${lvl}>`);
+        continue;
+      }
+
+      // Blockquote
+      if (/^>\s?/.test(line)) {
+        flushList();
+        out.push(`<blockquote class="sbm-md-quote">${inlineFmt(line.replace(/^>\s?/, ''))}</blockquote>`);
+        continue;
+      }
+
+      // Checkbox list item
+      const chkMatch = line.match(/^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/);
+      if (chkMatch) {
+        if (inList !== 'ul') { flushList(); out.push('<ul class="sbm-md-ul">'); inList = 'ul'; }
+        const checked = chkMatch[1].toLowerCase() === 'x';
+        out.push(`<li class="sbm-md-chk-li">${checked ? '☑️' : '⬜'} ${inlineFmt(chkMatch[2])}</li>`);
+        continue;
+      }
+
+      // Unordered list
+      const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
+      if (ulMatch) {
+        if (inList !== 'ul') { flushList(); out.push('<ul class="sbm-md-ul">'); inList = 'ul'; }
+        out.push(`<li>${inlineFmt(ulMatch[1])}</li>`);
+        continue;
+      }
+
+      // Ordered list
+      const olMatch = line.match(/^\s*\d+\.\s+(.*)$/);
+      if (olMatch) {
+        if (inList !== 'ol') { flushList(); out.push('<ol class="sbm-md-ol">'); inList = 'ol'; }
+        out.push(`<li>${inlineFmt(olMatch[1])}</li>`);
+        continue;
+      }
+
+      flushList();
+      out.push(`<p class="sbm-md-p">${inlineFmt(line)}</p>`);
+    }
+
+    if (inCode) out.push(`<pre class="sbm-md-pre"><code>${esc(codeBuf.join('\n'))}</code></pre>`);
+    flushList();
+    flushTable();
+    return out.join('\n') || '<div class="sbm-empty">내용이 비어 있습니다.</div>';
+  }
+
+  // ---- UI State ----
   let activeTab = 'all'; // 'all' | moduleId
   let layoutEditorOpen = false;
   let mobileActive = false;
+  let openOptsPanel = ''; // '' | 'top3' | 'today' | 'inbox' | 'projects'
+  let mdSearchQuery = '';
+  let wikiSearchQuery = '';
+  let wikiCatTab = 'resources'; // 'resources' (기본 첫 화면) | 'uncategorized' | resourceId
+  let ganttProjFilter = '';
+  let ganttMaxLevel = 99;
+  let quickMemoToast = '';
+  let savedMainScrollTop = 0;
+  let savedWikiListScrollTop = 0;
+  let readerState = null; // { kind: 'md' | 'wiki' | 'local-md', id, title, content, mode: 'view'|'split'|'edit', history: [] }
+
+  function captureMobileScroll() {
+    const shell = document.getElementById('sb-mobile-shell');
+    if (!shell) return;
+    const mainEl = shell.querySelector('.sbm-main');
+    if (mainEl) savedMainScrollTop = mainEl.scrollTop;
+    const wikiList = shell.querySelector('[data-m-mod="wiki"] .sbm-scroll-list');
+    if (wikiList) savedWikiListScrollTop = wikiList.scrollTop;
+  }
+
+  function restoreMobileScroll() {
+    requestAnimationFrame(() => {
+      const shell = document.getElementById('sb-mobile-shell');
+      if (!shell) return;
+      const mainEl = shell.querySelector('.sbm-main');
+      if (mainEl) mainEl.scrollTop = savedMainScrollTop;
+      const wikiList = shell.querySelector('[data-m-mod="wiki"] .sbm-scroll-list');
+      if (wikiList) wikiList.scrollTop = savedWikiListScrollTop;
+    });
+  }
 
   function shouldShowMobile() {
     try {
@@ -124,9 +340,48 @@
     if (modalEl) modalEl.style.zIndex = '25000';
     if (global.BrainParaDashboard && typeof global.BrainParaDashboard.openCardProps === 'function') {
       global.BrainParaDashboard.openCardProps(doc);
-    } else if (typeof global.openMarkdownWindow === 'function') {
-      global.openMarkdownWindow(doc, 'view');
+    } else {
+      openMobileDocReader(doc, false);
     }
+  }
+
+  function openProjectPropsSafe(proj) {
+    if (!proj) return;
+    const modalEl = document.getElementById('para-entity-modal');
+    if (modalEl) modalEl.style.zIndex = '25000';
+    if (global.BrainParaDashboard && typeof global.BrainParaDashboard.openProjectModal === 'function') {
+      global.BrainParaDashboard.openProjectModal(proj, 'project');
+    }
+  }
+
+  function openMobileDocReader(doc, startEditing = false) {
+    if (!doc) return;
+    if (!readerState) captureMobileScroll();
+    readerState = {
+      kind: 'md',
+      id: doc.id,
+      title: String(doc.name || '제목 없음').replace(/\.md$/i, ''),
+      content: String(doc.summary || ''),
+      mode: startEditing ? 'split' : 'view',
+      history: []
+    };
+    renderMobileShell();
+  }
+
+  function openMobileWikiReader(page, pushHistory = false) {
+    if (!page) return;
+    if (!readerState) captureMobileScroll();
+    const prevHistory = (pushHistory && readerState) ? [...(readerState.history || []), { ...readerState, history: [] }] : [];
+    readerState = {
+      kind: 'wiki',
+      id: page.id,
+      title: page.title || '위키 문서',
+      icon: page.icon || '📘',
+      content: String(page.content || page.body || page.summary || ''),
+      mode: 'view',
+      history: prevHistory
+    };
+    renderMobileShell();
   }
 
   function quickCreateDoc({ title, body = '', role = 'T', isCore = false, forToday = false }) {
@@ -135,23 +390,29 @@
     const todayStr = getTodayYMD();
     const root = Store.state.fileSystem;
     if (!Array.isArray(root.children)) root.children = [];
-    let folder = root.children.find((c) => c.type === 'folder' && c.name === '일일 메모');
+    const folderName = role === 'R' ? '자료 메모' : '일일 메모';
+    let folder = root.children.find((c) => c.type === 'folder' && c.name === folderName);
     if (!folder) {
-      folder = Store.touchNode({ id: Store.genId(), type: 'folder', name: '일일 메모', icon: '📝', children: [] });
+      folder = Store.touchNode({ id: Store.genId(), type: 'folder', name: folderName, icon: role === 'R' ? '📚' : '📝', children: [] });
       root.children.unshift(folder);
     }
     if (!Array.isArray(folder.children)) folder.children = [];
 
     const cleanTitle = title.trim();
+    const icon = role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝');
+    const tag = role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`);
+    const customTags = role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함']);
+    const cardKind = role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note');
+
     const doc = Store.touchNode({
       id: Store.genId(),
       type: 'doc',
       name: cleanTitle.endsWith('.md') ? cleanTitle : `${cleanTitle}.md`,
-      icon: role === 'T' ? '☑️' : '📝',
-      tag: role === 'T' ? `#T #${todayStr}` : `#수신함 #${todayStr}`,
-      customTags: role === 'T' ? ['T'] : ['수신함'],
+      icon,
+      tag,
+      customTags,
       cardRole: role,
-      cardKind: role === 'T' ? 'task' : 'note',
+      cardKind,
       isTodayCore: Boolean(isCore),
       completed: false,
       startDate: forToday ? todayStr : '',
@@ -165,24 +426,375 @@
     return doc;
   }
 
-  function renderCardListItem(doc, { showPromoteToday = false } = {}) {
+  function renderCardMetaPills(doc, opts, todayStr) {
     const Store = global.BrainStore;
+    const pills = [];
     const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
     const primaryNa = getPrimaryNextAction(doc);
-    const rels = Store ? Store.getRelationsForNode(doc.id) : { projects: [] };
-    const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
-    const headline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
+
+    if (opts.project && Store) {
+      const rels = Store.getRelationsForNode(doc.id);
+      const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+      if (proj) pills.push(`<span class="sbm-pill is-proj">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
+    }
+    if (primaryNa && opts.nextAction !== false) {
+      pills.push(`<span class="sbm-pill is-out">🎯 ${esc(cleanTitle)}</span>`);
+    }
+    if (opts.role) {
+      const role = doc.cardRole || (doc.cardKind === 'task' ? 'T' : 'S');
+      const rLbl = role === 'T' ? '☑️ 할일(T)' : (role === 'R' ? '📚 자료(R)' : '📝 메모(S)');
+      pills.push(`<span class="sbm-pill">${rLbl}</span>`);
+    }
+    if (opts.urgent && doc.isUrgent) {
+      pills.push(`<span class="sbm-pill is-urgent">🔥 긴급</span>`);
+    }
+    if (opts.energy && doc.energyLevel) {
+      const eMap = { high: '⚡ 고에너지', medium: '🔋 보통', low: '🌙 저에너지' };
+      pills.push(`<span class="sbm-pill">${eMap[doc.energyLevel] || esc(doc.energyLevel)}</span>`);
+    }
+    if (opts.time && Number(doc.estimatedMinutes) > 0) {
+      pills.push(`<span class="sbm-pill">⏱ ${Number(doc.estimatedMinutes)}분</span>`);
+    }
+    if (opts.period && (doc.startDate || doc.endDate)) {
+      const pStr = doc.startDate && doc.endDate && doc.startDate !== doc.endDate
+        ? `${doc.startDate.slice(5)}~${doc.endDate.slice(5)}`
+        : (doc.endDate || doc.startDate).slice(5);
+      const isLate = doc.endDate && doc.endDate < todayStr && !doc.completed;
+      pills.push(`<span class="sbm-pill${isLate ? ' is-urgent' : ''}">📅 ${esc(pStr)}</span>`);
+    }
+    return pills.join('');
+  }
+
+  function renderCardHierarchyHtml(doc, opts) {
+    const Store = global.BrainStore;
+    if (!Store || (!opts.parentCard && !opts.subCards)) return '';
+    const rows = [];
+    if (opts.parentCard && doc.parentCardId) {
+      const pNode = Store.findNodeAndParent(doc.parentCardId)?.node;
+      if (pNode) {
+        rows.push(`<div class="sbm-hier-row" data-m-open="${esc(pNode.id)}">⬆️ 상위: ${esc(String(pNode.name || '').replace(/\.md$/i, ''))}</div>`);
+      }
+    }
+    if (opts.subCards && Array.isArray(doc.subCardIds) && doc.subCardIds.length > 0) {
+      const subs = doc.subCardIds
+        .map((sid) => Store.findNodeAndParent(sid)?.node)
+        .filter(Boolean);
+      subs.forEach((sub) => {
+        const subNa = getPrimaryNextAction(sub);
+        const subTitle = String(sub.name || '').replace(/\.md$/i, '');
+        rows.push(`<div class="sbm-hier-row is-sub" data-m-open="${esc(sub.id)}">↳ ${sub.completed ? '✓ ' : ''}${esc(subNa ? `▶ ${subNa} (${subTitle})` : subTitle)}</div>`);
+      });
+    }
+    return rows.length ? `<div class="sbm-hier-wrap">${rows.join('')}</div>` : '';
+  }
+
+  function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false } = {}) {
+    const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+    const primaryNa = getPrimaryNextAction(doc);
+    const headline = (opts.nextAction !== false && primaryNa) ? `▶ ${primaryNa}` : cleanTitle;
+    const isNaHead = Boolean(opts.nextAction !== false && primaryNa);
+    const metaHtml = renderCardMetaPills(doc, opts, todayStr);
+    const hierHtml = renderCardHierarchyHtml(doc, opts);
+    let snippetHtml = '';
+    if (opts.snippet && doc.summary) {
+      const plain = String(doc.summary).replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (plain) snippetHtml = `<div class="sbm-item-snip">${esc(plain)}</div>`;
+    }
     return `
       <div class="sbm-item" data-m-doc="${esc(doc.id)}">
         <button type="button" class="sbm-chk${doc.completed ? ' is-done' : ''}" data-m-done="${esc(doc.id)}" title="완료">${doc.completed ? '✓' : ''}</button>
         <div class="sbm-item-body" data-m-open="${esc(doc.id)}">
-          <div class="sbm-item-head${primaryNa ? ' is-na' : ''}">${esc(headline)}</div>
-          <div class="sbm-item-sub">
-            ${proj ? `<span class="sbm-pill is-proj">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>` : ''}
-            ${primaryNa ? `<span class="sbm-pill is-out">🎯 ${esc(cleanTitle)}</span>` : ''}
-          </div>
+          <div class="sbm-item-head${isNaHead ? ' is-na' : ''}">${esc(headline)}</div>
+          ${metaHtml ? `<div class="sbm-item-sub">${metaHtml}</div>` : ''}
+          ${snippetHtml}
+          ${hierHtml}
         </div>
         ${showPromoteToday ? `<button type="button" class="sbm-mini-btn" data-m-today="${esc(doc.id)}" title="오늘 할일로 이동">오늘</button>` : ''}
+      </div>
+    `;
+  }
+
+  function renderOptsPanelHtml(panelKey, opts, items) {
+    if (openOptsPanel !== panelKey) return '';
+    return `
+      <div class="sbm-opts-panel">
+        ${items.map((it) => `
+          <label class="sbm-opt-chk">
+            <input type="checkbox" data-m-opt-group="${esc(panelKey)}" data-m-opt-key="${esc(it.k)}"${opts[it.k] ? ' checked' : ''}>
+            <span>${esc(it.lbl)}</span>
+          </label>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function getProjectLevel(proj, allMap) {
+    let lv = 1;
+    let cur = proj;
+    const seen = new Set();
+    while (cur && cur.parentProjectId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const p = allMap.get(cur.parentProjectId);
+      if (!p) break;
+      lv++;
+      cur = p;
+    }
+    return lv;
+  }
+
+  function buildOrderedProjects(projects) {
+    const map = new Map(projects.map((p) => [p.id, p]));
+    const childrenMap = new Map();
+    projects.forEach((p) => {
+      const pid = (p.parentProjectId && map.has(p.parentProjectId)) ? p.parentProjectId : '__ROOT__';
+      if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+      childrenMap.get(pid).push(p);
+    });
+    const out = [];
+    const walk = (pid, depth) => {
+      const list = childrenMap.get(pid) || [];
+      list.forEach((p) => {
+        const kids = childrenMap.get(p.id) || [];
+        out.push({ proj: p, depth, childCount: kids.length });
+        walk(p.id, depth + 1);
+      });
+    };
+    walk('__ROOT__', 0);
+    return { out, map, childrenMap };
+  }
+
+  function renderMobileGanttHtml(activeProjects, todayStr) {
+    const Store = global.BrainStore;
+    if (!activeProjects.length) {
+      return `<div class="sbm-empty">표시할 진행 중인 프로젝트가 없습니다.</div>`;
+    }
+    const { out: orderedAll, map: projMap, childrenMap } = buildOrderedProjects(activeProjects);
+
+    // Filter by specific project (and its descendants) if selected
+    let visibleSet = null;
+    if (ganttProjFilter && projMap.has(ganttProjFilter)) {
+      visibleSet = new Set();
+      const collect = (id) => {
+        visibleSet.add(id);
+        (childrenMap.get(id) || []).forEach((c) => collect(c.id));
+      };
+      collect(ganttProjFilter);
+    }
+
+    const filtered = orderedAll.filter(({ proj, depth }) => {
+      if (visibleSet && !visibleSet.has(proj.id)) return false;
+      return (depth + 1) <= ganttMaxLevel;
+    });
+
+    // Build rows (Project + active tasks)
+    const rows = [];
+    let minDate = todayStr;
+    let maxDate = todayStr;
+    const extendRange = (d) => {
+      if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      if (d < minDate) minDate = d;
+      if (d > maxDate) maxDate = d;
+    };
+
+    const includedTaskIds = new Set();
+
+    filtered.forEach(({ proj, depth }) => {
+      const pStart = proj.startDate || todayStr;
+      const pEnd = proj.endDate || proj.dueDate || pStart;
+      extendRange(pStart);
+      extendRange(pEnd);
+      const linked = Store.getLinkedDocsForPara ? Store.getLinkedDocsForPara(proj.id) : [];
+      const tasks = linked.filter((d) => d && d.type === 'doc' && !d.completed && (d.cardRole === 'T' || d.cardKind === 'task' || d.startDate || d.endDate));
+      const firstOpenTask = tasks[0] || null;
+      const projNa = firstOpenTask ? (getPrimaryNextAction(firstOpenTask) || String(firstOpenTask.name || '').replace(/\.md$/i, '')) : '';
+
+      rows.push({
+        kind: 'project',
+        id: proj.id,
+        depth,
+        name: `${Store.getParaCode(proj)} ${proj.name}`,
+        nextAction: projNa,
+        taskCount: tasks.length,
+        start: pStart,
+        end: pEnd,
+        progress: Number(proj.progress || 0),
+        isMilestone: Boolean(proj.isMilestone)
+      });
+
+      tasks.forEach((t) => {
+        includedTaskIds.add(t.id);
+        const ts = t.startDate || t.endDate || pStart;
+        const te = t.endDate || t.startDate || ts;
+        extendRange(ts);
+        extendRange(te);
+        rows.push({
+          kind: 'task',
+          id: t.id,
+          depth: depth + 1,
+          name: String(t.name || '').replace(/\.md$/i, ''),
+          nextAction: getPrimaryNextAction(t),
+          start: ts,
+          end: te,
+          isMilestone: Boolean(t.isMilestone) || (ts === te && /마일스톤|milestone|발표|마감/i.test(t.name || ''))
+        });
+      });
+    });
+
+    // 프로젝트에 속하지 않은 단독 일정 할일도 전체 보기일 때 함께 표시
+    if (!ganttProjFilter) {
+      const standaloneTasks = Store.collectAllNodes(Store.state.fileSystem)
+        .filter((d) => d && d.type === 'doc' && !d.completed && !includedTaskIds.has(d.id) && (d.startDate || d.endDate) && (d.cardRole === 'T' || d.cardKind === 'task' || d.isSchedule))
+        .slice(0, 20);
+      standaloneTasks.forEach((t) => {
+        const ts = t.startDate || t.endDate;
+        const te = t.endDate || t.startDate;
+        extendRange(ts);
+        extendRange(te);
+        rows.push({
+          kind: 'task',
+          id: t.id,
+          depth: 0,
+          name: String(t.name || '').replace(/\.md$/i, ''),
+          nextAction: getPrimaryNextAction(t),
+          start: ts,
+          end: te,
+          isMilestone: Boolean(t.isMilestone)
+        });
+      });
+    }
+
+    const parseD = (ymd) => {
+      const [y, m, d] = ymd.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
+    };
+    const dayMs = 86400000;
+    const startDt = new Date(parseD(minDate).getTime() - 2 * dayMs);
+    const endDt = new Date(Math.max(parseD(maxDate).getTime() + 5 * dayMs, startDt.getTime() + 14 * dayMs));
+    const totalDays = Math.min(90, Math.max(14, Math.ceil((endDt - startDt) / dayMs) + 1));
+    const dayPx = 22;
+    const timelineW = totalDays * dayPx;
+
+    const days = [];
+    for (let i = 0; i < totalDays; i++) {
+      const dt = new Date(startDt.getTime() + i * dayMs);
+      const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      days.push({ ymd, label: `${dt.getMonth() + 1}/${dt.getDate()}`, isToday: ymd === todayStr, isSun: dt.getDay() === 0 });
+    }
+    const todayIdx = days.findIndex((d) => d.isToday);
+
+    const calcBar = (s, e) => {
+      const sOff = Math.floor((parseD(s) - startDt) / dayMs);
+      const eOff = Math.floor((parseD(e) - startDt) / dayMs);
+      const left = Math.max(0, sOff) * dayPx;
+      const span = Math.max(1, eOff - sOff + 1);
+      const width = Math.max(dayPx, span * dayPx);
+      return { left, width };
+    };
+
+    return `
+      <div class="sbm-gantt-controls">
+        <select id="sbm-gantt-proj-sel" class="sbm-select">
+          <option value="">전체 프로젝트</option>
+          ${orderedAll.map(({ proj, depth }) => `<option value="${esc(proj.id)}"${proj.id === ganttProjFilter ? ' selected' : ''}>${'· '.repeat(depth)}Lv.${depth + 1} ${esc(proj.name)}</option>`).join('')}
+        </select>
+        <select id="sbm-gantt-lv-sel" class="sbm-select">
+          <option value="1"${ganttMaxLevel === 1 ? ' selected' : ''}>Lv.1</option>
+          <option value="2"${ganttMaxLevel === 2 ? ' selected' : ''}>Lv.2</option>
+          <option value="3"${ganttMaxLevel === 3 ? ' selected' : ''}>Lv.3</option>
+          <option value="99"${ganttMaxLevel >= 99 ? ' selected' : ''}>전체</option>
+        </select>
+      </div>
+      <div class="sbm-gantt-scroll">
+        <div class="sbm-gantt-inner" style="min-width:${198 + timelineW}px;">
+          <div class="sbm-gantt-head">
+            <div class="sbm-gantt-sticky-col">프로젝트·할일 / 다음행동</div>
+            <div class="sbm-gantt-days" style="width:${timelineW}px;">
+              ${days.map((d, i) => `<div class="sbm-gantt-day${d.isToday ? ' is-today' : ''}${d.isSun ? ' is-sun' : ''}" style="width:${dayPx}px;">${i % 2 === 0 || d.isToday ? esc(d.label) : ''}</div>`).join('')}
+            </div>
+          </div>
+          ${rows.map((r) => {
+            const { left, width } = calcBar(r.start, r.end);
+            const barLabel = r.nextAction ? `▶ ${r.nextAction}` : r.name;
+            return `
+              <div class="sbm-gantt-row is-${r.kind}" data-m-gantt-kind="${r.kind}" data-m-gantt-id="${esc(r.id)}">
+                <div class="sbm-gantt-sticky-col" style="padding-left:${6 + r.depth * 10}px;">
+                  ${r.kind === 'project'
+                    ? `
+                      <div class="sbm-gantt-name">🚀 ${esc(r.name)} <span class="sbm-gantt-cnt">(${r.taskCount || 0})</span></div>
+                      ${r.nextAction ? `<div class="sbm-gantt-na">▶ ${esc(r.nextAction)}</div>` : `<div class="sbm-gantt-sub">다음행동 없음</div>`}
+                    `
+                    : `
+                      ${r.nextAction
+                        ? `<div class="sbm-gantt-na is-primary">▶ ${esc(r.nextAction)}</div><div class="sbm-gantt-sub">🎯 ${esc(r.name)}</div>`
+                        : `<div class="sbm-gantt-name">☑️ ${esc(r.name)}</div>`}
+                    `}
+                </div>
+                <div class="sbm-gantt-track" style="width:${timelineW}px;">
+                  ${todayIdx >= 0 ? `<div class="sbm-gantt-today-line" style="left:${todayIdx * dayPx + dayPx / 2}px;"></div>` : ''}
+                  ${r.isMilestone
+                    ? `<div class="sbm-gantt-diamond" style="left:${left + 4}px;" title="${esc(r.name)} (${esc(r.end)})">◆</div>`
+                    : `<div class="sbm-gantt-bar is-${r.kind}" style="left:${left}px;width:${width}px;"><span>${esc(barLabel)}</span></div>`}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderReaderOverlayHtml() {
+    if (!readerState) return '';
+    const isWiki = readerState.kind === 'wiki';
+    const isLocal = readerState.kind === 'local-md';
+    const mode = readerState.mode || 'view'; // 'view' | 'split' | 'edit'
+    const toolbarHtml = `
+      <div class="sbm-md-toolbar">
+        <button type="button" class="sbm-tb-btn" data-m-fmt="h1">H1</button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="h2">H2</button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="bold"><strong>B</strong></button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="chk">☑️</button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="ul">• 목록</button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="tbl">표</button>
+        <button type="button" class="sbm-tb-btn" data-m-fmt="wiki">[[위키]]</button>
+      </div>
+    `;
+    return `
+      <div class="sbm-reader-overlay" id="sbm-reader-overlay">
+        <header class="sbm-reader-bar">
+          <button type="button" class="sbm-top-btn" id="sbm-reader-back">${(readerState.history && readerState.history.length) ? '← 이전' : '✕ 닫기'}</button>
+          <div class="sbm-reader-title">${isWiki ? esc(readerState.icon || '📘') + ' ' : '📄 '}${esc(readerState.title)}</div>
+          <div class="sbm-reader-acts">
+            ${!isLocal ? `
+              <button type="button" class="sbm-top-btn${mode === 'view' ? ' active' : ''}" data-m-rmode="view" title="읽기 모드">📖</button>
+              <button type="button" class="sbm-top-btn${mode === 'split' ? ' active' : ''}" data-m-rmode="split" title="실시간 프리뷰 편집">🌓 프리뷰</button>
+              <button type="button" class="sbm-top-btn${mode === 'edit' ? ' active' : ''}" data-m-rmode="edit" title="전체 편집">✏️</button>
+            ` : ''}
+            ${readerState.kind === 'md' ? `<button type="button" class="sbm-top-btn" id="sbm-reader-props" title="카드 속성">⚙️</button>` : ''}
+            ${isLocal ? `<button type="button" class="sbm-top-btn active" id="sbm-reader-import">💾 저장</button>` : ''}
+          </div>
+        </header>
+        <div class="sbm-reader-body${mode === 'split' ? ' is-split' : ''}">
+          ${mode === 'split'
+            ? `
+              <div class="sbm-split-preview sbm-md-render" id="sbm-reader-live-preview">${renderSimpleMarkdown(readerState.content)}</div>
+              ${toolbarHtml}
+              <textarea id="sbm-reader-editor" class="sbm-split-ta" placeholder="마크다운을 입력하면 위 프리뷰에 실시간 반영됩니다...">${esc(readerState.content)}</textarea>
+              <div class="sbm-reader-edit-foot">
+                <button type="button" class="sbm-btn is-primary" id="sbm-reader-save">💾 변경사항 저장</button>
+              </div>
+            `
+            : mode === 'edit'
+              ? `
+                ${toolbarHtml}
+                <textarea id="sbm-reader-editor" class="sbm-reader-textarea">${esc(readerState.content)}</textarea>
+                <div class="sbm-reader-edit-foot">
+                  <button type="button" class="sbm-btn is-primary" id="sbm-reader-save">💾 변경사항 저장</button>
+                </div>
+              `
+              : `<div class="sbm-md-render" id="sbm-reader-render">${renderSimpleMarkdown(readerState.content)}</div>`
+          }
+        </div>
       </div>
     `;
   }
@@ -196,6 +808,12 @@
     const visibleMods = layout.filter((m) => m.visible);
     const todayStr = getTodayYMD();
 
+    const top3Opts = loadJsonOpts(TOP3_OPTS_KEY, DEFAULT_TOP3_OPTS);
+    const todayOpts = loadJsonOpts(TODAY_TASK_OPTS_KEY, DEFAULT_TODAY_TASK_OPTS);
+    const inboxOpts = loadJsonOpts(INBOX_OPTS_KEY, DEFAULT_INBOX_OPTS);
+    const projOpts = loadJsonOpts(PROJ_OPTS_KEY, DEFAULT_PROJ_OPTS);
+    const collapsedProjs = loadCollapsedProjSet();
+
     const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
     const coreDocs = allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed).slice(0, 3);
     const todayDocs = allDocs.filter((d) => {
@@ -204,14 +822,24 @@
       const e = d.endDate || '';
       if (s && e) return todayStr >= s && todayStr <= e;
       return s === todayStr || e === todayStr;
-    }).slice(0, 12);
-    const inboxDocs = Store.getUnassignedNodes().filter(isInboxDocAllowed).slice(0, 12);
-    const activeProjects = Store.getParaEntities('project', { onlyActive: true }).slice(0, 12);
-    const wikiPages = global.BrainWiki ? global.BrainWiki.getAllPages().slice(0, 10) : [];
-    const recentMd = allDocs
-      .filter((d) => /\.md$/i.test(d.name || ''))
-      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-      .slice(0, 8);
+    });
+    const inboxDocs = Store.getUnassignedNodes().filter(isInboxDocAllowed);
+    const activeProjects = Store.getParaEntities('project', { onlyActive: true });
+    const { out: orderedProjects, map: projMap } = buildOrderedProjects(activeProjects);
+
+    const allWikiPages = global.BrainWiki ? global.BrainWiki.getAllPages() : [];
+    const wikiQ = wikiSearchQuery.trim().toLowerCase();
+    const filteredWiki = wikiQ
+      ? allWikiPages.filter((p) => String(p.title || '').toLowerCase().includes(wikiQ) || String(p.content || p.summary || '').toLowerCase().includes(wikiQ))
+      : allWikiPages;
+
+    const mdQ = mdSearchQuery.trim().toLowerCase();
+    const allMdDocs = allDocs
+      .filter((d) => /\.md$/i.test(d.name || '') || d.cardKind === 'note' || d.cardKind === 'doc')
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    const filteredMd = mdQ
+      ? allMdDocs.filter((d) => String(d.name || '').toLowerCase().includes(mdQ) || String(d.summary || '').toLowerCase().includes(mdQ))
+      : allMdDocs;
 
     const modsToRender = activeTab === 'all'
       ? visibleMods
@@ -221,11 +849,15 @@
       if (mod.id === 'quickmemo') {
         return `
           <section class="sbm-card" data-m-mod="quickmemo">
-            <div class="sbm-card-head"><span>📝 빠른 메모</span></div>
-            <textarea id="sbm-qm-text" class="sbm-textarea" rows="2" placeholder="떠오른 생각·할일을 바로 적으세요..."></textarea>
-            <div class="sbm-qm-acts">
+            <div class="sbm-card-head">
+              <span>📝 빠른 메모</span>
+              ${quickMemoToast ? `<span class="sbm-toast-pill">${esc(quickMemoToast)}</span>` : ''}
+            </div>
+            <textarea id="sbm-qm-text" class="sbm-textarea sbm-textarea-lg" rows="6" placeholder="떠오른 생각·할일·자료를 편하게 길게 적으세요... (첫 줄이 제목이 됩니다)"></textarea>
+            <div class="sbm-qm-acts sbm-qm-acts-3">
               <button type="button" class="sbm-btn" id="sbm-qm-inbox">📥 수신함 저장</button>
-              <button type="button" class="sbm-btn is-primary" id="sbm-qm-today">📌 오늘 할일 저장</button>
+              <button type="button" class="sbm-btn is-primary" id="sbm-qm-today">📌 오늘할일 저장</button>
+              <button type="button" class="sbm-btn is-res" id="sbm-qm-res">📚 자료로 저장</button>
             </div>
           </section>
         `;
@@ -233,9 +865,21 @@
       if (mod.id === 'top3') {
         return `
           <section class="sbm-card" data-m-mod="top3">
-            <div class="sbm-card-head"><span>⭐ 오늘의 핵심 3가지</span><span class="sbm-cnt">${coreDocs.length}/3</span></div>
+            <div class="sbm-card-head">
+              <span>⭐ 오늘의 핵심 3가지</span>
+              <div class="sbm-head-right">
+                <span class="sbm-cnt">${coreDocs.length}/3</span>
+                <button type="button" class="sbm-mini-btn${openOptsPanel === 'top3' ? ' active' : ''}" data-m-toggle-opts="top3">⚙️ 속성</button>
+              </div>
+            </div>
+            ${renderOptsPanelHtml('top3', top3Opts, [
+              { k: 'parentCard', lbl: '상위카드' }, { k: 'subCards', lbl: '하위카드' },
+              { k: 'project', lbl: '프로젝트' }, { k: 'nextAction', lbl: '다음행동' },
+              { k: 'energy', lbl: '에너지' }, { k: 'urgent', lbl: '긴급' },
+              { k: 'time', lbl: '예상시간' }, { k: 'period', lbl: '기간' }
+            ])}
             <div class="sbm-list">
-              ${coreDocs.length ? coreDocs.map((d) => renderCardListItem(d)).join('') : `<div class="sbm-empty">오늘의 핵심이 비어 있습니다.</div>`}
+              ${coreDocs.length ? coreDocs.map((d) => renderCardListItem(d, top3Opts, todayStr)).join('') : `<div class="sbm-empty">오늘의 핵심이 비어 있습니다.</div>`}
             </div>
             <form class="sbm-add-row" id="sbm-core-add-form">
               <input type="text" id="sbm-core-add-inp" placeholder="핵심 할일 바로 추가...">
@@ -247,9 +891,21 @@
       if (mod.id === 'today') {
         return `
           <section class="sbm-card" data-m-mod="today">
-            <div class="sbm-card-head"><span>📌 오늘 할일</span><span class="sbm-cnt">${todayDocs.length}건</span></div>
+            <div class="sbm-card-head">
+              <span>📌 오늘 할일</span>
+              <div class="sbm-head-right">
+                <span class="sbm-cnt">${todayDocs.length}건</span>
+                <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
+              </div>
+            </div>
+            ${renderOptsPanelHtml('today', todayOpts, [
+              { k: 'parentCard', lbl: '상위카드' }, { k: 'subCards', lbl: '하위카드' },
+              { k: 'project', lbl: '프로젝트' }, { k: 'nextAction', lbl: '다음행동' },
+              { k: 'energy', lbl: '에너지' }, { k: 'urgent', lbl: '긴급' },
+              { k: 'time', lbl: '예상시간' }, { k: 'period', lbl: '기간' }
+            ])}
             <div class="sbm-list">
-              ${todayDocs.length ? todayDocs.map((d) => renderCardListItem(d)).join('') : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`}
+              ${todayDocs.length ? todayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr)).join('') : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`}
             </div>
             <form class="sbm-add-row" id="sbm-today-add-form">
               <input type="text" id="sbm-today-add-inp" placeholder="오늘 할일 바로 추가...">
@@ -261,30 +917,98 @@
       if (mod.id === 'inbox') {
         return `
           <section class="sbm-card" data-m-mod="inbox">
-            <div class="sbm-card-head"><span>📥 수신함</span><span class="sbm-cnt">${inboxDocs.length}건</span></div>
-            <div class="sbm-list">
-              ${inboxDocs.length ? inboxDocs.map((d) => renderCardListItem(d, { showPromoteToday: true })).join('') : `<div class="sbm-empty">수신함이 비어 있습니다.</div>`}
+            <div class="sbm-card-head">
+              <span>📥 수신함</span>
+              <div class="sbm-head-right">
+                <span class="sbm-cnt">${inboxDocs.length}건</span>
+                <button type="button" class="sbm-mini-btn${openOptsPanel === 'inbox' ? ' active' : ''}" data-m-toggle-opts="inbox">⚙️ 속성</button>
+              </div>
+            </div>
+            ${renderOptsPanelHtml('inbox', inboxOpts, [
+              { k: 'project', lbl: '프로젝트' }, { k: 'nextAction', lbl: '다음행동' },
+              { k: 'role', lbl: '역할(T/R/S)' }, { k: 'urgent', lbl: '긴급' },
+              { k: 'energy', lbl: '에너지' }, { k: 'period', lbl: '기간' },
+              { k: 'snippet', lbl: '본문요약' }
+            ])}
+            <div class="sbm-list sbm-scroll-list">
+              ${inboxDocs.length ? inboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">수신함이 비어 있습니다.</div>`}
             </div>
           </section>
         `;
       }
       if (mod.id === 'projects') {
+        const isHiddenByCollapse = (p) => {
+          let cur = p;
+          const seen = new Set();
+          while (cur && cur.parentProjectId && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            if (collapsedProjs.has(cur.parentProjectId)) return true;
+            cur = projMap.get(cur.parentProjectId);
+          }
+          return false;
+        };
+        const visibleProjRows = orderedProjects.filter(({ proj }) => !isHiddenByCollapse(proj));
         return `
           <section class="sbm-card" data-m-mod="projects">
-            <div class="sbm-card-head"><span>🚀 프로젝트</span><span class="sbm-cnt">${activeProjects.length}개</span></div>
-            <div class="sbm-list">
-              ${activeProjects.length
-                ? activeProjects.map((p) => `
-                  <div class="sbm-proj-item" data-m-proj="${esc(p.id)}">
-                    <div class="sbm-proj-top">
-                      <strong>${esc(Store.getParaCode(p))} ${esc(p.name)}</strong>
-                      <span class="sbm-cnt">${Number(p.progress || 0)}%</span>
+            <div class="sbm-card-head">
+              <span>🚀 프로젝트</span>
+              <div class="sbm-head-right">
+                <span class="sbm-cnt">${activeProjects.length}개</span>
+                <button type="button" class="sbm-mini-btn${openOptsPanel === 'projects' ? ' active' : ''}" data-m-toggle-opts="projects">⚙️ 속성</button>
+              </div>
+            </div>
+            ${renderOptsPanelHtml('projects', projOpts, [
+              { k: 'level', lbl: '레벨' }, { k: 'code', lbl: '코드' },
+              { k: 'progress', lbl: '진행률' }, { k: 'dday', lbl: 'D-Day' },
+              { k: 'status', lbl: '상태' }, { k: 'linkedCount', lbl: '연결카드' },
+              { k: 'overdue', lbl: '지연경고' }
+            ])}
+            <div class="sbm-list sbm-scroll-list">
+              ${visibleProjRows.length
+                ? visibleProjRows.map(({ proj: p, depth, childCount }) => {
+                  const isCollapsed = collapsedProjs.has(p.id);
+                  const linkedCnt = Store.getLinkedDocsForPara ? Store.getLinkedDocsForPara(p.id).length : 0;
+                  const due = p.endDate || p.dueDate || '';
+                  let ddayHtml = '';
+                  if (projOpts.dday && due) {
+                    const diff = Math.round((new Date(due) - new Date(todayStr)) / 86400000);
+                    const dText = diff === 0 ? 'D-Day' : (diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`);
+                    ddayHtml = `<span class="sbm-pill${diff < 0 && projOpts.overdue ? ' is-urgent' : ''}">${dText}</span>`;
+                  }
+                  const statusMap = { active: '진행중', hold: '보류', completed: '완료' };
+                  return `
+                    <div class="sbm-proj-item" style="margin-left:${depth * 14}px;" data-m-proj="${esc(p.id)}">
+                      <div class="sbm-proj-top">
+                        <div class="sbm-proj-title-wrap">
+                          ${childCount > 0 ? `<button type="button" class="sbm-fold-btn" data-m-proj-fold="${esc(p.id)}">${isCollapsed ? '▸' : '▾'}</button>` : ''}
+                          ${projOpts.level ? `<span class="sbm-pill is-lv">Lv.${depth + 1}</span>` : ''}
+                          <strong>${projOpts.code ? `${esc(Store.getParaCode(p))} ` : ''}${esc(p.name)}</strong>
+                          ${isCollapsed && childCount > 0 ? `<span class="sbm-pill">+${childCount}</span>` : ''}
+                        </div>
+                        ${projOpts.progress ? `<span class="sbm-cnt">${Number(p.progress || 0)}%</span>` : ''}
+                      </div>
+                      <div class="sbm-item-sub">
+                        ${projOpts.status ? `<span class="sbm-pill">${statusMap[p.status] || '진행중'}</span>` : ''}
+                        ${ddayHtml}
+                        ${projOpts.linkedCount ? `<span class="sbm-pill">🗂 ${linkedCnt}건</span>` : ''}
+                      </div>
+                      ${projOpts.progress ? `<div class="sbm-prog-bar"><div style="width:${Math.max(0, Math.min(100, Number(p.progress || 0)))}%"></div></div>` : ''}
                     </div>
-                    <div class="sbm-prog-bar"><div style="width:${Math.max(0, Math.min(100, Number(p.progress || 0)))}%"></div></div>
-                  </div>
-                `).join('')
+                  `;
+                }).join('')
                 : `<div class="sbm-empty">진행 중인 프로젝트가 없습니다.</div>`}
             </div>
+          </section>
+        `;
+      }
+      if (mod.id === 'gantt') {
+        return `
+          <section class="sbm-card" data-m-mod="gantt">
+            <div class="sbm-card-head">
+              <span>📊 간트차트</span>
+              <span class="sbm-cnt">좌우 스크롤</span>
+            </div>
+            ${renderMobileGanttHtml(activeProjects, todayStr)}
           </section>
         `;
       }
@@ -297,16 +1021,53 @@
         `;
       }
       if (mod.id === 'wiki') {
+        const resources = Store.getParaEntities('resource', { onlyActive: true });
+        const resourceWiki = filteredWiki.filter((p) => p.categoryId && p.categoryId !== 'uncategorized');
+        const uncatWiki = filteredWiki.filter((p) => !p.categoryId || p.categoryId === 'uncategorized');
+        const shownWiki = wikiCatTab === 'resources'
+          ? resourceWiki
+          : wikiCatTab === 'uncategorized'
+            ? uncatWiki
+            : filteredWiki.filter((p) => p.categoryId === wikiCatTab);
+
+        let wikiBodyHtml = '';
+        if (wikiCatTab === 'resources') {
+          const groups = new Map();
+          shownWiki.forEach((p) => {
+            const cat = p.category || '자료';
+            if (!groups.has(cat)) groups.set(cat, []);
+            groups.get(cat).push(p);
+          });
+          wikiBodyHtml = groups.size
+            ? Array.from(groups.entries()).map(([catName, list]) => `
+              <div class="sbm-wiki-group">
+                <div class="sbm-wiki-group-head">📁 ${esc(catName)} <span>(${list.length})</span></div>
+                <div class="sbm-chip-list">
+                  ${list.map((p) => `<button type="button" class="sbm-wiki-chip" data-m-wiki="${esc(p.id)}">${esc(p.icon || '📘')} ${esc(p.title)}</button>`).join('')}
+                </div>
+              </div>
+            `).join('')
+            : `<div class="sbm-empty">자료로 분류된 위키 문서가 없습니다. 미분류 탭을 확인하거나 문서에 자료를 연결해 보세요.</div>`;
+        } else {
+          wikiBodyHtml = shownWiki.length
+            ? `<div class="sbm-chip-list">${shownWiki.map((p) => `<button type="button" class="sbm-wiki-chip" data-m-wiki="${esc(p.id)}">${esc(p.icon || '📘')} ${esc(p.title)}</button>`).join('')}</div>`
+            : `<div class="sbm-empty">일치하는 위키 문서가 없습니다.</div>`;
+        }
+
         return `
           <section class="sbm-card" data-m-mod="wiki">
             <div class="sbm-card-head">
               <span>🏡 나만의 위키</span>
-              <button type="button" class="sbm-mini-btn" id="sbm-open-wiki-full">전체 열기 →</button>
+              <span class="sbm-cnt">${shownWiki.length}개</span>
             </div>
-            <div class="sbm-chip-list">
-              ${wikiPages.length
-                ? wikiPages.map((p) => `<button type="button" class="sbm-wiki-chip" data-m-wiki="${esc(p.id)}">${esc(p.icon || '📘')} ${esc(p.title)}</button>`).join('')
-                : `<div class="sbm-empty">위키 문서가 없습니다.</div>`}
+            <div class="sbm-wiki-tabs">
+              <button type="button" class="sbm-wiki-tab${wikiCatTab === 'resources' ? ' active' : ''}" data-m-wcat="resources">📚 자료별 분류 (${resourceWiki.length})</button>
+              <button type="button" class="sbm-wiki-tab${wikiCatTab === 'uncategorized' ? ' active' : ''}" data-m-wcat="uncategorized">📂 미분류 (${uncatWiki.length})</button>
+              ${resources.map((r) => `<button type="button" class="sbm-wiki-tab${wikiCatTab === r.id ? ' active' : ''}" data-m-wcat="${esc(r.id)}">${esc(r.name)}</button>`).join('')}
+            </div>
+            <input type="search" id="sbm-wiki-search" class="sbm-search-inp" value="${esc(wikiSearchQuery)}" placeholder="위키 문서 검색...">
+            <div class="sbm-scroll-list">
+              ${wikiBodyHtml}
             </div>
           </section>
         `;
@@ -315,18 +1076,25 @@
         return `
           <section class="sbm-card" data-m-mod="markdown">
             <div class="sbm-card-head">
-              <span>✍️ 마크다운 편집기</span>
-              <button type="button" class="sbm-mini-btn" id="sbm-new-md-btn">＋ 새 MD</button>
+              <span>✍️ 마크다운 파일</span>
+              <div class="sbm-head-right">
+                <label class="sbm-mini-btn" style="cursor:pointer;">
+                  📂 파일 열기
+                  <input type="file" id="sbm-md-file-input" accept=".md,.markdown,.txt" style="display:none;">
+                </label>
+                <button type="button" class="sbm-mini-btn is-accent" id="sbm-new-md-btn">＋ 새 MD</button>
+              </div>
             </div>
-            <div class="sbm-list">
-              ${recentMd.length
-                ? recentMd.map((d) => `
+            <input type="search" id="sbm-md-search" class="sbm-search-inp" value="${esc(mdSearchQuery)}" placeholder="마크다운 파일명·내용 검색...">
+            <div class="sbm-list sbm-scroll-list">
+              ${filteredMd.length
+                ? filteredMd.map((d) => `
                   <button type="button" class="sbm-md-row" data-m-open-md="${esc(d.id)}">
-                    <span>📝 ${esc(String(d.name || '').replace(/\.md$/i, ''))}</span>
-                    <span class="sbm-cnt">열기 →</span>
+                    <span class="sbm-md-name">📝 ${esc(String(d.name || '').replace(/\.md$/i, ''))}</span>
+                    <span class="sbm-cnt">읽기 →</span>
                   </button>
                 `).join('')
-                : `<div class="sbm-empty">최근 MD 문서가 없습니다.</div>`}
+                : `<div class="sbm-empty">마크다운 파일이 없습니다.</div>`}
             </div>
           </section>
         `;
@@ -334,14 +1102,44 @@
       return '';
     };
 
+    const authUser = global.BrainAuth?.getUser?.() || null;
+    const lastAcc = global.BrainAuth?.getLastAccount?.() || null;
+    const hasDrive = Boolean(global.BrainAuth?.hasDriveAccess?.());
+    const isInApp = Boolean(global.BrainAuth?.isInAppBrowser?.());
+    const signedInEmail = authUser?.email || (lastAcc && !lastAcc.isGuest ? lastAcc.email : '');
+
+    const isDarkTheme = (Store.getTheme ? Store.getTheme() : document.documentElement.dataset.theme) === 'dark';
+
     shell.innerHTML = `
       <header class="sbm-topbar">
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
+          <button type="button" class="sbm-top-btn" id="sbm-toggle-theme" title="${isDarkTheme ? '화이트(라이트) 화면으로 전환' : '다크 화면으로 전환'}">${isDarkTheme ? '☀️' : '🌙'}</button>
+          <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
+            ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
+          </button>
           <button type="button" class="sbm-top-btn${layoutEditorOpen ? ' active' : ''}" id="sbm-toggle-layout">⚙️ 배치</button>
           <button type="button" class="sbm-top-btn" id="sbm-switch-desktop">🖥️ PC</button>
         </div>
       </header>
+
+      ${isInApp ? `
+        <div class="sbm-auth-banner is-warn">
+          <span>⚠️ 카카오톡·네이버 등 인앱 브라우저에서는 Google 로그인이 차단됩니다. 메뉴에서 <strong>외부 브라우저(Chrome/Safari)</strong>로 열어 주세요.</span>
+        </div>
+      ` : (!authUser || !hasDrive) ? `
+        <div class="sbm-auth-banner">
+          <div class="sbm-auth-banner-txt">
+            ${authUser
+              ? `<strong>${esc(authUser.email)}</strong> · Drive/캘린더 재연결 필요`
+              : `<strong>Google 로그인</strong>하면 PC 데이터·Drive·캘린더가 자동 동기화됩니다`}
+          </div>
+          <div class="sbm-auth-banner-btns">
+            <button type="button" class="sbm-mini-btn is-accent" id="sbm-banner-login">${authUser ? '🔄 재연결' : '🔐 로그인'}</button>
+            <button type="button" class="sbm-mini-btn" id="sbm-banner-cfg">⚙️ 설정</button>
+          </div>
+        </div>
+      ` : ''}
 
       ${layoutEditorOpen ? `
         <div class="sbm-layout-editor">
@@ -374,15 +1172,51 @@
         <button type="button" class="sbm-nav-btn${activeTab === 'all' ? ' active' : ''}" data-m-tab="all">
           <span>🏠</span><small>전체</small>
         </button>
-        ${visibleMods.slice(0, 5).map((m) => `
+        ${visibleMods.map((m) => `
           <button type="button" class="sbm-nav-btn${activeTab === m.id ? ' active' : ''}" data-m-tab="${esc(m.id)}">
             <span>${m.icon}</span><small>${esc(m.name.replace(/\s.*/, ''))}</small>
           </button>
         `).join('')}
       </nav>
+
+      ${renderReaderOverlayHtml()}
     `;
 
-    // Bind top & nav controls
+    // ---- Top & Nav bindings ----
+    const openMobileAuthModal = () => {
+      if (global.BrainAppAuth?.openAuthModal) {
+        global.BrainAppAuth.openAuthModal();
+      } else {
+        const btn = document.getElementById('btn-google-auth');
+        if (btn) btn.click();
+      }
+    };
+    shell.querySelector('#sbm-toggle-theme')?.addEventListener('click', () => {
+      const cur = (Store.getTheme ? Store.getTheme() : document.documentElement.dataset.theme) === 'dark' ? 'dark' : 'light';
+      const next = cur === 'dark' ? 'light' : 'dark';
+      if (typeof Store.setTheme === 'function') {
+        Store.setTheme(next);
+      } else {
+        document.documentElement.dataset.theme = next;
+      }
+      const lbl = document.getElementById('theme-menu-label');
+      if (lbl) lbl.textContent = next === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환';
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-open-auth')?.addEventListener('click', openMobileAuthModal);
+    shell.querySelector('#sbm-banner-cfg')?.addEventListener('click', openMobileAuthModal);
+    shell.querySelector('#sbm-banner-login')?.addEventListener('click', () => {
+      const cfg = global.BrainAppAuth?.getFirebaseConfig?.();
+      if (!global.BrainAuth?.isConfigComplete?.(cfg)) {
+        openMobileAuthModal();
+        return;
+      }
+      if (global.BrainAppAuth?.login) {
+        global.BrainAppAuth.login();
+      } else {
+        openMobileAuthModal();
+      }
+    });
     shell.querySelector('#sbm-toggle-layout')?.addEventListener('click', () => {
       layoutEditorOpen = !layoutEditorOpen;
       renderMobileShell();
@@ -395,7 +1229,7 @@
       });
     });
 
-    // Layout editor bindings
+    // ---- Layout Editor bindings ----
     shell.querySelector('#sbm-le-reset')?.addEventListener('click', () => {
       saveMobileLayout(DEFAULT_MOBILE_MODULES.map((m) => ({ ...m })));
       renderMobileShell();
@@ -432,19 +1266,50 @@
       });
     });
 
-    // Quick memo & quick adds
-    shell.querySelector('#sbm-qm-inbox')?.addEventListener('click', () => {
+    // ---- View Options ("보기 속성") bindings ----
+    shell.querySelectorAll('[data-m-toggle-opts]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.mToggleOpts;
+        openOptsPanel = (openOptsPanel === k) ? '' : k;
+        renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-m-opt-group]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const grp = chk.dataset.mOptGroup;
+        const key = chk.dataset.mOptKey;
+        const map = {
+          top3: [TOP3_OPTS_KEY, DEFAULT_TOP3_OPTS],
+          today: [TODAY_TASK_OPTS_KEY, DEFAULT_TODAY_TASK_OPTS],
+          inbox: [INBOX_OPTS_KEY, DEFAULT_INBOX_OPTS],
+          projects: [PROJ_OPTS_KEY, DEFAULT_PROJ_OPTS]
+        };
+        const pair = map[grp];
+        if (!pair) return;
+        const cur = loadJsonOpts(pair[0], pair[1]);
+        cur[key] = chk.checked;
+        saveJsonOpts(pair[0], cur);
+        renderMobileShell();
+      });
+    });
+
+    // ---- Quick Memo (3 buttons: 수신함 / 오늘할일 / 자료) ----
+    const saveQuickMemo = (role, forToday, label) => {
       const val = String(shell.querySelector('#sbm-qm-text')?.value || '').trim();
       if (!val) return;
-      quickCreateDoc({ title: val.split('\n')[0].slice(0, 40), body: val, role: 'S', forToday: false });
+      quickCreateDoc({ title: val.split('\n')[0].slice(0, 50), body: val, role, forToday });
+      quickMemoToast = `✓ ${label}`;
       renderMobileShell();
-    });
-    shell.querySelector('#sbm-qm-today')?.addEventListener('click', () => {
-      const val = String(shell.querySelector('#sbm-qm-text')?.value || '').trim();
-      if (!val) return;
-      quickCreateDoc({ title: val.split('\n')[0].slice(0, 40), body: val, role: 'T', forToday: true });
-      renderMobileShell();
-    });
+      setTimeout(() => {
+        quickMemoToast = '';
+        const el = document.querySelector('.sbm-toast-pill');
+        if (el) el.remove();
+      }, 2200);
+    };
+    shell.querySelector('#sbm-qm-inbox')?.addEventListener('click', () => saveQuickMemo('S', false, '수신함 저장됨'));
+    shell.querySelector('#sbm-qm-today')?.addEventListener('click', () => saveQuickMemo('T', true, '오늘할일 저장됨'));
+    shell.querySelector('#sbm-qm-res')?.addEventListener('click', () => saveQuickMemo('R', false, '자료로 저장됨'));
+
     shell.querySelector('#sbm-core-add-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const val = String(shell.querySelector('#sbm-core-add-inp')?.value || '').trim();
@@ -460,9 +1325,10 @@
       renderMobileShell();
     });
 
-    // Card actions
+    // ---- Card Actions & Card Properties ----
     shell.querySelectorAll('[data-m-done]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const doc = Store.findNodeAndParent(btn.dataset.mDone)?.node;
         if (!doc) return;
         doc.completed = !doc.completed;
@@ -473,13 +1339,15 @@
       });
     });
     shell.querySelectorAll('[data-m-open]').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
         const doc = Store.findNodeAndParent(el.dataset.mOpen)?.node;
         if (doc) openCardPropsSafe(doc);
       });
     });
     shell.querySelectorAll('[data-m-today]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const doc = Store.findNodeAndParent(btn.dataset.mToday)?.node;
         if (!doc) return;
         Store.setCardRole(doc, 'T');
@@ -488,28 +1356,228 @@
       });
     });
 
-    // Wiki & MD launches
-    shell.querySelector('#sbm-open-wiki-full')?.addEventListener('click', () => {
-      if (typeof global.openPersonalWikiWindow === 'function') global.openPersonalWikiWindow();
+    // ---- Project Fold & Project Properties ----
+    shell.querySelectorAll('[data-m-proj-fold]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pid = btn.dataset.mProjFold;
+        const set = loadCollapsedProjSet();
+        if (set.has(pid)) set.delete(pid);
+        else set.add(pid);
+        saveCollapsedProjSet(set);
+        renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-m-proj]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const proj = Store.findNodeAndParent(el.dataset.mProj)?.node;
+        if (proj) openProjectPropsSafe(proj);
+      });
+    });
+
+    // ---- Gantt Chart bindings ----
+    shell.querySelector('#sbm-gantt-proj-sel')?.addEventListener('change', (e) => {
+      ganttProjFilter = e.target.value || '';
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-gantt-lv-sel')?.addEventListener('change', (e) => {
+      ganttMaxLevel = Number(e.target.value) || 99;
+      renderMobileShell();
+    });
+    shell.querySelectorAll('[data-m-gantt-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.dataset.mGanttId;
+        const kind = row.dataset.mGanttKind;
+        const node = Store.findNodeAndParent(id)?.node;
+        if (!node) return;
+        if (kind === 'project') openProjectPropsSafe(node);
+        else openCardPropsSafe(node);
+      });
+    });
+
+    // ---- Wiki Search & Built-in Reader ----
+    const wikiSearchEl = shell.querySelector('#sbm-wiki-search');
+    if (wikiSearchEl) {
+      wikiSearchEl.addEventListener('input', () => {
+        wikiSearchQuery = wikiSearchEl.value;
+        renderMobileShell();
+        const nextEl = shell.querySelector('#sbm-wiki-search');
+        if (nextEl) { nextEl.focus(); nextEl.setSelectionRange(nextEl.value.length, nextEl.value.length); }
+      });
+    }
+    shell.querySelectorAll('[data-m-wcat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        wikiCatTab = btn.dataset.mWcat || 'resources';
+        savedWikiListScrollTop = 0;
+        renderMobileShell();
+      });
     });
     shell.querySelectorAll('[data-m-wiki]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (typeof global.openPersonalWikiWindow === 'function') global.openPersonalWikiWindow(btn.dataset.mWiki, true);
+        const page = global.BrainWiki?.findPageById?.(btn.dataset.mWiki);
+        if (page) openMobileWikiReader(page, false);
       });
     });
+
+    // ---- Markdown Search, Local File Open & Built-in Reader ----
+    const mdSearchEl = shell.querySelector('#sbm-md-search');
+    if (mdSearchEl) {
+      mdSearchEl.addEventListener('input', () => {
+        mdSearchQuery = mdSearchEl.value;
+        renderMobileShell();
+        const nextEl = shell.querySelector('#sbm-md-search');
+        if (nextEl) { nextEl.focus(); nextEl.setSelectionRange(nextEl.value.length, nextEl.value.length); }
+      });
+    }
     shell.querySelector('#sbm-new-md-btn')?.addEventListener('click', () => {
       const doc = quickCreateDoc({ title: `새 메모 ${todayStr}`, role: 'S', forToday: false });
-      if (doc && typeof global.openMarkdownWindow === 'function') global.openMarkdownWindow(doc, 'split');
-      renderMobileShell();
+      if (doc) openMobileDocReader(doc, true);
     });
     shell.querySelectorAll('[data-m-open-md]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const doc = Store.findNodeAndParent(btn.dataset.mOpenMd)?.node;
-        if (doc && typeof global.openMarkdownWindow === 'function') global.openMarkdownWindow(doc, 'view');
+        if (doc) openMobileDocReader(doc, false);
       });
     });
+    shell.querySelector('#sbm-md-file-input')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        readerState = {
+          kind: 'local-md',
+          id: null,
+          title: file.name.replace(/\.md$/i, ''),
+          content: String(reader.result || ''),
+          editing: false,
+          history: []
+        };
+        renderMobileShell();
+      };
+      reader.readAsText(file, 'utf-8');
+    });
 
-    // Google Calendar mount
+    // ---- Built-in Reader / Editor Overlay bindings ----
+    if (readerState) {
+      const bindWikiLinksInPreview = (rootEl) => {
+        if (!rootEl) return;
+        rootEl.querySelectorAll('[data-m-wiki-title]').forEach((a) => {
+          a.addEventListener('click', (e) => {
+            e.preventDefault();
+            const title = a.dataset.mWikiTitle;
+            const page = global.BrainWiki?.findPageByTitle?.(title);
+            if (page) {
+              openMobileWikiReader(page, true);
+            } else {
+              const doc = global.BrainWiki?.findDocNodeByTitle?.(title);
+              if (doc) openMobileDocReader(doc, false);
+            }
+          });
+        });
+      };
+
+      shell.querySelector('#sbm-reader-back')?.addEventListener('click', () => {
+        if (readerState.history && readerState.history.length > 0) {
+          readerState = readerState.history.pop();
+          renderMobileShell();
+        } else {
+          readerState = null;
+          renderMobileShell();
+          restoreMobileScroll();
+        }
+      });
+
+      shell.querySelectorAll('[data-m-rmode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ta = shell.querySelector('#sbm-reader-editor');
+          if (ta) readerState.content = ta.value;
+          readerState.mode = btn.dataset.mRmode || 'view';
+          renderMobileShell();
+        });
+      });
+
+      // Live Preview sync while typing in split mode
+      const editorTa = shell.querySelector('#sbm-reader-editor');
+      const livePrev = shell.querySelector('#sbm-reader-live-preview');
+      if (editorTa) {
+        editorTa.addEventListener('input', () => {
+          readerState.content = editorTa.value;
+          if (livePrev) {
+            livePrev.innerHTML = renderSimpleMarkdown(editorTa.value);
+            bindWikiLinksInPreview(livePrev);
+          }
+        });
+      }
+
+      // Formatting toolbar buttons
+      shell.querySelectorAll('[data-m-fmt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ta = shell.querySelector('#sbm-reader-editor');
+          if (!ta) return;
+          const start = ta.selectionStart || 0;
+          const end = ta.selectionEnd || 0;
+          const sel = ta.value.slice(start, end);
+          const kind = btn.dataset.mFmt;
+          let ins = sel;
+          if (kind === 'h1') ins = `\n# ${sel || '제목'}`;
+          else if (kind === 'h2') ins = `\n## ${sel || '소제목'}`;
+          else if (kind === 'bold') ins = `**${sel || '강조'}**`;
+          else if (kind === 'chk') ins = `\n- [ ] ${sel || '할일'}`;
+          else if (kind === 'ul') ins = `\n- ${sel || '항목'}`;
+          else if (kind === 'tbl') ins = `\n| 항목 | 내용 |\n|---|---|\n| ${sel || '값1'} | 값2 |\n`;
+          else if (kind === 'wiki') ins = `[[${sel || '문서명'}]]`;
+          ta.value = ta.value.slice(0, start) + ins + ta.value.slice(end);
+          readerState.content = ta.value;
+          ta.focus();
+          ta.setSelectionRange(start + ins.length, start + ins.length);
+          if (livePrev) {
+            livePrev.innerHTML = renderSimpleMarkdown(ta.value);
+            bindWikiLinksInPreview(livePrev);
+          }
+        });
+      });
+
+      shell.querySelector('#sbm-reader-props')?.addEventListener('click', () => {
+        if (readerState.kind === 'md' && readerState.id) {
+          const doc = Store.findNodeAndParent(readerState.id)?.node;
+          if (doc) openCardPropsSafe(doc);
+        }
+      });
+      shell.querySelector('#sbm-reader-import')?.addEventListener('click', () => {
+        const doc = quickCreateDoc({ title: readerState.title || `가져온 문서 ${todayStr}`, body: readerState.content, role: 'R', forToday: false });
+        if (doc) {
+          readerState.kind = 'md';
+          readerState.id = doc.id;
+          renderMobileShell();
+        }
+      });
+      shell.querySelector('#sbm-reader-save')?.addEventListener('click', () => {
+        const ta = shell.querySelector('#sbm-reader-editor');
+        const nextText = ta ? ta.value : readerState.content;
+        readerState.content = nextText;
+        if (readerState.kind === 'md' && readerState.id) {
+          const doc = Store.findNodeAndParent(readerState.id)?.node;
+          if (doc) {
+            doc.summary = nextText;
+            Store.touchNode(doc);
+            Store.persistFS();
+          }
+        } else if (readerState.kind === 'wiki' && readerState.id) {
+          const page = global.BrainWiki?.findPageById?.(readerState.id);
+          if (page) {
+            page.content = nextText;
+            if ('summary' in page) page.summary = nextText;
+            Store.touchNode(page);
+            Store.persistFS();
+          }
+        }
+        readerState.mode = 'view';
+        renderMobileShell();
+      });
+      bindWikiLinksInPreview(shell.querySelector('#sbm-reader-overlay'));
+    }
+
+    // ---- Google Calendar mount ----
     const gcalHost = shell.querySelector('#sbm-gcal-host');
     if (gcalHost && global.BrainGoogleCalendar?.renderDashboardCalendarWidget) {
       global.BrainGoogleCalendar.renderDashboardCalendarWidget(gcalHost, {});
@@ -518,10 +1586,21 @@
 
   function initMobileView() {
     ensureShellElement();
-    const toggleBtn = document.getElementById('btn-toggle-mobile-view');
-    if (toggleBtn && !toggleBtn.dataset.bound) {
-      toggleBtn.dataset.bound = '1';
-      toggleBtn.addEventListener('click', () => setMobileMode(!mobileActive));
+    ['btn-toggle-mobile-view', 'btn-sidebar-mobile-view'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn && !btn.dataset.bound) {
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', () => setMobileMode(!mobileActive));
+      }
+    });
+    if (!document.body.dataset.sbmKeyBound) {
+      document.body.dataset.sbmKeyBound = '1';
+      document.addEventListener('keydown', (e) => {
+        if (e.altKey && !e.ctrlKey && !e.metaKey && String(e.key || '').toLowerCase() === 'm') {
+          e.preventDefault();
+          setMobileMode(!mobileActive);
+        }
+      });
     }
     if (shouldShowMobile()) {
       setTimeout(() => setMobileMode(true), 120);

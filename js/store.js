@@ -3557,6 +3557,276 @@
       addRelation({ sourceId: v24Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
     }
+
+    // Seed v2.5 Changelog MD Document into Personal Wiki
+    const v25Name = '세컨드브레인_v2.5_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v25Name)) {
+      const v25Content = [
+        '# 세컨드 브레인 v2.5 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.5**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.5: 프로젝트 대시보드 위젯의 8개 개수 제한을 제거하고 전체 목록을 스크롤로 탐색할 수 있도록 개선, 상위·하위 프로젝트 계층을 개별(▾/▸) 및 전체 접기/펼치기 지원',
+        ':::',
+        '',
+        '## v2.5 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 프로젝트 위젯 보기 개수 제한 해제 및 스크롤 탐색 | `homeProjList.slice(0, 8)` 제한을 제거하고 `.sb-proj-scroll-body` 스크롤 영역을 적용해 등록된 모든 프로젝트를 쭉 내려서 확인 가능 | 통과 |',
+        '| 2 | 상위·하위 프로젝트 계층 접기/펼치기 | 하위 프로젝트를 가진 상위 프로젝트에 `▾/▸` 접기·펼치기 버튼과 접힌 하위 개수(`+N`) 배지, 헤더 `전체 접기/펼치기` 버튼 추가(접힘 상태 `localStorage` 자동 저장) | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/para-dashboard.js` — 프로젝트 위젯 8개 제한 제거, `collapsedProjIds` 계층 접기/펼치기 및 전체 접기/펼치기 구현',
+        '- `css/style.css` — `.sb-proj-scroll-body`, `.sb-proj-fold-btn`, `.sb-proj-folded-cnt` 스타일 추가',
+        '- `js/store.js`, `index.html` — v2.5 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v25Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v25Name,
+        icon: '🚀',
+        wikiIcon: '🚀',
+        tag: '#v2.5 #업데이트 #프로젝트위젯 #계층접기 #스크롤',
+        customTags: ['v2.5', '업데이트', '프로젝트위젯', '계층접기', '스크롤'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.5: 프로젝트 위젯 개수 제한 해제(전체 스크롤 탐색) 및 상위·하위 프로젝트 계층 접기/펼치기 지원',
+        summary: v25Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v25Doc);
+      addRelation({ sourceId: v25Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.6 Changelog MD Document into Personal Wiki
+    const v26Name = '세컨드브레인_v2.6_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v26Name)) {
+      const v26Content = [
+        '# 세컨드 브레인 v2.6 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.6**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.6: 프로젝트 상세 워크스페이스에 🔀 업무 프로세스 탭 추가 — 프로젝트 단위 2D SVG 벡터(▲ 상위 프로젝트 · ◀ 이전 프로젝트 → ★ 현재 프로젝트 → ▶ 다음 프로젝트 · ▼ 내부 할일 절차 체인)와 프로젝트 목적 서술·즉시 절차 단계 추가 구현',
+        ':::',
+        '',
+        '## v2.6 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 프로젝트 전용 `🔀 업무 프로세스` 탭 신설 | `js/project-workspace.js`에 프로젝트 업무 목적 서술(`processPurpose`), 2D SVG 벡터(상위·이전·현재·다음 프로젝트 양방향 연결 + 내부 할일 절차 `[1]→[2]→[3]`), 전체 절차 흐름도 스트립 및 새 절차 단계 즉시 추가 폼 구현 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/project-workspace.js` — `renderProjectProcessTab()` 2D 프로젝트 업무 프로세스 탭 구현',
+        '- `js/store.js`, `index.html` — v2.6 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v26Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v26Name,
+        icon: '🔀',
+        wikiIcon: '🔀',
+        tag: '#v2.6 #업데이트 #프로젝트 #업무프로세스 #2D벡터',
+        customTags: ['v2.6', '업데이트', '프로젝트', '업무프로세스', '2D벡터'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.6: 프로젝트 상세에 🔀 업무 프로세스 탭 추가(상위/이전·다음 프로젝트 2D SVG 벡터 연결 + 내부 절차 체인 관리)',
+        summary: v26Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v26Doc);
+      addRelation({ sourceId: v26Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.7 Changelog MD Document into Personal Wiki
+    const v27Name = '세컨드브레인_v2.7_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v27Name)) {
+      const v27Content = [
+        '# 세컨드 브레인 v2.7 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.7**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.7: 모바일 화면 전면 업그레이드 — 내장 마크다운 파일 읽기/편집(로컬 .md 열기 포함) & 내장 위키 뷰어, 빠른 메모 확장 + 3단 저장(수신함/오늘할일/자료), 카드·프로젝트 속성 모달 연동, PC와 동기화되는 전체 보기 속성(⚙️ 속성), 모바일 간트차트 추가',
+        ':::',
+        '',
+        '## v2.7 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 모바일 마크다운 파일 읽기/편집 + 로컬 `.md` 열기 | `js/mobile-view.js`에 모바일 내장 마크다운 리더/편집기 오버레이(`.sbm-reader-overlay`), 전체 `.md` 검색, 스마트폰 로컬 `.md` 파일 불러오기 및 세컨드 브레인 저장 기능 구현 | 통과 |',
+        '| 2 | 모바일 나만의 위키 읽기/편집 | 모바일 화면 위키 검색 및 내장 위키 뷰어 구현(`[[위키링크]]` 탐색 + 뒤로가기 히스토리 + 모바일 편집 저장) | 통과 |',
+        '| 3 | 빠른 메모창 확대 + 3가지 저장 버튼 | 빠른 메모 입력창 높이 확대(`min-height: 145px`) 및 `📥 수신함 저장` / `📌 오늘할일 저장` / `📚 자료로 저장` 3개 버튼 제공 | 통과 |',
+        '| 4 | 카드·프로젝트 속성 모달 & 전체 보기 속성 | `BrainParaDashboard.openCardProps` / `openProjectModal`을 모바일에 노출해 카드·프로젝트 탭 시 속성 모달 표시, 핵심3가지·오늘할일·수신함·프로젝트마다 `⚙️ 속성` 패널(PC `localStorage` 키와 실시간 동기화) 추가 | 통과 |',
+        '| 5 | 모바일 간트차트 | `📊 간트차트` 모듈 추가(특정 프로젝트/레벨 필터, 좌우 스크롤 타임라인, 고정 항목/다음행동 열, 다이아몬드 마일스톤, 탭 시 속성 열기) 및 가로 스크롤 하단 내비게이션 적용 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/mobile-view.js` — 내장 MD/위키 리더, 빠른 메모 3단 저장, 보기 속성 패널, 모바일 간트차트, 카드/프로젝트 속성 연동',
+        '- `js/para-dashboard.js` — `openCardProps`/`openProjectModal`/`openProjectDetail` 전역 노출 및 모바일 자동 갱신 연동',
+        '- `css/style.css` — 모바일 오버레이, 간트차트, 3단 빠른 메모, 모바일 모달 반응형 스타일 추가',
+        '- `js/store.js`, `index.html` — v2.7 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v27Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v27Name,
+        icon: '📱',
+        wikiIcon: '📱',
+        tag: '#v2.7 #업데이트 #모바일 #마크다운 #위키 #간트차트',
+        customTags: ['v2.7', '업데이트', '모바일', '마크다운', '위키', '간트차트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.7: 모바일 내장 MD/위키 리더, 큰 빠른 메모(수신함/오늘할일/자료 3단 저장), 카드·프로젝트 속성 모달, 전체 보기 속성, 모바일 간트차트',
+        summary: v27Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v27Doc);
+      addRelation({ sourceId: v27Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.8 Changelog MD Document into Personal Wiki
+    const v28Name = '세컨드브레인_v2.8_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v28Name)) {
+      const v28Content = [
+        '# 세컨드 브레인 v2.8 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.8**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.8: 모바일 Google 로그인 팝업 탭 종료/취소 원인 해결(모바일 자동 signInWithRedirect + getRedirectResult + 인앱 브라우저 안내), 모바일 화면 상단 직접 로그인/계정 버튼 및 배너 추가, PC 화면 상단·사이드바·Alt+M 모바일 전환 버튼 강화',
+        ':::',
+        '',
+        '## v2.8 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 모바일 로그인 탭 종료/취소 원인 해결 | 모바일 브라우저에서 `signInWithPopup` 대신 현재 탭에서 안전하게 이동·복귀하는 `signInWithRedirect` + `getRedirectResult()`(Drive/Calendar OAuth 토큰 자동 저장 포함)로 전환하고, 카카오톡·네이버 등 인앱 브라우저 차단 시 외부 브라우저 안내 표시 | 통과 |',
+        '| 2 | 모바일 화면에서 바로 로그인 | 모바일 상단 바에 `🔐 로그인` / `🟢 계정` 버튼과 미로그인·재연결 배너를 추가하고 `#auth-modal`이 모바일 화면 최상단(`z-index: 26000`)에 반응형으로 열리도록 연동 | 통과 |',
+        '| 3 | PC → 모바일 전환 접근성 개선 | PC 상단 바 `📱 모바일 화면` 버튼 강조, 좌측 사이드바 하단에 `📱 모바일 화면으로 전환` 전용 버튼 추가 및 단축키 `Alt+M` 지원 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/auth.js` — `isMobileBrowser()`, `isInAppBrowser()`, `signInWithRedirect` + `getRedirectResult()` 토큰 복구 구현',
+        '- `js/app.js` — `window.BrainAppAuth` 노출 및 인증 상태 변경 시 모바일 화면 자동 갱신',
+        '- `js/mobile-view.js`, `index.html`, `css/style.css` — 모바일 로그인 UI/배너, PC 사이드바 모바일 전환 버튼, `Alt+M` 단축키 및 반응형 모달 스타일',
+        '- `js/store.js` — v2.8 나무위키 이력 시드 등록'
+      ].join('\n');
+      const v28Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v28Name,
+        icon: '🔐',
+        wikiIcon: '🔐',
+        tag: '#v2.8 #업데이트 #모바일로그인 #Redirect #OAuth',
+        customTags: ['v2.8', '업데이트', '모바일로그인', 'Redirect', 'OAuth'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.8: 모바일 Google 로그인 Redirect 전환(팝업 종료 해결), 모바일 직접 로그인 UI, PC→모바일 원클릭/Alt+M 전환',
+        summary: v28Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v28Doc);
+      addRelation({ sourceId: v28Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.9 Changelog MD Document into Personal Wiki
+    const v29Name = '세컨드브레인_v2.9_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v29Name)) {
+      const v29Content = [
+        '# 세컨드 브레인 v2.9 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.9**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.9: Google Calendar 양방향 동기화 정교화 — 구글 캘린더에서 삭제된 #구글캘린더 항목만 로컬에서 자동 삭제, 로컬 일정 → 구글 캘린더 전송 누락/오류 원인(조용한 catch, 시간 역전 400, 403 재인증 미트리거, 카드 역할 필터) 완전 수정',
+        ':::',
+        '',
+        '## v2.9 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 구글 캘린더에서 삭제된 `#구글캘린더` 일정 자동 정리 | 가져온 일정에 `#구글캘린더` 태그 및 `sourceGoogleCalendar: true` 부여, 동기화 시 구글 캘린더 목록(`remoteIdSet`)에 존재하지 않는 `#구글캘린더`/`#GoogleCalendar` 항목만 로컬에서 자동 삭제(일반 세컨드 브레인 할일은 보호) | 통과 |',
+        '| 2 | 내 일정 → 구글 캘린더 전송 누락 원인 해결 | 전송 중 `401/403` 권한 오류를 삼키던 `catch (_) {}` 제거해 자동 재동의 트리거, 같은 날 `endTime <= startTime` 400 오류 자동 보정(+60분), 날짜가 있는 모든 미완료 카드 전송(범위 `-30일 ~ +180일`, 최대 120건), 원격 삭제(404/410) 시 자동 재생성 및 실패 사유 토스트 표시 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/google-calendar.js` — `isGoogleCalendarImportedDoc`, `removeDocFromFileSystem`, 양방향 PUSH 오류 처리·시간 보정·`#구글캘린더` 삭제 동기화',
+        '- `js/store.js`, `index.html` — v2.9 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v29Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v29Name,
+        icon: '📅',
+        wikiIcon: '📅',
+        tag: '#v2.9 #업데이트 #구글캘린더 #양방향동기화',
+        customTags: ['v2.9', '업데이트', '구글캘린더', '양방향동기화'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.9: 구글 캘린더 삭제 동기화(#구글캘린더 전용) 및 내 일정 → 구글 캘린더 전송 버그 수정',
+        summary: v29Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v29Doc);
+      addRelation({ sourceId: v29Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v2.10 Changelog MD Document into Personal Wiki
+    const v210Name = '세컨드브레인_v2.10_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v210Name)) {
+      const v210Content = [
+        '# 세컨드 브레인 v2.10 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.10**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.10: 모바일 다크/라이트 화면 전환, 간트차트 프로젝트·할일·다음행동 동시 표시, 나만의 위키 자료별 분류 기본 첫 화면(미분류 분리) 및 문서 복귀 시 스크롤 위치 복원, 모바일 실시간 프리뷰 분할 MD 편집기 구현',
+        ':::',
+        '',
+        '## v2.10 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 모바일 다크/화이트 테마 전환 | 모바일 상단 바에 `🌙`/`☀️` 토글 버튼 추가, `BrainStore.getTheme/setTheme`과 PC 테마 메뉴 실시간 동기화 | 통과 |',
+        '| 2 | 간트차트 프로젝트·할일·다음행동 표시 | 모바일 간트차트 고정 열을 `198px`로 확장해 프로젝트(`🚀` + 할일 수 + `▶ 다음행동`), 할일(`▶ 다음행동` 강조 + `🎯 할일(결과)`), 프로젝트 미배정 단독 일정 할일까지 함께 표시 | 통과 |',
+        '| 3 | 나만의 위키 자료별 분류 기본 첫 화면 | PC(`js/personal-wiki.js`)와 모바일(`js/mobile-view.js`) 모두 기본 탭을 `📚 자료별 분류`로 설정하고 `📂 미분류`를 별도 탭으로 분리(사이드바 미분류 기본 접힘) | 통과 |',
+        '| 4 | 위키 문서 보기 후 원래 스크롤 위치 복원 | PC 위키 홈(`.dg-center`) 및 모바일 위키(`.sbm-main` + `.sbm-scroll-list`) 스크롤 위치를 저장했다가 문서 닫기/홈 복귀 시 즉시 복원 | 통과 |',
+        '| 5 | 모바일 PC형 실시간 프리뷰 MD 편집기 | 모바일 리더에 `📖 보기` / `🌓 프리뷰` / `✏️ 편집` 3모드와 서식 툴바(`H1`, `H2`, `B`, `체크`, `목록`, `표`, `[[위키]]`)를 추가해 입력 즉시 상단 프리뷰가 실시간 렌더링되도록 구현 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/personal-wiki.js` — `homeCatFilter = "resources"` 기본값, 미분류 분리, 홈/사이드바 스크롤 위치 복원',
+        '- `js/mobile-view.js` — 다크/라이트 토글, 간트차트 확장, 위키 자료/미분류 탭, 스크롤 복원, 실시간 프리뷰 분할 MD 편집기',
+        '- `css/style.css`, `js/store.js`, `index.html` — v2.10 스타일, 나무위키 이력 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v210Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v210Name,
+        icon: '✨',
+        wikiIcon: '✨',
+        tag: '#v2.10 #업데이트 #다크모드 #위키분류 #프리뷰편집 #간트차트',
+        customTags: ['v2.10', '업데이트', '다크모드', '위키분류', '프리뷰편집', '간트차트'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.10: 모바일 다크/라이트 토글, 간트차트 프로젝트·할일·다음행동 표시, 위키 자료별 기본 첫 화면 + 스크롤 복원, 모바일 실시간 프리뷰 MD 편집기',
+        summary: v210Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v210Doc);
+      addRelation({ sourceId: v210Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
     ensureArchivedProjectTemplates();
     return proj;
   }
