@@ -21182,3 +21182,669 @@ body.is-mobile-view #os-window {
 [data-theme="dark"] .sb-gantt-ms-lbl {
   color: #fcd34d;
 }
+
+/* ==========================================================================
+   v2.5: Unlimited Scrollable Projects Widget + Collapsible Hierarchy Levels
+   ========================================================================== */
+.sb-proj-scroll-body {
+  max-height: 440px;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding-right: 2px;
+}
+.sb-dash-widget.has-custom-h .sb-proj-scroll-body {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+}
+.sb-proj-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color, rgba(148, 163, 184, 0.35));
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-right: 2px;
+  padding: 0;
+}
+.sb-proj-fold-btn:hover {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: #6366f1;
+  color: #4f46e5;
+}
+.sb-proj-fold-spacer {
+  display: inline-block;
+  width: 14px;
+  flex-shrink: 0;
+}
+.sb-proj-fold-all-btn {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color, rgba(148, 163, 184, 0.4));
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  font-size: 0.67rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sb-proj-fold-all-btn:hover {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+  border-color: #6366f1;
+}
+.sb-proj-folded-cnt {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+  margin-left: 4px;
+}
+[data-theme="dark"] .sb-proj-folded-cnt {
+  color: #a5b4fc;
+}
+
+
+/* v2.7 Mobile View: Larger Quick Memo, 3-way Save, View Options, Built-in MD/Wiki Reader, Mobile Gantt & Modals */
+.sbm-textarea-lg {
+  min-height: 145px;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  padding: 11px 12px;
+  resize: vertical;
+}
+.sbm-qm-acts-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.sbm-qm-acts-3 .sbm-btn {
+  padding: 9px 4px;
+  font-size: 0.77rem;
+  white-space: nowrap;
+}
+.sbm-btn.is-res {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+[data-theme="dark"] .sbm-btn.is-res {
+  color: #6ee7b7;
+}
+.sbm-toast-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+.sbm-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sbm-mini-btn.active,
+.sbm-mini-btn.is-accent {
+  background: #4f46e5;
+  color: #ffffff;
+  border-color: #4f46e5;
+}
+.sbm-opts-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(99, 102, 241, 0.22);
+}
+.sbm-opt-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sbm-pill.is-urgent {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+.sbm-pill.is-lv {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+[data-theme="dark"] .sbm-pill.is-lv {
+  color: #a5b4fc;
+}
+.sbm-item-snip {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  color: var(--text-muted, #64748b);
+  line-height: 1.35;
+}
+.sbm-hier-wrap {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sbm-hier-row {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.12);
+}
+.sbm-hier-row.is-sub {
+  margin-left: 8px;
+}
+.sbm-scroll-list {
+  max-height: 360px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-proj-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sbm-fold-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: transparent;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sbm-search-inp {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  box-sizing: border-box;
+}
+.sbm-md-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 75%;
+}
+
+/* Horizontally scrollable bottom nav so all modules (including Gantt, Wiki, MD) are 1-tap reachable */
+.sbm-bottom-nav {
+  overflow-x: auto;
+  justify-content: flex-start !important;
+  gap: 4px;
+  padding: 6px 8px !important;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-bottom-nav .sbm-nav-btn {
+  flex: 0 0 auto;
+  min-width: 56px;
+  padding: 4px 6px;
+}
+
+/* Built-in Mobile Markdown / Wiki Reader & Editor Overlay */
+.sbm-reader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 15000;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-main, #f8fafc);
+  color: var(--text-primary, #0f172a);
+}
+.sbm-reader-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-surface, #ffffff);
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+  flex-shrink: 0;
+}
+.sbm-reader-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbm-reader-acts {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.sbm-reader-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-reader-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 62vh;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  box-sizing: border-box;
+  resize: none;
+}
+.sbm-reader-edit-foot {
+  padding-top: 10px;
+  display: flex;
+}
+.sbm-md-render {
+  font-size: 0.94rem;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.sbm-md-h1 { font-size: 1.35rem; margin: 12px 0 8px; border-bottom: 1px solid var(--border-color, #e2e8f0); padding-bottom: 4px; }
+.sbm-md-h2 { font-size: 1.15rem; margin: 12px 0 6px; }
+.sbm-md-h3 { font-size: 1.02rem; margin: 10px 0 4px; }
+.sbm-md-p { margin: 6px 0; }
+.sbm-md-ul, .sbm-md-ol { margin: 6px 0; padding-left: 20px; }
+.sbm-md-chk-li { list-style: none; margin-left: -14px; }
+.sbm-md-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid #4f46e5;
+  background: rgba(99, 102, 241, 0.08);
+  border-radius: 0 8px 8px 0;
+}
+.sbm-md-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.2);
+  font-size: 0.85em;
+}
+.sbm-md-pre {
+  padding: 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  overflow-x: auto;
+  font-size: 0.82rem;
+}
+.sbm-md-table-wrap { overflow-x: auto; margin: 8px 0; }
+.sbm-md-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.sbm-md-table th, .sbm-md-table td { border: 1px solid var(--border-color, #cbd5e1); padding: 6px 8px; text-align: left; }
+.sbm-md-table th { background: rgba(148, 163, 184, 0.14); }
+.sbm-wiki-link {
+  color: #4f46e5;
+  font-weight: 700;
+  text-decoration: underline;
+}
+[data-theme="dark"] .sbm-wiki-link { color: #93c5fd; }
+
+/* Mobile Gantt Chart */
+.sbm-gantt-controls {
+  display: flex;
+  gap: 6px;
+}
+.sbm-select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: inherit;
+  font-size: 0.8rem;
+}
+.sbm-gantt-scroll {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 380px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-gantt-head, .sbm-gantt-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-color, rgba(148, 163, 184, 0.22));
+}
+.sbm-gantt-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--bg-surface, #ffffff);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.sbm-gantt-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: 165px;
+  flex-shrink: 0;
+  padding: 6px;
+  background: var(--bg-surface, #ffffff);
+  border-right: 1px solid var(--border-color, #e2e8f0);
+  box-sizing: border-box;
+}
+.sbm-gantt-name {
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sbm-gantt-na {
+  font-size: 0.7rem;
+  color: #4f46e5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-theme="dark"] .sbm-gantt-na { color: #93c5fd; }
+.sbm-gantt-days {
+  display: flex;
+  align-items: center;
+}
+.sbm-gantt-day {
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 0.66rem;
+  padding: 5px 0;
+  color: var(--text-muted, #64748b);
+}
+.sbm-gantt-day.is-today { color: #ef4444; font-weight: 800; }
+.sbm-gantt-day.is-sun { color: #f87171; }
+.sbm-gantt-track {
+  position: relative;
+  min-height: 36px;
+  flex-shrink: 0;
+}
+.sbm-gantt-today-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(239, 68, 68, 0.7);
+  z-index: 1;
+}
+.sbm-gantt-bar {
+  position: absolute;
+  top: 7px;
+  height: 22px;
+  border-radius: 6px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: #4f46e5;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  z-index: 2;
+  box-sizing: border-box;
+}
+.sbm-gantt-bar.is-task {
+  background: #0ea5e9;
+}
+.sbm-gantt-diamond {
+  position: absolute;
+  top: 7px;
+  font-size: 1rem;
+  color: #f59e0b;
+  z-index: 2;
+  line-height: 1;
+}
+
+/* Ensure Card Properties & Project Properties Modals sit cleanly above Mobile Shell on phones */
+body.is-mobile-view #card-props-modal,
+body.is-mobile-view #para-entity-modal {
+  z-index: 25000 !important;
+  padding: 8px;
+}
+body.is-mobile-view #card-props-modal .modal-card,
+body.is-mobile-view #para-entity-modal .modal-card {
+  width: 96vw !important;
+  max-width: 96vw !important;
+  max-height: 92vh !important;
+  overflow-y: auto !important;
+}
+
+
+/* v2.8 Mobile Direct Login Banner, Auth Modal Overlay & Easy PC-to-Mobile Switch */
+.sbm-top-btn.is-auth-need {
+  background: #4f46e5;
+  color: #ffffff;
+  border-color: #4f46e5;
+}
+.sbm-top-btn.is-auth-ok {
+  border-color: rgba(16, 185, 129, 0.55);
+}
+.sbm-auth-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(79, 70, 229, 0.1);
+  border-bottom: 1px solid rgba(79, 70, 229, 0.25);
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+.sbm-auth-banner.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom-color: rgba(245, 158, 11, 0.4);
+  color: #92400e;
+}
+[data-theme="dark"] .sbm-auth-banner.is-warn {
+  color: #fde68a;
+}
+.sbm-auth-banner-txt {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.sbm-auth-banner-btns {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* Ensure Auth Modal & OS Login Screen sit cleanly above Mobile Shell */
+body.is-mobile-view #auth-modal,
+body.is-mobile-view #os-login-overlay {
+  z-index: 26000 !important;
+  padding: 8px;
+}
+body.is-mobile-view #auth-modal .modal-card {
+  width: 96vw !important;
+  max-width: 96vw !important;
+  max-height: 92vh !important;
+  overflow-y: auto !important;
+}
+
+/* Prominent PC -> Mobile Switch Buttons */
+.sb-mobile-switch-btn {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.16), rgba(14, 165, 233, 0.16)) !important;
+  border-color: rgba(99, 102, 241, 0.55) !important;
+  color: #4f46e5 !important;
+  font-weight: 800 !important;
+}
+[data-theme="dark"] .sb-mobile-switch-btn {
+  color: #c7d2fe !important;
+}
+.sb-mobile-switch-btn:hover {
+  background: linear-gradient(135deg, #4f46e5, #0ea5e9) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+.sb-sidebar-mobile-btn {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.14), rgba(14, 165, 233, 0.12));
+  color: #4f46e5;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+[data-theme="dark"] .sb-sidebar-mobile-btn {
+  color: #c7d2fe;
+}
+.sb-sidebar-mobile-btn:hover {
+  background: linear-gradient(135deg, #4f46e5, #0ea5e9);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+
+/* v2.10 Mobile Theme, Wiki Resource Tabs, Gantt Task+NextAction, Live Split MD Preview Editor */
+.sbm-wiki-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-wiki-tab {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: transparent;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sbm-wiki-tab.active {
+  background: #4f46e5;
+  color: #ffffff;
+  border-color: #4f46e5;
+}
+.sbm-wiki-group {
+  margin-bottom: 10px;
+}
+.sbm-wiki-group-head {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-secondary, #475569);
+  margin-bottom: 6px;
+  padding-left: 2px;
+}
+.sbm-wiki-group-head span {
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+}
+[data-theme="dark"] .sbm-wiki-group-head {
+  color: #cbd5e1;
+}
+
+/* Enhanced Mobile Gantt sticky column for Project + Task + Next Action */
+.sbm-gantt-sticky-col {
+  width: 198px !important;
+}
+.sbm-gantt-na.is-primary {
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.sbm-gantt-sub {
+  font-size: 0.68rem;
+  color: var(--text-muted, #64748b);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sbm-gantt-cnt {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+}
+
+/* Mobile Live Split Preview Markdown Editor */
+.sbm-reader-body.is-split {
+  padding: 8px 10px;
+  gap: 8px;
+  overflow: hidden;
+}
+.sbm-split-preview {
+  flex: 1;
+  min-height: 110px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-md-toolbar {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0;
+  flex-shrink: 0;
+}
+.sbm-tb-btn {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sbm-split-ta {
+  flex: 1;
+  min-height: 130px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  box-sizing: border-box;
+  resize: none;
+}
