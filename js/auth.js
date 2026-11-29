@@ -254,16 +254,23 @@
       unsubscribeAuth = null;
     }
 
-    if (firebaseApp) {
-      try {
-        await firebaseApp.delete();
-      } catch (_) {}
-      firebaseApp = null;
-      firebaseAuth = null;
-    }
+    const FIXED_APP_NAME = 'sb-auth-main';
+    const existingApp = Array.isArray(global.firebase.apps)
+      ? global.firebase.apps.find((a) => a && a.name === FIXED_APP_NAME)
+      : null;
 
-    const appName = `sb-auth-${Date.now()}`;
-    firebaseApp = global.firebase.initializeApp(cfg, appName);
+    if (existingApp) {
+      const exOpt = existingApp.options || {};
+      const exKey = `${exOpt.apiKey || ''}|${exOpt.authDomain || ''}|${exOpt.projectId || ''}`;
+      if (exKey === nextKey) {
+        firebaseApp = existingApp;
+      } else {
+        try { await existingApp.delete(); } catch (_) {}
+        firebaseApp = global.firebase.initializeApp(cfg, FIXED_APP_NAME);
+      }
+    } else {
+      firebaseApp = global.firebase.initializeApp(cfg, FIXED_APP_NAME);
+    }
     firebaseAuth = firebaseApp.auth();
     activeConfigKey = nextKey;
 
@@ -318,7 +325,18 @@
       throw new Error('먼저 아래에 Firebase 설정(apiKey, authDomain, projectId)을 입력하고 저장해 주세요.');
     }
 
-    await init(cfg, stateChangeCallback);
+    // 인앱 브라우저(카카오톡·네이버 등)는 Google OAuth 정책상 차단되므로 즉시 안내
+    if (isInAppBrowser()) {
+      throw new Error(
+        '카카오톡·네이버 등 인앱 브라우저에서는 Google 로그인이 차단됩니다. 우측 상단(또는 하단) 메뉴에서 [외부 브라우저(Chrome/Safari)로 열기]를 눌러 접속해 주세요.'
+      );
+    }
+
+    // 이미 같은 설정으로 초기화되어 있으면 await 없이 바로 진행 (모바일 브라우저 탭 제스처 유지!)
+    const nextKey = `${cfg.apiKey}|${cfg.authDomain}|${cfg.projectId}`;
+    if (!firebaseAuth || activeConfigKey !== nextKey) {
+      await init(cfg, stateChangeCallback);
+    }
 
     const provider = new global.firebase.auth.GoogleAuthProvider();
     if (options.requestDrive !== false) {
@@ -347,22 +365,15 @@
       provider.setCustomParameters(customParams);
     }
 
-    // 인앱 브라우저(카카오톡·네이버 등)는 Google OAuth 정책상 차단되므로 즉시 안내
-    if (isInAppBrowser()) {
-      throw new Error(
-        '카카오톡·네이버 등 인앱 브라우저에서는 Google 로그인이 차단됩니다. 우측 상단(또는 하단) 메뉴에서 [외부 브라우저(Chrome/Safari)로 열기]를 눌러 접속해 주세요.'
-      );
-    }
-
-    const preferRedirect = Boolean(options.useRedirect) || (isMobileBrowser() && !options.forcePopup);
-
-    if (preferRedirect) {
-      // 모바일 브라우저에서는 팝업 탭이 자동 종료되거나 window.opener가 끊기는 문제가 있어
-      // 현재 탭에서 안전하게 이동 후 복귀하는 signInWithRedirect를 사용합니다.
+    // 명시적으로 리다이렉트 요청 시에만 바로 redirect 사용
+    if (options.useRedirect) {
       await firebaseAuth.signInWithRedirect(provider);
       return null;
     }
 
+    // 최신 모바일 브라우저(Safari ITP / Chrome 3rd-party storage 차단)에서는
+    // github.io <-> firebaseapp.com 간 signInWithRedirect 세션이 유실될 수 있으므로
+    // 사용자 탭 제스처 안에서 signInWithPopup을 우선 시도하고, 팝업이 차단될 때만 redirect로 폴백합니다.
     try {
       const result = await firebaseAuth.signInWithPopup(provider);
       currentUser = formatFirebaseUser(result.user);

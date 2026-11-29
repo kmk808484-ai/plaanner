@@ -3827,6 +3827,49 @@
       addRelation({ sourceId: v210Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
     }
+
+    // Seed v2.11 Changelog MD Document into Personal Wiki
+    const v211Name = '세컨드브레인_v2.11_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v211Name)) {
+      const v211Content = [
+        '# 세컨드 브레인 v2.11 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v2.11**',
+        '',
+        ':::core',
+        '세컨드 브레인 v2.11: 모바일 Google 로그인 실패 근본 원인 수정 — Firebase App 이름을 매번 바뀌는 Date.now()에서 고정값(sb-auth-main)으로 변경해 LOCAL 세션·Redirect 복귀 상태 유실 해결, 사용자 탭 제스처 유지 팝업 우선 + 팝업 차단 시 자동 Redirect 폴백 적용',
+        ':::',
+        '',
+        '## v2.11 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | Firebase App 이름 고정 (`sb-auth-main`) | 기존 `sb-auth-${Date.now()}`로 인해 새로고침/리다이렉트 복귀 시 `getRedirectResult()`와 `LOCAL` 세션 키가 매칭되지 않던 치명적 버그 수정 | 통과 |',
+        '| 2 | 모바일 제스처 유지 팝업 우선 + Redirect 폴백 | 이미 초기화된 경우 불필요한 `await init()`을 생략해 모바일 브라우저 탭 제스처 안에서 `signInWithPopup` 실행(Safari ITP / Chrome 3rd-party 쿠키 차단 우회), 팝업 차단 시에만 `signInWithRedirect`로 자동 전환 | 통과 |',
+        '',
+        '## 수정된 파일',
+        '',
+        '- `js/auth.js` — 고정 `FIXED_APP_NAME = "sb-auth-main"` 및 모바일 제스처 보존 로그인 흐름',
+        '- `js/store.js`, `index.html` — v2.11 나무위키 이력 시드 등록 및 캐시 버전 갱신'
+      ].join('\n');
+      const v211Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v211Name,
+        icon: '🔑',
+        wikiIcon: '🔑',
+        tag: '#v2.11 #업데이트 #모바일로그인 #Firebase #버그수정',
+        customTags: ['v2.11', '업데이트', '모바일로그인', 'Firebase', '버그수정'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v2.11: Firebase App 이름 고정(sb-auth-main) + 모바일 탭 제스처 보존 로그인으로 모바일 로그인 유실 근본 수정',
+        summary: v211Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v211Doc);
+      addRelation({ sourceId: v211Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
     ensureArchivedProjectTemplates();
     return proj;
   }
