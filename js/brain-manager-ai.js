@@ -1,0 +1,718 @@
+(function (global) {
+  'use strict';
+
+  const SMART_PROVIDERS = {
+    gemini: {
+      label: 'Google Gemini',
+      models: [
+        { id: 'gemini-4-neon', label: 'Gemini Neon (추천)' },
+        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen' },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' }
+      ]
+    },
+    openai: {
+      label: 'OpenAI GPT',
+      models: [
+        { id: 'gpt-4.1', label: 'GPT-4.1' },
+        { id: 'gpt-4o', label: 'GPT-4o' },
+        { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' }
+      ]
+    },
+    anthropic: {
+      label: 'Anthropic Claude',
+      models: [
+        { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+        { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
+        { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' }
+      ]
+    }
+  };
+
+  const MANAGER_PREF_KEY = 'brainOS_ai_manager_pref_v2';
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getTodayYMD(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function loadManagerPref() {
+    const settings = global.BrainStore?.state?.settings || {};
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(MANAGER_PREF_KEY) || '{}') || {}; } catch (_) {}
+    let provider = saved.provider || settings.lastProvider || 'gemini';
+    if (!SMART_PROVIDERS[provider]) provider = 'gemini';
+    const models = SMART_PROVIDERS[provider].models;
+    const model = models.some((m) => m.id === saved.model) ? saved.model : models[0].id;
+    return { provider, model };
+  }
+
+  function saveManagerPref(provider, model) {
+    try { localStorage.setItem(MANAGER_PREF_KEY, JSON.stringify({ provider, model })); } catch (_) {}
+  }
+
+  function getApiKeyForProvider(provider) {
+    return String(global.BrainStore?.state?.settings?.apiKeys?.[provider] || '').trim();
+  }
+
+  function saveApiKeyForProvider(provider, key) {
+    const Store = global.BrainStore;
+    if (!Store || !Store.state?.settings) return;
+    if (!Store.state.settings.apiKeys) Store.state.settings.apiKeys = {};
+    Store.state.settings.apiKeys[provider] = String(key || '').trim();
+    Store.state.settings.lastProvider = provider;
+    Store.persistSettings?.();
+  }
+
+  function buildRichDbSnapshot() {
+    const Store = global.BrainStore;
+    if (!Store) return {};
+    const todayStr = getTodayYMD(0);
+    const weekday = ['일', '월', '화', '수', '목', '금', '토'][new Date().getDay()];
+
+    const projects = Store.getParaEntities('project', { onlyActive: true }).map((p) => ({
+      id: p.id,
+      code: Store.getParaCode(p),
+      name: p.name,
+      parentId: p.parentProjectId || '',
+      due: p.dueDate || p.endDate || '',
+      progress: Number(p.progress || 0)
+    }));
+    const areas = Store.getParaEntities('area', { onlyActive: true }).map((a) => ({ id: a.id, name: a.name }));
+    const resources = Store.getParaEntities('resource', { onlyActive: true }).map((r) => ({ id: r.id, name: r.name }));
+
+    const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+    const getNa = (d) => {
+      const open = (Array.isArray(d.nextActions) ? d.nextActions : []).find((a) => a && !a.done && String(a.text || '').trim());
+      return open ? String(open.text).trim() : '';
+    };
+    const packDoc = (d) => {
+      const rels = Store.getRelationsForNode(d.id);
+      return {
+        id: d.id,
+        title: String(d.name || '').replace(/\.md$/i, ''),
+        role: Store.getCardRole(d),
+        nextAction: getNa(d),
+        start: d.startDate || '',
+        end: d.endDate || '',
+        time: d.startTime || d.coreTime || '',
+        isCore: Boolean(d.isTodayCore),
+        projects: (rels.projects || []).map((x) => x.node?.id).filter(Boolean)
+      };
+    };
+
+    const activeTasks = allDocs
+      .filter((d) => !d.completed && (Store.getCardRole(d) === 'T' || Store.getCardRole(d) === 'M'))
+      .slice(0, 60)
+      .map(packDoc);
+
+    const inbox = Store.getUnassignedNodes()
+      .filter((n) => n && n.type === 'doc')
+      .slice(0, 35)
+      .map((d) => ({
+        id: d.id,
+        title: String(d.name || '').replace(/\.md$/i, ''),
+        role: Store.getCardRole(d),
+        nextAction: getNa(d),
+        snippet: String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+      }));
+
+    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, activeTasks, inbox };
+  }
+
+  function extractJsonBlock(text) {
+    const raw = String(text || '').trim();
+    const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenced ? fenced[1].trim() : raw;
+    const first = candidate.indexOf('{');
+    const last = candidate.lastIndexOf('}');
+    if (first >= 0 && last > first) return JSON.parse(candidate.slice(first, last + 1));
+    return JSON.parse(candidate);
+  }
+
+  async function callSmartLLM({ provider, model, apiKey, systemPrompt, messages }) {
+    if (!apiKey) {
+      throw new Error(`${SMART_PROVIDERS[provider]?.label || provider} API 키를 먼저 입력하고 저장해 주세요.`);
+    }
+
+    if (provider === 'gemini') {
+      const cleanModel = String(model || 'gemini-4-neon').replace(/^models\//i, '').trim();
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const contents = messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }]
+      }));
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`[${cleanModel}] ${data?.error?.message || `Gemini HTTP ${res.status}`}`);
+      const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+      if (!text) throw new Error('Gemini 응답이 비어 있습니다.');
+      return text;
+    }
+
+    if (provider === 'openai') {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: model || 'gpt-4.1',
+          temperature: 0.3,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'system', content: systemPrompt }, ...messages.map((m) => ({ role: m.role, content: m.content }))]
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`[${model}] ${data?.error?.message || `OpenAI HTTP ${res.status}`}`);
+      return data?.choices?.[0]?.message?.content || '';
+    }
+
+    if (provider === 'anthropic') {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: JSON.stringify({
+          model: model || 'claude-sonnet-4-20250514',
+          max_tokens: 4096,
+          temperature: 0.3,
+          system: systemPrompt,
+          messages: messages.map((m) => ({ role: m.role, content: m.content }))
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`[${model}] ${data?.error?.message || `Claude HTTP ${res.status}`}`);
+      return (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    }
+    throw new Error(`지원하지 않는 AI 제공자: ${provider}`);
+  }
+
+  // Conversational thread: [{ id, role: 'user'|'ai', text, model?, proposals?: [{ id, badge, title, summary, reason, actions, status: 'pending'|'accepted'|'rejected', logs?: [] }] }]
+  let thread = [];
+  let apiHistory = [];
+  let showSettingsBar = false;
+  let isBusy = false;
+
+  async function requestProposals(userPrompt, { provider, model, apiKey }) {
+    const db = buildRichDbSnapshot();
+    const systemPrompt = [
+      '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI 브레인 매니저입니다.',
+      '사용자의 요청에 대해 바로 DB를 덮어쓰지 않고, 사용자가 비교·선택할 수 있도록 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
+      '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
+      '',
+      '제안 작성 원칙:',
+      '- 각 제안은 명확한 전략 차이(예: [추천] 기존 프로젝트 배정 vs [대안] 신규 프로젝트 생성·단계 세분화 vs [간편] 오늘 핵심 즉시 배치)를 가지도록 구성하세요.',
+      '- 모든 할일(create_task)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
+      '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
+      '',
+      '허용된 actions 스키마:',
+      '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
+      '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
+      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "completed": false }',
+      '5) { "op": "assign_para", "docId": "기존카드ID", "paraType": "project|area|resource", "paraId": "엔티티ID", "paraName": "새로만든이름" }',
+      '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
+      '',
+      '반드시 아래 순수 JSON 형식으로만 응답하세요:',
+      '{',
+      '  "reply": "사용자에게 전하는 분석 및 코멘트 (한국어, 1~3문장)",',
+      '  "proposals": [',
+      '    {',
+      '      "badge": "추천",',
+      '      "title": "제안 제목 (간결하게)",',
+      '      "summary": "이 제안을 수락하면 DB에 일어나는 핵심 변화 요약",',
+      '      "reason": "이 방식을 추천하는 이유 1문장",',
+      '      "actions": [ ... ]',
+      '    }',
+      '  ]',
+      '}',
+      '',
+      '현재 Second Brain DB 스냅샷:',
+      JSON.stringify(db)
+    ].join('\n');
+
+    const msgs = [...apiHistory.slice(-8), { role: 'user', content: userPrompt }];
+    const raw = await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
+    const parsed = extractJsonBlock(raw);
+    if (!parsed || typeof parsed !== 'object') throw new Error('AI 응답 JSON을 해석하지 못했습니다.');
+    const proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).map((p, idx) => ({
+      id: `prop_${Date.now()}_${idx}`,
+      badge: p.badge || (idx === 0 ? '추천' : `안 ${idx + 1}`),
+      title: p.title || `제안 ${idx + 1}`,
+      summary: p.summary || '',
+      reason: p.reason || '',
+      actions: Array.isArray(p.actions) ? p.actions : [],
+      status: 'pending',
+      logs: []
+    }));
+
+    apiHistory.push({ role: 'user', content: userPrompt });
+    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: parsed.reply || '', proposals: proposals.map((p) => ({ title: p.title, summary: p.summary })) }) });
+    if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
+
+    return { reply: parsed.reply || '아래 제안 중 원하시는 안을 선택해 수락하거나, 다른 의견을 입력해 주세요.', proposals };
+  }
+
+  function executeActions(actions) {
+    const Store = global.BrainStore;
+    if (!Store || !Array.isArray(actions)) return { ok: false, logs: [] };
+    Store.saveStateForUndo?.();
+
+    const logs = [];
+    const createdProjByName = new Map();
+    const createdDocByTitle = new Map();
+
+    const getDailyFolder = () => {
+      const root = Store.state.fileSystem;
+      if (!Array.isArray(root.children)) root.children = [];
+      let f = root.children.find((c) => c.type === 'folder' && c.name === '일일 메모');
+      if (!f) {
+        f = Store.touchNode({ id: Store.genId(), type: 'folder', name: '일일 메모', icon: '📝', children: [] });
+        root.children.unshift(f);
+      }
+      if (!Array.isArray(f.children)) f.children = [];
+      return f;
+    };
+
+    const resolveParaId = (paraType, id, name) => {
+      if (id && Store.findParaEntity(id)) return id;
+      if (name) {
+        const clean = String(name).trim();
+        if (paraType === 'project' && createdProjByName.has(clean)) return createdProjByName.get(clean);
+        const found = Store.getParaEntities(paraType, { onlyActive: false }).find((e) => String(e.name || '').trim() === clean);
+        if (found) return found.id;
+      }
+      return '';
+    };
+
+    actions.forEach((act) => {
+      if (!act || !act.op) return;
+      if (act.op === 'create_project') {
+        const name = String(act.name || '').trim();
+        if (!name) return;
+        const proj = Store.declareParaEntity({
+          paraType: 'project',
+          name,
+          parentProjectId: act.parentProjectId || '',
+          dueDate: act.dueDate || '',
+          description: act.description || ''
+        });
+        if (proj) {
+          createdProjByName.set(name, proj.id);
+          logs.push(`🚀 새 프로젝트 생성: ${Store.getParaCode(proj)} ${proj.name}`);
+        }
+      } else if (act.op === 'update_project') {
+        const ent = Store.findParaEntity(act.projectId);
+        if (!ent) return;
+        const patch = {};
+        if (typeof act.progress === 'number') patch.progress = Math.max(0, Math.min(100, act.progress));
+        if (act.status) patch.status = act.status;
+        if (act.dueDate !== undefined) patch.dueDate = act.dueDate;
+        Store.updateParaEntity(ent.id, patch);
+        if (typeof act.parentProjectId === 'string') Store.setProjectParent?.(ent.id, act.parentProjectId);
+        logs.push(`🛠️ 프로젝트 수정: ${ent.name}`);
+      } else if (act.op === 'create_task') {
+        const title = String(act.title || '').trim();
+        if (!title) return;
+        const folder = getDailyFolder();
+        const todayStr = getTodayYMD(0);
+        const startDate = act.startDate || (act.isToday ? todayStr : '');
+        const endDate = act.endDate || startDate;
+        const naText = String(act.nextAction || '').trim();
+
+        let prevDoc = null;
+        if (act.prevStepTitle && createdDocByTitle.has(String(act.prevStepTitle).trim())) {
+          prevDoc = createdDocByTitle.get(String(act.prevStepTitle).trim());
+        }
+
+        const doc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: title.endsWith('.md') ? title : `${title}.md`,
+          icon: '☑️',
+          tag: `#T${startDate ? ` #${startDate}` : ''}`,
+          customTags: ['T'],
+          cardRole: 'T',
+          cardKind: 'task',
+          isTodayCore: Boolean(act.isCore),
+          isUrgent: Boolean(act.isUrgent),
+          isSchedule: Boolean(act.startTime),
+          completed: false,
+          startDate,
+          endDate,
+          startTime: act.startTime || '',
+          coreTime: act.startTime || '',
+          prevStepId: prevDoc ? prevDoc.id : '',
+          nextStepId: '',
+          nextActions: naText ? [{ id: Store.genId(), text: naText, done: false }] : [],
+          summary: `# ${title}\n\n${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
+          dailyDate: startDate || todayStr
+        });
+        if (prevDoc) {
+          prevDoc.nextStepId = doc.id;
+          Store.touchNode(prevDoc);
+        }
+        folder.children.unshift(doc);
+        createdDocByTitle.set(title, doc);
+
+        const pid = resolveParaId('project', act.projectId, act.projectName);
+        if (pid) {
+          const pEnt = Store.findParaEntity(pid);
+          Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: pEnt?.name || 'AI 배정' });
+          logs.push(`☑️ 할일 생성 + [${pEnt?.name}] 배정: ${title}${naText ? ` (▶ ${naText})` : ''}`);
+        } else {
+          logs.push(`☑️ 할일 생성: ${title}${naText ? ` (▶ ${naText})` : ''}`);
+        }
+        const aid = resolveParaId('area', act.areaId, act.areaName);
+        if (aid) Store.addRelation({ sourceId: doc.id, targetId: aid, type: 'area', label: 'AI 배정' });
+      } else if (act.op === 'update_task') {
+        const doc = Store.findNodeAndParent(act.docId)?.node;
+        if (!doc) return;
+        if (act.title) doc.name = act.title.endsWith('.md') ? act.title : `${act.title}.md`;
+        if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
+        if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
+        if (typeof act.completed === 'boolean') {
+          doc.completed = act.completed;
+          doc.completedAt = act.completed ? Date.now() : 0;
+        }
+        if (act.startDate !== undefined) doc.startDate = act.startDate;
+        if (act.endDate !== undefined) doc.endDate = act.endDate;
+        if (act.startTime !== undefined) { doc.startTime = act.startTime; doc.coreTime = act.startTime; }
+        if (act.nextAction) {
+          if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
+          const open = doc.nextActions.find((a) => a && !a.done);
+          if (open) open.text = act.nextAction;
+          else doc.nextActions.unshift({ id: Store.genId(), text: act.nextAction, done: false });
+        }
+        Store.touchNode(doc);
+        logs.push(`✏️ 할일 수정: ${String(doc.name || '').replace(/\.md$/i, '')}`);
+      } else if (act.op === 'assign_para') {
+        const doc = Store.findNodeAndParent(act.docId)?.node;
+        const pType = act.paraType || 'project';
+        const tid = resolveParaId(pType, act.paraId, act.paraName);
+        if (!doc || !tid) return;
+        const ent = Store.findParaEntity(tid);
+        const exists = (Store.state.relations || []).some((r) => r.type === pType && ((r.sourceId === doc.id && r.targetId === tid) || (r.sourceId === tid && r.targetId === doc.id)));
+        if (!exists) Store.addRelation({ sourceId: doc.id, targetId: tid, type: pType, label: ent?.name || 'AI 분류' });
+        logs.push(`🔗 분류 완료: "${String(doc.name || '').replace(/\.md$/i, '')}" → [${ent?.name || pType}]`);
+      } else if (act.op === 'create_resource_doc') {
+        const title = String(act.title || '').trim();
+        if (!title) return;
+        const folder = getDailyFolder();
+        const doc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: title.endsWith('.md') ? title : `${title}.md`,
+          icon: '📚',
+          tag: '#자료 #R',
+          customTags: ['자료', 'R'],
+          cardRole: 'R',
+          cardKind: 'doc',
+          summary: act.summary || `# ${title}\n\n`
+        });
+        folder.children.unshift(doc);
+        const rid = resolveParaId('resource', act.resourceId, act.resourceName);
+        if (rid) Store.addRelation({ sourceId: doc.id, targetId: rid, type: 'resource', label: 'AI 배정' });
+        const pid = resolveParaId('project', act.projectId, act.projectName);
+        if (pid) Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: 'AI 배정' });
+        logs.push(`📚 자료 생성: ${title}`);
+      }
+    });
+
+    Store.persistFS();
+    Store.persistRelations?.();
+    Store.persistParaEntities?.();
+    global.BrainParaDashboard?.renderAll?.();
+    if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+    return { ok: true, logs };
+  }
+
+  function formatActionPill(a) {
+    if (a.op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
+    if (a.op === 'update_project') return `🛠️ 프로젝트 수정`;
+    if (a.op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    if (a.op === 'update_task') return `✏️ 수정: ${a.title || a.nextAction || '일정/속성'}`;
+    if (a.op === 'assign_para') return `🔗 분류 → ${a.paraName || a.paraType}`;
+    if (a.op === 'create_resource_doc') return `📚 자료: ${a.title}`;
+    return a.op;
+  }
+
+  let modalEl = null;
+
+  function renderModalUi() {
+    const pref = loadManagerPref();
+    const curKey = getApiKeyForProvider(pref.provider);
+    const provSpec = SMART_PROVIDERS[pref.provider] || SMART_PROVIDERS.gemini;
+    const curModelObj = provSpec.models.find((m) => m.id === pref.model) || provSpec.models[0];
+    if (!curKey) showSettingsBar = true;
+
+    modalEl.innerHTML = `
+      <div class="aim-shell">
+        <header class="aim-header">
+          <div class="aim-header-left">
+            <div class="aim-avatar">✨</div>
+            <div>
+              <div class="aim-title">AI 브레인 매니저</div>
+              <div class="aim-subtitle">
+                <span class="aim-dot ${curKey ? 'is-ok' : 'is-err'}"></span>
+                <span>${esc(curModelObj.label)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="aim-header-acts">
+            <button type="button" class="aim-pill-btn${showSettingsBar ? ' active' : ''}" id="aim-toggle-cfg">⚙️ 모델·키</button>
+            <button type="button" class="aim-pill-btn" id="aim-reset-chat" title="새 대화 시작">↺ 새 대화</button>
+            <button type="button" class="aim-close-btn" id="aim-close">✕</button>
+          </div>
+        </header>
+
+        ${showSettingsBar ? `
+          <div class="aim-cfg-bar">
+            <select id="aim-provider" class="aim-select">
+              ${Object.entries(SMART_PROVIDERS).map(([k, v]) => `<option value="${k}"${k === pref.provider ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}
+            </select>
+            <select id="aim-model" class="aim-select">
+              ${provSpec.models.map((m) => `<option value="${esc(m.id)}"${m.id === pref.model ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}
+            </select>
+            <input type="password" id="aim-apikey" class="aim-key-inp" value="${esc(curKey)}" placeholder="${esc(provSpec.label)} API 키 붙여넣기...">
+            <button type="button" class="aim-save-key-btn" id="aim-save-key">저장</button>
+          </div>
+        ` : ''}
+
+        <div class="aim-feed" id="aim-feed">
+          ${thread.length === 0 ? `
+            <div class="aim-welcome">
+              <div class="aim-welcome-ico">🧠</div>
+              <h4>무엇을 정리해 드릴까요?</h4>
+              <p>요청하시면 현재 프로젝트·할일·수신함 DB를 분석해 <b>여러 가지 실행 제안</b>을 드립니다.<br>마음에 드는 안을 <b>수락</b>하거나, 다른 의견을 <b>리플라이</b>해 조율할 수 있어요.</p>
+              <div class="aim-preset-grid">
+                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 미분류 카드들을 분석해서 프로젝트·영역·자료로 분류하는 여러 가지 안을 제안해줘.">
+                  <span>📥</span><b>수신함 자동 분류 제안</b>
+                </button>
+                <button type="button" class="aim-preset-card" data-aim-preset="현재 진행 중인 할일과 마감일을 보고 오늘의 핵심 3가지를 선정하는 안을 제안해줘.">
+                  <span>⭐</span><b>오늘 핵심 3가지 제안</b>
+                </button>
+                <button type="button" class="aim-preset-card" data-aim-preset="마감이 지났거나 밀린 할일들의 일정을 재조정하는 여러 가지 전략을 제안해줘.">
+                  <span>📅</span><b>밀린 일정 재조정 제안</b>
+                </button>
+              </div>
+            </div>
+          ` : thread.map((msg) => {
+            if (msg.role === 'user') {
+              return `<div class="aim-msg is-user"><div class="aim-bubble is-user">${esc(msg.text)}</div></div>`;
+            }
+            return `
+              <div class="aim-msg is-ai">
+                <div class="aim-bubble is-ai">
+                  ${msg.model ? `<div class="aim-model-tag">✨ ${esc(msg.model)}</div>` : ''}
+                  <div class="aim-reply-txt">${esc(msg.text)}</div>
+                  ${(msg.proposals && msg.proposals.length > 0) ? `
+                    <div class="aim-proposals">
+                      ${msg.proposals.map((p) => `
+                        <div class="aim-prop-card is-${p.status}">
+                          <div class="aim-prop-top">
+                            <span class="aim-prop-badge">${esc(p.badge)}</span>
+                            <strong class="aim-prop-title">${esc(p.title)}</strong>
+                          </div>
+                          ${p.summary ? `<div class="aim-prop-summary">${esc(p.summary)}</div>` : ''}
+                          ${p.reason ? `<div class="aim-prop-reason">💡 ${esc(p.reason)}</div>` : ''}
+                          ${p.actions.length > 0 ? `
+                            <div class="aim-prop-actions-list">
+                              ${p.actions.map((a) => `<span class="aim-act-pill">${esc(formatActionPill(a))}</span>`).join('')}
+                            </div>
+                          ` : ''}
+                          <div class="aim-prop-foot">
+                            ${p.status === 'pending' ? `
+                              <button type="button" class="aim-btn-accept" data-aim-accept="${esc(msg.id)}::${esc(p.id)}">✅ 이 제안 수락</button>
+                              <button type="button" class="aim-btn-reject" data-aim-reject="${esc(msg.id)}::${esc(p.id)}">✕ 거절</button>
+                              <button type="button" class="aim-btn-reply" data-aim-quote="${esc(p.title)}">💬 수정 의견</button>
+                            ` : p.status === 'accepted' ? `
+                              <div class="aim-status-ok">✅ 수락되어 DB에 반영되었습니다 (${p.logs.length}건)</div>
+                              <div class="aim-exec-logs">${p.logs.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+                            ` : `
+                              <div class="aim-status-rej">✕ 거절된 제안입니다</div>
+                            `}
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+          ${isBusy ? `<div class="aim-msg is-ai"><div class="aim-bubble is-ai aim-loading">⏳ <b>${esc(curModelObj.label)}</b> 모델이 DB를 분석해 여러 제안을 준비하고 있습니다...</div></div>` : ''}
+        </div>
+
+        <form class="aim-composer" id="aim-form">
+          <textarea id="aim-input" class="aim-input" rows="2" placeholder="${thread.length ? '다른 의견이나 수정 요청을 리플라이하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 오늘 할일로 경쟁사 분석 넣고 프로젝트 알아서 배정해줘 (없으면 새로 만들어줘)'}"></textarea>
+          <button type="submit" class="aim-send-btn" id="aim-send"${isBusy ? ' disabled' : ''}>전송 ↑</button>
+        </form>
+      </div>
+    `;
+
+    // Scroll feed to bottom
+    const feedEl = modalEl.querySelector('#aim-feed');
+    if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
+
+    modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
+    modalEl.querySelector('#aim-toggle-cfg')?.addEventListener('click', () => { showSettingsBar = !showSettingsBar; renderModalUi(); });
+    modalEl.querySelector('#aim-reset-chat')?.addEventListener('click', () => { thread = []; apiHistory = []; renderModalUi(); });
+
+    modalEl.querySelector('#aim-provider')?.addEventListener('change', (e) => {
+      const nextP = e.target.value;
+      saveManagerPref(nextP, SMART_PROVIDERS[nextP]?.models[0]?.id || '');
+      renderModalUi();
+    });
+    modalEl.querySelector('#aim-model')?.addEventListener('change', (e) => {
+      const curP = modalEl.querySelector('#aim-provider')?.value || 'gemini';
+      saveManagerPref(curP, e.target.value);
+      renderModalUi();
+    });
+    modalEl.querySelector('#aim-save-key')?.addEventListener('click', () => {
+      const p = modalEl.querySelector('#aim-provider')?.value || 'gemini';
+      const m = modalEl.querySelector('#aim-model')?.value || SMART_PROVIDERS[p].models[0].id;
+      const k = modalEl.querySelector('#aim-apikey')?.value || '';
+      saveApiKeyForProvider(p, k);
+      saveManagerPref(p, m);
+      if (k.trim()) showSettingsBar = false;
+      renderModalUi();
+    });
+
+    const handleSend = async (promptText) => {
+      const text = String(promptText || '').trim();
+      if (!text || isBusy) return;
+      const curPref = loadManagerPref();
+      const keyField = modalEl.querySelector('#aim-apikey');
+      if (keyField && keyField.value.trim()) saveApiKeyForProvider(curPref.provider, keyField.value.trim());
+      const apiKey = getApiKeyForProvider(curPref.provider);
+      if (!apiKey) {
+        showSettingsBar = true;
+        thread.push({ id: `m_${Date.now()}`, role: 'ai', text: `⚠️ 먼저 상단 [⚙️ 모델·키]에서 ${SMART_PROVIDERS[curPref.provider].label} API 키를 입력하고 저장해 주세요.` });
+        renderModalUi();
+        return;
+      }
+
+      thread.push({ id: `u_${Date.now()}`, role: 'user', text });
+      isBusy = true;
+      renderModalUi();
+
+      try {
+        const res = await requestProposals(text, { provider: curPref.provider, model: curPref.model, apiKey });
+        const modelLabel = SMART_PROVIDERS[curPref.provider]?.models.find((m) => m.id === curPref.model)?.label || curPref.model;
+        thread.push({ id: `a_${Date.now()}`, role: 'ai', model: modelLabel, text: res.reply, proposals: res.proposals });
+      } catch (err) {
+        thread.push({ id: `e_${Date.now()}`, role: 'ai', text: `⚠️ API 오류: ${err?.message || String(err)}` });
+      } finally {
+        isBusy = false;
+        renderModalUi();
+      }
+    };
+
+    modalEl.querySelectorAll('[data-aim-preset]').forEach((b) => {
+      b.addEventListener('click', () => handleSend(b.dataset.aimPreset));
+    });
+
+    const inpEl = modalEl.querySelector('#aim-input');
+    inpEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        handleSend(inpEl.value);
+      }
+    });
+    modalEl.querySelector('#aim-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      handleSend(inpEl?.value || '');
+    });
+
+    // Accept / Reject / Quote-Reply handlers
+    modalEl.querySelectorAll('[data-aim-accept]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [mid, pid] = String(b.dataset.aimAccept || '').split('::');
+        const msg = thread.find((m) => m.id === mid);
+        const prop = msg?.proposals?.find((p) => p.id === pid);
+        if (!prop || prop.status !== 'pending') return;
+        const execRes = executeActions(prop.actions);
+        prop.status = 'accepted';
+        prop.logs = execRes.logs;
+        apiHistory.push({ role: 'user', content: `[사용자 선택] "${prop.title}" 제안을 수락하고 DB에 반영했습니다.` });
+        renderModalUi();
+      });
+    });
+    modalEl.querySelectorAll('[data-aim-reject]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [mid, pid] = String(b.dataset.aimReject || '').split('::');
+        const msg = thread.find((m) => m.id === mid);
+        const prop = msg?.proposals?.find((p) => p.id === pid);
+        if (!prop || prop.status !== 'pending') return;
+        prop.status = 'rejected';
+        apiHistory.push({ role: 'user', content: `[사용자 선택] "${prop.title}" 제안을 거절했습니다.` });
+        renderModalUi();
+      });
+    });
+    modalEl.querySelectorAll('[data-aim-quote]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (inpEl) {
+          inpEl.value = `"${b.dataset.aimQuote}" 제안에 대해: `;
+          inpEl.focus();
+        }
+      });
+    });
+  }
+
+  function openManagerModal() {
+    if (!modalEl) {
+      modalEl = document.createElement('div');
+      modalEl.id = 'sb-ai-manager-modal';
+      modalEl.className = 'modal-overlay';
+      modalEl.style.zIndex = '26500';
+      modalEl.addEventListener('click', (e) => { if (e.target === modalEl) modalEl.style.display = 'none'; });
+      document.body.appendChild(modalEl);
+    }
+    renderModalUi();
+    modalEl.style.display = 'flex';
+    setTimeout(() => modalEl.querySelector('#aim-input')?.focus(), 50);
+  }
+
+  function initManagerButton() {
+    const btn = document.getElementById('btn-open-ai-manager');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', openManagerModal);
+    }
+  }
+
+  global.BrainManagerAI = {
+    open: openManagerModal,
+    requestProposals,
+    executeActions,
+    buildRichDbSnapshot
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initManagerButton);
+  } else {
+    setTimeout(initManagerButton, 100);
+  }
+})(window);

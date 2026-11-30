@@ -700,7 +700,7 @@
 
       const body = $('sb-pd-tab-body');
       if (detailTab === 'cards') {
-        renderProjectCardsTab(body, proj, linkedDocs, rerender);
+        renderProjectCardsTab(body, proj, linkedDocs, rerender, { canvas, onBack, onOpenProjectModal });
       } else if (detailTab === 'process') {
         renderProjectProcessTab(body, proj, linkedDocs, rerender, { onBack, onOpenProjectModal, canvas });
       } else if (detailTab === 'next-actions') {
@@ -755,7 +755,12 @@
       const midBox = { x: 216, y: 90, w: 188, h: 62 };
       const rightBox = { x: 446, y: 95, w: 160, h: 52 };
 
-      const shownSteps = orderedTasks.slice(0, 4);
+      // 완료되지 않은 단계가 왼쪽에서 제일 먼저 보이고, 완료된 단계는 오른쪽으로 정렬되어 밀려남
+      const activeOrdered = [
+        ...orderedTasks.filter((t) => !t.completed),
+        ...orderedTasks.filter((t) => t.completed)
+      ];
+      const shownSteps = activeOrdered.slice(0, 4);
       const totalBottom = shownSteps.length + 1;
       const slotW = totalBottom >= 5 ? 108 : (totalBottom === 4 ? 128 : 142);
       const slotGap = totalBottom >= 5 ? 12 : 18;
@@ -785,10 +790,18 @@
         const isAdd = i >= shownSteps.length;
         svgParts.push(`<line x1="${sx}" y1="${busY}" x2="${sx}" y2="${subY - 3}" stroke="${isAdd ? 'rgba(148,163,184,0.45)' : '#10b981'}" stroke-width="1.4" ${isAdd ? 'stroke-dasharray="3 3"' : ''} marker-end="url(#${uid}_s)" />`);
       });
+      // 하위 단계는 기본 병렬(연결선 없음)이며, 실제로 nextStepId/prevStepId가 연결된 경우에만 화살표(→) 표시
       for (let i = 0; i < shownSteps.length - 1; i++) {
-        const x1 = rowX + i * (slotW + slotGap) + slotW;
-        const x2 = rowX + (i + 1) * (slotW + slotGap) - 3;
-        svgParts.push(`<line x1="${x1}" y1="${subY + subH / 2}" x2="${x2}" y2="${subY + subH / 2}" stroke="#10b981" stroke-width="1.5" marker-end="url(#${uid}_s)" />`);
+        const curSt = shownSteps[i];
+        const nextSt = shownSteps[i + 1];
+        const isSerialLinked = (curSt?.nextStepId && curSt.nextStepId === nextSt?.id)
+          || (nextSt?.prevStepId && nextSt.prevStepId === curSt?.id);
+        if (isSerialLinked && nextSt?.stepFlowMode !== 'parallel') {
+          const x1 = rowX + i * (slotW + slotGap) + slotW;
+          const x2 = rowX + (i + 1) * (slotW + slotGap) - 3;
+          const my = subY + subH / 2;
+          svgParts.push(`<line x1="${x1}" y1="${my}" x2="${x2}" y2="${my}" stroke="#10b981" stroke-width="1.5" marker-end="url(#${uid}_s)" />`);
+        }
       }
 
       // Top: Parent Project
@@ -888,8 +901,18 @@
             <div class="sb-wf2d-picker">
               <div class="sb-wf2d-picker-head">
                 <strong>${slotTitles[pwProcPickerSlot] || '프로젝트 지정'}</strong>
-                <button type="button" class="sb-icon-btn-xs" id="pw-proc-picker-close">✕</button>
+                <div style="display:flex; gap:5px;">
+                  ${(pwProcPickerSlot === 'parent' && parentProj) || (pwProcPickerSlot === 'prev' && prevProj) || (pwProcPickerSlot === 'next' && nextProj)
+                    ? `<button type="button" class="sb-btn-soft-sm" style="color:#dc2626;" data-pwp-clear="${esc(pwProcPickerSlot)}">✕ 지정 취소</button>` : ''}
+                  <button type="button" class="sb-icon-btn-xs" id="pw-proc-picker-close">✕</button>
+                </div>
               </div>
+              ${pwProcPickerSlot === 'next' ? `
+                <div style="display:flex; gap:6px; margin-bottom:6px;">
+                  <input type="text" id="pw-proc-new-next-proj" class="edit-input input-sm" style="flex:1;" placeholder="새 다음 프로젝트(동급) 이름 입력...">
+                  <button type="button" class="sb-btn-primary-sm" id="pw-proc-create-next-proj">＋ 다음 프로젝트 생성</button>
+                </div>
+              ` : ''}
               <div class="sb-cpm-chip-list" style="max-height:130px; overflow-y:auto;">
                 ${allProjs.length === 0
                   ? `<span class="sb-muted-sm">선택할 다른 프로젝트가 없습니다.</span>`
@@ -899,14 +922,15 @@
           ` : ''}
 
           <div class="sb-cpm-section" style="margin:0;">
-            <div class="sb-cpm-sec-title">📋 전체 업무 절차 단계 (${orderedTasks.length}단계)</div>
+            <div class="sb-cpm-sec-title">📋 전체 업무 절차 단계 (${orderedTasks.length}단계 · <code>→ 직렬</code> / <code>║ 병렬</code> 전환 및 해제 가능)</div>
             <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0;">
               ${orderedTasks.length === 0
                 ? `<span class="sb-muted-sm">아직 등록된 업무 절차 단계가 없습니다. 아래에서 첫 단계를 추가하세요.</span>`
-                : orderedTasks.map((st, idx) => {
+                : activeOrdered.map((st, idx) => {
                     const na = getNa(st);
                     const sName = String(st.name || '').replace(/\.md$/i, '');
-                    return `${idx > 0 ? `<span class="wf2d-axis-lbl" style="font-size:0.9rem;">→</span>` : ''}<button type="button" class="sb-cpm-para-chip${st.completed ? ' active' : ''}" data-pwp-open-doc="${esc(st.id)}" title="클릭하여 속성 열기"><span>${st.completed ? '✓' : `[${idx + 1}]`} <b>${esc(na ? `▶ ${na}` : sName)}</b>${na ? ` <small style="opacity:0.7;">(${esc(sName)})</small>` : ''}</span></button>`;
+                    const isPar = st.stepFlowMode === 'parallel';
+                    return `${idx > 0 ? `<span class="wf2d-axis-lbl" style="font-size:0.9rem; color:${isPar ? '#a855f7' : ''};">${isPar ? '║' : '→'}</span>` : ''}<span class="sb-cpm-para-chip${st.completed ? ' active' : ''}" style="display:inline-flex; align-items:center; gap:5px;"><button type="button" style="background:none; border:none; color:inherit; cursor:pointer; padding:0; font:inherit;" data-pwp-open-doc="${esc(st.id)}" title="클릭하여 속성 열기">${st.completed ? '✓' : `[${idx + 1}]`} <b>${esc(na ? `▶ ${na}` : sName)}</b>${na ? ` <small style="opacity:0.7;">(${esc(sName)})</small>` : ''}</button><button type="button" class="sb-icon-btn-xs" data-pwp-toggle-flow="${esc(st.id)}" title="직렬(→)/병렬(║) 전환">${isPar ? '║' : '→'}</button><button type="button" class="sb-icon-btn-xs" style="color:#dc2626;" data-pwp-unlink-doc="${esc(st.id)}" title="이 프로젝트에서 연결 해제">✕</button></span>`;
                   }).join('')}
             </div>
             <form id="pw-proc-add-step-form" style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -933,6 +957,44 @@
           const doc = Store.findNodeAndParent(el.getAttribute('data-pwp-open-doc'))?.node;
           if (doc) hooks.openCardProps?.(doc);
         });
+        // 프로젝트 업무프로세스 단계 노드 우클릭 시 완료 처리 / 완료 해제
+        el.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const doc = Store.findNodeAndParent(el.getAttribute('data-pwp-open-doc'))?.node;
+          if (!doc) return;
+          document.getElementById('sb-wf2d-node-ctx')?.remove();
+          const menu = document.createElement('div');
+          menu.id = 'sb-wf2d-node-ctx';
+          menu.className = 'sb-card-ctx-menu';
+          menu.style.left = `${Math.min(window.innerWidth - 230, Math.max(8, e.clientX))}px`;
+          menu.style.top = `${Math.min(window.innerHeight - 140, Math.max(8, e.clientY))}px`;
+          const dTitle = String(doc.name || '').replace(/\.md$/i, '');
+          menu.innerHTML = `
+            <div class="sb-ctx-head">${esc(dTitle.slice(0, 22))}</div>
+            <button type="button" class="sb-ctx-item" data-pctx="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
+            <button type="button" class="sb-ctx-item" data-pctx="open">⚙️ 카드 속성 열기</button>
+          `;
+          document.body.appendChild(menu);
+          const closeM = (ev) => {
+            if (!ev || !menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', closeM); }
+          };
+          setTimeout(() => document.addEventListener('click', closeM), 10);
+          menu.querySelector('[data-pctx="toggle-done"]')?.addEventListener('click', () => {
+            menu.remove();
+            doc.completed = !doc.completed;
+            doc.completedAt = doc.completed ? Date.now() : 0;
+            Store.touchNode(doc);
+            Store.persistFS();
+            hooks.saveAndRender();
+            hooks.showToast(doc.completed ? `☑️ "${dTitle}" 완료 처리됨` : `↩️ "${dTitle}" 완료 해제됨`);
+            rerender();
+          });
+          menu.querySelector('[data-pctx="open"]')?.addEventListener('click', () => {
+            menu.remove();
+            hooks.openCardProps?.(doc);
+          });
+        });
       });
 
       container.querySelectorAll('[data-pwp-open-proj]').forEach((el) => {
@@ -955,6 +1017,55 @@
       container.querySelector('#pw-proc-picker-close')?.addEventListener('click', () => {
         pwProcPickerSlot = null;
         rerender();
+      });
+
+      container.querySelector('#pw-proc-create-next-proj')?.addEventListener('click', () => {
+        const title = String(container.querySelector('#pw-proc-new-next-proj')?.value || '').trim();
+        if (!title) return;
+        const newProj = Store.declareParaEntity({
+          paraType: 'project',
+          name: title,
+          parentProjectId: proj.parentProjectId || ''
+        });
+        if (newProj) {
+          if (proj.nextProjectId) {
+            const oldN = Store.findParaEntity(proj.nextProjectId);
+            if (oldN && oldN.prevProjectId === proj.id) oldN.prevProjectId = '';
+          }
+          proj.nextProjectId = newProj.id;
+          newProj.prevProjectId = proj.id;
+          Store.persistParaEntities();
+          pwProcPickerSlot = null;
+          hooks.saveAndRender();
+          hooks.showToast(`🚀 다음 프로젝트(동급) "${title}"이 생성 및 연결되었습니다.`);
+          rerender();
+        }
+      });
+
+      container.querySelectorAll('[data-pwp-toggle-flow]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const doc = Store.findNodeAndParent(btn.getAttribute('data-pwp-toggle-flow'))?.node;
+          if (!doc) return;
+          doc.stepFlowMode = doc.stepFlowMode === 'parallel' ? 'serial' : 'parallel';
+          Store.touchNode(doc);
+          hooks.saveAndRender();
+          hooks.showToast(doc.stepFlowMode === 'parallel' ? '║ 병렬 단계로 변경되었습니다.' : '→ 직렬 단계로 변경되었습니다.');
+          rerender();
+        });
+      });
+
+      container.querySelectorAll('[data-pwp-unlink-doc]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const docId = btn.getAttribute('data-pwp-unlink-doc');
+          if (!docId) return;
+          Store.state.relations = (Store.state.relations || []).filter((r) => !(r.type === 'project' && ((r.sourceId === docId && r.targetId === proj.id) || (r.sourceId === proj.id && r.targetId === docId))));
+          Store.persistRelations?.();
+          hooks.saveAndRender();
+          hooks.showToast('✕ 해당 단계의 프로젝트 연결이 해제되었습니다.');
+          rerender();
+        });
       });
 
       container.querySelectorAll('[data-pwp-clear]').forEach((el) => {
@@ -1037,13 +1148,16 @@
     }
 
     // ---- Tab 1: Project Structure & Hierarchical Cards Tree ----
-    function renderProjectCardsTab(container, proj, linkedDocs, rerender) {
+    function renderProjectCardsTab(container, proj, linkedDocs, rerender, ctx = {}) {
+      const childProjs = Store.getParaEntities('project', { onlyActive: false })
+        .filter((p) => p && p.parentProjectId === proj.id && !p.isTemplate);
       // Collect all custom tags inside this project
       const allTagsSet = new Set();
       linkedDocs.forEach((d) => Store.getCardTags(d).forEach((t) => allTagsSet.add(t)));
       const allTags = Array.from(allTagsSet);
 
       const matchesFilter = (doc) => {
+        if (cardRoleFilter === 'P') return false; // 프로젝트 필터일 때는 하위 프로젝트 항목만 표시
         const role = Store.getCardRole(doc);
         if (cardRoleFilter === 'T' && role !== 'T') return false;
         if (cardRoleFilter === 'S' && role !== 'S') return false;
@@ -1221,12 +1335,43 @@
         .filter((x) => x.project.id !== proj.id && !linkedIdSet.has(x.doc.id))
         .slice(0, 4);
 
+      const showSubProjectsInList = (cardRoleFilter === 'all' || cardRoleFilter === 'P' || cardRoleFilter === 'open' || cardRoleFilter === 'done');
+      const filteredChildProjs = showSubProjectsInList
+        ? childProjs.filter((cp) => {
+          if (cardRoleFilter === 'open') return cp.status !== 'completed' && !cp.archived;
+          if (cardRoleFilter === 'done') return cp.status === 'completed' || cp.archived;
+          return true;
+        })
+        : [];
+      const subProjRowsHtml = filteredChildProjs.map((cp) => {
+        const cpDocs = Store.getProjectLinkedDocs(cp.id, hooks.isItemVisible);
+        const cpTasks = cpDocs.filter((d) => Store.getCardRole(d) === 'T');
+        const cpDone = cpTasks.filter((d) => d.completed).length;
+        const cpProg = Math.max(0, Math.min(100, Number(cp.progress || 0)));
+        return `
+          <div class="sb-pd-node-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(99,102,241,0.28); background:rgba(99,102,241,0.06); margin-bottom:6px;">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+              <span class="sb-role-pill" style="background:linear-gradient(135deg,#4f46e5,#0ea5e9); color:#fff; font-weight:800; padding:2px 8px; border-radius:6px; font-size:0.72rem; flex-shrink:0;">🚀 프로젝트</span>
+              <span class="sb-code-pill-xs">${esc(Store.getParaCode(cp))}</span>
+              <strong style="font-size:0.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(cp.name)}</strong>
+              <span class="sb-muted-sm" style="flex-shrink:0;">할일 ${cpDone}/${cpTasks.length}건 · 전체 ${cpDocs.length}건</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+              <div class="sb-prog-track" style="width:72px; height:6px;"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
+              <span style="font-size:0.75rem; font-weight:700; min-width:30px; text-align:right;">${cpProg}%</span>
+              <button type="button" class="sb-icon-btn-xs" data-unnest-subproj="${esc(cp.id)}" title="상위 프로젝트에서 분리(Lv.1 독립)">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
       container.innerHTML = `
         <div class="sb-pd-filter-bar sb-pd-filter-bar-split">
           <div class="sb-filter-group">
             ${[
               { k: 'all', lbl: '전체' },
               { k: 'T', lbl: '할일' },
+              { k: 'P', lbl: `🚀 프로젝트 (${childProjs.length})` },
               { k: 'S', lbl: '자료' },
               { k: 'R', lbl: '산출물' },
               { k: 'M', lbl: '마일스톤' },
@@ -1277,9 +1422,10 @@
         ` : ''}
 
         <div class="sb-pd-tree-list">
+          ${subProjRowsHtml}
           ${visibleRoots.length > 0
             ? visibleRoots.map((d) => renderNodeRecursive(d, 0)).join('')
-            : `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>`}
+            : (!subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '')}
         </div>
 
         <!-- Bottom Quick Add Form -->
@@ -1289,6 +1435,7 @@
             <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목" required>
             <select id="sb-pd-new-role" class="sb-field-select">
               <option value="T">할일</option>
+              <option value="P">🚀 프로젝트</option>
               <option value="S">자료</option>
               <option value="R">산출물</option>
               <option value="M">마일스톤</option>
@@ -1305,6 +1452,28 @@
           </div>
         </form>
       `;
+
+      // Bind Sub-Project cards (click to enter sub-project / ✕ to unnest)
+      container.querySelectorAll('[data-open-subproj]').forEach((cardEl) => {
+        cardEl.addEventListener('click', () => {
+          const cid = cardEl.dataset.openSubproj;
+          if (cid && ctx.canvas) {
+            renderProjectDetailView(ctx.canvas, cid, { onBack: ctx.onBack, onOpenProjectModal: ctx.onOpenProjectModal });
+          }
+        });
+      });
+      container.querySelectorAll('[data-unnest-subproj]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const cid = btn.dataset.unnestSubproj;
+          const cp = Store.findParaEntity(cid);
+          if (!cp) return;
+          Store.setProjectParent(cid, '');
+          hooks.saveAndRender();
+          hooks.showToast(`⤴ "${cp.name}" 하위 프로젝트가 최상위(Lv.1)로 분리되었습니다.`);
+          rerender();
+        });
+      });
 
       // Bind Filters & View Options
       container.querySelectorAll('[data-role-filter]').forEach((btn) => {
@@ -1563,6 +1732,18 @@
         if (!title.trim()) return;
         if (startDate && endDate && endDate < startDate) {
           hooks.showToast('종료일은 시작일 이후여야 합니다.');
+          return;
+        }
+        if (role === 'P') {
+          Store.declareParaEntity({
+            paraType: 'project',
+            name: title.trim(),
+            parentProjectId: proj.id,
+            dueDate: endDate || ''
+          });
+          hooks.saveAndRender();
+          hooks.showToast(`🚀 하위 프로젝트 "${title.trim()}"이 추가되었습니다.`);
+          rerender();
           return;
         }
         createProjectCard(proj, { title, role, tagsRaw, startDate, endDate, isTodayCore, isUrgent });

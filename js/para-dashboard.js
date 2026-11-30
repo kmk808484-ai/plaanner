@@ -1328,6 +1328,12 @@
     const GANTT_PROJ_KEY = 'brainOS_dash_gantt_proj_v1';
     let ganttWidgetProjId = '';
     try { ganttWidgetProjId = localStorage.getItem(GANTT_PROJ_KEY) || ''; } catch (_) {}
+    const GANTT_RANGE_KEY = 'brainOS_dash_gantt_range_m_v1';
+    let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
+    try {
+      const savedM = Number(localStorage.getItem(GANTT_RANGE_KEY));
+      if ([1, 3, 6, 9, 12].includes(savedM)) ganttRangeMonths = savedM;
+    } catch (_) {}
     const GANTT_COLS_KEY = 'brainOS_gantt_col_widths_v1';
     let ganttColCfg = (() => {
       try {
@@ -1550,6 +1556,13 @@
                     <option value="2"${ganttWidgetMaxLevel === 2 ? ' selected' : ''}>Lv.2 까지</option>
                     <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
                     <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
+                  </select>
+                  <select id="sb-gantt-range-sel" class="sb-select-sm" title="간트차트 표시 기간 선택">
+                    <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
+                    <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
+                    <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
+                    <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
+                    <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
                   </select>
                   <label class="sb-gantt-zoom-ctrl" title="기간 타임라인 가로 폭 조절">
                     <span>기간</span>
@@ -2300,6 +2313,11 @@
           try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
           renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
         });
+        $('sb-gantt-range-sel')?.addEventListener('change', (e) => {
+          ganttRangeMonths = Number(e.target.value || 1);
+          try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
+          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
+        });
         $('sb-gantt-zoom-range')?.addEventListener('input', (e) => {
           ganttColCfg.dayPx = Math.max(14, Math.min(54, Number(e.target.value) || 24));
           saveGanttColCfg();
@@ -2524,25 +2542,29 @@
         rootProjs.forEach((p) => walkProj(p, 1));
       }
 
-      // Compute timeline range in days for pixel-accurate scrollable timeline
-      let minMs = todayMs - 3 * DAY_MS;
-      let maxMs = todayMs + 24 * DAY_MS;
-      rows.forEach((r) => {
-        if (r.startMs && r.startMs < minMs) minMs = r.startMs - 2 * DAY_MS;
-        if (r.endMs && r.endMs > maxMs) maxMs = r.endMs + 4 * DAY_MS;
-      });
-      if (maxMs - minMs > 120 * DAY_MS) maxMs = minMs + 120 * DAY_MS;
-      const totalDays = Math.max(21, Math.ceil((maxMs - minMs) / DAY_MS));
-      const dayPx = ganttColCfg.dayPx || 24;
-      const timelinePx = Math.max(420, totalDays * dayPx);
+      // Compute timeline range in days based on selected range (1M/3M/6M/9M/1Y)
+      const rangeDaysMap = { 1: 31, 3: 92, 6: 183, 9: 274, 12: 365 };
+      const selectedDays = rangeDaysMap[ganttRangeMonths] || 31;
+      const minMs = todayMs - 3 * DAY_MS;
+      const maxMs = minMs + selectedDays * DAY_MS;
+      const totalDays = selectedDays;
+      const baseDayPx = ganttColCfg.dayPx || 24;
+      const dayPx = ganttRangeMonths >= 12 ? Math.max(6, Math.round(baseDayPx * 0.35))
+        : ganttRangeMonths >= 9 ? Math.max(8, Math.round(baseDayPx * 0.45))
+        : ganttRangeMonths >= 6 ? Math.max(10, Math.round(baseDayPx * 0.55))
+        : ganttRangeMonths >= 3 ? Math.max(14, Math.round(baseDayPx * 0.72))
+        : baseDayPx;
+      const timelinePx = Math.max(480, totalDays * dayPx);
       const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
       const todayPx = toPx(todayMs);
 
       const fmtShortDate = (ms) => {
         const d = new Date(ms);
-        return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+        return ganttRangeMonths >= 6
+          ? `${String(d.getUTCFullYear()).slice(2)}.${d.getUTCMonth() + 1}/${d.getUTCDate()}`
+          : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       };
-      const tickStepDays = dayPx >= 36 ? 2 : (dayPx >= 22 ? 4 : 7);
+      const tickStepDays = ganttRangeMonths >= 9 ? 30 : ganttRangeMonths >= 6 ? 15 : ganttRangeMonths >= 3 ? 7 : (dayPx >= 36 ? 2 : (dayPx >= 22 ? 4 : 7));
       const ticks = [];
       for (let d = 0; d <= totalDays; d += tickStepDays) {
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
@@ -2931,6 +2953,9 @@
       const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
 
       container.innerHTML = `
+        <div class="sb-proj-unnest-zone" id="sb-proj-unnest-zone" style="display:none; padding:7px 10px; margin-bottom:6px; border:1.5px dashed #6366f1; border-radius:9px; background:rgba(99,102,241,0.1); color:#4f46e5; font-size:0.78rem; font-weight:700; text-align:center;">
+          ⬆️ 여기로 드롭하면 상위 프로젝트에서 분리되어 최상위(Lv.1)로 독립됩니다
+        </div>
         <div class="sb-proj-table">
           <div class="sb-proj-thead">
             <span style="display:flex; align-items:center; gap:6px;">
@@ -3000,6 +3025,30 @@
         renderProjectsTableInto(container, projects, compact);
       });
 
+      const unnestZone = container.querySelector('#sb-proj-unnest-zone');
+      const theadDrop = container.querySelector('.sb-proj-thead');
+      [unnestZone, theadDrop].forEach((zoneEl) => {
+        if (!zoneEl) return;
+        zoneEl.addEventListener('dragover', (e) => {
+          if (!dragProjectId) return;
+          e.preventDefault();
+          zoneEl.classList.add('is-drag-over');
+        });
+        zoneEl.addEventListener('dragleave', () => zoneEl.classList.remove('is-drag-over'));
+        zoneEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          zoneEl.classList.remove('is-drag-over');
+          if (!dragProjectId) return;
+          const dragged = Store.findParaEntity(dragProjectId);
+          if (dragged && dragged.parentProjectId) {
+            Store.setProjectParent(dragProjectId, '');
+            hooks.saveAndRender();
+            renderAll();
+            hooks.showToast(`⤴ "${dragged.name}" 프로젝트가 최상위(Lv.1)로 독립되었습니다.`);
+          }
+        });
+      });
+
       container.querySelectorAll('.sb-proj-row').forEach((row) => {
         const pid = row.dataset.pid;
         const ent = Store.findParaEntity(pid);
@@ -3017,10 +3066,12 @@
           dragProjectId = pid;
           row.classList.add('is-dragging');
           e.dataTransfer.effectAllowed = 'move';
+          if (unnestZone && ent.parentProjectId) unnestZone.style.display = 'block';
         });
         row.addEventListener('dragend', () => {
           dragProjectId = null;
           row.classList.remove('is-dragging');
+          if (unnestZone) { unnestZone.style.display = 'none'; unnestZone.classList.remove('is-drag-over'); }
           container.querySelectorAll('.sb-proj-row').forEach((r) => r.classList.remove('is-drag-over'));
         });
         row.addEventListener('dragover', (e) => {
@@ -3229,13 +3280,40 @@
       });
     }
 
+    function filterOutParentsWhenChildPresent(docs = []) {
+      const idSet = new Set(docs.map((d) => d?.id).filter(Boolean));
+      const docMap = new Map(docs.filter(Boolean).map((d) => [d.id, d]));
+
+      // 1) 상위 레벨과 하위 레벨이 함께 있으면 상위 숨김 (하위 레벨만 표시)
+      const parentsWithChildInList = new Set();
+      docs.forEach((d) => {
+        if (d?.parentCardId && idSet.has(d.parentCardId)) {
+          parentsWithChildInList.add(d.parentCardId);
+        }
+      });
+      const leafDocs = docs.filter((d) => d && !parentsWithChildInList.has(d.id));
+      const leafMap = new Map(leafDocs.map((d) => [d.id, d]));
+
+      // 2) 같은 상위를 갖는 하위 2개 이상:
+      //    - 순서가 정해져 있지 않은(병렬) 하위들은 모두 함께 표시
+      //    - 직렬 순서(prevStepId -> nextStepId)가 정해져 있고 선행 단계가 아직 미완료면 선행 단계만 표시
+      return leafDocs.filter((d) => {
+        const prevId = d.prevStepId || '';
+        if (!prevId) return true;
+        const prevInList = leafMap.get(prevId) || docMap.get(prevId);
+        if (prevInList && !prevInList.completed) return false;
+        return true;
+      });
+    }
+
     function renderHomeTodayTasksInto(container, todayDocs = []) {
       if (!container) return;
-      if (!todayDocs || todayDocs.length === 0) {
+      const dedupedTodayDocs = filterOutParentsWhenChildPresent(todayDocs);
+      if (!dedupedTodayDocs || dedupedTodayDocs.length === 0) {
         container.innerHTML = `<div class="sb-today-sub-empty">오늘 예정된 할일이 없습니다.</div>`;
         return;
       }
-      container.innerHTML = todayDocs.slice(0, 12).map((doc) => {
+      container.innerHTML = dedupedTodayDocs.slice(0, 12).map((doc) => {
         const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
         const primaryNa = getPrimaryNextAction(doc);
         const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
@@ -3324,7 +3402,7 @@
 
     function renderHomeTop3Into(container, dfp) {
       if (!container) return;
-      const coreDocs = getTodayCoreCards();
+      const coreDocs = filterOutParentsWhenChildPresent(getTodayCoreCards());
       const legacyTasks = (dfp.top3 || []).filter((t) => !t.docId || !coreDocs.some((d) => d.id === t.docId));
 
       if (coreDocs.length === 0 && legacyTasks.length === 0) {
@@ -4871,6 +4949,233 @@
         global.BrainMobileView.render();
       }
     }
+
+    // ---- #15 Multi-Select Cards & #16 Right-Click Quick PARA Context Menu ----
+    const selectedCardIds = new Set();
+    let cardCtxMenuEl = null;
+    let bulkBarEl = null;
+
+    function getDocIdFromEl(target) {
+      const relEl = target?.closest?.('[data-open-rel-doc]');
+      if (relEl && relEl.dataset.openRelDoc) {
+        return { id: relEl.dataset.openRelDoc, el: relEl };
+      }
+      const el = target?.closest?.('[data-doc-id], [data-inbox-id], [data-card-id], [data-td-id], [data-top3-id], [data-tdoc], [data-core-doc]');
+      if (!el) return { id: '', el: null };
+      const id = el.dataset.docId || el.dataset.inboxId || el.dataset.cardId || el.dataset.tdId || el.dataset.top3Id || el.dataset.tdoc || el.dataset.coreDoc || '';
+      return { id, el };
+    }
+
+    function closeCardCtxMenu() {
+      if (cardCtxMenuEl) cardCtxMenuEl.style.display = 'none';
+    }
+
+    function applyParaBatch(docIds, paraType, paraId) {
+      const ent = Store.findParaEntity(paraId);
+      if (!ent || !docIds.length) return;
+      let cnt = 0;
+      docIds.forEach((did) => {
+        const node = Store.findNodeAndParent(did)?.node;
+        if (!node) return;
+        const exists = (Store.state.relations || []).some((r) => r.type === paraType && ((r.sourceId === did && r.targetId === paraId) || (r.sourceId === paraId && r.targetId === did)));
+        if (!exists) {
+          Store.addRelation({ sourceId: did, targetId: paraId, type: paraType, label: ent.name });
+        }
+        cnt++;
+      });
+      Store.persistRelations?.();
+      hooks.saveAndRender();
+      renderAll();
+      const typeLabel = paraType === 'project' ? '프로젝트' : (paraType === 'area' ? '영역' : '자료');
+      hooks.showToast(`✅ ${cnt}개 카드를 [${typeLabel}] "${ent.name}"에 지정했습니다.`);
+    }
+
+    function syncSelectedCardVisuals() {
+      document.querySelectorAll('.is-bulk-selected').forEach((el) => el.classList.remove('is-bulk-selected'));
+      if (selectedCardIds.size > 0) {
+        selectedCardIds.forEach((id) => {
+          document.querySelectorAll(`[data-doc-id="${id}"], [data-inbox-id="${id}"], [data-card-id="${id}"], [data-td-id="${id}"], [data-top3-id="${id}"], [data-tdoc="${id}"], [data-core-doc="${id}"]`)
+            .forEach((el) => el.classList.add('is-bulk-selected'));
+        });
+      }
+      renderBulkActionBar();
+    }
+
+    function renderBulkActionBar() {
+      if (!bulkBarEl) {
+        bulkBarEl = document.createElement('div');
+        bulkBarEl.id = 'sb-bulk-card-bar';
+        bulkBarEl.className = 'sb-bulk-card-bar';
+        bulkBarEl.style.display = 'none';
+        document.body.appendChild(bulkBarEl);
+      }
+      if (selectedCardIds.size === 0) {
+        bulkBarEl.style.display = 'none';
+        return;
+      }
+      const projs = Store.getParaEntities('project', { onlyActive: true });
+      const areas = Store.getParaEntities('area', { onlyActive: true });
+      const resources = Store.getParaEntities('resource', { onlyActive: true });
+      bulkBarEl.style.display = 'flex';
+      bulkBarEl.innerHTML = `
+        <span class="sb-bulk-cnt">☑️ ${selectedCardIds.size}개 선택됨 <small>(Ctrl+클릭으로 추가/해제)</small></span>
+        <select class="sb-select-sm" id="sb-bulk-proj-sel">
+          <option value="">🚀 프로젝트 일괄 지정...</option>
+          ${projs.map((p) => `<option value="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</option>`).join('')}
+        </select>
+        <select class="sb-select-sm" id="sb-bulk-area-sel">
+          <option value="">🧭 영역 일괄 지정...</option>
+          ${areas.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}
+        </select>
+        <select class="sb-select-sm" id="sb-bulk-res-sel">
+          <option value="">📚 자료 일괄 지정...</option>
+          ${resources.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}
+        </select>
+        <button type="button" class="sb-btn-soft-sm" id="sb-bulk-clear">✕ 선택 해제</button>
+      `;
+      const ids = Array.from(selectedCardIds);
+      bulkBarEl.querySelector('#sb-bulk-proj-sel')?.addEventListener('change', (e) => {
+        if (!e.target.value) return;
+        applyParaBatch(ids, 'project', e.target.value);
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
+      });
+      bulkBarEl.querySelector('#sb-bulk-area-sel')?.addEventListener('change', (e) => {
+        if (!e.target.value) return;
+        applyParaBatch(ids, 'area', e.target.value);
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
+      });
+      bulkBarEl.querySelector('#sb-bulk-res-sel')?.addEventListener('change', (e) => {
+        if (!e.target.value) return;
+        applyParaBatch(ids, 'resource', e.target.value);
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
+      });
+      bulkBarEl.querySelector('#sb-bulk-clear')?.addEventListener('click', () => {
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
+      });
+    }
+
+    function openCardContextMenu(e, docId) {
+      const doc = Store.findNodeAndParent(docId)?.node;
+      if (!doc || doc.type !== 'doc') return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (!cardCtxMenuEl) {
+        cardCtxMenuEl = document.createElement('div');
+        cardCtxMenuEl.id = 'sb-card-ctx-menu';
+        cardCtxMenuEl.className = 'sb-card-ctx-menu';
+        document.body.appendChild(cardCtxMenuEl);
+      }
+
+      const targetIds = (selectedCardIds.size > 1 && selectedCardIds.has(docId))
+        ? Array.from(selectedCardIds)
+        : [docId];
+      const role = Store.getCardRole(doc);
+      const isTask = role === 'T' || role === 'M';
+      const projs = Store.getParaEntities('project', { onlyActive: true });
+      const areas = Store.getParaEntities('area', { onlyActive: true });
+      const resources = Store.getParaEntities('resource', { onlyActive: true });
+      const cleanName = String(doc.name || '').replace(/\.md$/i, '');
+
+      cardCtxMenuEl.innerHTML = `
+        <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
+        <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
+        <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
+        <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
+        <div class="sb-ctx-sep"></div>
+        <div class="sb-ctx-sec">🚀 프로젝트 바로 지정</div>
+        <div class="sb-ctx-scroll">
+          ${projs.length ? projs.map((p) => `<button type="button" class="sb-ctx-item" data-ctx-para="project" data-ctx-pid="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('') : `<div class="sb-ctx-empty">진행 중 프로젝트 없음</div>`}
+        </div>
+        <div class="sb-ctx-sep"></div>
+        <div class="sb-ctx-sec">🧭 영역 바로 지정</div>
+        <div class="sb-ctx-scroll">
+          ${areas.length ? areas.map((a) => `<button type="button" class="sb-ctx-item" data-ctx-para="area" data-ctx-pid="${esc(a.id)}">${esc(a.name)}</button>`).join('') : `<div class="sb-ctx-empty">등록된 영역 없음</div>`}
+        </div>
+        ${!isTask ? `
+          <div class="sb-ctx-sep"></div>
+          <div class="sb-ctx-sec">📚 자료 바로 지정</div>
+          <div class="sb-ctx-scroll">
+            ${resources.length ? resources.map((r) => `<button type="button" class="sb-ctx-item" data-ctx-para="resource" data-ctx-pid="${esc(r.id)}">${esc(r.name)}</button>`).join('') : `<div class="sb-ctx-empty">등록된 자료 없음</div>`}
+          </div>
+        ` : ''}
+      `;
+
+      const x = Math.min(window.innerWidth - 250, Math.max(8, e.clientX));
+      const y = Math.min(window.innerHeight - 360, Math.max(8, e.clientY));
+      cardCtxMenuEl.style.left = `${x}px`;
+      cardCtxMenuEl.style.top = `${y}px`;
+      cardCtxMenuEl.style.display = 'block';
+
+      cardCtxMenuEl.querySelector('[data-ctx-act="toggle-done"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        const nextDone = !doc.completed;
+        targetIds.forEach((did) => {
+          const d = Store.findNodeAndParent(did)?.node;
+          if (!d) return;
+          d.completed = nextDone;
+          d.completedAt = nextDone ? Date.now() : 0;
+          Store.touchNode(d);
+        });
+        Store.persistFS();
+        hooks.saveAndRender();
+        renderAll();
+        hooks.showToast(nextDone ? `☑️ 완료 처리되었습니다.` : `↩️ 완료가 해제되었습니다.`);
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-act="props"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        openCardProps(doc);
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-act="toggle-sel"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        if (selectedCardIds.has(docId)) selectedCardIds.delete(docId);
+        else selectedCardIds.add(docId);
+        syncSelectedCardVisuals();
+      });
+      cardCtxMenuEl.querySelectorAll('[data-ctx-para]').forEach((b) => {
+        b.addEventListener('click', () => {
+          closeCardCtxMenu();
+          applyParaBatch(targetIds, b.dataset.ctxPara, b.dataset.ctxPid);
+          if (targetIds.length > 1) {
+            selectedCardIds.clear();
+            syncSelectedCardVisuals();
+          }
+        });
+      });
+    }
+
+    const homeCanvasRoot = $('para-main-canvas');
+    if (homeCanvasRoot && !homeCanvasRoot.dataset.bulkCtxBound) {
+      homeCanvasRoot.dataset.bulkCtxBound = '1';
+      homeCanvasRoot.addEventListener('click', (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        const { id } = getDocIdFromEl(e.target);
+        if (!id) return;
+        const node = Store.findNodeAndParent(id)?.node;
+        if (!node || node.type !== 'doc') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (selectedCardIds.has(id)) selectedCardIds.delete(id);
+        else selectedCardIds.add(id);
+        syncSelectedCardVisuals();
+      }, true);
+      homeCanvasRoot.addEventListener('contextmenu', (e) => {
+        const { id } = getDocIdFromEl(e.target);
+        if (!id) return;
+        const node = Store.findNodeAndParent(id)?.node;
+        if (!node || node.type !== 'doc') return;
+        openCardContextMenu(e, id);
+      });
+    }
+    document.addEventListener('click', (e) => {
+      if (cardCtxMenuEl && cardCtxMenuEl.style.display !== 'none' && !cardCtxMenuEl.contains(e.target)) {
+        closeCardCtxMenu();
+      }
+    });
 
     // Bind sidebar "+ 새 폴더" button & footer settings click
     $('para-btn-add-folder')?.addEventListener('click', () => {

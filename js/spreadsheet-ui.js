@@ -253,6 +253,8 @@
     const recentFunctions = ['SUM', 'AVERAGE', 'IF', 'VLOOKUP', 'ROUND'];
 
     let selAnchor = { r: 0, c: 0 };
+    const extraSelectedRows = new Set();
+    const extraSelectedCols = new Set();
     let selFocus = { r: 0, c: 0 };
     let isSelecting = false;
     let isSelectingCols = false;
@@ -1307,6 +1309,52 @@
       }
     }
 
+    function getSelectedRowIndices(fallbackIdx = -1) {
+      const sheet = getSheet();
+      const set = new Set(extraSelectedRows);
+      const r1 = Math.min(selAnchor.r, selFocus.r);
+      const r2 = Math.max(selAnchor.r, selFocus.r);
+      const c1 = Math.min(selAnchor.c, selFocus.c);
+      const c2 = Math.max(selAnchor.c, selFocus.c);
+      const isWholeRowSel = (c1 === 0 && c2 >= sheet.cols - 1);
+      if (isWholeRowSel) {
+        for (let r = r1; r <= r2; r++) set.add(r);
+      }
+      if (fallbackIdx >= 0 && (!set.size || !set.has(fallbackIdx))) {
+        return [fallbackIdx];
+      }
+      return Array.from(set).filter((r) => r >= 0 && r < sheet.rows).sort((a, b) => a - b);
+    }
+
+    function getSelectedColIndices(fallbackIdx = -1) {
+      const sheet = getSheet();
+      const set = new Set(extraSelectedCols);
+      const r1 = Math.min(selAnchor.r, selFocus.r);
+      const r2 = Math.max(selAnchor.r, selFocus.r);
+      const c1 = Math.min(selAnchor.c, selFocus.c);
+      const c2 = Math.max(selAnchor.c, selFocus.c);
+      const isWholeColSel = (r1 === 0 && r2 >= sheet.rows - 1);
+      if (isWholeColSel) {
+        for (let c = c1; c <= c2; c++) set.add(c);
+      }
+      if (fallbackIdx >= 0 && (!set.size || !set.has(fallbackIdx))) {
+        return [fallbackIdx];
+      }
+      return Array.from(set).filter((c) => c >= 0 && c < sheet.cols).sort((a, b) => a - b);
+    }
+
+    function deleteRowsBatch(indices) {
+      const sortedDesc = Array.from(new Set(indices)).sort((a, b) => b - a);
+      extraSelectedRows.clear();
+      sortedDesc.forEach((r) => deleteRowAt(r));
+    }
+
+    function deleteColsBatch(indices) {
+      const sortedDesc = Array.from(new Set(indices)).sort((a, b) => b - a);
+      extraSelectedCols.clear();
+      sortedDesc.forEach((c) => deleteColAt(c));
+    }
+
     // ---- Column / Row Header Right-Click Menu ----
     function openHeaderContextMenu(e, kind, index) {
       e.preventDefault();
@@ -1317,13 +1365,17 @@
       const top = Math.max(4, Math.min(paneRect.height - 240, e.clientY - paneRect.top));
 
       if (kind === 'col') {
+        const selCols = getSelectedColIndices(index);
         const colLetter = colToLetter(index);
+        const delLbl = selCols.length > 1
+          ? `🗑️ 선택한 ${selCols.length}개 열 삭제 (D)`
+          : `🗑️ 열 ${colLetter} 삭제 (D)`;
         const curRole = getColMeta(sheet, index).role;
         hdrMenu.innerHTML = `
-          <div class="xl-hm-title">열 ${colLetter} 작업</div>
+          <div class="xl-hm-title">${selCols.length > 1 ? `선택한 ${selCols.length}개 열 작업` : `열 ${colLetter} 작업`}</div>
           <button type="button" data-hact="ins-col-left">➕ 왼쪽에 열 삽입</button>
           <button type="button" data-hact="ins-col-right">➕ 오른쪽에 열 삽입</button>
-          <button type="button" data-hact="del-col" class="danger">🗑️ 열 ${colLetter} 삭제</button>
+          <button type="button" data-hact="del-col" class="danger">${delLbl}</button>
           <hr>
           <button type="button" data-hact="role-X">${curRole === 'X' ? '✓ ' : ''}Origin 역할: X (독립변수)</button>
           <button type="button" data-hact="role-Y">${curRole === 'Y' ? '✓ ' : ''}Origin 역할: Y (종속변수)</button>
@@ -1335,11 +1387,15 @@
           <button type="button" data-hact="sort-desc">⬇️ 열 ${colLetter} 기준 내림차순</button>
         `;
       } else {
+        const selRows = getSelectedRowIndices(index);
+        const delLbl = selRows.length > 1
+          ? `🗑️ 선택한 ${selRows.length}개 행 삭제 (D)`
+          : `🗑️ 행 ${index + 1} 삭제 (D)`;
         hdrMenu.innerHTML = `
-          <div class="xl-hm-title">행 ${index + 1} 작업</div>
+          <div class="xl-hm-title">${selRows.length > 1 ? `선택한 ${selRows.length}개 행 작업` : `행 ${index + 1} 작업`}</div>
           <button type="button" data-hact="ins-row-above">➕ 위에 행 삽입</button>
           <button type="button" data-hact="ins-row-below">➕ 아래에 행 삽입</button>
-          <button type="button" data-hact="del-row" class="danger">🗑️ 행 ${index + 1} 삭제</button>
+          <button type="button" data-hact="del-row" class="danger">${delLbl}</button>
         `;
       }
 
@@ -1348,6 +1404,7 @@
       hdrMenu.style.left = `${left}px`;
       hdrMenu.style.top = `${top}px`;
       hdrMenu.style.display = 'flex';
+      root.focus({ preventScroll: true });
     }
 
     hdrMenu.addEventListener('click', (e) => {
@@ -1359,10 +1416,10 @@
 
       if (act === 'ins-col-left') insertColAt(idx);
       else if (act === 'ins-col-right') insertColAt(idx + 1);
-      else if (act === 'del-col') deleteColAt(idx);
+      else if (act === 'del-col') deleteColsBatch(getSelectedColIndices(idx));
       else if (act === 'ins-row-above') insertRowAt(idx);
       else if (act === 'ins-row-below') insertRowAt(idx + 1);
-      else if (act === 'del-row') deleteRowAt(idx);
+      else if (act === 'del-row') deleteRowsBatch(getSelectedRowIndices(idx));
       else if (act.startsWith('role-')) {
         setColumnMetaProp(idx, 'role', act === 'role-none' ? '' : act.slice(5));
         renderGridStructure();
@@ -1438,10 +1495,21 @@
           if (e.button !== 0 || e.target.classList.contains('sb-col-resizer') || e.target.classList.contains('origin-role-badge')) return;
           e.preventDefault();
           commitEdit();
-          if (e.shiftKey) {
+          extraSelectedRows.clear();
+          if (e.ctrlKey || e.metaKey) {
+            if (extraSelectedCols.has(c)) extraSelectedCols.delete(c);
+            else extraSelectedCols.add(c);
+            if (selAnchor.r === 0 && selFocus.r >= sheet.rows - 1) {
+              for (let cc = Math.min(selAnchor.c, selFocus.c); cc <= Math.max(selAnchor.c, selFocus.c); cc++) extraSelectedCols.add(cc);
+            }
+            selAnchor = { r: 0, c };
+            selFocus = { r: sheet.rows - 1, c };
+          } else if (e.shiftKey) {
+            extraSelectedCols.clear();
             selAnchor = { r: 0, c: selAnchor.c };
             selFocus = { r: sheet.rows - 1, c };
           } else {
+            extraSelectedCols.clear();
             selAnchor = { r: 0, c };
             selFocus = { r: sheet.rows - 1, c };
           }
@@ -1538,10 +1606,21 @@
           if (e.button !== 0) return;
           e.preventDefault();
           commitEdit();
-          if (e.shiftKey) {
+          extraSelectedCols.clear();
+          if (e.ctrlKey || e.metaKey) {
+            if (extraSelectedRows.has(r)) extraSelectedRows.delete(r);
+            else extraSelectedRows.add(r);
+            if (selAnchor.c === 0 && selFocus.c >= sheet.cols - 1) {
+              for (let rr = Math.min(selAnchor.r, selFocus.r); rr <= Math.max(selAnchor.r, selFocus.r); rr++) extraSelectedRows.add(rr);
+            }
+            selAnchor = { r, c: 0 };
+            selFocus = { r, c: sheet.cols - 1 };
+          } else if (e.shiftKey) {
+            extraSelectedRows.clear();
             selAnchor = { r: selAnchor.r, c: 0 };
             selFocus = { r, c: sheet.cols - 1 };
           } else {
+            extraSelectedRows.clear();
             selAnchor = { r, c: 0 };
             selFocus = { r, c: sheet.cols - 1 };
           }
@@ -1688,6 +1767,26 @@
         const colTh = thead.children[0]?.children[c + 1];
         if (colTh) colTh.classList.add('hdr-active');
       }
+
+      // Ctrl+클릭으로 불연속 선택한 행/열도 모두 시각적으로 하이라이트
+      extraSelectedRows.forEach((r) => {
+        if (r < 0 || r >= sheet.rows) return;
+        const rowTh = tbody.children[r]?.children[0];
+        if (rowTh) rowTh.classList.add('hdr-active');
+        for (let c = 0; c < sheet.cols; c++) {
+          const td = tdMatrix[r]?.[c];
+          if (td) td.classList.add('selected');
+        }
+      });
+      extraSelectedCols.forEach((c) => {
+        if (c < 0 || c >= sheet.cols) return;
+        const colTh = thead.children[0]?.children[c + 1];
+        if (colTh) colTh.classList.add('hdr-active');
+        for (let r = 0; r < sheet.rows; r++) {
+          const td = tdMatrix[r]?.[c];
+          if (td) td.classList.add('selected');
+        }
+      });
 
       const cornerEl = thead.querySelector('.sb-corner-th');
       if (cornerEl) {
@@ -3113,6 +3212,39 @@
           triggerSave();
         }
         return;
+      }
+
+      // #11: 행/열 헤더 우클릭 메뉴가 열려있거나 행/열 전체 선택 상태에서 D키로 즉시 삭제
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'd' || e.key === 'D')) {
+        if (hdrMenu && hdrMenu.style.display !== 'none') {
+          e.preventDefault();
+          e.stopPropagation();
+          const kind = hdrMenu.dataset.kind;
+          const idx = Number(hdrMenu.dataset.index);
+          hdrMenu.style.display = 'none';
+          if (kind === 'col') deleteColsBatch(getSelectedColIndices(idx));
+          else deleteRowsBatch(getSelectedRowIndices(idx));
+          return;
+        }
+        const sheet = getSheet();
+        const r1 = Math.min(selAnchor.r, selFocus.r);
+        const r2 = Math.max(selAnchor.r, selFocus.r);
+        const c1 = Math.min(selAnchor.c, selFocus.c);
+        const c2 = Math.max(selAnchor.c, selFocus.c);
+        const isWholeRows = (c1 === 0 && c2 >= sheet.cols - 1) || extraSelectedRows.size > 0;
+        const isWholeCols = (r1 === 0 && r2 >= sheet.rows - 1) || extraSelectedCols.size > 0;
+        if (isWholeRows && !isWholeCols) {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteRowsBatch(getSelectedRowIndices());
+          return;
+        }
+        if (isWholeCols && !isWholeRows) {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteColsBatch(getSelectedColIndices());
+          return;
+        }
       }
 
       if (e.ctrlKey || e.metaKey) {

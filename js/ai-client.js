@@ -7,10 +7,11 @@
       label: 'Gemini',
       displayName: '✨ Gemini (Google)',
       models: [
-        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (최신·추천)' },
-        { id: 'gemini-4-neon', label: 'Gemini 4 Neon (고성능)' },
-        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (빠름)' },
-        { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro' }
+        { id: 'gemini-4-neon', label: 'Gemini Neon (최신·추천)' },
+        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen (고성능)' },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' }
       ]
     },
     openai: {

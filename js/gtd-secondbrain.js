@@ -1377,6 +1377,30 @@
                     <input type="text" id="cpm-wf2d-newsub-title" class="edit-input input-sm" placeholder="새 하위 카드 제목 바로 입력 후 추가...">
                     <button type="button" class="sb-btn-primary-sm" id="cpm-wf2d-newsub-btn">＋ 새 하위 생성</button>
                   </div>
+                  ${(() => {
+                    const curSubs = Store.getSubCards(doc.id);
+                    if (!curSubs.length) return '';
+                    return `
+                      <div style="margin-top:6px; padding:6px 8px; border-radius:8px; background:rgba(99,102,241,0.07); border:1px solid rgba(99,102,241,0.2);">
+                        <div style="font-size:0.74rem; font-weight:700; margin-bottom:4px;">📋 현재 연결된 전체 하위 카드 (${curSubs.length}건 · 숨겨진 항목 포함 해제/병렬 전환 가능)</div>
+                        <div class="sb-cpm-chip-list" style="max-height:110px; overflow-y:auto;">
+                          ${curSubs.map((s) => `
+                            <span class="sb-cpm-para-chip${s.completed ? ' active' : ''}" style="display:inline-flex; align-items:center; gap:5px;">
+                              <button type="button" style="background:none; border:none; color:inherit; cursor:pointer; padding:0; font:inherit;" data-wf2d-open="${esc(s.id)}">${s.completed ? '✓ ' : ''}${esc(String(s.name || '').replace(/\.md$/i, ''))}</button>
+                              <button type="button" class="sb-icon-btn-xs" data-wf2d-toggle-flow="${esc(s.id)}" title="직렬(→)/병렬(║) 전환">${s.stepFlowMode === 'parallel' ? '║' : '→'}</button>
+                              <button type="button" class="sb-icon-btn-xs" style="color:#dc2626;" data-wf2d-unlink-sub="${esc(s.id)}" title="하위 연결 취소">✕</button>
+                            </span>
+                          `).join('')}
+                        </div>
+                      </div>
+                    `;
+                  })()}
+                ` : ''}
+                ${cpmWfPickerSlot === 'next' ? `
+                  <div class="sb-wf2d-picker-tools" style="margin-top:4px;">
+                    <input type="text" id="cpm-wf2d-newnext-title" class="edit-input input-sm" placeholder="새 다음단계(동급) 할일 제목 입력...">
+                    <button type="button" class="sb-btn-primary-sm" id="cpm-wf2d-newnext-btn">＋ 다음단계(동급) 생성</button>
+                  </div>
                 ` : ''}
                 <div class="sb-cpm-chip-list" style="margin-top:6px; max-height:130px; overflow-y:auto;">
                   ${wfPickerCandidates.length === 0
@@ -1401,13 +1425,18 @@
 
         ${(role === 'T' || role === 'M') ? `
           <div class="sb-cpm-section">
-            <div class="sb-cpm-sec-title">📎 참조 자료 · 산출물 매칭 <span class="sb-muted-sm">(${linkedRefSet.size}건 연결 · 분류 필터 · 인용수 순)</span></div>
-            <div class="sb-cpm-ref-cats" style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
-              <button type="button" class="sb-filter-chip active" data-cpm-ref-cat="all">전체</button>
+            <div class="sb-cpm-sec-title">📎 참조 자료 · 산출물 매칭 <span class="sb-muted-sm">(${linkedRefSet.size}건 연결 · 탭 클릭 시 목록 펼침)</span></div>
+            <div class="sb-cpm-ref-cats" style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:6px;">
+              <button type="button" class="sb-filter-chip active" data-cpm-ref-cat="guide">📖 기본(설명서)</button>
+              <button type="button" class="sb-filter-chip" data-cpm-ref-cat="all">전체 (${candidateRefs.length})</button>
               <button type="button" class="sb-filter-chip" data-cpm-ref-cat="uncategorized">미분류</button>
               ${Store.getParaEntities('resource', { onlyActive: true }).map((res) => `<button type="button" class="sb-filter-chip" data-cpm-ref-cat="${esc(res.id)}">${esc(res.name)}</button>`).join('')}
             </div>
-            <div class="sb-cpm-chip-list" id="cpm-ref-match-list">
+            <div id="cpm-ref-guide-box" class="sb-muted-sm" style="padding:7px 10px; border-radius:8px; background:rgba(148,163,184,0.1); line-height:1.45;">
+              💡 위에서 <b>자료 분류 탭</b>이나 <b>전체</b>를 누르면 참조자료·산출물 목록이 펼쳐집니다. (현재 연결됨: <b>${linkedRefSet.size}건</b>)
+              ${linkedRefSet.size > 0 ? `<div class="sb-cpm-chip-list" style="margin-top:6px;">${candidateRefs.filter((r) => linkedRefSet.has(r.id)).map((refDoc) => `<button type="button" class="sb-cpm-para-chip active" data-cpm-ref-toggle="${esc(refDoc.id)}"><span class="sb-cpm-chk">✓</span><span>${esc(String(refDoc.name || '').replace(/\.md$/i, ''))}</span></button>`).join('')}</div>` : ''}
+            </div>
+            <div class="sb-cpm-chip-list" id="cpm-ref-match-list" style="display:none; max-height:160px; overflow-y:auto;">
               ${candidateRefs.length === 0
                 ? `<span class="sb-muted-sm">매칭할 자료/산출물 카드가 아직 없습니다.</span>`
                 : candidateRefs.slice().sort((a, b) => Store.getDeliverableCitationCount(b.id) - Store.getDeliverableCitationCount(a.id)).map((refDoc) => {
@@ -1499,8 +1528,17 @@
 
       bodyEl.querySelectorAll('[data-cpm-ref-cat]').forEach((catBtn) => {
         catBtn.addEventListener('click', () => {
-          const selCat = catBtn.dataset.cpmRefCat || 'all';
+          const selCat = catBtn.dataset.cpmRefCat || 'guide';
           bodyEl.querySelectorAll('[data-cpm-ref-cat]').forEach((b) => b.classList.toggle('active', b === catBtn));
+          const guideBox = bodyEl.querySelector('#cpm-ref-guide-box');
+          const matchList = bodyEl.querySelector('#cpm-ref-match-list');
+          if (selCat === 'guide') {
+            if (guideBox) guideBox.style.display = '';
+            if (matchList) matchList.style.display = 'none';
+            return;
+          }
+          if (guideBox) guideBox.style.display = 'none';
+          if (matchList) matchList.style.display = '';
           bodyEl.querySelectorAll('#cpm-ref-match-list [data-cpm-ref-toggle]').forEach((chip) => {
             if (selCat === 'all') { chip.style.display = ''; return; }
             const cats = String(chip.dataset.refCats || 'uncategorized').split(',');
@@ -1565,6 +1603,62 @@
             openCardPropertiesModal(targetNode, cpmOnUpdated);
           }
         });
+        // 업무절차도 상위/이전/다음/하위 할일 노드 우클릭 시 완료 처리 / 완료 해제 메뉴
+        nodeEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const targetId = nodeEl.getAttribute('data-wf2d-open');
+          const targetNode = Store.findNodeAndParent(targetId)?.node;
+          if (!targetNode) return;
+          document.getElementById('sb-wf2d-node-ctx')?.remove();
+          const menu = document.createElement('div');
+          menu.id = 'sb-wf2d-node-ctx';
+          menu.className = 'sb-card-ctx-menu';
+          menu.style.left = `${Math.min(window.innerWidth - 230, Math.max(8, e.clientX))}px`;
+          menu.style.top = `${Math.min(window.innerHeight - 160, Math.max(8, e.clientY))}px`;
+          const tTitle = String(targetNode.name || '').replace(/\.md$/i, '');
+          const isSubOfCur = targetNode.parentCardId === doc.id;
+          menu.innerHTML = `
+            <div class="sb-ctx-head">${esc(tTitle.slice(0, 22))}</div>
+            <button type="button" class="sb-ctx-item" data-wctx="toggle-done" style="font-weight:700; color:${targetNode.completed ? '#f59e0b' : '#10b981'};">${targetNode.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
+            <button type="button" class="sb-ctx-item" data-wctx="open">⚙️ 카드 속성 열기</button>
+            ${isSubOfCur ? `<button type="button" class="sb-ctx-item" data-wctx="unlink" style="color:#dc2626;">✕ 하위 연결 취소</button>` : ''}
+          `;
+          document.body.appendChild(menu);
+          const closeM = (ev) => {
+            if (!ev || !menu.contains(ev.target)) {
+              menu.remove();
+              document.removeEventListener('click', closeM);
+            }
+          };
+          setTimeout(() => document.addEventListener('click', closeM), 10);
+          menu.querySelector('[data-wctx="toggle-done"]')?.addEventListener('click', () => {
+            menu.remove();
+            syncDraftFieldsToDoc(doc);
+            targetNode.completed = !targetNode.completed;
+            targetNode.completedAt = targetNode.completed ? Date.now() : 0;
+            Store.touchNode(targetNode);
+            Store.persistFS();
+            hooks.saveAndRender();
+            if (cpmOnUpdated) cpmOnUpdated();
+            hooks.showToast(targetNode.completed ? `☑️ "${tTitle}" 완료 처리됨` : `↩️ "${tTitle}" 완료 해제됨`);
+            renderCardPropsBody(doc);
+          });
+          menu.querySelector('[data-wctx="open"]')?.addEventListener('click', () => {
+            menu.remove();
+            saveCardPropsForm({ silent: true, closeAfter: false });
+            openCardPropertiesModal(targetNode, cpmOnUpdated);
+          });
+          menu.querySelector('[data-wctx="unlink"]')?.addEventListener('click', () => {
+            menu.remove();
+            syncDraftFieldsToDoc(doc);
+            Store.unlinkSubCard?.(doc.id, targetNode.id);
+            hooks.saveAndRender();
+            if (cpmOnUpdated) cpmOnUpdated();
+            hooks.showToast('↳ 하위 할일 연결이 취소되었습니다.');
+            renderCardPropsBody(doc);
+          });
+        });
       });
 
       bodyEl.querySelectorAll('[data-wf2d-pick]').forEach((nodeEl) => {
@@ -1577,6 +1671,63 @@
           renderCardPropsBody(doc);
           bodyEl.querySelector('#cpm-wf2d-search')?.focus();
         });
+        // 하위 지정(외 +N건) 우클릭 시 숨겨진 하위 카드 전체 목록 팝오버(열기/✕ 해제) 즉시 표시!
+        if (nodeEl.getAttribute('data-wf2d-pick') === 'sub') {
+          nodeEl.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curSubs = Store.getSubCards(doc.id);
+            document.getElementById('sb-wf2d-sub-overflow-menu')?.remove();
+            const menu = document.createElement('div');
+            menu.id = 'sb-wf2d-sub-overflow-menu';
+            menu.className = 'sb-card-ctx-menu';
+            menu.style.left = `${Math.min(window.innerWidth - 260, Math.max(8, e.clientX))}px`;
+            menu.style.top = `${Math.min(window.innerHeight - 280, Math.max(8, e.clientY))}px`;
+            menu.innerHTML = `
+              <div class="sb-ctx-head">📋 전체 하위 카드 (${curSubs.length}건 · 클릭 열기 / ✕ 해제)</div>
+              <div class="sb-ctx-scroll" style="max-height:220px;">
+                ${curSubs.length === 0
+                  ? `<div class="sb-ctx-empty">연결된 하위 카드가 없습니다.</div>`
+                  : curSubs.map((s, idx) => `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; padding:2px 4px;">
+                      <button type="button" class="sb-ctx-item" style="flex:1; margin:0;" data-ov-open="${esc(s.id)}">${s.completed ? '✓ ' : `${idx + 1}. `}${esc(String(s.name || '').replace(/\.md$/i, ''))}</button>
+                      <button type="button" class="sb-icon-btn-xs" style="color:#dc2626;" data-ov-unlink="${esc(s.id)}" title="하위 연결 취소">✕</button>
+                    </div>
+                  `).join('')}
+              </div>
+            `;
+            document.body.appendChild(menu);
+            const closeOv = (ev) => {
+              if (!ev || !menu.contains(ev.target)) {
+                menu.remove();
+                document.removeEventListener('click', closeOv);
+              }
+            };
+            setTimeout(() => document.addEventListener('click', closeOv), 10);
+            menu.querySelectorAll('[data-ov-open]').forEach((b) => {
+              b.addEventListener('click', () => {
+                menu.remove();
+                const target = Store.findNodeAndParent(b.dataset.ovOpen)?.node;
+                if (target) {
+                  saveCardPropsForm({ silent: true, closeAfter: false });
+                  openCardPropertiesModal(target, cpmOnUpdated);
+                }
+              });
+            });
+            menu.querySelectorAll('[data-ov-unlink]').forEach((b) => {
+              b.addEventListener('click', () => {
+                const subId = b.dataset.ovUnlink;
+                menu.remove();
+                syncDraftFieldsToDoc(doc);
+                Store.unlinkSubCard?.(doc.id, subId);
+                hooks.saveAndRender();
+                if (cpmOnUpdated) cpmOnUpdated();
+                hooks.showToast('↳ 하위 할일 연결이 취소되었습니다.');
+                renderCardPropsBody(doc);
+              });
+            });
+          });
+        }
       });
 
       bodyEl.querySelector('#cpm-unlink-parent-banner')?.addEventListener('click', () => {
@@ -1601,6 +1752,81 @@
           hooks.showToast(dir === 'prev' ? '◀ 이전 단계 연결이 해제되었습니다.' : (dir === 'next' ? '▶ 다음 단계 연결이 해제되었습니다.' : '⬆️ 상위 할일 연결이 취소되었습니다.'));
           renderCardPropsBody(doc);
         });
+      });
+
+      bodyEl.querySelectorAll('[data-wf2d-clear-proj]').forEach((btnEl) => {
+        btnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          syncDraftFieldsToDoc(doc);
+          const pid = btnEl.getAttribute('data-wf2d-clear-proj');
+          if (pid) {
+            cpmSelectedProjects.delete(pid);
+            Store.state.relations = (Store.state.relations || []).filter((r) => !(r.type === 'project' && ((r.sourceId === doc.id && r.targetId === pid) || (r.sourceId === pid && r.targetId === doc.id))));
+            Store.persistRelations?.();
+            hooks.saveAndRender();
+            if (cpmOnUpdated) cpmOnUpdated();
+            hooks.showToast('🚀 상위 프로젝트 지정이 취소되었습니다.');
+            renderCardPropsBody(doc);
+          }
+        });
+      });
+
+      bodyEl.querySelectorAll('[data-wf2d-toggle-flow]').forEach((btnEl) => {
+        btnEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          syncDraftFieldsToDoc(doc);
+          const subId = btnEl.getAttribute('data-wf2d-toggle-flow');
+          const subNode = Store.findNodeAndParent(subId)?.node;
+          if (subNode) {
+            subNode.stepFlowMode = subNode.stepFlowMode === 'parallel' ? 'serial' : 'parallel';
+            Store.touchNode(subNode);
+            hooks.saveAndRender();
+            if (cpmOnUpdated) cpmOnUpdated();
+            hooks.showToast(subNode.stepFlowMode === 'parallel' ? '║ 병렬 실행 단계로 변경되었습니다.' : '→ 직렬 실행 단계로 변경되었습니다.');
+            renderCardPropsBody(doc);
+          }
+        });
+      });
+
+      bodyEl.querySelector('#cpm-wf2d-newnext-btn')?.addEventListener('click', () => {
+        const inp = bodyEl.querySelector('#cpm-wf2d-newnext-title');
+        const title = String(inp?.value || '').trim();
+        if (!title) return;
+        syncDraftFieldsToDoc(doc);
+        const parentFolder = Store.findNodeAndParent(doc.id)?.parent || Store.state.fileSystem;
+        if (!Array.isArray(parentFolder.children)) parentFolder.children = [];
+        const newDoc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: title.endsWith('.md') ? title : `${title}.md`,
+          icon: '☑️',
+          tag: '#T',
+          customTags: ['T'],
+          cardRole: 'T',
+          cardKind: 'task',
+          completed: false,
+          parentCardId: doc.parentCardId || '',
+          prevStepId: doc.id,
+          nextStepId: '',
+          summary: `# ${title}\n\n`
+        });
+        parentFolder.children.unshift(newDoc);
+        // Copy project links so sibling sits in same project
+        cpmSelectedProjects.forEach((pid) => {
+          Store.addRelation({ sourceId: newDoc.id, targetId: pid, type: 'project', label: '다음 단계(동급)' });
+        });
+        if (doc.parentCardId) {
+          Store.linkSubCard?.(doc.parentCardId, newDoc.id);
+        }
+        unlinkNextStep(doc);
+        doc.nextStepId = newDoc.id;
+        Store.touchNode(doc);
+        Store.persistFS();
+        cpmWfPickerSlot = null;
+        hooks.saveAndRender();
+        if (cpmOnUpdated) cpmOnUpdated();
+        hooks.showToast(`▶ 다음 단계(동급) "${title}"이 생성 및 연결되었습니다.`);
+        renderCardPropsBody(doc);
       });
 
       bodyEl.querySelectorAll('[data-wf2d-unlink-sub]').forEach((btnEl) => {

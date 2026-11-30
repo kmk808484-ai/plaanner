@@ -6509,8 +6509,52 @@
       return;
     }
 
+    // #3: Google Drive HTML & PDF 포함 → 인증된 Blob으로 내부 뷰어에서 직접 열기
+    const lowerFileName = String(df.name || item.name || '').toLowerCase();
+    const lowerMime = String(df.mimeType || '').toLowerCase();
+    const isDriveHtml = cat === 'html' || /\.html?$/i.test(lowerFileName) || lowerMime.includes('text/html');
+    const isDrivePdf = cat === 'pdf' || /\.pdf$/i.test(lowerFileName) || lowerMime.includes('application/pdf');
+
+    if (isDriveHtml) {
+      let token;
+      try {
+        token = await ensureDriveToken(true);
+      } catch (err) {
+        win.close();
+        showToast(`⚠️ ${err.message}`);
+        return;
+      }
+      try {
+        const entry = await BrainDrive.getFileBlobUrl(token, df.id, 'text/html');
+        if (!WinManager.getWindow(winId)) return;
+        const htmlText = await (await fetch(entry.url)).text();
+        if (htmlText && item) {
+          item.summary = htmlText;
+          touchNode(item);
+          persistFS();
+        }
+        win.close();
+        openHtmlWindow(item);
+      } catch (err) {
+        if (!WinManager.getWindow(winId)) return;
+        handleDriveError(err);
+        win.setBody(
+          `<div class="viewer-fallback">` +
+          `  <div class="viewer-fallback-icon">🌐</div>` +
+          `  <div>HTML 파일을 불러오지 못했습니다.</div>` +
+          `  <p>${escapeHtml(err.message)}</p>` +
+          `  <button type="button" class="btn btn-drive btn-win-retry-web">☁️ Google Drive에서 직접 열기</button>` +
+          `</div>`
+        );
+        win.bodyEl.querySelector('.btn-win-retry-web')?.addEventListener('click', () => {
+          window.open(BrainDrive.getWebViewUrl(df), '_blank', 'noopener,noreferrer');
+        });
+      }
+      return;
+    }
+
     // 이미지 / PDF / 동영상 / 오디오 → 인증된 Blob URL로 창 내부에 바로 표시
-    if (['image', 'pdf', 'video', 'audio'].includes(cat)) {
+    if (isDrivePdf || ['image', 'pdf', 'video', 'audio'].includes(cat)) {
       let token;
       try {
         token = await ensureDriveToken(true);
@@ -6521,16 +6565,17 @@
       }
 
       try {
-        const entry = await BrainDrive.getFileBlobUrl(token, df.id, df.mimeType);
+        const effectiveMime = isDrivePdf ? 'application/pdf' : (df.mimeType || 'application/octet-stream');
+        const entry = await BrainDrive.getFileBlobUrl(token, df.id, effectiveMime);
         if (!WinManager.getWindow(winId)) return; // 로드 중 창 닫힘
         currentBlobUrl = entry.url;
 
-        if (cat === 'image') {
+        if (cat === 'image' && !isDrivePdf) {
           const img = document.createElement('img');
           img.src = entry.url;
           img.alt = df.name || item.name;
           win.setBody(img);
-        } else if (cat === 'pdf') {
+        } else if (isDrivePdf) {
           if (window.BrainDocPostits && typeof window.BrainDocPostits.mountPdfViewerWithPostits === 'function') {
             const pdfHost = document.createElement('div');
             pdfHost.style.cssText = 'width:100%; height:100%;';
@@ -6547,6 +6592,7 @@
           } else {
             const iframe = document.createElement('iframe');
             iframe.src = entry.url;
+            iframe.style.cssText = 'width:100%; height:100%; border:none;';
             iframe.title = df.name || item.name;
             win.setBody(iframe);
           }

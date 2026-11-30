@@ -190,10 +190,23 @@
     const nextDoc = (Store && doc.nextStepId) ? Store.findNodeAndParent(doc.nextStepId)?.node : null;
 
     // Bottom: Ordered Sub-Cards required to execute this step
-    const allSubs = Store ? Store.getSubCards(doc.id, opts.isItemVisible || null) : [];
-    const maxVisibleSubs = interactive ? 4 : 4;
-    const shownSubs = allSubs.slice(0, maxVisibleSubs);
-    const extraSubCount = Math.max(0, allSubs.length - shownSubs.length);
+    // - 완료되지 않은 하위 카드가 왼쪽에서 제일 먼저 보이고, 완료된 카드는 오른쪽으로 정렬되어 밀려남
+    const rawSubs = Store ? Store.getSubCards(doc.id, opts.isItemVisible || null) : [];
+    const subSeen = new Set();
+    const unifiedSubs = [];
+    rawSubs.forEach((s) => {
+      if (s && !subSeen.has(s.id) && s.id !== doc.parentCardId) {
+        subSeen.add(s.id);
+        unifiedSubs.push(s);
+      }
+    });
+    const orderedSubs = [
+      ...unifiedSubs.filter((s) => !s.completed),
+      ...unifiedSubs.filter((s) => s.completed)
+    ];
+    const maxVisibleSubs = 4;
+    const shownSubs = orderedSubs.slice(0, maxVisibleSubs);
+    const extraSubCount = Math.max(0, orderedSubs.length - shownSubs.length);
 
     const uid = `wf2d_${Math.random().toString(36).slice(2, 7)}`;
     const W = 600, H = 266;
@@ -263,12 +276,18 @@
       const isAdd = i >= shownSubs.length;
       svgParts.push(`<line x1="${sx}" y1="${busY}" x2="${sx}" y2="${subY - 3}" stroke="${isAdd ? 'rgba(148,163,184,0.45)' : '#10b981'}" stroke-width="1.4" ${isAdd ? 'stroke-dasharray="3 3"' : ''} marker-end="url(#${uid}_arr_s)" />`);
     });
-    // Sequence arrows between child cards: [1] -> [2] -> [3]
+    // 하위 카드는 기본이 병렬(연결선 없음)이며, 실제로 nextStepId/prevStepId로 직렬 연결된 경우에만 화살표(→) 표시!
     for (let i = 0; i < shownSubs.length - 1; i++) {
-      const x1 = rowStartX + i * (slotW + slotGap) + slotW;
-      const x2 = rowStartX + (i + 1) * (slotW + slotGap) - 3;
-      const my = subY + subH / 2;
-      svgParts.push(`<line x1="${x1}" y1="${my}" x2="${x2}" y2="${my}" stroke="#10b981" stroke-width="1.5" marker-end="url(#${uid}_arr_s)" />`);
+      const curSub = shownSubs[i];
+      const nextSub = shownSubs[i + 1];
+      const isSerialLinked = (curSub?.nextStepId && curSub.nextStepId === nextSub?.id)
+        || (nextSub?.prevStepId && nextSub.prevStepId === curSub?.id);
+      if (isSerialLinked) {
+        const x1 = rowStartX + i * (slotW + slotGap) + slotW;
+        const x2 = rowStartX + (i + 1) * (slotW + slotGap) - 3;
+        const my = subY + subH / 2;
+        svgParts.push(`<line x1="${x1}" y1="${my}" x2="${x2}" y2="${my}" stroke="#10b981" stroke-width="1.5" marker-end="url(#${uid}_arr_s)" />`);
+      }
     }
 
     // ---- TOP NODE (Parent Card / Project) ----
@@ -300,6 +319,12 @@
           <text x="${cx}" y="${topBox.y + 33}" text-anchor="middle" class="wf2d-label">${esc(truncLabel(topProj.name, 18))}</text>
           <title>상위 프로젝트: ${esc(topProj.name)}${interactive ? ' (클릭하여 상위 업무 카드 지정 가능)' : ''}</title>
         </g>
+        ${interactive ? `
+          <g class="wf2d-mini-act is-del" data-wf2d-clear-proj="${esc(topProj.id)}" title="상위 프로젝트 지정 취소">
+            <circle cx="${topBox.x + topBox.w - 4}" cy="${topBox.y + 4}" r="9" class="wf2d-act-bg" />
+            <text x="${topBox.x + topBox.w - 4}" y="${topBox.y + 7.5}" text-anchor="middle" class="wf2d-act-txt">✕</text>
+          </g>
+        ` : ''}
       `);
     } else {
       svgParts.push(`

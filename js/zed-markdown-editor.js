@@ -449,7 +449,7 @@
             listKey = uKey;
           }
           const checked = /^[-*]\s+\[\s*[xX]\s*\]/.test(tr);
-          html += `<li>${checked ? '☑ ' : '☐ '}${formatInline(tr.replace(/^[-*]\s+\[\s*[xX]?\s*\]\s+/, ''))}</li>`;
+          html += `<li class="zed-check-li${checked ? ' is-checked' : ''}"><input type="checkbox" class="zed-chk-box" contenteditable="false"${checked ? ' checked' : ''}><span>${formatInline(tr.replace(/^[-*]\s+\[\s*[xX]?\s*\]\s+/, ''))}</span></li>`;
         } else if (/^○\s+/.test(tr)) {
           const isSub = indentBucket > 0 || activeSectionHasOl;
           const uKey = `ul:circle:${isSub ? Math.max(1, indentBucket) : 0}`;
@@ -460,7 +460,7 @@
             listKey = uKey;
           }
           html += `<li>${formatInline(tr.replace(/^○\s+/, ''))}</li>`;
-        } else if (/^[-*]\s+/.test(tr)) {
+        } else if (/^(?:[-*•●▪■▸])\s+/.test(tr)) {
           const isSub = indentBucket > 0 || activeSectionHasOl;
           const uKey = `ul:disc:${isSub ? Math.max(1, indentBucket) : 0}`;
           if (listKey !== uKey) {
@@ -469,7 +469,7 @@
             listTag = 'ul';
             listKey = uKey;
           }
-          html += `<li>${formatInline(tr.replace(/^[-*]\s+/, ''))}</li>`;
+          html += `<li>${formatInline(tr.replace(/^(?:[-*•●▪■▸])\s+/, ''))}</li>`;
         } else if (decM) {
           openOl('zed-ol-dec', 'dec', indentBucket, Number(decM[1]));
           html += `<li>${formatInline(decM[2])}</li>`;
@@ -1041,28 +1041,78 @@
           blocks.push(lines.join('\n'));
         } else if (el.tagName === 'HR') {
           blocks.push('---');
-        } else if (el.tagName === 'UL') {
-          const isCircle = el.classList.contains('zed-ul-circle');
-          const ind = Number(el.dataset.indent || (el.classList.contains('zed-sub-ul') ? 1 : 0));
-          const pad = ind > 0 ? '  '.repeat(ind) : '';
-          const items = Array.from(el.querySelectorAll(':scope > li')).map((li) => `${pad}${isCircle ? '○' : '-'} ${Array.from(li.childNodes).map(serializeInlineNode).join('').trim()}`);
-          blocks.push(items.join('\n'));
-        } else if (el.tagName === 'OL') {
-          const startNum = Math.max(1, Number(el.getAttribute('start') || el.dataset.olStart || 1));
-          const ind = Number(el.dataset.indent || 0);
-          const pad = ind > 0 ? '  '.repeat(ind) : '';
-          const items = Array.from(el.querySelectorAll(':scope > li')).map((li, idx) => {
-            const num = startNum + idx;
-            const txt = Array.from(li.childNodes).map(serializeInlineNode).join('').trim();
-            if (el.classList.contains('zed-ol-paren')) return `${pad}${num}) ${txt}`;
-            if (el.classList.contains('zed-ol-roman')) return `${pad}${romanList[num - 1] || num}. ${txt}`;
-            if (el.classList.contains('zed-ol-hangul')) return `${pad}${hangulList[num - 1] || num}. ${txt}`;
-            return `${pad}${num}. ${txt}`;
-          });
-          blocks.push(items.join('\n'));
+        } else if (el.tagName === 'UL' || el.tagName === 'OL') {
+          const serializeListRecursive = (listNode, baseIndent = 0) => {
+            const outLines = [];
+            const isUl = listNode.tagName === 'UL';
+            const isCheck = isUl && listNode.classList.contains('zed-check-list');
+            const isCircle = isUl && listNode.classList.contains('zed-ul-circle');
+            const rawInd = Number(listNode.dataset?.indent || (listNode.classList.contains('zed-sub-ul') ? 1 : 0));
+            const ind = Math.max(baseIndent, rawInd);
+            const pad = ind > 0 ? '  '.repeat(ind) : '';
+            const startNum = !isUl ? Math.max(1, Number(listNode.getAttribute('start') || listNode.dataset?.olStart || 1)) : 1;
+
+            Array.from(listNode.querySelectorAll(':scope > li')).forEach((li, idx) => {
+              const nestedLists = [];
+              const inlineParts = [];
+              let chkBox = null;
+              Array.from(li.childNodes).forEach((cn) => {
+                if (cn.nodeType === 1 && (cn.tagName === 'UL' || cn.tagName === 'OL')) {
+                  nestedLists.push(cn);
+                } else if (cn.nodeType === 1 && cn.tagName === 'INPUT' && cn.type === 'checkbox') {
+                  chkBox = cn;
+                } else {
+                  inlineParts.push(serializeInlineNode(cn));
+                }
+              });
+              let txt = inlineParts.join('').replace(/\u200B/g, '').trim();
+              if (isCheck || chkBox || li.classList.contains('zed-check-li')) {
+                const isDone = chkBox ? chkBox.checked : /^☑/.test(txt);
+                txt = txt.replace(/^[☑☐]\s*/, '');
+                outLines.push(`${pad}- [${isDone ? 'x' : ' '}] ${txt}`);
+              } else if (isUl) {
+                outLines.push(`${pad}${isCircle ? '○' : '-'} ${txt}`);
+              } else {
+                const num = startNum + idx;
+                if (listNode.classList.contains('zed-ol-paren')) outLines.push(`${pad}${num}) ${txt}`);
+                else if (listNode.classList.contains('zed-ol-roman')) outLines.push(`${pad}${romanList[num - 1] || num}. ${txt}`);
+                else if (listNode.classList.contains('zed-ol-hangul')) outLines.push(`${pad}${hangulList[num - 1] || num}. ${txt}`);
+                else outLines.push(`${pad}${num}. ${txt}`);
+              }
+              nestedLists.forEach((nl) => {
+                outLines.push(...serializeListRecursive(nl, ind + 1));
+              });
+            });
+            return outLines;
+          };
+          const listLines = serializeListRecursive(el, 0);
+          if (listLines.length) blocks.push(listLines.join('\n'));
         } else if (el.tagName === 'TABLE') {
           const outTbl = serializeTableBlock(el, '');
           if (outTbl) blocks.push(outTbl);
+        } else if (el.querySelector && el.querySelector('ul, ol')) {
+          // #13 버그 수정: execCommand('insertUnorderedList')가 <div> 안에 <ul>/<ol>을 감쌀 때 말머리 기호가 사라지지 않도록 보존!
+          const subLines = [];
+          Array.from(el.childNodes).forEach((cn) => {
+            if (cn.nodeType === 1 && (cn.tagName === 'UL' || cn.tagName === 'OL')) {
+              const isUl = cn.tagName === 'UL';
+              const isCheck = isUl && cn.classList.contains('zed-check-list');
+              const isCircle = isUl && cn.classList.contains('zed-ul-circle');
+              Array.from(cn.querySelectorAll(':scope > li')).forEach((li, idx) => {
+                const cb = li.querySelector(':scope > input[type="checkbox"]');
+                const txt = Array.from(li.childNodes)
+                  .filter((n) => !(n.nodeType === 1 && n.tagName === 'INPUT'))
+                  .map(serializeInlineNode).join('').replace(/\u200B/g, '').trim();
+                if (isCheck || cb) subLines.push(`- [${cb?.checked ? 'x' : ' '}] ${txt}`);
+                else if (isUl) subLines.push(`${isCircle ? '○' : '-'} ${txt}`);
+                else subLines.push(`${idx + 1}. ${txt}`);
+              });
+            } else {
+              const t = serializeInlineNode(cn).replace(/\u200B/g, '').trim();
+              if (t) subLines.push(t);
+            }
+          });
+          if (subLines.length) blocks.push(subLines.join('\n'));
         } else {
           const txt = Array.from(el.childNodes).map(serializeInlineNode).join('').replace(/\n+$/, '');
           if (txt.trim() || el.querySelector('img, figure, .zed-yt-card')) blocks.push(txt);
@@ -1733,6 +1783,37 @@
           }
           const nr = document.createRange();
           nr.setStart(hEl.firstChild || hEl, rest ? 0 : 1);
+          nr.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nr);
+          previewBody.dispatchEvent(new Event('input'));
+          return;
+        }
+        // 0) "[]" or "[ ]" + Space -> interactive checkbox list (#12)
+        if (/^\s*\[\s*\]$/.test(before) && !liEl) {
+          e.preventDefault();
+          const rest = (textNode.nodeValue || '').slice(range.startOffset);
+          const blockEl = anchorEl?.closest?.('p, div') || textNode.parentElement;
+          const ul = document.createElement('ul');
+          ul.className = 'zed-check-list';
+          const newLi = document.createElement('li');
+          newLi.className = 'zed-check-li';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'zed-chk-box';
+          cb.contentEditable = 'false';
+          const sp = document.createElement('span');
+          sp.textContent = rest || '\u200B';
+          newLi.appendChild(cb);
+          newLi.appendChild(sp);
+          ul.appendChild(newLi);
+          if (blockEl && blockEl !== previewBody && blockEl.parentNode === previewBody) {
+            previewBody.replaceChild(ul, blockEl);
+          } else {
+            previewBody.appendChild(ul);
+          }
+          const nr = document.createRange();
+          nr.setStart(sp.firstChild || sp, rest ? 0 : 1);
           nr.collapse(true);
           sel.removeAllRanges();
           sel.addRange(nr);
@@ -2860,6 +2941,40 @@
           check: '- [ ] '
         };
         const pref = prefixMap[style] || '- ';
+        if (style === 'check' && (document.activeElement === previewBody || mode === 'view')) {
+          previewBody.focus();
+          const ul = document.createElement('ul');
+          ul.className = 'zed-check-list';
+          const li = document.createElement('li');
+          li.className = 'zed-check-li';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'zed-chk-box';
+          cb.contentEditable = 'false';
+          const sp = document.createElement('span');
+          sp.textContent = '\u200B';
+          li.appendChild(cb);
+          li.appendChild(sp);
+          ul.appendChild(li);
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0 && previewBody.contains(sel.anchorNode)) {
+            const curBlock = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest?.('p, div, h1, h2, h3, h4, ul, ol');
+            if (curBlock && curBlock.parentNode === previewBody) {
+              curBlock.after(ul);
+            } else {
+              previewBody.appendChild(ul);
+            }
+          } else {
+            previewBody.appendChild(ul);
+          }
+          const nr = document.createRange();
+          nr.setStart(sp.firstChild, 1);
+          nr.collapse(true);
+          sel?.removeAllRanges();
+          sel?.addRange(nr);
+          previewBody.dispatchEvent(new Event('input'));
+          return;
+        }
         if (style === 'dash' && (document.activeElement === previewBody || mode === 'view')) {
           previewBody.focus();
           document.execCommand('insertUnorderedList');
@@ -2874,6 +2989,15 @@
         if (mode === 'view') previewBody.focus();
         else ta.focus();
       });
+    });
+
+    // Interactive checkbox click handler in MD preview (#12)
+    previewBody.addEventListener('change', (e) => {
+      const cb = e.target.closest?.('input.zed-chk-box');
+      if (!cb) return;
+      const li = cb.closest('li.zed-check-li');
+      if (li) li.classList.toggle('is-checked', cb.checked);
+      previewBody.dispatchEvent(new Event('input'));
     });
 
     // Re-number all footnotes strictly in top-to-bottom document appearance order (1, 2, 3...)

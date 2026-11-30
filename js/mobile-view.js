@@ -279,6 +279,7 @@
   let wikiCatTab = 'resources'; // 'resources' (기본 첫 화면) | 'uncategorized' | resourceId
   let ganttProjFilter = '';
   let ganttMaxLevel = 99;
+  let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
   let quickMemoToast = '';
   let savedMainScrollTop = 0;
   let savedWikiListScrollTop = 0;
@@ -668,10 +669,11 @@
       return new Date(y, (m || 1) - 1, d || 1);
     };
     const dayMs = 86400000;
-    const startDt = new Date(parseD(minDate).getTime() - 2 * dayMs);
-    const endDt = new Date(Math.max(parseD(maxDate).getTime() + 5 * dayMs, startDt.getTime() + 14 * dayMs));
-    const totalDays = Math.min(90, Math.max(14, Math.ceil((endDt - startDt) / dayMs) + 1));
-    const dayPx = 22;
+    const rangeDaysMap = { 1: 31, 3: 92, 6: 183, 9: 274, 12: 365 };
+    const totalDays = rangeDaysMap[ganttRangeMonths] || 31;
+    const startDt = new Date(parseD(todayStr).getTime() - 2 * dayMs);
+    const dayPx = ganttRangeMonths >= 12 ? 6 : ganttRangeMonths >= 9 ? 8 : ganttRangeMonths >= 6 ? 10 : ganttRangeMonths >= 3 ? 14 : 22;
+    const labelStep = ganttRangeMonths >= 9 ? 30 : ganttRangeMonths >= 6 ? 15 : ganttRangeMonths >= 3 ? 7 : 2;
     const timelineW = totalDays * dayPx;
 
     const days = [];
@@ -687,7 +689,7 @@
       const eOff = Math.floor((parseD(e) - startDt) / dayMs);
       const left = Math.max(0, sOff) * dayPx;
       const span = Math.max(1, eOff - sOff + 1);
-      const width = Math.max(dayPx, span * dayPx);
+      const width = Math.max(Math.max(14, dayPx), span * dayPx);
       return { left, width };
     };
 
@@ -697,11 +699,18 @@
           <option value="">전체 프로젝트</option>
           ${orderedAll.map(({ proj, depth }) => `<option value="${esc(proj.id)}"${proj.id === ganttProjFilter ? ' selected' : ''}>${'· '.repeat(depth)}Lv.${depth + 1} ${esc(proj.name)}</option>`).join('')}
         </select>
-        <select id="sbm-gantt-lv-sel" class="sbm-select">
+        <select id="sbm-gantt-lv-sel" class="sbm-select" style="flex:0 0 74px;">
           <option value="1"${ganttMaxLevel === 1 ? ' selected' : ''}>Lv.1</option>
           <option value="2"${ganttMaxLevel === 2 ? ' selected' : ''}>Lv.2</option>
           <option value="3"${ganttMaxLevel === 3 ? ' selected' : ''}>Lv.3</option>
           <option value="99"${ganttMaxLevel >= 99 ? ' selected' : ''}>전체</option>
+        </select>
+        <select id="sbm-gantt-range-sel" class="sbm-select" style="flex:0 0 76px;">
+          <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
+          <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
+          <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
+          <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
+          <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
         </select>
       </div>
       <div class="sbm-gantt-scroll">
@@ -709,7 +718,7 @@
           <div class="sbm-gantt-head">
             <div class="sbm-gantt-sticky-col">프로젝트·할일 / 다음행동</div>
             <div class="sbm-gantt-days" style="width:${timelineW}px;">
-              ${days.map((d, i) => `<div class="sbm-gantt-day${d.isToday ? ' is-today' : ''}${d.isSun ? ' is-sun' : ''}" style="width:${dayPx}px;">${i % 2 === 0 || d.isToday ? esc(d.label) : ''}</div>`).join('')}
+              ${days.map((d, i) => `<div class="sbm-gantt-day${d.isToday ? ' is-today' : ''}${d.isSun ? ' is-sun' : ''}" style="width:${dayPx}px;">${i % labelStep === 0 || d.isToday ? esc(d.label) : ''}</div>`).join('')}
             </div>
           </div>
           ${rows.map((r) => {
@@ -815,14 +824,29 @@
     const collapsedProjs = loadCollapsedProjSet();
 
     const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
-    const coreDocs = allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed).slice(0, 3);
-    const todayDocs = allDocs.filter((d) => {
+    const filterOutParentsWithChild = (list) => {
+      const idSet = new Set(list.map((d) => d?.id).filter(Boolean));
+      const docMap = new Map(list.filter(Boolean).map((d) => [d.id, d]));
+      const parents = new Set();
+      list.forEach((d) => { if (d?.parentCardId && idSet.has(d.parentCardId)) parents.add(d.parentCardId); });
+      const leaves = list.filter((d) => d && !parents.has(d.id));
+      const leafMap = new Map(leaves.map((d) => [d.id, d]));
+      // 병렬(순서 미지정) 하위 2개 이상은 모두 표시, 직렬(prevStepId)은 미완료 선행 단계만 우선 표시
+      return leaves.filter((d) => {
+        const prevId = d.prevStepId || '';
+        if (!prevId) return true;
+        const prev = leafMap.get(prevId) || docMap.get(prevId);
+        return !(prev && !prev.completed);
+      });
+    };
+    const coreDocs = filterOutParentsWithChild(allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed)).slice(0, 3);
+    const todayDocs = filterOutParentsWithChild(allDocs.filter((d) => {
       if (d.completed || !isInboxDocAllowed(d)) return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayStr >= s && todayStr <= e;
       return s === todayStr || e === todayStr;
-    });
+    }));
     const inboxDocs = Store.getUnassignedNodes().filter(isInboxDocAllowed);
     const activeProjects = Store.getParaEntities('project', { onlyActive: true });
     const { out: orderedProjects, map: projMap } = buildOrderedProjects(activeProjects);
@@ -1382,6 +1406,10 @@
     });
     shell.querySelector('#sbm-gantt-lv-sel')?.addEventListener('change', (e) => {
       ganttMaxLevel = Number(e.target.value) || 99;
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-gantt-range-sel')?.addEventListener('change', (e) => {
+      ganttRangeMonths = Number(e.target.value) || 1;
       renderMobileShell();
     });
     shell.querySelectorAll('[data-m-gantt-id]').forEach((row) => {

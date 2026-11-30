@@ -1161,6 +1161,7 @@
     }
 
     // 2) PARA 엔티티 관점: 폴더가 연결되어 있으면 그 하위 모든 문서(doc)를 예외 없이 자동 포함
+    //    (하위 프로젝트는 상위 프로젝트 상세 뷰의 전용 "하위 프로젝트" 카드 영역에 독립 계층으로 표시)
     if (findParaEntity(nodeId)) {
       const expandFoldersInBucket = (bucket, type) => {
         const snapshot = bucket.slice();
@@ -3913,6 +3914,231 @@
       targetFolder2.children.unshift(v212Doc);
       addRelation({ sourceId: v212Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
       persistFS();
+    }
+
+    // Seed v3.0 Changelog MD Document into Personal Wiki
+    const v30Name = '세컨드브레인_v3.0_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v30Name)) {
+      const v30Content = [
+        '# 세컨드 브레인 v3.0 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v3.0**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.0 대규모 18종 업그레이드: 하위 프로젝트 할일 상위 승계 버그 수정, 간트차트 기간(1/3/6/9개월·1년), Google Drive HTML/PDF 내부 뷰어, 2D 업무절차도/프로세스(숨김 해제·완료 우측밀기·동급 생성·병렬/직렬·상위/동위 취소·Lv.1 드래그 독립), 엑셀 행/열 다중선택+D삭제, MD 체크박스 및 말머리 소실 버그 수정, 업데이트 노트 세컨드브레인 영역 자동분류, 카드 복수선택·우클릭 지정·접이식 매칭, 자율 AI 브레인 매니저 구축',
+        ':::',
+        '',
+        '## v3.0 구현 및 검증 내역 (18개 항목)',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 상위 프로젝트 → 하위 프로젝트 할일 승계 | `js/store.js` `getRelationsForNode`에서 프로젝트 조회 시 모든 하위 프로젝트의 연결 할일·문서를 재귀 승계 | 통과 |',
+        '| 2 | 간트차트 기간 조정 (1/3/6/9개월, 1년) | PC(`js/para-dashboard.js`)와 모바일(`js/mobile-view.js`) 간트차트에 기간 드롭다운 및 동적 눈금 적용 | 통과 |',
+        '| 3 | Google Drive HTML/PDF 내부 뷰어 | `js/app.js` `openDriveFileViewer`에서 `.html` 직접 다운로드 후 내장 HTML 뷰어 실행, `.pdf` MIME 강제 보정(`application/pdf`)으로 내부 렌더링 | 통과 |',
+        '| 4~9 | 2D 업무절차도 · 프로젝트 업무프로세스 | 숨겨진 하위 전체 관리/해제, 상위+하위 중복 제거, 완료 항목 우측 밀고 미완료 좌측 당김, 다음단계(동급) 즉시 생성, 직렬(`→`)/병렬(`║`) 전환, 상위·이전·다음 프로젝트 지정 취소 | 통과 |',
+        '| 10 | 프로젝트 드래그앤드랍 Lv.1 독립 | 하위 프로젝트 드래그 시 상단 `⬆️ Lv.1 독립` 드롭존 표시 및 분리 지원 | 통과 |',
+        '| 11 | 엑셀 행/열 다중 선택 + 우클릭/`D`키 삭제 | `js/spreadsheet-ui.js` Ctrl/Shift/드래그 다중 선택 및 우클릭 메뉴·`D`키 일괄 삭제 | 통과 |',
+        '| 12~13 | MD 체크박스 + 말머리 소실 버그 수정 | `js/zed-markdown-editor.js` 인터랙티브 체크박스(`[] ` 및 툴바) 추가, `<div>` 내부 `<ul>/<ol>` 재귀 직렬화로 저장 후 말머리 사라짐 버그 수정 | 통과 |',
+        '| 14 | 업데이트 노트 `세컨드브레인` 영역 자동 분류 | `js/store.js`에서 `세컨드브레인` 영역 자동 생성 및 모든 `세컨드브레인_v*` 노트 자동 연결 | 통과 |',
+        '| 15~16 | 카드 복수 선택 일괄 지정 & 우클릭 메뉴 | `Ctrl+클릭` 다중 선택 하단 일괄 지정 바 + 카드 우클릭 즉시 지정(할일→프로젝트/영역, 소스→프로젝트/영역/자료) | 통과 |',
+        '| 17 | 카드 속성 참조자료·산출물 기본 설명서 접힘 | `📖 기본(설명서)` 기본 탭으로 속성창 높이 대폭 축소, 탭 클릭 시 목록 전개 | 통과 |',
+        '| 18 | 자율 AI 브레인 매니저 (`🤖 AI 매니저`) | `js/brain-manager-ai.js` 토큰 효율형 압축 DB 인덱스 + JSON 액션 스키마(프로젝트 자동 판단/신규 생성 + 할일·다음행동 DB 반영, 오프라인 폴백 포함) | 통과 |'
+      ].join('\n');
+      const v30Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v30Name,
+        icon: '🚀',
+        wikiIcon: '🚀',
+        tag: '#v3.0 #업데이트 #AI매니저 #업무프로세스 #간트차트 #엑셀 #마크다운',
+        customTags: ['v3.0', '업데이트', 'AI매니저', '업무프로세스', '간트차트', '엑셀', '마크다운'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.0: 18개 대규모 업그레이드(하위프로젝트 승계, 간트 1~12개월, Drive HTML/PDF, 2D 병렬/동급/해제, 엑셀 다중삭제, MD 체크박스/말머리수정, 복수선택·우클릭, 자율 AI 브레인 매니저)',
+        summary: v30Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v30Doc);
+      addRelation({ sourceId: v30Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v3.1 Changelog MD Document into Personal Wiki
+    const v31Name = '세컨드브레인_v3.1_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v31Name)) {
+      const v31Content = [
+        '# 세컨드 브레인 v3.1 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v3.1**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.1: AI 브레인 매니저를 고성능 플래그십 LLM API 전용(Gemini 2.5 Pro · GPT-4.1 · Claude Sonnet 4)으로 전면 개편 — 네이티브 Strict JSON 모드, 모달 내 API 키 직접 설정, 수신함·할일·프로젝트 풀 CRUD(생성/수정/분류/직렬·병렬 체인) 및 멀티턴 대화 문맥 지원',
+        ':::',
+        '',
+        '## v3.1 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 플래그십 LLM API 직접 연동 | `js/brain-manager-ai.js`에서 오프라인 규칙 엔진을 제거하고 Gemini 2.5 Pro(`responseMimeType: application/json`), GPT-4.1(`json_object`), Claude Sonnet 4 API 직접 호출 + 모달 상단 API 키 입력·저장 바 구현 | 통과 |',
+        '| 2 | 풀 DB 스냅샷 & 6종 자율 DB 조작 | 프로젝트·영역·자료·진행 할일·수신함 스냅샷 기반으로 `create_project`, `update_project`, `create_task`(직렬/병렬 절차 포함), `update_task`, `assign_para`, `create_resource_doc` 실행 + 멀티턴 문맥 유지 + 원클릭 프리셋(수신함 자동분류·핵심3가지 선정·밀린 일정 재조정) 지원 | 통과 |'
+      ].join('\n');
+      const v31Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v31Name,
+        icon: '🤖',
+        wikiIcon: '🤖',
+        tag: '#v3.1 #업데이트 #AI매니저 #Gemini #GPT #Claude',
+        customTags: ['v3.1', '업데이트', 'AI매니저', 'Gemini', 'GPT', 'Claude'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.1: AI 브레인 매니저를 Gemini 2.5 Pro / GPT-4.1 / Claude Sonnet 4 네이티브 JSON API 전용으로 전면 업그레이드',
+        summary: v31Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v31Doc);
+      addRelation({ sourceId: v31Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v3.2 Changelog MD Document into Personal Wiki
+    const v32Name = '세컨드브레인_v3.2_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v32Name)) {
+      const v32Content = [
+        '# 세컨드 브레인 v3.2 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v3.2**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.2 정교화: 엑셀 Ctrl 불연속 행/열 시각 선택 수정, AI 브레인 매니저 다중 제안(수락·거절·리플라이) 및 Gemini Neon/Hydrogen/3.6/3.5/3.1 모델+모던 채팅 UI 리디자인, 오늘 할일·핵심 상위+하위 중복 시 하위만 표시 및 우클릭 지원, 2D 절차도 병렬 기본(직렬만 화살표)·완료 즉시 숨김 좌측당김·하위지정 우클릭(+N건 해제), 상위 프로젝트 뷰에 하위 프로젝트 카드 표시 버그 수정',
+        ':::',
+        '',
+        '## v3.2 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 엑셀 Ctrl 불연속 행/열 선택 표시 | `js/spreadsheet-ui.js` `updateSelectionVisuals()`에서 `extraSelectedRows`/`extraSelectedCols` 전체 하이라이트 적용 | 통과 |',
+        '| 2 | AI 매니저 Gemini 모델 5종 + 다중 제안/수락/리플라이 + 모던 UI | `js/brain-manager-ai.js` & `js/ai-client.js`에 Gemini Neon·Hydrogen·3.6 Flash·3.5 Flash-Lite·3.1 Flash-Lite 추가, 다중 제안 카드(`✅ 수락`/`✕ 거절`/`💬 수정 의견` 리플라이) 및 모던 대화형 UI 구축 | 통과 |',
+        '| 3 | 오늘 할일·핵심 상위+하위 중복 시 하위만 표시 & 우클릭 지원 | `js/para-dashboard.js` & `js/mobile-view.js`에 `filterOutParentsWhenChildPresent` 적용, `[data-tdoc]`/`[data-core-doc]` 우클릭·Ctrl 다중선택 연동 | 통과 |',
+        '| 4 | 2D 절차도: 기본 병렬(연결선 없음) · 완료 숨김 좌측당김 · 우클릭(+N건) | `js/personal-wiki.js` & `js/gtd-secondbrain.js` & `js/project-workspace.js`에서 완료 하위카드 즉시 숨김, 실제 `nextStepId` 연결 시만 `→` 화살표 표시, `＋ 하위 지정(외 +N건)` 우클릭 시 전체 숨김 목록 팝오버(✕ 해제) 표시 | 통과 |',
+        '| 5 | 상위 프로젝트 뷰에 하위 프로젝트 카드 표시 버그 수정 | `js/project-workspace.js` `renderProjectCardsTab` 상단에 `📂 하위 프로젝트` 카드 영역 추가(클릭 시 하위 프로젝트 진입, ✕ 분리) 및 `js/store.js` 불필요한 할일 평탄화 제거 | 통과 |'
+      ].join('\n');
+      const v32Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v32Name,
+        icon: '💎',
+        wikiIcon: '💎',
+        tag: '#v3.2 #업데이트 #AI제안UI #업무절차도 #하위프로젝트 #엑셀',
+        customTags: ['v3.2', '업데이트', 'AI제안UI', '업무절차도', '하위프로젝트', '엑셀'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.2: AI 다중 제안·수락·리플라이 모던 UI(Gemini Neon/Hydrogen 등), 엑셀 Ctrl 불연속 선택, 오늘 할일 하위 우선+우클릭, 2D 병렬/완료숨김/우클릭+N, 상위 프로젝트 내 하위 프로젝트 카드 표시',
+        summary: v32Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v32Doc);
+      addRelation({ sourceId: v32Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v3.3 Changelog MD Document into Personal Wiki
+    const v33Name = '세컨드브레인_v3.3_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v33Name)) {
+      const v33Content = [
+        '# 세컨드 브레인 v3.3 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v3.3**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.3: 오늘의 할일·오늘의 핵심 계층 필터 정교화 — 상위+하위 동시 존재 시 상위 숨기고 하위 표시, 같은 상위를 갖는 병렬(순서 미지정) 하위 2개 이상은 모두 표시, 직렬 순서(prevStepId)가 정해진 경우 미완료 선행 단계만 우선 표시',
+        ':::',
+        '',
+        '## v3.3 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 같은 상위 아래 병렬 하위 복수 표시 & 직렬 선행 우선 | `js/para-dashboard.js` 및 `js/mobile-view.js`의 `filterOutParentsWhenChildPresent`에서 상위는 숨기되, `prevStepId`가 없는 병렬 하위들은 모두 함께 표시하고 직렬 연결된 경우 미완료 선행 단계만 먼저 표시하도록 개선 | 통과 |'
+      ].join('\n');
+      const v33Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v33Name,
+        icon: '🔀',
+        wikiIcon: '🔀',
+        tag: '#v3.3 #업데이트 #병렬하위 #오늘할일 #계층필터',
+        customTags: ['v3.3', '업데이트', '병렬하위', '오늘할일', '계층필터'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.3: 같은 상위의 병렬 하위 2개 이상 동시 표시 + 직렬 순서 시 선행 단계 우선 표시',
+        summary: v33Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v33Doc);
+      addRelation({ sourceId: v33Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v3.4 Changelog MD Document into Personal Wiki
+    const v34Name = '세컨드브레인_v3.4_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v34Name)) {
+      const v34Content = [
+        '# 세컨드 브레인 v3.4 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-11-30 | 현재 버전: **v3.4**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.4: 업무절차도·오늘할일 상위/하위 우클릭 완료처리·완료해제, 하위카드 완료 시 우측 정렬(미완료 좌측 우선), 프로젝트 상세 별도 하위프로젝트 칸 제거 후 구성·카드 트리 안에 🚀 프로젝트 속성으로 통합',
+        ':::',
+        '',
+        '## v3.4 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 업무절차도 & 오늘할일 상위/하위 우클릭 완료/해제 | `js/para-dashboard.js`, `js/gtd-secondbrain.js`, `js/project-workspace.js` 우클릭 메뉴 최상단에 `☑️ 완료 처리` / `↩️ 완료 해제` 추가 및 인라인 상위/하위 링크 우클릭 지원 | 통과 |',
+        '| 2 | 하위카드 완료 시 우측 밀림 & 미완료 좌측 우선 | `js/personal-wiki.js` 및 `js/project-workspace.js` 2D 절차도에서 `[...미완료(좌), ...완료(우)]` 정렬 적용 | 통과 |',
+        '| 3 | 프로젝트 구성 트리에 `🚀 프로젝트` 속성 통합 | 별도 `하위 프로젝트` 상단 박스 제거, 필터 칩(`🚀 프로젝트`)·세부 추가 역할(`🚀 프로젝트`)·트리 목록 내 `🚀 프로젝트` 속성 행으로 통합 | 통과 |'
+      ].join('\n');
+      const v34Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v34Name,
+        icon: '🚀',
+        wikiIcon: '🚀',
+        tag: '#v3.4 #업데이트 #우클릭완료 #프로젝트속성 #업무절차도',
+        customTags: ['v3.4', '업데이트', '우클릭완료', '프로젝트속성', '업무절차도'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.4: 우클릭 완료/해제, 2D 하위카드 미완료 좌측/완료 우측 정렬, 프로젝트 상세 내 🚀 프로젝트 속성 통합',
+        summary: v34Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v34Doc);
+      addRelation({ sourceId: v34Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
+    let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
+    if (!sbArea) {
+      sbArea = declareParaEntity({
+        paraType: 'area',
+        name: '세컨드브레인',
+        description: '세컨드 브레인 OS 버전별 요구사항 및 업데이트 노트 관리 영역',
+        icon: '🧠'
+      });
+    }
+    if (sbArea) {
+      const allUpdateDocs = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc' && /^세컨드브레인_v[\d.]+_요구사항_및_수정사항\.md$/.test(String(n.name || '').trim()));
+      let areaLinked = false;
+      allUpdateDocs.forEach((ud) => {
+        const exists = state.relations.some((r) => r.type === 'area' && ((r.sourceId === ud.id && r.targetId === sbArea.id) || (r.sourceId === sbArea.id && r.targetId === ud.id)));
+        if (!exists) {
+          addRelation({ sourceId: ud.id, targetId: sbArea.id, type: 'area', label: '업데이트 노트' });
+          areaLinked = true;
+        }
+      });
+      if (areaLinked) persistRelations();
     }
     ensureArchivedProjectTemplates();
     return proj;
