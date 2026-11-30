@@ -1138,6 +1138,7 @@
       <header class="sbm-topbar">
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
+          <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI 브레인 매니저 열기">🤖 AI</button>
           <button type="button" class="sbm-top-btn" id="sbm-toggle-theme" title="${isDarkTheme ? '화이트(라이트) 화면으로 전환' : '다크 화면으로 전환'}">${isDarkTheme ? '☀️' : '🌙'}</button>
           <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
             ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
@@ -1196,6 +1197,9 @@
         <button type="button" class="sbm-nav-btn${activeTab === 'all' ? ' active' : ''}" data-m-tab="all">
           <span>🏠</span><small>전체</small>
         </button>
+        <button type="button" class="sbm-nav-btn ai-only" id="sbm-nav-ai-manager">
+          <span>🤖</span><small>AI매니저</small>
+        </button>
         ${visibleMods.map((m) => `
           <button type="button" class="sbm-nav-btn${activeTab === m.id ? ' active' : ''}" data-m-tab="${esc(m.id)}">
             <span>${m.icon}</span><small>${esc(m.name.replace(/\s.*/, ''))}</small>
@@ -1215,6 +1219,14 @@
         if (btn) btn.click();
       }
     };
+    const openMobileAiManager = () => {
+      if (global.BrainManagerAI && typeof global.BrainManagerAI.open === 'function') {
+        global.BrainManagerAI.open();
+      }
+    };
+    shell.querySelector('#sbm-open-ai-manager')?.addEventListener('click', openMobileAiManager);
+    shell.querySelector('#sbm-nav-ai-manager')?.addEventListener('click', openMobileAiManager);
+
     shell.querySelector('#sbm-toggle-theme')?.addEventListener('click', () => {
       const cur = (Store.getTheme ? Store.getTheme() : document.documentElement.dataset.theme) === 'dark' ? 'dark' : 'light';
       const next = cur === 'dark' ? 'light' : 'dark';
@@ -1644,6 +1656,7 @@
     init: initMobileView,
     render: renderMobileShell,
     setMobileMode,
+    openDocReader: openMobileDocReader,
     isActive: () => mobileActive
   };
 

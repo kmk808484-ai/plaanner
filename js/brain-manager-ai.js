@@ -712,8 +712,11 @@
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
     modalEl.querySelector('#aim-open-index')?.addEventListener('click', () => {
       const { doc } = getOrUpdateIndexDoc({ force: false });
-      if (doc && typeof global.openMarkdownWindow === 'function') {
-        modalEl.style.display = 'none';
+      if (!doc) return;
+      modalEl.style.display = 'none';
+      if (global.BrainMobileView?.isActive?.() && typeof global.BrainMobileView.openDocReader === 'function') {
+        global.BrainMobileView.openDocReader(doc, true);
+      } else if (typeof global.openMarkdownWindow === 'function') {
         global.openMarkdownWindow(doc, 'split');
       }
     });

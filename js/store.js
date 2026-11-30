@@ -4192,6 +4192,43 @@
       persistFS();
     }
 
+    // Seed v3.7 Changelog MD Document into Personal Wiki
+    const v37Name = '세컨드브레인_v3.7_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v37Name)) {
+      const v37Content = [
+        '# 세컨드 브레인 v3.7 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.7**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.7: 휴대폰(모바일) 화면에도 🤖 AI 브레인 매니저 추가 — 상단 바·하단 탭 원클릭 실행, iPhone 14 Pro 안전영역 풀스크린 채팅 UI, 모바일 내장 MD 편집기로 DB 인덱스 문서 바로 열기(로컬 접속 시 자동 숨김 유지)',
+        ':::',
+        '',
+        '## v3.7 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 모바일 버전 AI 매니저 추가 | `js/mobile-view.js` 상단 바(`🤖 AI`) 및 하단 내비게이션(`🤖 AI매니저`) 버튼 추가(`.ai-only` 클래스 적용으로 로컬 접속 시 자동 숨김 유지), `css/style.css`에 `100dvh`·Dynamic Island/홈 바 안전영역·`16px` 입력창 풀스크린 최적화, `js/brain-manager-ai.js` 모바일 인덱스 문서 내장 리더 연동 | 통과 |'
+      ].join('\n');
+      const v37Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v37Name,
+        icon: '📱',
+        wikiIcon: '📱',
+        tag: '#v3.7 #업데이트 #모바일 #AI매니저 #아이폰최적화',
+        customTags: ['v3.7', '업데이트', '모바일', 'AI매니저', '아이폰최적화'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.7: 휴대폰(모바일) 버전 🤖 AI 브레인 매니저 추가 및 iPhone 14 Pro 풀스크린 최적화',
+        summary: v37Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v37Doc);
+      addRelation({ sourceId: v37Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {

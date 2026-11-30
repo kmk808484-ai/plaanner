@@ -22478,3 +22478,36 @@ body.is-mobile-view #auth-modal textarea {
   white-space: nowrap;
 }
 .aim-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+
+/* v3.7 Mobile & iPhone 14 Pro AI Brain Manager Full-Screen Optimization */
+body.is-mobile-view #sb-ai-manager-modal {
+  padding: 0 !important;
+  align-items: stretch !important;
+}
+body.is-mobile-view .aim-shell {
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  border-radius: 0 !important;
+  border: none !important;
+}
+body.is-mobile-view .aim-header {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+}
+body.is-mobile-view .aim-composer {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+}
+body.is-mobile-view .aim-input,
+body.is-mobile-view .aim-select,
+body.is-mobile-view .aim-key-inp {
+  font-size: 16px !important;
+}
+body.is-mobile-view .aim-pill-btn {
+  padding: 5px 8px;
+  font-size: 0.72rem;
+}
