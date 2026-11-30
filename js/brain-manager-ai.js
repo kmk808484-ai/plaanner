@@ -31,6 +31,127 @@
   };
 
   const MANAGER_PREF_KEY = 'brainOS_ai_manager_pref_v2';
+  const INDEX_DOC_NAME = 'AI_매니저_DB_인덱스.md';
+  const MEMORY_HEADING = '## 🧠 AI 매니저 학습 메모 (사용자 규칙 · 직접 편집 가능)';
+
+  function computeDbSignature() {
+    const Store = global.BrainStore;
+    if (!Store) return '';
+    const projs = Store.getParaEntities('project', { onlyActive: true });
+    const areas = Store.getParaEntities('area', { onlyActive: true });
+    const ress = Store.getParaEntities('resource', { onlyActive: true });
+    const relLen = Array.isArray(Store.state.relations) ? Store.state.relations.length : 0;
+    const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+    const maxDocTs = allDocs.reduce((m, d) => Math.max(m, Number(d.updatedAt || d.createdAt || 0)), 0);
+    const maxProjTs = projs.reduce((m, p) => Math.max(m, Number(p.updatedAt || p.createdAt || 0)), 0);
+    return `${projs.length}:${areas.length}:${ress.length}:${relLen}:${allDocs.length}:${maxDocTs}:${maxProjTs}`;
+  }
+
+  function findIndexDoc() {
+    const Store = global.BrainStore;
+    if (!Store || !Store.state?.fileSystem) return null;
+    return Store.collectAllNodes(Store.state.fileSystem).find((n) => n && n.type === 'doc' && String(n.name || '').trim() === INDEX_DOC_NAME) || null;
+  }
+
+  function extractMemorySection(rawText) {
+    const text = String(rawText || '');
+    const idx = text.indexOf(MEMORY_HEADING);
+    if (idx < 0) {
+      return `${MEMORY_HEADING}\n- (예: "민규심 관련 업무는 항상 해당 프로젝트에 배정해줘" 처럼 자주 쓰는 규칙을 자유롭게 적어두세요.)`;
+    }
+    return text.slice(idx).trim();
+  }
+
+  function buildCompactIndexMarkdown(existingText = '') {
+    const db = buildRichDbSnapshot();
+    const lines = [
+      '# 🤖 AI 매니저 DB 인덱스 (자동 동기화 · 토큰 절약용)',
+      `> 기준일: ${db.now} | 내일: ${db.tomorrow}`,
+      '',
+      '## 🚀 진행 프로젝트 (id|코드|이름|상위|마감|진행%)',
+      ...(db.projects.length
+        ? db.projects.map((p) => `- ${p.id}|${p.code}|${p.name}|${p.parentId || '-'}|${p.due || '-'}|${p.progress}%`)
+        : ['- 없음']),
+      '',
+      '## 🧭 영역 (id|이름)',
+      ...(db.areas.length ? db.areas.map((a) => `- ${a.id}|${a.name}`) : ['- 없음']),
+      '',
+      '## 📚 자료 (id|이름)',
+      ...(db.resources.length ? db.resources.map((r) => `- ${r.id}|${r.name}`) : ['- 없음']),
+      '',
+      '## ☑️ 활성 할일 (id|제목|다음행동|기간|핵심|프로젝트ID)',
+      ...(db.activeTasks.length
+        ? db.activeTasks.map((t) => `- ${t.id}|${t.title}|${t.nextAction || '-'}|${t.start || '-'}${t.end && t.end !== t.start ? `~${t.end}` : ''}${t.time ? ` ${t.time}` : ''}|${t.isCore ? '★' : '-'}|${(t.projects || []).join(',') || '-'}`)
+        : ['- 없음']),
+      '',
+      '## 📥 수신함 (id|제목|역할|요약)',
+      ...(db.inbox.length
+        ? db.inbox.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.nextAction || d.snippet || '-'}`)
+        : ['- 없음']),
+      '',
+      extractMemorySection(existingText)
+    ];
+    return lines.join('\n');
+  }
+
+  // DB 변경이 없으면 기존 인덱스 문서를 그대로 재사용(재탐색 0회 + 프롬프트 캐시 극대화!)
+  function getOrUpdateIndexDoc({ force = false, appendMemory = '' } = {}) {
+    const Store = global.BrainStore;
+    if (!Store || !Store.state?.fileSystem) return { doc: null, content: '', estTokens: 0, updated: false };
+
+    const sig = computeDbSignature();
+    let doc = findIndexDoc();
+    let updated = false;
+
+    if (!doc) {
+      const root = Store.state.fileSystem;
+      if (!Array.isArray(root.children)) root.children = [];
+      let folder = root.children.find((c) => c.type === 'folder' && c.name === '일일 메모');
+      if (!folder) {
+        folder = Store.touchNode({ id: Store.genId(), type: 'folder', name: '일일 메모', icon: '📝', children: [] });
+        root.children.unshift(folder);
+      }
+      if (!Array.isArray(folder.children)) folder.children = [];
+      const content = buildCompactIndexMarkdown('');
+      doc = Store.touchNode({
+        id: Store.genId(),
+        type: 'doc',
+        name: INDEX_DOC_NAME,
+        icon: '🗂️',
+        tag: '#AI인덱스 #세컨드브레인',
+        customTags: ['AI인덱스', '세컨드브레인'],
+        cardRole: 'S',
+        cardKind: 'note',
+        aiIndexSignature: sig,
+        summary: content
+      });
+      folder.children.unshift(doc);
+      const sbArea = Store.state.paraEntities?.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
+      if (sbArea) {
+        Store.addRelation({ sourceId: doc.id, targetId: sbArea.id, type: 'area', label: 'AI DB 인덱스' });
+        Store.persistRelations?.();
+      }
+      Store.persistFS();
+      updated = true;
+    } else if (force || doc.aiIndexSignature !== sig || appendMemory) {
+      let baseText = String(doc.summary || '');
+      if (appendMemory) {
+        const memSec = extractMemorySection(baseText);
+        if (!memSec.includes(appendMemory)) {
+          baseText = `${memSec}\n- ${appendMemory}`;
+        }
+      }
+      doc.summary = buildCompactIndexMarkdown(baseText);
+      doc.aiIndexSignature = sig;
+      Store.touchNode(doc);
+      Store.persistFS();
+      updated = true;
+    }
+
+    const content = String(doc.summary || '');
+    const estTokens = Math.max(1, Math.round(content.length / 2.6));
+    return { doc, content, estTokens, updated };
+  }
 
   function esc(s) {
     return String(s ?? '')
@@ -215,16 +336,18 @@
   let isBusy = false;
 
   async function requestProposals(userPrompt, { provider, model, apiKey }) {
-    const db = buildRichDbSnapshot();
+    // 매번 전체 DB를 JSON으로 재직렬화하지 않고, 압축 문서(AI_매니저_DB_인덱스.md)를 그대로 참조!
+    const { content: indexMd } = getOrUpdateIndexDoc({ force: false });
     const systemPrompt = [
       '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI 브레인 매니저입니다.',
-      '사용자의 요청에 대해 바로 DB를 덮어쓰지 않고, 사용자가 비교·선택할 수 있도록 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
+      '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
       '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
       '',
       '제안 작성 원칙:',
       '- 각 제안은 명확한 전략 차이(예: [추천] 기존 프로젝트 배정 vs [대안] 신규 프로젝트 생성·단계 세분화 vs [간편] 오늘 핵심 즉시 배치)를 가지도록 구성하세요.',
       '- 모든 할일(create_task)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
+      '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
       '',
       '허용된 actions 스키마:',
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
@@ -237,6 +360,7 @@
       '반드시 아래 순수 JSON 형식으로만 응답하세요:',
       '{',
       '  "reply": "사용자에게 전하는 분석 및 코멘트 (한국어, 1~3문장)",',
+      '  "memoryNote": "향후 참고할 사용자 분류 규칙 1줄 (선택, 없으면 빈 문자열)",',
       '  "proposals": [',
       '    {',
       '      "badge": "추천",',
@@ -248,14 +372,17 @@
       '  ]',
       '}',
       '',
-      '현재 Second Brain DB 스냅샷:',
-      JSON.stringify(db)
+      '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
+      indexMd
     ].join('\n');
 
     const msgs = [...apiHistory.slice(-8), { role: 'user', content: userPrompt }];
     const raw = await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
     const parsed = extractJsonBlock(raw);
     if (!parsed || typeof parsed !== 'object') throw new Error('AI 응답 JSON을 해석하지 못했습니다.');
+    if (parsed.memoryNote && String(parsed.memoryNote).trim()) {
+      getOrUpdateIndexDoc({ force: false, appendMemory: String(parsed.memoryNote).trim() });
+    }
     const proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).map((p, idx) => ({
       id: `prop_${Date.now()}_${idx}`,
       badge: p.badge || (idx === 0 ? '추천' : `안 ${idx + 1}`),
@@ -443,6 +570,8 @@
     Store.persistFS();
     Store.persistRelations?.();
     Store.persistParaEntities?.();
+    // 실행 후 DB 인덱스 문서 자동 갱신 (사용자 학습 메모는 유지)
+    getOrUpdateIndexDoc({ force: true });
     global.BrainParaDashboard?.renderAll?.();
     if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
     return { ok: true, logs };
@@ -465,6 +594,7 @@
     const curKey = getApiKeyForProvider(pref.provider);
     const provSpec = SMART_PROVIDERS[pref.provider] || SMART_PROVIDERS.gemini;
     const curModelObj = provSpec.models.find((m) => m.id === pref.model) || provSpec.models[0];
+    const idxInfo = getOrUpdateIndexDoc({ force: false });
     if (!curKey) showSettingsBar = true;
 
     modalEl.innerHTML = `
@@ -477,10 +607,13 @@
               <div class="aim-subtitle">
                 <span class="aim-dot ${curKey ? 'is-ok' : 'is-err'}"></span>
                 <span>${esc(curModelObj.label)}</span>
+                <span style="opacity:0.7;">· 📄 인덱스 ~${idxInfo.estTokens}토큰</span>
               </div>
             </div>
           </div>
           <div class="aim-header-acts">
+            <button type="button" class="aim-pill-btn" id="aim-open-index" title="AI가 참조하는 DB 인덱스 문서(AI_매니저_DB_인덱스.md) 열기·편집">📄 인덱스</button>
+            <button type="button" class="aim-pill-btn" id="aim-refresh-index" title="최신 DB 내용으로 인덱스 문서 즉시 동기화">🔄</button>
             <button type="button" class="aim-pill-btn${showSettingsBar ? ' active' : ''}" id="aim-toggle-cfg">⚙️ 모델·키</button>
             <button type="button" class="aim-pill-btn" id="aim-reset-chat" title="새 대화 시작">↺ 새 대화</button>
             <button type="button" class="aim-close-btn" id="aim-close">✕</button>
@@ -577,6 +710,18 @@
     if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
+    modalEl.querySelector('#aim-open-index')?.addEventListener('click', () => {
+      const { doc } = getOrUpdateIndexDoc({ force: false });
+      if (doc && typeof global.openMarkdownWindow === 'function') {
+        modalEl.style.display = 'none';
+        global.openMarkdownWindow(doc, 'split');
+      }
+    });
+    modalEl.querySelector('#aim-refresh-index')?.addEventListener('click', () => {
+      const res = getOrUpdateIndexDoc({ force: true });
+      thread.push({ id: `idx_${Date.now()}`, role: 'ai', text: `🔄 AI_매니저_DB_인덱스.md가 최신 DB 상태로 동기화되었습니다. (약 ${res.estTokens}토큰)` });
+      renderModalUi();
+    });
     modalEl.querySelector('#aim-toggle-cfg')?.addEventListener('click', () => { showSettingsBar = !showSettingsBar; renderModalUi(); });
     modalEl.querySelector('#aim-reset-chat')?.addEventListener('click', () => { thread = []; apiHistory = []; renderModalUi(); });
 

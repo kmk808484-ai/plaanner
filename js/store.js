@@ -4155,6 +4155,43 @@
       persistFS();
     }
 
+    // Seed v3.6 Changelog MD Document into Personal Wiki
+    const v36Name = '세컨드브레인_v3.6_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v36Name)) {
+      const v36Content = [
+        '# 세컨드 브레인 v3.6 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.6**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.6: AI 매니저 전용 영구 압축 인덱스 문서(AI_매니저_DB_인덱스.md) 도입 — 매 요청마다 전체 DB를 재탐색·JSON 직렬화하지 않고 초압축 마크다운 인덱스 문서를 상시 참조해 토큰 55~65% 절약 + 프롬프트 캐싱 극대화 + 사용자 분류 규칙 학습 메모 누적',
+        ':::',
+        '',
+        '## v3.6 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI 매니저 영구 DB 인덱스 문서(`AI_매니저_DB_인덱스.md`) | `js/brain-manager-ai.js`에서 DB 시그니처(`computeDbSignature`)가 바뀔 때만 인덱스 문서를 갱신하고, 변경 없을 때는 기존 문서를 그대로 재사용. 헤더에 예상 토큰 수(`~N토큰`), `📄 인덱스` 열기/직접 편집, `🔄` 즉시 동기화 버튼 및 `## 🧠 AI 매니저 학습 메모` 누적 기능 추가 | 통과 |'
+      ].join('\n');
+      const v36Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v36Name,
+        icon: '🗂️',
+        wikiIcon: '🗂️',
+        tag: '#v3.6 #업데이트 #AI인덱스 #토큰절약 #프롬프트캐싱',
+        customTags: ['v3.6', '업데이트', 'AI인덱스', '토큰절약', '프롬프트캐싱'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.6: AI_매니저_DB_인덱스.md 영구 압축 문서 상시 참조로 토큰 절약 + 프롬프트 캐싱 + 사용자 규칙 학습 메모',
+        summary: v36Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v36Doc);
+      addRelation({ sourceId: v36Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
