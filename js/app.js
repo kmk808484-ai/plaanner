@@ -11102,6 +11102,18 @@
   });
 
   // ================= Initialize =================
+  // 로컬 접속(file://, localhost, 127.0.0.1, 사설 LAN IP) 시 모든 AI 관련 UI 자동 숨김
+  const isLocalHostAccess = (() => {
+    const proto = String(window.location?.protocol || '').toLowerCase();
+    const host = String(window.location?.hostname || '').toLowerCase();
+    if (proto === 'file:') return true;
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return true;
+    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return true;
+    return false;
+  })();
+  if (isLocalHostAccess) {
+    document.body.classList.add('is-local-access');
+  }
   initTheme();
   elChatProvider.value = state.settings.lastProvider || 'gemini';
   populateModels(elChatProvider.value);

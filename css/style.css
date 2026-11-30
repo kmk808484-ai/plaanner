@@ -5789,7 +5789,7 @@ html, body {
   color: #e2e8f0;
 }
 
-/* Completely hide AI & API features when in Offline Guest Mode */
+/* Completely hide AI & API features when in Offline Guest Mode OR Local Access */
 body.guest-mode .ai-only,
 body.guest-mode #tab-chat,
 body.guest-mode #panel-chat,
@@ -5800,6 +5800,29 @@ body.guest-mode #btn-local-bridge,
 body.guest-mode .html-btn-link-ai,
 body.guest-mode [data-cmd="ask-ai"],
 body.guest-mode [data-ddcmd="ask-ai"],
+body.is-local-access .ai-only,
+body.is-local-access #btn-open-ai-manager,
+body.is-local-access #sb-ai-manager-modal,
+body.is-local-access #tab-chat,
+body.is-local-access #panel-chat,
+body.is-local-access #btn-ask-ai,
+body.is-local-access #btn-ai-summarize,
+body.is-local-access #btn-copy-prompt,
+body.is-local-access #btn-multi-attach-ai,
+body.is-local-access #detail-ai-row,
+body.is-local-access #settings-ai-notice,
+body.is-local-access #settings-ai-section,
+body.is-local-access #dg-ai-core-btn,
+body.is-local-access .dg-ai-sum-btn,
+body.is-local-access .zed-core-ai-btn,
+body.is-local-access [data-zed-core-ai],
+body.is-local-access .html-btn-link-ai,
+body.is-local-access [data-cmd="ask-ai"],
+body.is-local-access [data-ddcmd="ask-ai"],
+body.is-local-access [data-pin-tab="ai-paste"],
+body.is-local-access #pin-tab-ai-paste,
+body.is-local-access #btn-open-ai-app-guide,
+body.is-local-access #btn-upload-ai-app-file,
 .sb-sheet-root.hide-ai [data-cmd="ask-ai"],
 .sb-sheet-root.hide-ai [data-ddcmd="ask-ai"] {
   display: none !important;

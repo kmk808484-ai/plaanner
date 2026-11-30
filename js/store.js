@@ -4118,6 +4118,43 @@
       persistFS();
     }
 
+    // Seed v3.5 Changelog MD Document into Personal Wiki
+    const v35Name = '세컨드브레인_v3.5_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v35Name)) {
+      const v35Content = [
+        '# 세컨드 브레인 v3.5 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.5**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.5: 로컬 환경(file://, localhost, 127.0.0.1, 사설 LAN IP) 접속 시 모든 AI 관련 버튼·채팅·매니저·요약·API 설정 UI를 자동 숨김 처리(외부 HTTPS 접속 시에는 정상 표시)',
+        ':::',
+        '',
+        '## v3.5 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 로컬 접속 시 AI 관련 UI 전체 숨김 | `js/app.js` 초기화 시 로컬 호스트(`file:`, `localhost`, `127.0.0.1`, `192.168.*`, `10.*`, `172.16~31.*`)를 감지해 `body.is-local-access` 부여, `css/style.css`에서 AI 매니저·Multi-AI 채팅·AI 요약·API 키 설정·엑셀/HTML/위키/MD AI 버튼 전체 숨김 처리 | 통과 |'
+      ].join('\n');
+      const v35Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v35Name,
+        icon: '🔒',
+        wikiIcon: '🔒',
+        tag: '#v3.5 #업데이트 #로컬모드 #AI숨김',
+        customTags: ['v3.5', '업데이트', '로컬모드', 'AI숨김'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.5: 로컬 접속 시 AI 매니저·채팅·요약·API 설정 등 모든 AI UI 자동 숨김',
+        summary: v35Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v35Doc);
+      addRelation({ sourceId: v35Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {

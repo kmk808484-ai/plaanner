@@ -682,6 +682,7 @@
   }
 
   function openManagerModal() {
+    if (document.body.classList.contains('is-local-access')) return;
     if (!modalEl) {
       modalEl = document.createElement('div');
       modalEl.id = 'sb-ai-manager-modal';
