@@ -33,6 +33,7 @@
   };
 
   const DEFAULT_CFG = {
+    strictMode: false, // 기본 해제: 전송 전 확인창·미확인 본문 차단·자동 가명·카드 수 제한을 기본 OFF (필요 시 🛡️ 보안 설정에서 ON)
     localOnlyMode: false,
     egressEnabled: true,
     providerTiers: {
@@ -192,17 +193,23 @@
 
     for (const card of list) {
       if (!card) continue;
-      const base = resolveCardVisibility(card, cfg);
-      if (base.visibility === 'hidden') continue;
+      if (card.isLocalOnly || card.aiVisibility === 'hidden') continue;
 
-      const policyResult = (CARD_TIER_POLICY[base.visibility] || CARD_TIER_POLICY.open)[tier] || 'block';
-      if (policyResult === 'block') continue;
+      let effVis = ['open', 'title-only', 'hidden'].includes(card.aiVisibility) ? card.aiVisibility : 'open';
+      let downgradeReason = '';
 
-      let downgradeReason = base.reason;
-      if (base.visibility === 'open' && policyResult === 'title-only') {
-        downgradeReason = downgradeReason
-          ? `${downgradeReason} · 제공자 ${TIER_META[tier].short}`
-          : `제공자 ${TIER_META[tier].short} → 제목만 제한`;
+      if (cfg.strictMode) {
+        const base = resolveCardVisibility(card, cfg);
+        if (base.visibility === 'hidden') continue;
+        const policyResult = (CARD_TIER_POLICY[base.visibility] || CARD_TIER_POLICY.open)[tier] || 'block';
+        if (policyResult === 'block') continue;
+        effVis = policyResult;
+        downgradeReason = base.reason;
+        if (base.visibility === 'open' && policyResult === 'title-only') {
+          downgradeReason = downgradeReason
+            ? `${downgradeReason} · 제공자 ${TIER_META[tier].short}`
+            : `제공자 ${TIER_META[tier].short} → 제목만 제한`;
+        }
       }
 
       const cleanTitle = String(card.name || card.title || '제목 없음').replace(/\.md$/i, '').trim();
@@ -217,7 +224,7 @@
       if (card.completed) metaParts.push('완료');
       if (nextAct) metaParts.push(`다음행동:${nextAct}`);
 
-      const contentForAi = policyResult === 'title-only'
+      const contentForAi = effVis === 'title-only'
         ? `[카드ID:${card.id || '-'}] 제목: ${cleanTitle}${metaParts.length ? ` (${metaParts.join(', ')})` : ''} [제목만 허용]`
         : `[카드ID:${card.id || '-'}] 제목: ${cleanTitle}${metaParts.length ? ` (${metaParts.join(', ')})` : ''}\n본문: ${trimmedBody || '(내용 없음)'}`;
 
@@ -225,8 +232,8 @@
         card,
         id: card.id || '',
         title: cleanTitle,
-        rawVisibility: base.visibility,
-        effectiveVisibility: policyResult,
+        rawVisibility: card.aiVisibility || 'open',
+        effectiveVisibility: effVis,
         downgradeReason,
         contentForAi,
         charCount: contentForAi.length
@@ -684,7 +691,37 @@
     // 2. filterCards
     const filtered = filterCards(candidateCards, { provider });
 
-    // 3. pickRelevant (최대 5~10장만)
+    // 기본(strictMode: false): 전송 전 확인창·미확인 본문 차단·자동 가명·카드 수 제한 없이 즉시 전송
+    if (!cfg.strictMode) {
+      const cardsBlock = filtered.length > 0
+        ? `\n\n=== [참조 카드 (${filtered.length}장)] ===\n` + filtered.map((c, i) => `(${i + 1}) ${c.contentForAi}`).join('\n\n')
+        : '';
+      const finalSys = String(systemPrompt || '') + cardsBlock;
+      const totalChars = finalSys.length + (messages || []).reduce((s, m) => s + String(m.content || '').length, 0);
+
+      const answer = await dispatchProviderCall({
+        provider,
+        model: effModel,
+        apiKey,
+        systemPrompt: finalSys,
+        messages,
+        temperature,
+        localEndpoint: effEndpoint
+      });
+
+      logEgress({
+        kind,
+        provider,
+        model: effModel,
+        cardIds: filtered.map((c) => c.id),
+        charCount: totalChars,
+        redactedCount: 0,
+        status: 'sent'
+      });
+      return answer;
+    }
+
+    // 3. pickRelevant (엄격 보안 모드 시 최대 5~10장만)
     const lastUserMsg = query || ([...messages].reverse().find((m) => m && m.role === 'user')?.content || '');
     const relevant = pickRelevant(lastUserMsg, filtered, maxCards);
 
@@ -796,6 +833,13 @@
             <section class="aigs-sec">
               <h4>1. 외부 전송 통제 (canEgress)</h4>
               <label class="aigs-toggle-row">
+                <input type="checkbox" id="aigs-strict-mode"${cfg.strictMode ? ' checked' : ''}>
+                <div>
+                  <strong>🛡️ 엄격 보안 모드 (기본 OFF · 자유 전송)</strong>
+                  <div class="aigs-hint">켜면 매 전송 전 확인창 표시, 🔴 미확인 제공자 본문 차단(제목만), 자동 가명 치환, 관련 카드 최대 10장 제한이 활성화됩니다. 끄면 제한 없이 즉시 전송됩니다.</div>
+                </div>
+              </label>
+              <label class="aigs-toggle-row">
                 <input type="checkbox" id="aigs-local-only"${cfg.localOnlyMode ? ' checked' : ''}>
                 <div>
                   <strong>🔒 로컬 전용 모드</strong>
@@ -891,6 +935,7 @@
         });
         const splitCsv = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
         saveConfig({
+          strictMode: Boolean(modal.querySelector('#aigs-strict-mode')?.checked),
           localOnlyMode: Boolean(modal.querySelector('#aigs-local-only')?.checked),
           egressEnabled: Boolean(modal.querySelector('#aigs-egress-on')?.checked),
           providerTiers: nextTiers,

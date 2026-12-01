@@ -346,20 +346,29 @@
 
   async function requestProposals(userPrompt, { provider, model, apiKey }) {
     const Store = global.BrainStore;
+    const isStrict = Boolean(global.AIGuard?.loadConfig?.()?.strictMode);
     const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [];
     const activeAreas = Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [];
     const allDocs = Store?.collectAllNodes
       ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
       : [];
 
-    const paraSummary = [
-      `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
-      `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`
-    ].join('\n');
+    const contextBlock = isStrict
+      ? [
+          '=== 활성 프로젝트·영역 ===',
+          `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
+          `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`
+        ].join('\n')
+      : [
+          '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
+          getOrUpdateIndexDoc({ force: false }).content
+        ].join('\n');
 
     const systemPrompt = [
       '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI비서입니다.',
-      '아래 [활성 프로젝트·영역 목록]과 보안 게이트웨이가 선별한 [승인된 관련 카드(최대 10장)]만 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
+      isStrict
+        ? '아래 [활성 프로젝트·영역]과 보안 게이트웨이가 선별한 [승인된 관련 카드]를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.'
+        : '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
       '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
       '',
       '제안 작성 원칙:',
@@ -391,8 +400,7 @@
       '  ]',
       '}',
       '',
-      '=== 활성 프로젝트·영역 ===',
-      paraSummary
+      contextBlock
     ].join('\n');
 
     const msgs = [...apiHistory.slice(-8), { role: 'user', content: userPrompt }];
@@ -404,7 +412,7 @@
           query: userPrompt,
           systemPrompt,
           messages: msgs,
-          candidateCards: allDocs,
+          candidateCards: isStrict ? allDocs : [],
           maxCards: 10,
           temperature: 0.3,
           kind: 'ai'
@@ -643,7 +651,7 @@
               <div class="aim-subtitle">
                 <span class="aim-dot ${curKey ? 'is-ok' : 'is-err'}"></span>
                 <span>${esc(curModelObj.label)}</span>
-                <span style="opacity:0.75;">· 🛡️ 관련 카드 5~10장만 선별 전송</span>
+                <span style="opacity:0.75;">· ${global.AIGuard?.loadConfig?.()?.strictMode ? '🛡️ 엄격 보안 모드' : '⚡ 자유 전송 (제한 해제)'}</span>
               </div>
             </div>
           </div>

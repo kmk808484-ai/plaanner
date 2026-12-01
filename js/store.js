@@ -4341,6 +4341,49 @@
       persistFS();
     }
 
+    // Seed v3.10 Changelog MD Document into Personal Wiki
+    const v310Name = '세컨드브레인_v3.10_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v310Name)) {
+      const v310Content = [
+        '# 세컨드 브레인 v3.10 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.10**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.10: AI비서 AIGuard 기본 제한 해제(`strictMode: false` 기본값) — 전송 전 확인창·미확인 제공자 본문 차단·자동 가명·카드 10장 제한을 기본 해제해 즉시 자유 전송 가능(로컬 접속 AI 숨김은 유지, 필요 시 🛡️ 보안 설정에서 엄격 보안 모드 ON 가능)',
+        ':::',
+        '',
+        '## v3.10 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI비서 AIGuard 제한 기본 해제 | `js/ai-guard.js`에 `strictMode` 옵션(기본 `false`)을 추가해 기본 상태에서 전송 전 확인 모달·🔴 미확인 본문 차단·자동 가명·10장 제한 없이 즉시 전송되도록 완화 (`🔒 로컬 전용`·`hidden` 카드 차단 및 본문 없는 전송 기록·로컬 LLM 127.0.0.1은 유지, 로컬 접속 시 AI 숨김 정책도 그대로 유지) | 통과 |',
+        '| 2 | AI비서 전체 압축 인덱스 즉시 참조 복원 | `js/brain-manager-ai.js`에서 `strictMode`가 꺼져 있을 때 기존 압축 인덱스(`AI_매니저_DB_인덱스.md`)를 바로 참조해 빠르게 응답하도록 복원 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/ai-guard.js` — `strictMode: false` 기본값 추가 및 자유 전송 경로 구현',
+        '- `js/brain-manager-ai.js` — 자유 전송 시 전체 압축 인덱스 참조 및 헤더 상태 표시 갱신',
+        '- `js/store.js` / `index.html` — v3.10 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v310Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v310Name,
+        icon: '⚡',
+        wikiIcon: '⚡',
+        tag: '#v3.10 #업데이트 #AI비서 #자유전송 #AIGuard',
+        customTags: ['v3.10', '업데이트', 'AI비서', '자유전송', 'AIGuard'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.10: AI비서 AIGuard 기본 제한(확인창·미확인 본문 차단·카드 수 제한) 기본 해제(로컬 접속 AI 숨김 유지)',
+        summary: v310Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v310Doc);
+      addRelation({ sourceId: v310Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
