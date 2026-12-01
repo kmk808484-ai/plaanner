@@ -376,14 +376,19 @@
       '- 하나의 제안 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
       '- 각 제안은 명확한 전략 차이(예: [추천] 테스트 삭제 + 기존 프로젝트 연결 vs [대안] 신규 프로젝트/영역 생성 후 분류)를 가지도록 구성하세요.',
       '- 새로 할일을 만들어 달라는 요청(`create_task`)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
+      '- **⏰ 지각 방지 역산 스케줄링 규칙 (사용자 습관 반영)**: 사용자가 특정 일정의 **시간·장소·출발지**를 알려주거나 외출·약속 일정을 잡아 달라고 하면, 지각을 막기 위해 반드시 아래 순서로 시간을 역산해 `isSchedule: true` 일정 세트를 `actions`에 함께 구성하세요:',
+      '  1) 출발지→장소 예상 이동시간(`travelMins`) + 지각 방지 예비시간(`bufferMins`, 기본 15~20분)을 합산해 **출발 시각** 역산 → `create_task`로 "🚗 [장소] 출발 (예비시간 포함)" 등록',
+      '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
+      '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
+      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (제안1: 표준 여유 / 제안2: 지각 원천차단 넉넉한 여유 등 2~3개 안 제시)',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
       '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
       '',
       '허용된 actions 스키마:',
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
-      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "completed": false }',
+      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
       '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
@@ -636,7 +641,9 @@
           cardKind: 'task',
           isTodayCore: Boolean(act.isCore),
           isUrgent: Boolean(act.isUrgent),
-          isSchedule: Boolean(act.startTime),
+          isSchedule: Boolean(act.isSchedule || act.startTime),
+          travelMins: Number.isFinite(Number(act.travelMins)) ? Number(act.travelMins) : undefined,
+          bufferMins: Number.isFinite(Number(act.bufferMins)) ? Number(act.bufferMins) : undefined,
           completed: false,
           startDate,
           endDate,
@@ -677,6 +684,9 @@
           Store.syncParentTaskPeriod?.(doc);
         }
         if (act.startTime !== undefined) { doc.startTime = act.startTime; doc.coreTime = act.startTime; }
+        if (typeof act.isSchedule === 'boolean') doc.isSchedule = act.isSchedule;
+        if (Number.isFinite(Number(act.travelMins))) doc.travelMins = Number(act.travelMins);
+        if (Number.isFinite(Number(act.bufferMins))) doc.bufferMins = Number(act.bufferMins);
         if (act.nextAction) {
           if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
           const open = doc.nextActions.find((a) => a && !a.done);
@@ -838,6 +848,9 @@
                 <button type="button" class="aim-preset-card" data-aim-preset="마감이 지났거나 밀린 할일들의 일정을 재조정하는 여러 가지 전략을 제안해줘.">
                   <span>📅</span><b>밀린 일정 재조정 제안</b>
                 </button>
+                <button type="button" class="aim-preset-card" data-aim-fill="내일 오전 9시 [장소] 일정이 있고 [출발지]에서 출발해. 늦지 않게 예비시간 포함 출발·준비·전날 취침 시간까지 역산해서 일정 등록 제안해줘.">
+                  <span>⏰</span><b>지각 방지 역산 일정 (출발·준비·취침)</b>
+                </button>
               </div>
             </div>
           ` : thread.map((msg) => {
@@ -973,6 +986,16 @@
 
     modalEl.querySelectorAll('[data-aim-preset]').forEach((b) => {
       b.addEventListener('click', () => handleSend(b.dataset.aimPreset));
+    });
+    modalEl.querySelectorAll('[data-aim-fill]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const inp = modalEl.querySelector('#aim-input');
+        if (inp) {
+          inp.value = b.dataset.aimFill || '';
+          inp.focus();
+          inp.dispatchEvent(new Event('input'));
+        }
+      });
     });
 
     const inpEl = modalEl.querySelector('#aim-input');

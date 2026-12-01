@@ -4510,6 +4510,48 @@
       persistFS();
     }
 
+    // Seed v3.14 Changelog MD Document into Personal Wiki
+    const v314Name = '세컨드브레인_v3.14_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v314Name)) {
+      const v314Content = [
+        '# 세컨드 브레인 v3.14 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-02 | 현재 버전: **v3.14**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.14: AI비서에 지각 방지 역산 스케줄링 프롬프트 및 일정 필드(`isSchedule`, `travelMins`, `bufferMins`) 내장 — 시간·장소·출발지 입력 시 이동+예비시간 출발 일정, 외출 준비 일정, 아침 일정 시 전날 취침 시간까지 역산해 일괄 등록 제안 및 🚦 역산 신호등 자동 연동',
+        ':::',
+        '',
+        '## v3.14 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI비서 지각 방지 역산 스케줄링 프롬프트 추가 | `js/brain-manager-ai.js` 시스템 프롬프트에 시간·장소·출발지 기반 이동시간+예비시간 출발 일정(`🚗`), 외출 준비 일정(`🎒`), 아침 일정 시 전날 취침 일정(`🌙`) 자동 역산 규칙 추가 및 `⏰ 지각 방지 역산 일정` 원클릭 템플릿 버튼 추가 | 통과 |',
+        '| 2 | 역산 신호등 연동 필드(`isSchedule`, `travelMins`, `bufferMins`) 반영 | `create_task` 및 `update_task` 액션 실행 시 `isSchedule`, `travelMins`, `bufferMins`를 카드에 저장해 앱 내 🚦 일정 신호등과 자동 연동되도록 지원 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/brain-manager-ai.js` — 지각 방지 역산 스케줄링 프롬프트, `travelMins`/`bufferMins`/`isSchedule` 처리 및 원클릭 템플릿 버튼 추가',
+        '- `js/store.js` / `index.html` — v3.14 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v314Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v314Name,
+        icon: '⏰',
+        wikiIcon: '⏰',
+        tag: '#v3.14 #업데이트 #AI비서 #지각방지 #역산일정 #취침시간',
+        customTags: ['v3.14', '업데이트', 'AI비서', '지각방지', '역산일정', '취침시간'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.14: AI비서 지각 방지 역산 스케줄링(출발·준비·전날 취침 자동 계산 및 🚦 역산 신호등 연동)',
+        summary: v314Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v314Doc);
+      addRelation({ sourceId: v314Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
