@@ -382,7 +382,7 @@
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
       '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
       '4) { "op": "update_task", "docId": "기존카드ID", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "completed": false }',
-      '5) { "op": "assign_para", "docId": "기존카드ID", "paraType": "project|area|resource", "paraId": "엔티티ID", "paraName": "새로만든이름" }',
+      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요:',
@@ -462,13 +462,74 @@
       return f;
     };
 
-    const resolveParaId = (paraType, id, name) => {
-      if (id && Store.findParaEntity(id)) return id;
+    const normalizeParaType = (rawType) => {
+      const t = String(rawType || '').trim().toLowerCase();
+      if (t === 'project' || t === 'projects' || t === 'p' || t.includes('프로젝트')) return 'project';
+      if (t === 'area' || t === 'areas' || t === 'a' || t.includes('영역')) return 'area';
+      if (t === 'resource' || t === 'resources' || t === 'r' || t === 's' || t.includes('자료') || t.includes('리소스')) return 'resource';
+      if (t === 'archive' || t === 'archives' || t.includes('보관') || t.includes('아카이브')) return 'archive';
+      return 'project';
+    };
+
+    const resolveDoc = (act) => {
+      const idCandidates = [act.docId, act.cardId, act.nodeId, act.id].filter(Boolean);
+      for (const cid of idCandidates) {
+        const hit = Store.findNodeAndParent(String(cid).trim())?.node;
+        if (hit && hit.type === 'doc') return hit;
+      }
+      const titleCand = String(act.docTitle || act.cardTitle || act.title || act.name || '').replace(/\.md$/i, '').trim().toLowerCase();
+      if (titleCand) {
+        const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+        // 1) 수신함(미분류) 문서 중 정확/부분 일치 우선
+        const inboxDocs = Store.getUnassignedNodes().filter((n) => n && n.type === 'doc');
+        const cleanName = (d) => String(d.name || '').replace(/\.md$/i, '').trim().toLowerCase();
+        const exactInbox = inboxDocs.find((d) => cleanName(d) === titleCand);
+        if (exactInbox) return exactInbox;
+        const partialInbox = inboxDocs.find((d) => cleanName(d).includes(titleCand) || titleCand.includes(cleanName(d)));
+        if (partialInbox) return partialInbox;
+        // 2) 전체 문서 중 정확 일치
+        const exactAll = allDocs.find((d) => cleanName(d) === titleCand);
+        if (exactAll) return exactAll;
+      }
+      return null;
+    };
+
+    const createdParaByKey = new Map();
+    const resolveParaId = (rawParaType, id, name, { autoCreate = false } = {}) => {
+      const paraType = normalizeParaType(rawParaType);
+      const findById = (eid) => (Store.findParaEntity ? Store.findParaEntity(eid) : Store.getParaEntityById?.(eid));
+      if (id && findById(String(id).trim())) return String(id).trim();
       if (name) {
-        const clean = String(name).trim();
+        // 접두사 코드 제거 (예: "[P1] 세컨드 브레인", "P1:세컨드 브레인", "A2 업무")
+        const rawClean = String(name).trim();
+        const clean = rawClean.replace(/^\[?[PAR]\d+(?:-\d+)*\]?[:\s-]*/i, '').trim() || rawClean;
+        const cacheKey = `${paraType}::${clean.toLowerCase()}`;
         if (paraType === 'project' && createdProjByName.has(clean)) return createdProjByName.get(clean);
-        const found = Store.getParaEntities(paraType, { onlyActive: false }).find((e) => String(e.name || '').trim() === clean);
-        if (found) return found.id;
+        if (createdParaByKey.has(cacheKey)) return createdParaByKey.get(cacheKey);
+
+        const list = Store.getParaEntities(paraType, { onlyActive: false }) || [];
+        const exact = list.find((e) => String(e.name || '').trim().toLowerCase() === clean.toLowerCase());
+        if (exact) return exact.id;
+        const partial = list.find((e) => {
+          const en = String(e.name || '').trim().toLowerCase();
+          return en && (en.includes(clean.toLowerCase()) || clean.toLowerCase().includes(en));
+        });
+        if (partial) return partial.id;
+
+        if (autoCreate && clean && ['project', 'area', 'resource'].includes(paraType)) {
+          const created = Store.declareParaEntity({
+            paraType,
+            name: clean,
+            description: 'AI비서 수신함 분류 과정에서 자동 생성됨'
+          });
+          if (created) {
+            createdParaByKey.set(cacheKey, created.id);
+            if (paraType === 'project') createdProjByName.set(clean, created.id);
+            const pLabel = paraType === 'project' ? '🚀 새 프로젝트' : (paraType === 'area' ? '🧭 새 영역' : '📚 새 자료');
+            logs.push(`${pLabel} 자동 생성: ${created.name}`);
+            return created.id;
+          }
+        }
       }
       return '';
     };
@@ -554,9 +615,12 @@
         const aid = resolveParaId('area', act.areaId, act.areaName);
         if (aid) Store.addRelation({ sourceId: doc.id, targetId: aid, type: 'area', label: 'AI 배정' });
       } else if (act.op === 'update_task') {
-        const doc = Store.findNodeAndParent(act.docId)?.node;
-        if (!doc) return;
-        if (act.title) doc.name = act.title.endsWith('.md') ? act.title : `${act.title}.md`;
+        const doc = resolveDoc(act);
+        if (!doc) {
+          logs.push(`⚠️ 수정 대상 문서를 찾지 못했습니다 (${act.docId || act.title || 'ID 없음'})`);
+          return;
+        }
+        if (act.title && !act.docTitle) doc.name = act.title.endsWith('.md') ? act.title : `${act.title}.md`;
         if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
         if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
         if (typeof act.completed === 'boolean') {
@@ -578,14 +642,53 @@
         Store.touchNode(doc);
         logs.push(`✏️ 할일 수정: ${String(doc.name || '').replace(/\.md$/i, '')}`);
       } else if (act.op === 'assign_para') {
-        const doc = Store.findNodeAndParent(act.docId)?.node;
-        const pType = act.paraType || 'project';
-        const tid = resolveParaId(pType, act.paraId, act.paraName);
-        if (!doc || !tid) return;
-        const ent = Store.findParaEntity(tid);
+        const doc = resolveDoc(act);
+        if (!doc) {
+          logs.push(`⚠️ 수신함 분류 실패 (문서를 찾지 못함: ${act.docId || act.title || act.docTitle || '미지정'})`);
+          return;
+        }
+        const rawType = act.paraType
+          || (act.projectId || act.projectName ? 'project'
+            : (act.areaId || act.areaName ? 'area'
+              : (act.resourceId || act.resourceName ? 'resource' : 'project')));
+        const pType = normalizeParaType(rawType);
+        const rawParaId = act.paraId || act.targetId || (pType === 'project' ? act.projectId : (pType === 'area' ? act.areaId : act.resourceId)) || '';
+        const rawParaName = act.paraName || act.targetName || (pType === 'project' ? act.projectName : (pType === 'area' ? act.areaName : act.resourceName)) || '';
+
+        if (pType === 'archive') {
+          let archEnt = (Store.getParaEntities('archive', { onlyActive: false }) || [])[0];
+          if (!archEnt) {
+            archEnt = Store.declareParaEntity({ paraType: 'archive', name: '보관함', description: 'AI비서 수신함 정리 보관함' });
+          }
+          if (archEnt) {
+            Store.addRelation({ sourceId: doc.id, targetId: archEnt.id, type: 'archive', label: 'AI 보관' });
+            Store.touchNode(doc);
+            logs.push(`📦 보관함 이동: "${String(doc.name || '').replace(/\.md$/i, '')}" → [보관함]`);
+          }
+          return;
+        }
+
+        const tid = resolveParaId(pType, rawParaId, rawParaName, { autoCreate: true });
+        if (!tid) {
+          logs.push(`⚠️ 수신함 분류 실패 (대상 ${pType} 미지정: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
+          return;
+        }
+        const ent = Store.findParaEntity ? Store.findParaEntity(tid) : Store.getParaEntityById?.(tid);
         const exists = (Store.state.relations || []).some((r) => r.type === pType && ((r.sourceId === doc.id && r.targetId === tid) || (r.sourceId === tid && r.targetId === doc.id)));
         if (!exists) Store.addRelation({ sourceId: doc.id, targetId: tid, type: pType, label: ent?.name || 'AI 분류' });
-        logs.push(`🔗 분류 완료: "${String(doc.name || '').replace(/\.md$/i, '')}" → [${ent?.name || pType}]`);
+        if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) {
+          Store.setCardRole?.(doc, act.cardRole);
+        } else if (pType === 'resource' && (!doc.cardRole || doc.cardRole === 'I')) {
+          Store.setCardRole?.(doc, 'S');
+        }
+        if (act.nextAction) {
+          if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
+          if (!doc.nextActions.some((a) => a && !a.done && a.text === act.nextAction)) {
+            doc.nextActions.unshift({ id: Store.genId(), text: act.nextAction, done: false });
+          }
+        }
+        Store.touchNode(doc);
+        logs.push(`🔗 수신함 분류 완료: "${String(doc.name || '').replace(/\.md$/i, '')}" → [${ent?.name || rawParaName || pType}]`);
       } else if (act.op === 'create_resource_doc') {
         const title = String(act.title || '').trim();
         if (!title) return;
@@ -625,7 +728,7 @@
     if (a.op === 'update_project') return `🛠️ 프로젝트 수정`;
     if (a.op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
     if (a.op === 'update_task') return `✏️ 수정: ${a.title || a.nextAction || '일정/속성'}`;
-    if (a.op === 'assign_para') return `🔗 분류 → ${a.paraName || a.paraType}`;
+    if (a.op === 'assign_para') return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.paraType}`;
     if (a.op === 'create_resource_doc') return `📚 자료: ${a.title}`;
     return a.op;
   }

@@ -4384,6 +4384,48 @@
       persistFS();
     }
 
+    // Seed v3.11 Changelog MD Document into Personal Wiki
+    const v311Name = '세컨드브레인_v3.11_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v311Name)) {
+      const v311Content = [
+        '# 세컨드 브레인 v3.11 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-02 | 현재 버전: **v3.11**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.11: AI비서 수신함 정리(assign_para) 무반응 버그 완전 수정 — 대상 프로젝트·영역·자료 미존재 시 자동 생성, 코드 접두사/한글 타입 정규화, 문서 ID 누락 시 제목 기반 수신함 매칭, 보관함(archive) 분류 지원 및 실패 로그 명시',
+        ':::',
+        '',
+        '## v3.11 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI비서 수신함 정리(`assign_para`) 실제 미반영 버그 수정 | `js/brain-manager-ai.js`의 `resolveParaId()`에 `autoCreate: true`, 코드 접두사(`[P1]`/`P1:`) 제거·부분 일치 검색, `normalizeParaType()`(한글/복수형/보관함 정규화), `resolveDoc()`(ID 누락 시 수신함 제목 매칭), `projectName`/`areaName`/`resourceName` 별칭 지원 및 실패 사유 로그 추가 | 통과 |',
+        '| 2 | `store.js` 승격 프로젝트 기간 동기화 함수명 수정 | `js/store.js` `syncParentTaskPeriod()` 내부 `getParaEntityById` 오타를 `findParaEntity`로 수정 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/brain-manager-ai.js` — `resolveDoc`, `normalizeParaType`, `resolveParaId(autoCreate)`, `assign_para` 수신함 분류 실행 로직 전면 보강',
+        '- `js/store.js` / `index.html` — `findParaEntity` 수정, v3.11 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v311Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v311Name,
+        icon: '📥',
+        wikiIcon: '📥',
+        tag: '#v3.11 #업데이트 #AI비서 #수신함정리 #버그수정',
+        customTags: ['v3.11', '업데이트', 'AI비서', '수신함정리', '버그수정'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.11: AI비서 수신함 정리(assign_para) 미반영 버그 완전 수정(자동 생성·제목 매칭·보관함 지원)',
+        summary: v311Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v311Doc);
+      addRelation({ sourceId: v311Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
@@ -4897,7 +4939,7 @@
       if (changed) {
         touchNode(parentDoc);
         if (parentDoc.promotedProjectId) {
-          const promProj = getParaEntityById(parentDoc.promotedProjectId);
+          const promProj = findParaEntity(parentDoc.promotedProjectId);
           if (promProj) {
             if (parentDoc.endDate && (!isYmd(promProj.dueDate) || parentDoc.endDate > promProj.dueDate)) {
               promProj.dueDate = parentDoc.endDate;
