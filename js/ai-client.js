@@ -43,6 +43,17 @@
         { id: 'grok-3-mini', label: 'Grok 3 Mini (빠름)' },
         { id: 'grok-2-latest', label: 'Grok 2 Latest' }
       ]
+    },
+    local: {
+      id: 'local',
+      label: '로컬 LLM',
+      displayName: '🟢 로컬 LLM (127.0.0.1 · Ollama / LM Studio)',
+      models: [
+        { id: 'llama3.1', label: 'Llama 3.1 (Ollama)' },
+        { id: 'qwen2.5', label: 'Qwen 2.5 (Ollama)' },
+        { id: 'gemma3', label: 'Gemma 3 (Ollama)' },
+        { id: 'local-model', label: 'LM Studio 기본 모델' }
+      ]
     }
   };
 
@@ -206,7 +217,8 @@
   }
 
   async function sendChat({ provider, model, apiKey, messages, contextDocs }) {
-    if (!apiKey || !apiKey.trim()) {
+    const isLocal = String(provider || '').toLowerCase() === 'local';
+    if (!isLocal && (!apiKey || !apiKey.trim())) {
       throw new Error(`${PROVIDERS[provider]?.label || provider} API 키가 설정되지 않았습니다. 우측 상단 [⚙️ API 설정]에서 키를 입력해 주세요.`);
     }
 
@@ -215,9 +227,26 @@
       throw new Error('전송할 메시지가 없습니다.');
     }
 
-    const systemPrompt = buildSystemPrompt(contextDocs);
-    const trimmedKey = apiKey.trim();
+    const trimmedKey = String(apiKey || '').trim();
 
+    // 모든 AI 호출을 단일 보안 게이트웨이(js/ai-guard.js)로 경유
+    if (global.AIGuard && typeof global.AIGuard.send === 'function') {
+      const baseSysPrompt = buildSystemPrompt([]); // 문서는 AIGuard filterCards -> pickRelevant -> redact -> previewAndConfirm 경유
+      const lastQ = [...normalized].reverse().find((m) => m.role === 'user')?.content || '';
+      return global.AIGuard.send({
+        provider,
+        model,
+        apiKey: trimmedKey,
+        query: lastQ,
+        systemPrompt: baseSysPrompt,
+        messages: normalized,
+        candidateCards: Array.isArray(contextDocs) ? contextDocs : [],
+        maxCards: 10,
+        kind: 'ai'
+      });
+    }
+
+    const systemPrompt = buildSystemPrompt(contextDocs);
     switch (provider) {
       case 'gemini':
         return callGemini(trimmedKey, model, systemPrompt, normalized);
@@ -271,6 +300,10 @@
 
   function findActiveApiConfig() {
     const settings = global.BrainStore?.state?.settings;
+    const guardCfg = global.AIGuard?.loadConfig?.();
+    if (settings?.lastProvider === 'local') {
+      return { provider: 'local', model: guardCfg?.localModel || 'llama3.1', apiKey: '' };
+    }
     if (!settings || !settings.keys) return null;
     const order = [settings.lastProvider, 'gemini', 'openai', 'anthropic', 'grok']
       .filter((p, idx, arr) => p && PROVIDERS[p] && arr.indexOf(p) === idx);
@@ -297,19 +330,31 @@
     const prompt =
       `다음 문서의 핵심 내용을 1~3문장의 간결하고 명확한 한국어 핵심 요약으로 정리해 주세요. ` +
       `불필요한 인사말·서론·마크다운 제목 없이 핵심 요약 본문만 출력하세요.\n\n` +
-      `[문서 제목] ${cleanTitle || '제목 없음'}\n` +
-      `[문서 본문]\n${strippedForPrompt.slice(0, 8000) || '(본문 없음)'}`;
+      `[문서 제목] ${cleanTitle || '제목 없음'}` +
+      (doc ? '' : `\n[문서 본문]\n${strippedForPrompt.slice(0, 8000) || '(본문 없음)'}`);
 
     const cfg = findActiveApiConfig();
-    if (cfg && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    if (cfg && (cfg.provider === 'local' || typeof navigator === 'undefined' || navigator.onLine !== false)) {
       try {
-        const summary = await sendChat({
-          provider: cfg.provider,
-          model: cfg.model,
-          apiKey: cfg.apiKey,
-          messages: [{ role: 'user', content: prompt }],
-          contextDocs: []
-        });
+        const summary = global.AIGuard?.send
+          ? await global.AIGuard.send({
+              provider: cfg.provider,
+              model: cfg.model,
+              apiKey: cfg.apiKey,
+              query: cleanTitle || '핵심 요약',
+              systemPrompt: '당신은 문서 핵심 요약 전용 어시스턴트입니다. 한국어 1~3문장으로 간결하게 요약하세요.',
+              messages: [{ role: 'user', content: prompt }],
+              candidateCards: doc ? [doc] : [],
+              maxCards: 1,
+              kind: 'ai'
+            })
+          : await sendChat({
+              provider: cfg.provider,
+              model: cfg.model,
+              apiKey: cfg.apiKey,
+              messages: [{ role: 'user', content: prompt }],
+              contextDocs: doc ? [doc] : []
+            });
         const cleanSummary = String(summary || '').replace(/^["'“”\s]+|["'“”\s]+$/g, '').trim();
         if (cleanSummary) {
           return { mode: 'llm', provider: cfg.provider, summary: cleanSummary, prompt, copied: false };

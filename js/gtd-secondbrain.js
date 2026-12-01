@@ -1265,6 +1265,14 @@
                 <span>☑️ 완료 처리</span>
               </label>
             ` : ''}
+            <label class="sb-check-inline" title="AI 전송 시 이 카드의 공개 등급 (민감 태그·업무 영역이면 자동 하향)">
+              <span>🛡️ AI 공개:</span>
+              <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
+                <option value="open"${(!doc.aiVisibility || doc.aiVisibility === 'open') ? ' selected' : ''}>🌐 전문 (open)</option>
+                <option value="title-only"${doc.aiVisibility === 'title-only' ? ' selected' : ''}>🏷️ 제목만 (title-only)</option>
+                <option value="hidden"${doc.aiVisibility === 'hidden' ? ' selected' : ''}>🔒 차단 (hidden)</option>
+              </select>
+            </label>
           </div>
           <div class="sb-cpm-sched-extra" id="cpm-sched-extra" style="display:${(doc.isSchedule || Store.getCardTags(doc).some((t) => /^(일정|스케줄|schedule)$/i.test(t))) ? 'flex' : 'none'};">
             <span class="sb-muted-sm">🚦 5시간 이내 시작 시 일정 신호등 자동 연동:</span>
@@ -2129,6 +2137,10 @@
       if (noticeEl) doc.isProjectNotice = Boolean(noticeEl.checked);
       const urgentEl = bodyEl.querySelector('#cpm-urgent');
       if (urgentEl) doc.isUrgent = urgentEl.checked;
+      const aiVisEl = bodyEl.querySelector('#cpm-ai-vis');
+      if (aiVisEl && ['open', 'title-only', 'hidden'].includes(aiVisEl.value)) {
+        doc.aiVisibility = aiVisEl.value;
+      }
       const diffEl = bodyEl.querySelector('#cpm-difficulty');
       if (diffEl && cpmSelectedRole === 'T') doc.difficulty = diffEl.value || 'medium';
       const timeEl = bodyEl.querySelector('#cpm-core-time');

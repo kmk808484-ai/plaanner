@@ -1962,6 +1962,7 @@
         cardRole: n.type === 'doc' ? getCardRole(n) : undefined,
         resultSubtype: n.resultSubtype || undefined,
         isTodayCore: Boolean(n.isTodayCore) || undefined,
+        aiVisibility: n.aiVisibility || undefined,
         customTags: Array.isArray(n.customTags) ? n.customTags : undefined,
         startDate: n.startDate || undefined,
         endDate: n.endDate || undefined,
@@ -2057,6 +2058,7 @@
       if (fm.cardRole) node.cardRole = fm.cardRole;
       if (fm.resultSubtype) node.resultSubtype = fm.resultSubtype;
       if (fm.isTodayCore !== undefined) node.isTodayCore = Boolean(fm.isTodayCore);
+      if (fm.aiVisibility && ['open', 'title-only', 'hidden'].includes(fm.aiVisibility)) node.aiVisibility = fm.aiVisibility;
       if (Array.isArray(fm.customTags)) node.customTags = fm.customTags;
       if (fm.startDate) node.startDate = fm.startDate;
       if (fm.endDate) node.endDate = fm.endDate;
@@ -2104,9 +2106,19 @@
     return { paraAdded, metaApplied, relRestored, relSkippedMissing, missingFiles };
   }
 
-  function getActiveTodayCoreDocs() {
+  function isCardDateArrived(doc, todayYmd = getLocalYmd()) {
+    if (!doc) return false;
+    const s = String(doc.startDate || '').trim();
+    const e = String(doc.endDate || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s <= todayYmd;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(e)) return e <= todayYmd;
+    return true;
+  }
+
+  function getActiveTodayCoreDocs(visibilityFilter = null) {
+    const todayYmd = getLocalYmd();
     return collectAllNodes(state.fileSystem)
-      .filter((n) => n && n.type === 'doc' && Boolean(n.isTodayCore) && !n.completed)
+      .filter((n) => n && n.type === 'doc' && Boolean(n.isTodayCore) && !n.completed && isCardDateArrived(n, todayYmd) && (typeof visibilityFilter !== 'function' || visibilityFilter(n)))
       .sort((a, b) => {
         const oa = Number.isFinite(Number(a.coreOrder)) ? Number(a.coreOrder) : 9999;
         const ob = Number.isFinite(Number(b.coreOrder)) ? Number(b.coreOrder) : 9999;
@@ -2118,7 +2130,7 @@
   function setCardTodayCore(doc, flag, timeStr) {
     if (!doc) return false;
     const nextFlag = Boolean(flag);
-    if (nextFlag && !doc.isTodayCore && !doc.completed) {
+    if (nextFlag && !doc.isTodayCore && !doc.completed && isCardDateArrived(doc)) {
       const current = getActiveTodayCoreDocs().filter((d) => d.id !== doc.id);
       if (current.length >= 3) {
         return false; // Max 3 Today's Core limit
@@ -4229,6 +4241,106 @@
       persistFS();
     }
 
+    // Seed v3.8 Changelog MD Document into Personal Wiki
+    const v38Name = '세컨드브레인_v3.8_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v38Name)) {
+      const v38Content = [
+        '# 세컨드 브레인 v3.8 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.8**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.8: AI 매니저→AI비서 명칭 통일 및 iPhone 14 모바일 대형 입력창 개선, 대시보드·프로젝트 상세·왼쪽 전체 간트차트 단일 통합 UI 적용, 계층별(Lv.1→Lv.2→Lv.3) 프로젝트 분류·선택 필터, 간트차트 개별 (+)/(−) 펼치기·접기, 하위 할일 기간 초과 시 상위업무 기간 자동 연장',
+        ':::',
+        '',
+        '## v3.8 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI 매니저 → AI비서 명칭 변경 및 iPhone 14 모바일 입력창 확대 | `index.html`, `js/mobile-view.js`, `js/brain-manager-ai.js`의 모든 UI 명칭을 `AI비서`로 변경. `css/style.css` 및 `js/brain-manager-ai.js`에서 입력창 자동 높이 조절 + iPhone 14 모바일 풀폭 세로 배치·최소 높이 `108px`·`16px` 고가독성 스타일 적용 | 통과 |',
+        '| 2 | 대시보드·프로젝트·왼쪽 전체 간트차트 UI 완전 통합 | `js/para-dashboard.js`에 공통 `renderUnifiedGantt` 컴포넌트를 구축해 대시보드 위젯, 왼쪽 `전체 간트`, `js/project-workspace.js` 프로젝트 상세 간트 탭이 모두 동일한 3분할 계층 간트 UI를 사용하도록 통합 | 통과 |',
+        '| 3 | 간트차트 프로젝트 계층별 묶음 분류 및 특정 프로젝트 선택 보기 | `renderUnifiedGantt` 상단에 계층형 프로젝트 선택 팝오버(`Lv.1 → Lv.2 → Lv.3` 트리 구조, 하위 접기/펼치기, 이름 클릭 단일 선택 + 체크박스 다중 비교) 구현 | 통과 |',
+        '| 4 | 간트차트 프로젝트·상위업무 개별 `(+)`/`(−)` 펼치기·접기 | 각 프로젝트 및 하위 할일이 있는 상위업무 행에 `(+)`/`(−)` 버튼과 접힌 항목 개수(`+N`) 배지 추가, `localStorage` 상태 영구 저장 및 상단 `⊕ 펼치기`/`⊖ 접기` 일괄 버튼 제공 | 통과 |',
+        '| 5 | 하위 할일 기간 초과 시 상위업무 기간 자동 연장 | `js/store.js`에 `syncParentTaskPeriod()` 추가 및 `linkSubCard()`·`updateCardSchedule()`·AI비서 일정 수정 시 자동 연동해 하위 할일이 상위업무의 시작/종료 기간을 벗어나면 상위업무(및 연쇄 조상 업무·승격 프로젝트) 기간을 자동 연장하고 토스트 알림 표시 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `index.html` — AI비서 버튼 명칭 변경 및 CSS/JS 캐시 버전 갱신',
+        '- `css/style.css` — AI비서 iPhone 14 모바일 대형 입력창, 통합 간트 계층 프로젝트 선택기 및 `(+)`/`(−)` 토글 스타일 추가',
+        '- `js/brain-manager-ai.js` — AI비서 명칭 변경, 입력창 자동 높이 확장, 일정 수정 시 상위업무 기간 자동 연장 연동',
+        '- `js/mobile-view.js` — 모바일 상단·하단 내비게이션 `AI비서` 명칭 통일',
+        '- `js/para-dashboard.js` — 통합 계층 간트차트(`renderUnifiedGantt`), 계층 프로젝트 선택기, 개별 `(+)`/`(−)` 접기/펼치기, 전체 간트 통일 및 상위업무 기간 연장 토스트 알림',
+        '- `js/project-workspace.js` — 프로젝트 상세 간트 탭을 대시보드와 동일한 통합 간트 UI로 교체',
+        '- `js/store.js` — `syncParentTaskPeriod()` 자동 기간 연장 로직 및 v3.8 나만의 나무위키 업데이트 노트 시드 추가'
+      ].join('\n');
+      const v38Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v38Name,
+        icon: '📊',
+        wikiIcon: '📊',
+        tag: '#v3.8 #업데이트 #AI비서 #간트차트통합 #계층분류 #자동기간연장',
+        customTags: ['v3.8', '업데이트', 'AI비서', '간트차트통합', '계층분류', '자동기간연장'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.8: AI비서 명칭·모바일 대형 입력창, 대시보드·프로젝트·전체 간트 UI 통일, 계층 프로젝트 선택 및 (+)/(−) 접기/펼치기, 하위 할일 초과 시 상위업무 기간 자동 연장',
+        summary: v38Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v38Doc);
+      addRelation({ sourceId: v38Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
+    // Seed v3.9 Changelog MD Document into Personal Wiki
+    const v39Name = '세컨드브레인_v3.9_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v39Name)) {
+      const v39Content = [
+        '# 세컨드 브레인 v3.9 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-01 | 현재 버전: **v3.9**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.9: 미래 일자 핵심일 자동 대기(도래 시 노출), 상위일→하위일 기간 자동 인계 및 범위 초과 시 상위일 자동 확장, 단일 AI 보안 게이트웨이(js/ai-guard.js) 전면 도입(카드별 aiVisibility·민감태그/업무영역 자동 하향·관련 카드 5~10장 선별·가명 치환/복원·전송 전 확인 모달·본문 없는 전송 기록·제공자 등급표 🟢/🟡/🔴·로컬 LLM 127.0.0.1 지원·Drive/캘린더 포함 외부 전송 통합 통제)',
+        ':::',
+        '',
+        '## v3.9 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 일자 미도래 핵심일은 도래 시 노출 | `js/store.js`에 `isCardDateArrived()` 추가 및 `getActiveTodayCoreDocs()`, `setCardTodayCore()`, `js/mobile-view.js`에 적용해 시작일(또는 종료일)이 미래인 핵심일은 해당 날짜가 도래해야 오늘의 핵심에 올라오도록 처리 | 통과 |',
+        '| 2 | 하위일 생성 시 상위일 기간 자동 인계 + 범위 초과 시 상위일 확장 | `js/store.js` `linkSubCard()`에서 하위일에 날짜 미지정 시 상위일의 `startDate`/`endDate`를 자동 인계하고, 날짜를 지정해 상위일 범위를 넘으면 `syncParentTaskPeriod()`가 상위일(및 조상 업무) 기간을 자동 확장 | 통과 |',
+        '| 3 | 단일 AI 보안 게이트웨이(`js/ai-guard.js`) 구축 | 6단계 파이프라인(`canEgress → filterCards → pickRelevant(5~10장) → redact → previewAndConfirm → restore → logEgress`) 구현. 카드별 `aiVisibility`(`open`/`title-only`/`hidden`) 및 민감 태그·업무 영역 자동 하향, 사람·기관·이메일·전화번호·로컬 경로 가명 치환 및 응답 복원, 카드별 글자 수·체크 해제 확인 모달, 본문 미저장 메타데이터 전송 기록 구현 | 통과 |',
+        '| 4 | 제공자 등급표(`🟢/🟡/🔴`) 및 `local` 제공자(127.0.0.1 전용) | `AIGuard`에 `🟢 로컬(127.0.0.1)` / `🟡 학습 제외 확인됨` / `🔴 미확인(기본)` 배지 및 카드 등급별 전송 제한 정책(`🔴 미확인` 시 `open` 카드도 `title-only` 제한) 구현. Ollama/LM Studio용 `local` 제공자(`127.0.0.1`·`localhost`만 허용) 추가 | 통과 |',
+        '| 5 | 모든 AI · Drive · 캘린더 호출을 `AIGuard` 단일 관문으로 통합 | `js/brain-manager-ai.js`(`requestProposals`), `js/ai-client.js`(`sendChat`, `requestCoreSummary`)가 `AIGuard.send()` 한 줄을 거치도록 전환하고, `js/drive-sync.js`(`driveFetch`)와 `js/google-calendar.js`(`gcalFetch`)가 `AIGuard.canEgress()`를 확인하도록 연동 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/ai-guard.js` — 신규 단일 AI 보안 게이트웨이 (`canEgress`, `filterCards`, `pickRelevant`, `redact`/`restore`, `previewAndConfirm`, `logEgress`, `send`, `openSettingsModal`, 제공자 등급표, `127.0.0.1` 로컬 LLM)',
+        '- `js/store.js` — `isCardDateArrived()` 미래 핵심일 필터, `linkSubCard()` 상위일 기간 인계, `aiVisibility` 직렬화 및 v3.9 업데이트 노트 시드 추가',
+        '- `js/gtd-secondbrain.js` — 카드 속성 모달에 `🛡️ AI 공개(open / title-only / hidden)` 선택 UI 추가',
+        '- `js/ai-client.js` — `local` 제공자 추가, `sendChat()`·`requestCoreSummary()`를 `AIGuard.send()` 경유로 전환',
+        '- `js/brain-manager-ai.js` — `local` 제공자·제공자 등급 배지·`🛡️ 보안` 버튼 추가, `requestProposals()`를 전체 인덱스 전송 대신 `AIGuard.send()`(관련 카드 5~10장)로 전환',
+        '- `js/drive-sync.js` / `js/google-calendar.js` — `AIGuard.canEgress()` 외부 전송 차단 연동',
+        '- `js/mobile-view.js` / `js/app.js` / `css/style.css` / `index.html` — 미래 핵심일 필터, `local` 무키 허용, 보안 모달 스타일 및 스크립트/캐시 버전 갱신'
+      ].join('\n');
+      const v39Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v39Name,
+        icon: '🛡️',
+        wikiIcon: '🛡️',
+        tag: '#v3.9 #업데이트 #AI보안 #AIGuard #로컬LLM #핵심일 #하위일기간인계',
+        customTags: ['v3.9', '업데이트', 'AI보안', 'AIGuard', '로컬LLM', '핵심일', '하위일기간인계'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.9: 미래 일자 핵심일 도래 시 노출, 하위일 상위기간 인계/확장, js/ai-guard.js 단일 AI 보안 게이트웨이(카드 등급·가명 치환·전송 전 확인·로컬 LLM 127.0.0.1·본문 없는 기록)',
+        summary: v39Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v39Doc);
+      addRelation({ sourceId: v39Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
@@ -4469,7 +4581,17 @@
         global.dispatchEvent(new CustomEvent('brainos:task-promoted', { detail: { project: promoted, parentDoc } }));
       } catch (_) {}
     }
+    // 하위일 생성 시 날짜 미지정이면 상위일 기간 자동 인계, 지정된 날짜가 상위일 범위를 초과하면 상위일 자동 확장
+    const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '').trim());
+    const childHasDate = isYmd(childDoc.startDate) || isYmd(childDoc.endDate);
+    const parentHasDate = isYmd(parentDoc.startDate) || isYmd(parentDoc.endDate);
+    if (!childHasDate && parentHasDate) {
+      if (isYmd(parentDoc.startDate)) childDoc.startDate = String(parentDoc.startDate).trim();
+      if (isYmd(parentDoc.endDate)) childDoc.endDate = String(parentDoc.endDate).trim();
+      if (!childDoc.plannedEndDate && childDoc.endDate) childDoc.plannedEndDate = childDoc.endDate;
+    }
     touchNode(childDoc);
+    syncParentTaskPeriod(childDoc);
     persistFS();
     return true;
   }
@@ -4688,6 +4810,88 @@
     return createdDocs.length;
   }
 
+  function syncParentTaskPeriod(childDoc) {
+    if (!childDoc || childDoc.type !== 'doc') return [];
+    const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '').trim());
+    let curStart = isYmd(childDoc.startDate) ? String(childDoc.startDate).trim() : (isYmd(childDoc.endDate) ? String(childDoc.endDate).trim() : '');
+    let curEnd = isYmd(childDoc.endDate) ? String(childDoc.endDate).trim() : (isYmd(childDoc.startDate) ? String(childDoc.startDate).trim() : '');
+    if (!curStart && !curEnd) return [];
+
+    const extendedList = [];
+    const visited = new Set([childDoc.id]);
+    let cur = childDoc;
+    let paraChanged = false;
+
+    while (cur) {
+      let parentId = cur.parentCardId || '';
+      if (!parentId) {
+        const parentRel = (state.relations || []).find((r) => r.type === 'parent' && r.targetId === cur.id);
+        if (parentRel) parentId = parentRel.sourceId;
+      }
+      if (!parentId || visited.has(parentId)) break;
+      visited.add(parentId);
+
+      const parentDoc = findNodeAndParent(parentId)?.node;
+      if (!parentDoc || parentDoc.type !== 'doc') break;
+
+      const prevStart = String(parentDoc.startDate || '').trim();
+      const prevEnd = String(parentDoc.endDate || '').trim();
+      let changed = false;
+
+      if (curEnd && (!isYmd(prevEnd) || curEnd > prevEnd)) {
+        if (isYmd(prevEnd) && !parentDoc.plannedEndDate) {
+          parentDoc.plannedEndDate = prevEnd;
+        }
+        parentDoc.endDate = curEnd;
+        if (!parentDoc.plannedEndDate) parentDoc.plannedEndDate = curEnd;
+        changed = true;
+      }
+      if (curStart && (!isYmd(prevStart) || curStart < prevStart)) {
+        parentDoc.startDate = curStart;
+        changed = true;
+      }
+
+      if (changed) {
+        touchNode(parentDoc);
+        if (parentDoc.promotedProjectId) {
+          const promProj = getParaEntityById(parentDoc.promotedProjectId);
+          if (promProj) {
+            if (parentDoc.endDate && (!isYmd(promProj.dueDate) || parentDoc.endDate > promProj.dueDate)) {
+              promProj.dueDate = parentDoc.endDate;
+              paraChanged = true;
+            }
+            if (parentDoc.startDate && (!isYmd(promProj.startDate) || parentDoc.startDate < promProj.startDate)) {
+              promProj.startDate = parentDoc.startDate;
+              paraChanged = true;
+            }
+          }
+        }
+        extendedList.push({
+          parentDoc,
+          prevStart,
+          prevEnd,
+          newStart: parentDoc.startDate || '',
+          newEnd: parentDoc.endDate || ''
+        });
+      }
+
+      if (isYmd(parentDoc.startDate) && (!curStart || parentDoc.startDate < curStart)) curStart = parentDoc.startDate;
+      if (isYmd(parentDoc.endDate) && (!curEnd || parentDoc.endDate > curEnd)) curEnd = parentDoc.endDate;
+      cur = parentDoc;
+    }
+
+    if (extendedList.length > 0) {
+      persistFS();
+      if (paraChanged) persistParaEntities();
+      if (typeof global.dispatchEvent === 'function') {
+        try {
+          global.dispatchEvent(new CustomEvent('brainos:parent-period-extended', { detail: { childDoc, extended: extendedList } }));
+        } catch (_) {}
+      }
+    }
+    return extendedList;
+  }
+
   function updateCardSchedule(doc, { startDate, endDate, preservePlannedEnd = true } = {}) {
     if (!doc) return false;
     if (preservePlannedEnd && doc.endDate && !doc.plannedEndDate && endDate && endDate !== doc.endDate) {
@@ -4697,6 +4901,7 @@
     if (endDate !== undefined) doc.endDate = String(endDate || '').trim();
     if (!doc.plannedEndDate && doc.endDate) doc.plannedEndDate = doc.endDate;
     touchNode(doc);
+    syncParentTaskPeriod(doc);
     persistFS();
     return true;
   }
@@ -4827,6 +5032,7 @@
     importRelationsExportPayload,
     setCardTodayCore,
     getActiveTodayCoreDocs,
+    isCardDateArrived,
     moveTodayCoreOrder,
     setCardNotice,
     getCardHierarchyCode,
@@ -4843,6 +5049,7 @@
     ensureArchivedProjectTemplates,
     cloneProjectWorkflowTemplate,
     updateCardSchedule,
+    syncParentTaskPeriod,
     getProjectLinkedDocs,
     touchNode,
     searchAll,

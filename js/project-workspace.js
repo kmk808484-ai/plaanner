@@ -1752,8 +1752,23 @@
       });
     }
 
-    // ---- Tab 2: Interactive Gantt Chart + Delay Color & Period Reschedule ----
+    // ---- Tab 2: Unified Interactive Gantt Chart (Identical to Dashboard Gantt UI) ----
     function renderProjectGanttTab(container, proj, linkedDocs, rerender) {
+      if (global.BrainParaDashboard && typeof global.BrainParaDashboard.renderUnifiedGantt === 'function') {
+        container.innerHTML = `
+          <div class="sb-card sb-gantt-widget-card">
+            <div id="sb-proj-gantt-unified-host" class="sb-gantt-widget-host"></div>
+          </div>
+        `;
+        const host = container.querySelector('#sb-proj-gantt-unified-host');
+        global.BrainParaDashboard.renderUnifiedGantt(host, {
+          mode: 'project',
+          fixedProjectId: proj.id,
+          title: `${proj.name} · 계층 간트차트 · 마일스톤 · 다음행동`,
+          onChanged: rerender
+        });
+        return;
+      }
       const todayYmd = getTodayYmd();
       const todayMs = parseYmdToDayMs(todayYmd);
       const datedDocs = linkedDocs

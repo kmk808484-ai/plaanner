@@ -839,7 +839,9 @@
         return !(prev && !prev.completed);
       });
     };
-    const coreDocs = filterOutParentsWithChild(allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed)).slice(0, 3);
+    const coreDocs = filterOutParentsWithChild(
+      allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed && (Store.isCardDateArrived ? Store.isCardDateArrived(d, todayStr) : true))
+    ).slice(0, 3);
     const todayDocs = filterOutParentsWithChild(allDocs.filter((d) => {
       if (d.completed || !isInboxDocAllowed(d)) return false;
       const s = d.startDate || '';
@@ -1138,7 +1140,7 @@
       <header class="sbm-topbar">
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
-          <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI 브레인 매니저 열기">🤖 AI</button>
+          <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI비서 열기">🤖 AI비서</button>
           <button type="button" class="sbm-top-btn" id="sbm-toggle-theme" title="${isDarkTheme ? '화이트(라이트) 화면으로 전환' : '다크 화면으로 전환'}">${isDarkTheme ? '☀️' : '🌙'}</button>
           <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
             ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
@@ -1198,7 +1200,7 @@
           <span>🏠</span><small>전체</small>
         </button>
         <button type="button" class="sbm-nav-btn ai-only" id="sbm-nav-ai-manager">
-          <span>🤖</span><small>AI매니저</small>
+          <span>🤖</span><small>AI비서</small>
         </button>
         ${visibleMods.map((m) => `
           <button type="button" class="sbm-nav-btn${activeTab === m.id ? ' active' : ''}" data-m-tab="${esc(m.id)}">

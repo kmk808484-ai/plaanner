@@ -2848,7 +2848,7 @@
     const model = elChatModel.value;
     const apiKey = state.settings.keys[provider];
 
-    if (!apiKey || !apiKey.trim()) {
+    if (provider !== 'local' && (!apiKey || !apiKey.trim())) {
       showToast(`${PROVIDERS[provider].label} API 키를 먼저 설정해 주세요.`);
       openSettingsModal();
       return;

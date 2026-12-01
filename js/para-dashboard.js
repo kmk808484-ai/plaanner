@@ -1326,8 +1326,41 @@
       if (Number.isFinite(savedLv) && savedLv >= 1) ganttWidgetMaxLevel = savedLv;
     } catch (_) {}
     const GANTT_PROJ_KEY = 'brainOS_dash_gantt_proj_v1';
-    let ganttWidgetProjId = '';
-    try { ganttWidgetProjId = localStorage.getItem(GANTT_PROJ_KEY) || ''; } catch (_) {}
+    const GANTT_SELECTED_PROJS_KEY = 'brainOS_dash_gantt_proj_ids_v1';
+    let ganttSelectedProjIds = (() => {
+      try {
+        const raw = localStorage.getItem(GANTT_SELECTED_PROJS_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return arr.filter(Boolean);
+        }
+        const legacy = localStorage.getItem(GANTT_PROJ_KEY) || '';
+        if (legacy) return [legacy];
+      } catch (_) {}
+      return [];
+    })();
+    function saveGanttSelectedProjIds() {
+      try {
+        localStorage.setItem(GANTT_SELECTED_PROJS_KEY, JSON.stringify(ganttSelectedProjIds));
+        localStorage.setItem(GANTT_PROJ_KEY, ganttSelectedProjIds[0] || '');
+      } catch (_) {}
+    }
+    const GANTT_COLLAPSED_KEY = 'brainOS_gantt_collapsed_v1';
+    let ganttCollapsedIds = (() => {
+      try {
+        const raw = localStorage.getItem(GANTT_COLLAPSED_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return new Set(arr.filter(Boolean));
+        }
+      } catch (_) {}
+      return new Set();
+    })();
+    function saveGanttCollapsedIds() {
+      try {
+        localStorage.setItem(GANTT_COLLAPSED_KEY, JSON.stringify(Array.from(ganttCollapsedIds)));
+      } catch (_) {}
+    }
     const GANTT_RANGE_KEY = 'brainOS_dash_gantt_range_m_v1';
     let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
     try {
@@ -1532,44 +1565,8 @@
         }
 
         if (w.id === 'gantt-widget') {
-          const allActiveProjs = getActiveProjects();
-          if (ganttWidgetProjId && !allActiveProjs.some((p) => p.id === ganttWidgetProjId)) {
-            ganttWidgetProjId = '';
-          }
           return wrap('gantt-widget', `
             <div class="sb-card sb-gantt-widget-card">
-              <div class="sb-card-head" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-                <div class="sb-card-title-wrap">
-                  <span class="sb-card-ico">📊</span>
-                  <h2 class="sb-card-title">계층 간트차트 · 마일스톤 · 다음행동</h2>
-                </div>
-                <div class="sb-card-head-actions" style="gap:6px; flex-wrap:wrap;">
-                  <select id="sb-gantt-proj-sel" class="sb-select-sm" style="max-width:170px;" title="특정 프로젝트 기준 필터링 (해당 프로젝트 하위까지 표시)">
-                    <option value="">전체 프로젝트</option>
-                    ${allActiveProjs.map((p) => {
-                      const lv = Store.getProjectLevel(p.id);
-                      return `<option value="${esc(p.id)}"${p.id === ganttWidgetProjId ? ' selected' : ''}>Lv.${lv} ${esc(p.name)}</option>`;
-                    }).join('')}
-                  </select>
-                  <select id="sb-gantt-level-sel" class="sb-select-sm" title="표시할 계층 레벨 깊이 선택">
-                    <option value="1"${ganttWidgetMaxLevel === 1 ? ' selected' : ''}>Lv.1 까지</option>
-                    <option value="2"${ganttWidgetMaxLevel === 2 ? ' selected' : ''}>Lv.2 까지</option>
-                    <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
-                    <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
-                  </select>
-                  <select id="sb-gantt-range-sel" class="sb-select-sm" title="간트차트 표시 기간 선택">
-                    <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
-                    <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
-                    <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
-                    <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
-                    <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
-                  </select>
-                  <label class="sb-gantt-zoom-ctrl" title="기간 타임라인 가로 폭 조절">
-                    <span>기간</span>
-                    <input type="range" id="sb-gantt-zoom-range" min="14" max="54" step="2" value="${ganttColCfg.dayPx}">
-                  </label>
-                </div>
-              </div>
               <div id="sb-home-gantt-widget-host" class="sb-gantt-widget-host"></div>
             </div>
           `);
@@ -2299,30 +2296,10 @@
         });
       }
 
-      // Fill Hierarchical Gantt Chart Widget
+      // Fill Unified Hierarchical Gantt Chart Widget
       const ganttWidgetHost = $('sb-home-gantt-widget-host');
       if (ganttWidgetHost) {
-        renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
-        $('sb-gantt-proj-sel')?.addEventListener('change', (e) => {
-          ganttWidgetProjId = e.target.value || '';
-          try { localStorage.setItem(GANTT_PROJ_KEY, ganttWidgetProjId); } catch (_) {}
-          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
-        });
-        $('sb-gantt-level-sel')?.addEventListener('change', (e) => {
-          ganttWidgetMaxLevel = Number(e.target.value || 99);
-          try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
-          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
-        });
-        $('sb-gantt-range-sel')?.addEventListener('change', (e) => {
-          ganttRangeMonths = Number(e.target.value || 1);
-          try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
-          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
-        });
-        $('sb-gantt-zoom-range')?.addEventListener('input', (e) => {
-          ganttColCfg.dayPx = Math.max(14, Math.min(54, Number(e.target.value) || 24));
-          saveGanttColCfg();
-          renderDashGanttWidget(ganttWidgetHost, ganttWidgetMaxLevel, ganttWidgetProjId);
-        });
+        renderUnifiedGantt(ganttWidgetHost, { mode: 'dashboard' });
       }
 
       // Fill Wiki Cross-Reference Knowledge Graph Widget
@@ -2411,11 +2388,176 @@
       refreshTrafficLightVisuals();
     }
 
-    function renderDashGanttWidget(container, maxLevel = 99, focusProjId = '') {
+    // ---- Unified Hierarchical Gantt Chart (Dashboard · Master Gantt · Project Detail) ----
+    const ganttPickerCollapsed = new Set();
+
+    function renderUnifiedGantt(container, opts = {}) {
       if (!container) return;
-      const activeProjs = getActiveProjects();
-      if (activeProjs.length === 0) {
-        container.innerHTML = `<div class="sb-empty-line"><span>진행 중인 프로젝트가 없습니다.</span></div>`;
+      const mode = opts.mode || 'dashboard'; // 'dashboard' | 'master' | 'project'
+      const fixedProjectId = String(opts.fixedProjectId || '').trim();
+      const customTitle = opts.title || (mode === 'project' ? '프로젝트 계층 간트차트 · 마일스톤 · 다음행동' : '계층 간트차트 · 마일스톤 · 다음행동');
+      const allActiveProjs = getActiveProjects();
+      const projMap = new Map(allActiveProjs.map((p) => [p.id, p]));
+
+      // Fixed project might be archived/done; ensure it's in projMap if mode === 'project'
+      if (fixedProjectId && !projMap.has(fixedProjectId)) {
+        const fixedEnt = Store.getParaEntityById(fixedProjectId);
+        if (fixedEnt) projMap.set(fixedEnt.id, fixedEnt);
+      }
+
+      const sortProjs = (list) => [...list].sort((a, b) => {
+        const oa = Number(a.ganttOrder || 0);
+        const ob = Number(b.ganttOrder || 0);
+        if (oa !== ob) return oa - ob;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+      });
+
+      const subProjsByParent = new Map();
+      const rootProjs = [];
+      sortProjs(Array.from(projMap.values())).forEach((p) => {
+        if (p.parentProjectId && projMap.has(p.parentProjectId) && p.parentProjectId !== p.id) {
+          if (!subProjsByParent.has(p.parentProjectId)) subProjsByParent.set(p.parentProjectId, []);
+          subProjsByParent.get(p.parentProjectId).push(p);
+        } else {
+          rootProjs.push(p);
+        }
+      });
+
+      // Build hierarchical project list for the structured Project Filter Picker (Lv.1 -> Lv.2 -> Lv.3 ...)
+      const pickerItems = [];
+      const buildPickerTree = (proj, depth, isLast, visited = new Set()) => {
+        if (!proj || visited.has(proj.id)) return;
+        visited.add(proj.id);
+        const children = subProjsByParent.get(proj.id) || [];
+        pickerItems.push({
+          proj,
+          depth,
+          isLast,
+          level: depth + 1,
+          hasChildren: children.length > 0,
+          childCount: children.length
+        });
+        if (children.length > 0 && !ganttPickerCollapsed.has(proj.id)) {
+          children.forEach((ch, idx) => buildPickerTree(ch, depth + 1, idx === children.length - 1, visited));
+        }
+      };
+
+      const pickerRoots = fixedProjectId && projMap.has(fixedProjectId)
+        ? [projMap.get(fixedProjectId)]
+        : rootProjs;
+      pickerRoots.forEach((rp, idx) => buildPickerTree(rp, 0, idx === pickerRoots.length - 1));
+
+      // Local selection for 'project' mode vs shared persisted selection for 'dashboard'/'master'
+      let activeSelectedIds = [];
+      if (mode === 'project') {
+        if (!Array.isArray(container._localGanttProjIds)) container._localGanttProjIds = [];
+        container._localGanttProjIds = container._localGanttProjIds.filter((id) => projMap.has(id));
+        activeSelectedIds = container._localGanttProjIds;
+      } else {
+        ganttSelectedProjIds = ganttSelectedProjIds.filter((id) => projMap.has(id));
+        activeSelectedIds = ganttSelectedProjIds;
+      }
+
+      const setSelectedIds = (nextIds) => {
+        const clean = Array.from(new Set((nextIds || []).filter((id) => projMap.has(id))));
+        if (mode === 'project') {
+          container._localGanttProjIds = clean;
+        } else {
+          ganttSelectedProjIds = clean;
+          saveGanttSelectedProjIds();
+        }
+      };
+
+      const pickerLabel = (() => {
+        if (activeSelectedIds.length === 0) {
+          return fixedProjectId && projMap.has(fixedProjectId)
+            ? `📁 ${projMap.get(fixedProjectId).name} (전체)`
+            : '📁 전체 프로젝트';
+        }
+        if (activeSelectedIds.length === 1) {
+          const p = projMap.get(activeSelectedIds[0]);
+          return `📁 ${p ? p.name : '선택됨'}`;
+        }
+        const first = projMap.get(activeSelectedIds[0]);
+        return `📁 ${first ? first.name : '프로젝트'} 외 ${activeSelectedIds.length - 1}개`;
+      })();
+
+      const showPicker = mode !== 'project' || pickerItems.length > 1;
+      const isPickerOpen = Boolean(container._ganttPickerOpen);
+
+      const toolbarHtml = `
+        <div class="sb-card-head sb-gantt-unified-head" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+          <div class="sb-card-title-wrap">
+            <span class="sb-card-ico">📊</span>
+            <h2 class="sb-card-title">${esc(customTitle)}</h2>
+          </div>
+          <div class="sb-card-head-actions" style="gap:6px; flex-wrap:wrap;">
+            ${showPicker ? `
+              <div class="sb-gantt-proj-picker" data-gantt-picker-wrap>
+                <button type="button" class="sb-select-sm sb-gantt-picker-btn${activeSelectedIds.length > 0 ? ' is-filtered' : ''}" data-gantt-picker-toggle title="계층별로 묶인 프로젝트를 선택해 특정 프로젝트만 골라 보기">
+                  <span class="sb-gantt-picker-lbl">${esc(pickerLabel)}</span>
+                  <span class="sb-gantt-picker-caret">▾</span>
+                </button>
+                ${isPickerOpen ? `
+                  <div class="sb-gantt-proj-menu" data-gantt-picker-menu>
+                    <div class="sb-gantt-proj-menu-head">
+                      <span>계층별 프로젝트 선택</span>
+                      <div class="sb-gantt-proj-menu-acts">
+                        <button type="button" class="sb-gantt-mini-btn" data-gantt-pick-all>전체 보기</button>
+                      </div>
+                    </div>
+                    <div class="sb-gantt-proj-menu-list">
+                      ${pickerItems.length === 0 ? `<div class="sb-muted-sm" style="padding:10px;">표시할 프로젝트가 없습니다.</div>` : pickerItems.map((it) => {
+                        const checked = activeSelectedIds.includes(it.proj.id);
+                        const pCollapsed = ganttPickerCollapsed.has(it.proj.id);
+                        const indentPx = it.depth * 16;
+                        return `
+                          <div class="sb-gantt-pick-row${checked ? ' is-selected' : ''}" style="padding-left:${indentPx + 6}px;">
+                            ${it.hasChildren
+                              ? `<button type="button" class="sb-gantt-pick-exp" data-gantt-pick-exp="${esc(it.proj.id)}" title="${pCollapsed ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${pCollapsed ? '+' : '−'}</button>`
+                              : `<span class="sb-gantt-pick-exp-sp">${it.depth > 0 ? (it.isLast ? '└' : '├') : ''}</span>`}
+                            <input type="checkbox" class="sb-gantt-pick-chk" data-gantt-pick-chk="${esc(it.proj.id)}"${checked ? ' checked' : ''} title="다중 선택">
+                            <button type="button" class="sb-gantt-pick-name" data-gantt-pick-only="${esc(it.proj.id)}" title="클릭하면 이 프로젝트만 보기">
+                              <span class="sb-gantt-lv-pill is-lv-${Math.min(4, it.level)}">Lv.${it.level}</span>
+                              <span class="sb-gantt-pick-title">${esc(it.proj.name)}</span>
+                              ${it.hasChildren ? `<span class="sb-gantt-pick-cnt">(${it.childCount})</span>` : ''}
+                            </button>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                    <div class="sb-gantt-proj-menu-foot">
+                      <span>체크박스: 여러 프로젝트 동시 비교 · 이름 클릭: 단일 선택</span>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+            <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-expand-all title="모든 프로젝트·상위업무 펼치기">⊕ 펼치기</button>
+            <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-collapse-all title="모든 프로젝트·상위업무 접기">⊖ 접기</button>
+            <select class="sb-select-sm" data-gantt-level-sel title="표시할 계층 레벨 깊이 선택">
+              <option value="1"${ganttWidgetMaxLevel === 1 ? ' selected' : ''}>Lv.1 까지</option>
+              <option value="2"${ganttWidgetMaxLevel === 2 ? ' selected' : ''}>Lv.2 까지</option>
+              <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
+              <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
+            </select>
+            <select class="sb-select-sm" data-gantt-range-sel title="간트차트 표시 기간 선택">
+              <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
+              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
+              <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
+              <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
+              <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
+            </select>
+            <label class="sb-gantt-zoom-ctrl" title="기간 타임라인 가로 폭 조절">
+              <span>기간</span>
+              <input type="range" data-gantt-zoom-range min="14" max="54" step="2" value="${ganttColCfg.dayPx}">
+            </label>
+          </div>
+        </div>
+      `;
+
+      if (projMap.size === 0) {
+        container.innerHTML = `${toolbarHtml}<div class="sb-empty-line"><span>진행 중인 프로젝트가 없습니다.</span></div>`;
         return;
       }
 
@@ -2427,21 +2569,11 @@
       };
       const todayMs = parseYmd(todayStr) || Date.now();
       const DAY_MS = 86400000;
-
-      const projMap = new Map(activeProjs.map((p) => [p.id, p]));
-      const subProjsByParent = new Map();
-      const rootProjs = [];
-      activeProjs.forEach((p) => {
-        if (p.parentProjectId && projMap.has(p.parentProjectId)) {
-          if (!subProjsByParent.has(p.parentProjectId)) subProjsByParent.set(p.parentProjectId, []);
-          subProjsByParent.get(p.parentProjectId).push(p);
-        } else {
-          rootProjs.push(p);
-        }
-      });
+      const maxLevel = ganttWidgetMaxLevel;
 
       const rows = [];
       const seenDocIds = new Set();
+      const allCollapsibleIds = [];
 
       const getProjectOpenDocs = (projId) => {
         const rels = Store.getRelationsForNode(projId);
@@ -2466,6 +2598,13 @@
         const isMilestone = role === 'M';
         const sMs = parseYmd(doc.startDate || doc.endDate || '');
         const eMs = parseYmd(doc.endDate || doc.startDate || '');
+        const subs = level < maxLevel
+          ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => ['T', 'M'].includes(Store.getCardRole(c)))
+          : [];
+        const hasChildren = subs.length > 0;
+        const isCollapsed = hasChildren && ganttCollapsedIds.has(doc.id);
+        if (hasChildren) allCollapsibleIds.push(doc.id);
+
         rows.push({
           kind: isMilestone ? 'milestone' : 'task',
           id: doc.id,
@@ -2477,20 +2616,20 @@
           startStr: doc.startDate || doc.endDate || '',
           endStr: doc.endDate || doc.startDate || '',
           completed: Boolean(doc.completed),
+          hasChildren,
+          isCollapsed,
+          childCount: subs.length,
           doc
         });
-        if (level < maxLevel) {
-          const subs = Store.getSubCards(doc.id, hooks.isItemVisible)
-            .filter((c) => ['T', 'M'].includes(Store.getCardRole(c)));
+        if (hasChildren && !isCollapsed) {
           subs.forEach((sub) => walkDoc(sub, level + 1));
         }
       };
 
       const walkProj = (proj, level, visitedP = new Set()) => {
-        if (level > maxLevel || visitedP.has(proj.id)) return;
+        if (!proj || level > maxLevel || visitedP.has(proj.id)) return;
         visitedP.add(proj.id);
         const pDocs = getProjectOpenDocs(proj.id);
-        // 진행 중인 할일 단위 세그먼트 수집 (프로젝트 막대 안에 실제 진행 할일 단위로 끊어서 표시!)
         const activeSegments = pDocs
           .filter((d) => Store.getCardRole(d) === 'T' && (d.startDate || d.endDate))
           .map((d) => {
@@ -2509,6 +2648,14 @@
           })
           .sort((a, b) => a.startMs - b.startMs);
 
+        const pDocIdSet = new Set(pDocs.map((d) => d.id));
+        const rootDocs = pDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
+        const childSubProjs = (subProjsByParent.get(proj.id) || []).filter((sp) => !visitedP.has(sp.id));
+        const directChildCount = rootDocs.length + childSubProjs.length;
+        const hasChildren = level < maxLevel && directChildCount > 0;
+        const isCollapsed = hasChildren && ganttCollapsedIds.has(proj.id);
+        if (hasChildren) allCollapsibleIds.push(proj.id);
+
         const sMs = parseYmd(proj.startDate || '') || (activeSegments[0]?.startMs) || (proj.createdAt ? Math.min(todayMs, proj.createdAt) : todayMs);
         const eMs = parseYmd(proj.dueDate || '') || (activeSegments.length ? Math.max(...activeSegments.map((x) => x.endMs)) : (sMs + 14 * DAY_MS));
         rows.push({
@@ -2524,20 +2671,39 @@
           endStr: proj.dueDate || '',
           progress: Number(proj.progress || 0),
           segments: activeSegments,
+          hasChildren,
+          isCollapsed,
+          childCount: directChildCount,
           proj
         });
 
-        if (level < maxLevel) {
-          const pDocIdSet = new Set(pDocs.map((d) => d.id));
-          const rootDocs = pDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
+        if (hasChildren && !isCollapsed) {
+          // 1) 하위 프로젝트(다음 레벨) 먼저 또는 할일과 체계적으로 그룹핑: 직속 할일 -> 하위 프로젝트 순
           rootDocs.forEach((d) => walkDoc(d, level + 1));
-          (subProjsByParent.get(proj.id) || []).forEach((sp) => walkProj(sp, level + 1, visitedP));
+          childSubProjs.forEach((sp) => walkProj(sp, level + 1, visitedP));
         }
       };
 
-      // 특정 프로젝트 기준 필터링: 선택된 프로젝트를 Lv.1 루트로 하여 하위 레벨까지 모두 전개!
-      if (focusProjId && projMap.has(focusProjId)) {
-        walkProj(projMap.get(focusProjId), 1);
+      // Determine top-level roots to display
+      if (activeSelectedIds.length > 0) {
+        const selectedSet = new Set(activeSelectedIds);
+        // If both ancestor and descendant are selected, avoid duplicate subtree rendering by walking top selected roots
+        const isAncestorSelected = (pid) => {
+          let cur = projMap.get(pid);
+          const guard = new Set();
+          while (cur && cur.parentProjectId && !guard.has(cur.parentProjectId)) {
+            guard.add(cur.parentProjectId);
+            if (selectedSet.has(cur.parentProjectId)) return true;
+            cur = projMap.get(cur.parentProjectId);
+          }
+          return false;
+        };
+        const topSelected = activeSelectedIds
+          .filter((id) => projMap.has(id) && !isAncestorSelected(id))
+          .map((id) => projMap.get(id));
+        topSelected.forEach((p) => walkProj(p, 1));
+      } else if (fixedProjectId && projMap.has(fixedProjectId)) {
+        walkProj(projMap.get(fixedProjectId), 1);
       } else {
         rootProjs.forEach((p) => walkProj(p, 1));
       }
@@ -2546,7 +2712,6 @@
       const rangeDaysMap = { 1: 31, 3: 92, 6: 183, 9: 274, 12: 365 };
       const selectedDays = rangeDaysMap[ganttRangeMonths] || 31;
       const minMs = todayMs - 3 * DAY_MS;
-      const maxMs = minMs + selectedDays * DAY_MS;
       const totalDays = selectedDays;
       const baseDayPx = ganttColCfg.dayPx || 24;
       const dayPx = ganttRangeMonths >= 12 ? Math.max(6, Math.round(baseDayPx * 0.35))
@@ -2574,18 +2739,23 @@
       const naW = ganttColCfg.naW;
 
       container.innerHTML = `
+        ${toolbarHtml}
         <div class="sb-gantt-split">
-          <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤) -->
+          <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤 + (+)/(-) 개별 접기/펼치기) -->
           <div class="sb-gantt-pane sb-gantt-pane-name" style="width:${nameW}px;">
             <div class="sb-gantt-pane-head">계층 항목 (상위 → 하위)</div>
             <div class="sb-gantt-pane-rows">
               ${rows.map((r) => {
-                const indent = Math.max(0, r.level - 1) * 14;
+                const indent = Math.max(0, r.level - 1) * 16;
+                const toggleBtnHtml = r.hasChildren
+                  ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
+                  : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
                 return `
                   <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" style="padding-left:${indent + 6}px;">
-                    ${r.level > 1 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                    ${toggleBtnHtml}
                     <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `Lv.${r.level}`}</span>
                     <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
+                    ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -2623,7 +2793,6 @@
                       `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
                       `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
                   } else if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
-                    // 프로젝트 막대를 진행 중인 할일 단위로 끊어서 각 막대 안에 할일 텍스트 표시!
                     const bgL = toPx(r.startMs);
                     const bgW = Math.max(24, toPx(r.endMs + DAY_MS) - bgL);
                     const segsHtml = r.segments.map((seg, si) => {
@@ -2652,6 +2821,114 @@
           </div>
         </div>
       `;
+
+      const rerenderSelf = () => renderUnifiedGantt(container, opts);
+
+      // Bind hierarchical project filter picker
+      container.querySelector('[data-gantt-picker-toggle]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        container._ganttPickerOpen = !container._ganttPickerOpen;
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-picker-menu]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+      container.querySelector('[data-gantt-pick-all]')?.addEventListener('click', () => {
+        setSelectedIds([]);
+        container._ganttPickerOpen = false;
+        rerenderSelf();
+      });
+      container.querySelectorAll('[data-gantt-pick-exp]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = btn.dataset.ganttPickExp;
+          if (ganttPickerCollapsed.has(pid)) ganttPickerCollapsed.delete(pid);
+          else ganttPickerCollapsed.add(pid);
+          rerenderSelf();
+        });
+      });
+      container.querySelectorAll('[data-gantt-pick-chk]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const pid = chk.dataset.ganttPickChk;
+          const next = new Set(activeSelectedIds);
+          if (chk.checked) next.add(pid);
+          else next.delete(pid);
+          setSelectedIds(Array.from(next));
+          rerenderSelf();
+        });
+      });
+      container.querySelectorAll('[data-gantt-pick-only]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pid = btn.dataset.ganttPickOnly;
+          setSelectedIds([pid]);
+          container._ganttPickerOpen = false;
+          rerenderSelf();
+        });
+      });
+
+      // Close picker on outside click (single handler per container)
+      if (container._ganttOutsideClick) {
+        document.removeEventListener('click', container._ganttOutsideClick);
+        container._ganttOutsideClick = null;
+      }
+      if (isPickerOpen) {
+        container._ganttOutsideClick = (ev) => {
+          const wrapEl = container.querySelector('[data-gantt-picker-wrap]');
+          if (!wrapEl || !wrapEl.contains(ev.target)) {
+            container._ganttPickerOpen = false;
+            document.removeEventListener('click', container._ganttOutsideClick);
+            container._ganttOutsideClick = null;
+            if (document.body.contains(container)) rerenderSelf();
+          }
+        };
+        setTimeout(() => {
+          if (container._ganttOutsideClick) document.addEventListener('click', container._ganttOutsideClick);
+        }, 0);
+      }
+
+      // Bind Expand All / Collapse All
+      container.querySelector('[data-gantt-expand-all]')?.addEventListener('click', () => {
+        allCollapsibleIds.forEach((id) => ganttCollapsedIds.delete(id));
+        // Also ensure any previously collapsed nodes in current projects are cleared
+        Array.from(projMap.keys()).forEach((id) => ganttCollapsedIds.delete(id));
+        saveGanttCollapsedIds();
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-collapse-all]')?.addEventListener('click', () => {
+        allCollapsibleIds.forEach((id) => ganttCollapsedIds.add(id));
+        saveGanttCollapsedIds();
+        rerenderSelf();
+      });
+
+      // Bind individual (+) / (-) toggles
+      container.querySelectorAll('[data-gantt-toggle]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.ganttToggle;
+          if (!id) return;
+          if (ganttCollapsedIds.has(id)) ganttCollapsedIds.delete(id);
+          else ganttCollapsedIds.add(id);
+          saveGanttCollapsedIds();
+          rerenderSelf();
+        });
+      });
+
+      // Bind Level / Range / Zoom controls
+      container.querySelector('[data-gantt-level-sel]')?.addEventListener('change', (e) => {
+        ganttWidgetMaxLevel = Number(e.target.value || 99);
+        try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-range-sel]')?.addEventListener('change', (e) => {
+        ganttRangeMonths = Number(e.target.value || 1);
+        try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-zoom-range]')?.addEventListener('input', (e) => {
+        ganttColCfg.dayPx = Math.max(14, Math.min(54, Number(e.target.value) || 24));
+        saveGanttColCfg();
+        rerenderSelf();
+      });
 
       // Bind column width drag-resizers
       container.querySelectorAll('[data-gantt-resize]').forEach((resizer) => {
@@ -2696,13 +2973,23 @@
         row.addEventListener('click', () => {
           const kind = row.dataset.ganttKind;
           const id = row.dataset.ganttId;
-          if (kind === 'project') openProjectDetail(id);
-          else {
+          if (kind === 'project') {
+            if (mode === 'project' && id === fixedProjectId) {
+              const ent = Store.getParaEntityById(id);
+              if (ent) openProjectModal(ent, 'project');
+            } else {
+              openProjectDetail(id);
+            }
+          } else {
             const doc = Store.findNodeAndParent(id)?.node;
             if (doc) openCardProps(doc);
           }
         });
       });
+    }
+
+    function renderDashGanttWidget(container) {
+      renderUnifiedGantt(container, { mode: 'dashboard' });
     }
 
     function renderDashWikiGraphWidget(container) {
@@ -4905,6 +5192,18 @@
             hooks.showToast?.(`🚀 하위 할일이 2개 이상 모여 "${p.name}" 프로젝트로 자동 승격되었습니다!`);
           }
         });
+        window.addEventListener('brainos:parent-period-extended', (ev) => {
+          const list = ev?.detail?.extended || [];
+          if (list.length > 0) {
+            const first = list[0];
+            const pName = String(first.parentDoc?.name || '상위업무').replace(/\.md$/i, '');
+            const rangeTxt = first.newStart && first.newEnd && first.newStart !== first.newEnd
+              ? `${first.newStart} ~ ${first.newEnd}`
+              : (first.newEnd || first.newStart);
+            const extra = list.length > 1 ? ` 외 상위 ${list.length - 1}건` : '';
+            hooks.showToast?.(`📅 상위업무 "${pName}"${extra} 기간이 하위 할일에 맞춰 ${rangeTxt}(으)로 자동 연장되었습니다.`);
+          }
+        });
       }
       bindProjectModalOnce();
       renderSidebar();
@@ -4928,7 +5227,21 @@
         });
       }
       else if (activeView === 'next-actions' && gtd) gtd.renderNextActionsView(canvas, { onOpenProjectDetail: openProjectDetail });
-      else if (activeView === 'master-gantt' && gtd) gtd.renderMasterGanttView(canvas, { onOpenProjectDetail: openProjectDetail });
+      else if (activeView === 'master-gantt') {
+        canvas.innerHTML = `
+          <div class="sb-page-head">
+            <div>
+              <div class="sb-eyebrow">MASTER GANTT</div>
+              <h1 class="sb-page-title">전체 프로젝트 간트차트</h1>
+              <p class="sb-page-sub">대시보드와 동일한 계층 간트차트 UI로 프로젝트 분류·선택 및 (+)/(−) 펼치기·접기를 지원합니다.</p>
+            </div>
+          </div>
+          <div class="sb-card sb-gantt-widget-card sb-master-gantt-card">
+            <div id="sb-master-gantt-unified-host" class="sb-gantt-widget-host"></div>
+          </div>
+        `;
+        renderUnifiedGantt($('sb-master-gantt-unified-host'), { mode: 'master' });
+      }
       else if (activeView === 'history' && gtd) gtd.renderChangeHistoryView(canvas);
       else if (activeView === 'review') renderWeeklyReviewView(canvas);
       else if (activeView === 'resource-detail' && activeResourceId) {
@@ -5208,6 +5521,7 @@
     global.BrainParaDashboard.openProjectModal = openProjectModal;
     global.BrainParaDashboard.openProjectDetail = openProjectDetail;
     global.BrainParaDashboard.renderAll = api.renderAll;
+    global.BrainParaDashboard.renderUnifiedGantt = renderUnifiedGantt;
 
     return api;
   }

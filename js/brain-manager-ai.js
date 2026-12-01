@@ -27,6 +27,15 @@
         { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
         { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' }
       ]
+    },
+    local: {
+      label: '🟢 로컬 LLM (127.0.0.1)',
+      models: [
+        { id: 'llama3.1', label: 'Llama 3.1 (Ollama)' },
+        { id: 'qwen2.5', label: 'Qwen 2.5 (Ollama)' },
+        { id: 'gemma3', label: 'Gemma 3 (Ollama)' },
+        { id: 'local-model', label: 'LM Studio 모델' }
+      ]
     }
   };
 
@@ -336,11 +345,21 @@
   let isBusy = false;
 
   async function requestProposals(userPrompt, { provider, model, apiKey }) {
-    // 매번 전체 DB를 JSON으로 재직렬화하지 않고, 압축 문서(AI_매니저_DB_인덱스.md)를 그대로 참조!
-    const { content: indexMd } = getOrUpdateIndexDoc({ force: false });
+    const Store = global.BrainStore;
+    const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [];
+    const activeAreas = Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [];
+    const allDocs = Store?.collectAllNodes
+      ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
+      : [];
+
+    const paraSummary = [
+      `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
+      `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`
+    ].join('\n');
+
     const systemPrompt = [
-      '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI 브레인 매니저입니다.',
-      '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
+      '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI비서입니다.',
+      '아래 [활성 프로젝트·영역 목록]과 보안 게이트웨이가 선별한 [승인된 관련 카드(최대 10장)]만 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
       '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
       '',
       '제안 작성 원칙:',
@@ -372,12 +391,25 @@
       '  ]',
       '}',
       '',
-      '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
-      indexMd
+      '=== 활성 프로젝트·영역 ===',
+      paraSummary
     ].join('\n');
 
     const msgs = [...apiHistory.slice(-8), { role: 'user', content: userPrompt }];
-    const raw = await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
+    const raw = global.AIGuard?.send
+      ? await global.AIGuard.send({
+          provider,
+          model,
+          apiKey,
+          query: userPrompt,
+          systemPrompt,
+          messages: msgs,
+          candidateCards: allDocs,
+          maxCards: 10,
+          temperature: 0.3,
+          kind: 'ai'
+        })
+      : await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
     const parsed = extractJsonBlock(raw);
     if (!parsed || typeof parsed !== 'object') throw new Error('AI 응답 JSON을 해석하지 못했습니다.');
     if (parsed.memoryNote && String(parsed.memoryNote).trim()) {
@@ -525,6 +557,9 @@
         }
         if (act.startDate !== undefined) doc.startDate = act.startDate;
         if (act.endDate !== undefined) doc.endDate = act.endDate;
+        if (act.startDate !== undefined || act.endDate !== undefined) {
+          Store.syncParentTaskPeriod?.(doc);
+        }
         if (act.startTime !== undefined) { doc.startTime = act.startTime; doc.coreTime = act.startTime; }
         if (act.nextAction) {
           if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
@@ -591,11 +626,12 @@
 
   function renderModalUi() {
     const pref = loadManagerPref();
-    const curKey = getApiKeyForProvider(pref.provider);
+    const isLocalProv = pref.provider === 'local';
+    const curKey = isLocalProv ? 'local' : getApiKeyForProvider(pref.provider);
     const provSpec = SMART_PROVIDERS[pref.provider] || SMART_PROVIDERS.gemini;
     const curModelObj = provSpec.models.find((m) => m.id === pref.model) || provSpec.models[0];
-    const idxInfo = getOrUpdateIndexDoc({ force: false });
-    if (!curKey) showSettingsBar = true;
+    const tierBadge = global.AIGuard?.getProviderBadge ? global.AIGuard.getProviderBadge(pref.provider) : { id: 'unverified', short: '🔴 미확인' };
+    if (!curKey && !isLocalProv) showSettingsBar = true;
 
     modalEl.innerHTML = `
       <div class="aim-shell">
@@ -603,17 +639,17 @@
           <div class="aim-header-left">
             <div class="aim-avatar">✨</div>
             <div>
-              <div class="aim-title">AI 브레인 매니저</div>
+              <div class="aim-title">AI비서 <span class="aig-tier-badge is-${esc(tierBadge.id)}" style="margin-left:4px;">${esc(tierBadge.short)}</span></div>
               <div class="aim-subtitle">
                 <span class="aim-dot ${curKey ? 'is-ok' : 'is-err'}"></span>
                 <span>${esc(curModelObj.label)}</span>
-                <span style="opacity:0.7;">· 📄 인덱스 ~${idxInfo.estTokens}토큰</span>
+                <span style="opacity:0.75;">· 🛡️ 관련 카드 5~10장만 선별 전송</span>
               </div>
             </div>
           </div>
           <div class="aim-header-acts">
-            <button type="button" class="aim-pill-btn" id="aim-open-index" title="AI가 참조하는 DB 인덱스 문서(AI_매니저_DB_인덱스.md) 열기·편집">📄 인덱스</button>
-            <button type="button" class="aim-pill-btn" id="aim-refresh-index" title="최신 DB 내용으로 인덱스 문서 즉시 동기화">🔄</button>
+            <button type="button" class="aim-pill-btn" id="aim-open-guard" title="AI 보안 게이트웨이 · 제공자 등급표 · 로컬 LLM · 전송 기록">🛡️ 보안</button>
+            <button type="button" class="aim-pill-btn" id="aim-open-index" title="AI 참고 인덱스 문서 열기·편집">📄 인덱스</button>
             <button type="button" class="aim-pill-btn${showSettingsBar ? ' active' : ''}" id="aim-toggle-cfg">⚙️ 모델·키</button>
             <button type="button" class="aim-pill-btn" id="aim-reset-chat" title="새 대화 시작">↺ 새 대화</button>
             <button type="button" class="aim-close-btn" id="aim-close">✕</button>
@@ -699,7 +735,7 @@
         </div>
 
         <form class="aim-composer" id="aim-form">
-          <textarea id="aim-input" class="aim-input" rows="2" placeholder="${thread.length ? '다른 의견이나 수정 요청을 리플라이하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 오늘 할일로 경쟁사 분석 넣고 프로젝트 알아서 배정해줘 (없으면 새로 만들어줘)'}"></textarea>
+          <textarea id="aim-input" class="aim-input" rows="3" placeholder="${thread.length ? '다른 의견이나 수정 요청을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 오늘 할일로 경쟁사 분석 넣고 프로젝트 알아서 배정해줘 (없으면 새로 만들어줘)'}"></textarea>
           <button type="submit" class="aim-send-btn" id="aim-send"${isBusy ? ' disabled' : ''}>전송 ↑</button>
         </form>
       </div>
@@ -710,6 +746,9 @@
     if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
+    modalEl.querySelector('#aim-open-guard')?.addEventListener('click', () => {
+      global.AIGuard?.openSettingsModal?.();
+    });
     modalEl.querySelector('#aim-open-index')?.addEventListener('click', () => {
       const { doc } = getOrUpdateIndexDoc({ force: false });
       if (!doc) return;
@@ -754,8 +793,9 @@
       const curPref = loadManagerPref();
       const keyField = modalEl.querySelector('#aim-apikey');
       if (keyField && keyField.value.trim()) saveApiKeyForProvider(curPref.provider, keyField.value.trim());
-      const apiKey = getApiKeyForProvider(curPref.provider);
-      if (!apiKey) {
+      const isLocal = curPref.provider === 'local';
+      const apiKey = isLocal ? '' : getApiKeyForProvider(curPref.provider);
+      if (!isLocal && !apiKey) {
         showSettingsBar = true;
         thread.push({ id: `m_${Date.now()}`, role: 'ai', text: `⚠️ 먼저 상단 [⚙️ 모델·키]에서 ${SMART_PROVIDERS[curPref.provider].label} API 키를 입력하고 저장해 주세요.` });
         renderModalUi();
@@ -783,8 +823,13 @@
     });
 
     const inpEl = modalEl.querySelector('#aim-input');
+    inpEl?.addEventListener('input', () => {
+      inpEl.style.height = 'auto';
+      const maxH = document.body.classList.contains('is-mobile-view') ? 220 : 180;
+      inpEl.style.height = `${Math.min(maxH, inpEl.scrollHeight)}px`;
+    });
     inpEl?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !document.body.classList.contains('is-mobile-view')) {
         e.preventDefault();
         handleSend(inpEl.value);
       }

@@ -74,6 +74,12 @@
     }
 
     async function gcalFetch(url, token, options = {}) {
+      if (global.AIGuard && !global.AIGuard.canEgress('calendar')) {
+        const err = new Error(global.AIGuard.getEgressBlockReason('calendar') || '로컬 전용 모드에서는 Google 캘린더 외부 전송이 차단됩니다.');
+        err.status = 403;
+        err.reason = 'EGRESS_BLOCKED';
+        throw err;
+      }
       const headers = {
         Authorization: `Bearer ${token}`,
         ...(options.headers || {})

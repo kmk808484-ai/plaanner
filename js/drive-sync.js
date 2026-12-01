@@ -57,6 +57,9 @@
   }
 
   async function driveFetch(url, accessToken, options = {}) {
+    if (global.AIGuard && !global.AIGuard.canEgress('drive')) {
+      throw createDriveError(global.AIGuard.getEgressBlockReason('drive') || '로컬 전용 모드에서는 Google Drive 외부 전송이 차단됩니다.', 403, 'EGRESS_BLOCKED');
+    }
     if (!accessToken) {
       throw createDriveError('Google Drive 인증 토큰이 없습니다. Google 로그인을 진행해 주세요.', 401, 'NO_TOKEN');
     }
