@@ -537,9 +537,57 @@
       return '';
     };
 
+    const linkDocToPara = (doc, pType, rawId, rawName) => {
+      if (!doc) return false;
+      const normType = normalizeParaType(pType);
+      if (normType === 'archive') {
+        let archEnt = (Store.getParaEntities('archive', { onlyActive: false }) || [])[0];
+        if (!archEnt) {
+          archEnt = Store.declareParaEntity({ paraType: 'archive', name: '보관함', description: 'AI비서 수신함 정리 보관함' });
+        }
+        if (archEnt) {
+          Store.addRelation({ sourceId: doc.id, targetId: archEnt.id, type: 'archive', label: 'AI 보관' });
+          logs.push(`📦 보관함 이동: "${String(doc.name || '').replace(/\.md$/i, '')}" → [보관함]`);
+          return true;
+        }
+        return false;
+      }
+      if (!rawId && !rawName) return false;
+      const tid = resolveParaId(normType, rawId, rawName, { autoCreate: true });
+      if (!tid) return false;
+      const ent = Store.findParaEntity ? Store.findParaEntity(tid) : Store.getParaEntityById?.(tid);
+      const exists = (Store.state.relations || []).some((r) => r.type === normType && ((r.sourceId === doc.id && r.targetId === tid) || (r.sourceId === tid && r.targetId === doc.id)));
+      if (!exists) Store.addRelation({ sourceId: doc.id, targetId: tid, type: normType, label: ent?.name || 'AI 배정' });
+      if (normType === 'resource' && (!doc.cardRole || doc.cardRole === 'I')) {
+        Store.setCardRole?.(doc, 'S');
+      }
+      const badge = normType === 'project' ? '🚀 프로젝트' : (normType === 'area' ? '🧭 영역' : '📚 자료');
+      logs.push(`🔗 ${badge} 지정: "${String(doc.name || '').replace(/\.md$/i, '')}" → [${ent?.name || rawName || tid}]`);
+      return true;
+    };
+
+    const applyAnyParaFields = (doc, act) => {
+      let linked = false;
+      if (act.projectId || act.projectName) {
+        if (linkDocToPara(doc, 'project', act.projectId, act.projectName)) linked = true;
+      }
+      if (act.areaId || act.areaName) {
+        if (linkDocToPara(doc, 'area', act.areaId, act.areaName)) linked = true;
+      }
+      if (act.resourceId || act.resourceName) {
+        if (linkDocToPara(doc, 'resource', act.resourceId, act.resourceName)) linked = true;
+      }
+      if (act.paraType || act.paraId || act.paraName || act.targetId || act.targetName) {
+        const pt = act.paraType || (act.op === 'assign_area' ? 'area' : (act.op === 'assign_resource' || act.op === 'link_resource' ? 'resource' : 'project'));
+        if (linkDocToPara(doc, pt, act.paraId || act.targetId || '', act.paraName || act.targetName || '')) linked = true;
+      }
+      return linked;
+    };
+
     actions.forEach((act) => {
       if (!act || !act.op) return;
-      if (act.op === 'create_project') {
+      const op = String(act.op || '').trim().toLowerCase();
+      if (op === 'create_project') {
         const name = String(act.name || '').trim();
         if (!name) return;
         const proj = Store.declareParaEntity({
@@ -553,7 +601,7 @@
           createdProjByName.set(name, proj.id);
           logs.push(`🚀 새 프로젝트 생성: ${Store.getParaCode(proj)} ${proj.name}`);
         }
-      } else if (act.op === 'update_project') {
+      } else if (op === 'update_project') {
         const ent = Store.findParaEntity(act.projectId);
         if (!ent) return;
         const patch = {};
@@ -563,7 +611,7 @@
         Store.updateParaEntity(ent.id, patch);
         if (typeof act.parentProjectId === 'string') Store.setProjectParent?.(ent.id, act.parentProjectId);
         logs.push(`🛠️ 프로젝트 수정: ${ent.name}`);
-      } else if (act.op === 'create_task') {
+      } else if (op === 'create_task') {
         const title = String(act.title || '').trim();
         if (!title) return;
         const folder = getDailyFolder();
@@ -607,23 +655,16 @@
         folder.children.unshift(doc);
         createdDocByTitle.set(title, doc);
 
-        const pid = resolveParaId('project', act.projectId, act.projectName);
-        if (pid) {
-          const pEnt = Store.findParaEntity(pid);
-          Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: pEnt?.name || 'AI 배정' });
-          logs.push(`☑️ 할일 생성 + [${pEnt?.name}] 배정: ${title}${naText ? ` (▶ ${naText})` : ''}`);
-        } else {
-          logs.push(`☑️ 할일 생성: ${title}${naText ? ` (▶ ${naText})` : ''}`);
-        }
-        const aid = resolveParaId('area', act.areaId, act.areaName);
-        if (aid) Store.addRelation({ sourceId: doc.id, targetId: aid, type: 'area', label: 'AI 배정' });
-      } else if (act.op === 'update_task') {
+        logs.push(`☑️ 할일 생성: ${title}${naText ? ` (▶ ${naText})` : ''}`);
+        applyAnyParaFields(doc, act);
+      } else if (op === 'update_task' || op === 'update_doc') {
         const doc = resolveDoc(act);
         if (!doc) {
-          logs.push(`⚠️ 수정 대상 문서를 찾지 못했습니다 (${act.docId || act.title || 'ID 없음'})`);
+          logs.push(`⚠️ 수정 대상 문서를 찾지 못했습니다 (${act.docId || act.docTitle || act.title || 'ID 없음'})`);
           return;
         }
         if (act.title && !act.docTitle) doc.name = act.title.endsWith('.md') ? act.title : `${act.title}.md`;
+        if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) Store.setCardRole?.(doc, act.cardRole);
         if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
         if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
         if (typeof act.completed === 'boolean') {
@@ -642,47 +683,22 @@
           if (open) open.text = act.nextAction;
           else doc.nextActions.unshift({ id: Store.genId(), text: act.nextAction, done: false });
         }
+        applyAnyParaFields(doc, act);
         Store.touchNode(doc);
         logs.push(`✏️ 할일 수정: ${String(doc.name || '').replace(/\.md$/i, '')}`);
-      } else if (act.op === 'assign_para') {
+      } else if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
         const doc = resolveDoc(act);
         if (!doc) {
-          logs.push(`⚠️ 수신함 분류 실패 (문서를 찾지 못함: ${act.docId || act.title || act.docTitle || '미지정'})`);
+          logs.push(`⚠️ 분류 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || '미지정'})`);
           return;
         }
-        const rawType = act.paraType
-          || (act.projectId || act.projectName ? 'project'
-            : (act.areaId || act.areaName ? 'area'
-              : (act.resourceId || act.resourceName ? 'resource' : 'project')));
-        const pType = normalizeParaType(rawType);
-        const rawParaId = act.paraId || act.targetId || (pType === 'project' ? act.projectId : (pType === 'area' ? act.areaId : act.resourceId)) || '';
-        const rawParaName = act.paraName || act.targetName || (pType === 'project' ? act.projectName : (pType === 'area' ? act.areaName : act.resourceName)) || '';
-
-        if (pType === 'archive') {
-          let archEnt = (Store.getParaEntities('archive', { onlyActive: false }) || [])[0];
-          if (!archEnt) {
-            archEnt = Store.declareParaEntity({ paraType: 'archive', name: '보관함', description: 'AI비서 수신함 정리 보관함' });
-          }
-          if (archEnt) {
-            Store.addRelation({ sourceId: doc.id, targetId: archEnt.id, type: 'archive', label: 'AI 보관' });
-            Store.touchNode(doc);
-            logs.push(`📦 보관함 이동: "${String(doc.name || '').replace(/\.md$/i, '')}" → [보관함]`);
-          }
+        const didLink = applyAnyParaFields(doc, act);
+        if (!didLink) {
+          logs.push(`⚠️ 분류 실패 (대상 프로젝트/영역/자료 미지정: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
           return;
         }
-
-        const tid = resolveParaId(pType, rawParaId, rawParaName, { autoCreate: true });
-        if (!tid) {
-          logs.push(`⚠️ 수신함 분류 실패 (대상 ${pType} 미지정: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
-          return;
-        }
-        const ent = Store.findParaEntity ? Store.findParaEntity(tid) : Store.getParaEntityById?.(tid);
-        const exists = (Store.state.relations || []).some((r) => r.type === pType && ((r.sourceId === doc.id && r.targetId === tid) || (r.sourceId === tid && r.targetId === doc.id)));
-        if (!exists) Store.addRelation({ sourceId: doc.id, targetId: tid, type: pType, label: ent?.name || 'AI 분류' });
         if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) {
           Store.setCardRole?.(doc, act.cardRole);
-        } else if (pType === 'resource' && (!doc.cardRole || doc.cardRole === 'I')) {
-          Store.setCardRole?.(doc, 'S');
         }
         if (act.nextAction) {
           if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
@@ -691,8 +707,7 @@
           }
         }
         Store.touchNode(doc);
-        logs.push(`🔗 수신함 분류 완료: "${String(doc.name || '').replace(/\.md$/i, '')}" → [${ent?.name || rawParaName || pType}]`);
-      } else if (act.op === 'create_resource_doc') {
+      } else if (op === 'create_resource_doc') {
         const title = String(act.title || '').trim();
         if (!title) return;
         const folder = getDailyFolder();
@@ -708,12 +723,9 @@
           summary: act.summary || `# ${title}\n\n`
         });
         folder.children.unshift(doc);
-        const rid = resolveParaId('resource', act.resourceId, act.resourceName);
-        if (rid) Store.addRelation({ sourceId: doc.id, targetId: rid, type: 'resource', label: 'AI 배정' });
-        const pid = resolveParaId('project', act.projectId, act.projectName);
-        if (pid) Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: 'AI 배정' });
         logs.push(`📚 자료 생성: ${title}`);
-      } else if (act.op === 'delete_doc') {
+        applyAnyParaFields(doc, act);
+      } else if (['delete_doc', 'delete_task', 'remove_doc', 'remove_task', 'delete'].includes(op)) {
         const doc = resolveDoc(act);
         if (!doc) {
           logs.push(`⚠️ 삭제 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || '미지정'})`);
@@ -731,6 +743,8 @@
         } else {
           logs.push(`⚠️ 삭제 실패 (상위 폴더 없음: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
         }
+      } else {
+        logs.push(`⚠️ 지원하지 않는 액션 무시됨: ${act.op}`);
       }
     });
 
@@ -745,13 +759,19 @@
   }
 
   function formatActionPill(a) {
-    if (a.op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
-    if (a.op === 'update_project') return `🛠️ 프로젝트 수정`;
-    if (a.op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
-    if (a.op === 'update_task') return `✏️ 수정: ${a.title || a.nextAction || '일정/속성'}`;
-    if (a.op === 'assign_para') return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.paraType}`;
-    if (a.op === 'create_resource_doc') return `📚 자료: ${a.title}`;
-    if (a.op === 'delete_doc') return `🗑️ 삭제: ${a.docTitle || a.title || a.docId || '카드'}${a.reason ? ` (${a.reason})` : ''}`;
+    const op = String(a?.op || '').trim().toLowerCase();
+    if (op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
+    if (op === 'update_project') return `🛠️ 프로젝트 수정`;
+    if (op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    if (op === 'update_task' || op === 'update_doc') {
+      const target = a.projectName || a.areaName || a.resourceName || a.paraName;
+      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${target ? ` → ${target}` : ''}`;
+    }
+    if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
+      return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.targetName || a.paraType || 'PARA'}`;
+    }
+    if (op === 'create_resource_doc') return `📚 자료: ${a.title}`;
+    if (['delete_doc', 'delete_task', 'remove_doc', 'remove_task', 'delete'].includes(op)) return `🗑️ 삭제: ${a.docTitle || a.title || a.docId || '카드'}${a.reason ? ` (${a.reason})` : ''}`;
     return a.op;
   }
 

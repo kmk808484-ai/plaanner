@@ -4468,6 +4468,48 @@
       persistFS();
     }
 
+    // Seed v3.13 Changelog MD Document into Personal Wiki
+    const v313Name = '세컨드브레인_v3.13_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v313Name)) {
+      const v313Content = [
+        '# 세컨드 브레인 v3.13 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-02 | 현재 버전: **v3.13**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.13: AI비서 `update_task`/`create_task`/`assign_para` 전 구간 프로젝트·영역·자료 지정 통합 처리(`applyAnyParaFields`) 및 액션 별칭(`assign_project`, `assign_resource`, `assign_area`, `update_doc`, `delete_task` 등) 지원 — 완료 처리뿐 아니라 프로젝트/자료/영역 지정이 어떤 액션 형식으로 와도 누락 없이 반영',
+        ':::',
+        '',
+        '## v3.13 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | `update_task` 등에서 프로젝트·영역·자료 지정 누락 수정 | `js/brain-manager-ai.js`에 공통 `linkDocToPara()`·`applyAnyParaFields()` 헬퍼를 추가해 `update_task`, `create_task`, `assign_para`, `create_resource_doc` 어디에 `projectId`/`projectName`/`areaId`/`areaName`/`resourceId`/`resourceName`/`paraId`/`paraName`이 들어와도 즉시 연결(미존재 시 자동 생성)하도록 통합 | 통과 |',
+        '| 2 | AI 액션명 변형 별칭 전면 지원 | `assign_project`, `assign_area`, `assign_resource`, `link_project`, `link_resource`, `move_to_project`, `classify`, `move_doc`, `update_doc`, `delete_task`, `remove_doc` 등 변형 `op` 모두 정상 실행되도록 매핑하고 미지원 액션은 경고 로그 출력 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/brain-manager-ai.js` — `linkDocToPara`, `applyAnyParaFields`, `update_task` PARA 연결 및 액션 별칭 매핑 추가',
+        '- `js/store.js` / `index.html` — v3.13 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v313Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v313Name,
+        icon: '🔗',
+        wikiIcon: '🔗',
+        tag: '#v3.13 #업데이트 #AI비서 #프로젝트지정 #자료지정',
+        customTags: ['v3.13', '업데이트', 'AI비서', '프로젝트지정', '자료지정'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.13: AI비서 update_task/assign_para 프로젝트·영역·자료 지정 통합 및 액션 별칭 전면 지원',
+        summary: v313Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v313Doc);
+      addRelation({ sourceId: v313Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {
