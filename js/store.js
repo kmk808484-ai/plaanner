@@ -4426,6 +4426,48 @@
       persistFS();
     }
 
+    // Seed v3.12 Changelog MD Document into Personal Wiki
+    const v312Name = '세컨드브레인_v3.12_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v312Name)) {
+      const v312Content = [
+        '# 세컨드 브레인 v3.12 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-02 | 현재 버전: **v3.12**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.12: AI비서에 쓸데없는 테스트·임시 파일 삭제(`delete_doc`) 액션 추가 및 수신함 정리 프롬프트·인덱스(최대 80건) 강화 — 수신함 정리 시 새 할일 중복 생성 대신 기존 수신함 카드를 직접 삭제(`delete_doc`)하거나 연관 프로젝트·영역·자료로 연결(`assign_para`)',
+        ':::',
+        '',
+        '## v3.12 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | AI비서 테스트·임시 파일 삭제(`delete_doc`) 지원 | `js/brain-manager-ai.js` 액션 스키마·`executeActions()`·배지(`🗑️ 삭제`)에 `delete_doc` 추가 (문서 삭제 + 연관 관계 정리 + 인덱스 문서 보호) | 통과 |',
+        '| 2 | 수신함 정리 시 새 할일 중복 생성 방지 및 기존 카드 직접 분류 | 시스템 프롬프트에 수신함 정리 시 `create_task` 금지 및 기존 `docId` 대상 `assign_para`/`delete_doc` 일괄 생성 원칙 명시, 수신함 스냅샷 한도를 35건→80건으로 확대, 환영 화면에 `🧹 수신함 정리 (테스트 삭제 + 분류)` 원클릭 프리셋 추가 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/brain-manager-ai.js` — `delete_doc` 액션 구현, 수신함 스냅샷 80건 확대, 수신함 정리 프롬프트·프리셋 강화',
+        '- `js/store.js` / `index.html` — v3.12 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v312Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v312Name,
+        icon: '🧹',
+        wikiIcon: '🧹',
+        tag: '#v3.12 #업데이트 #AI비서 #수신함정리 #파일삭제',
+        customTags: ['v3.12', '업데이트', 'AI비서', '수신함정리', '파일삭제'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.12: AI비서 테스트 파일 삭제(delete_doc) 및 수신함 카드 직접 분류(assign_para) 강화',
+        summary: v312Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v312Doc);
+      addRelation({ sourceId: v312Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {

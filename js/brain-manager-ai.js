@@ -247,8 +247,8 @@
       .map(packDoc);
 
     const inbox = Store.getUnassignedNodes()
-      .filter((n) => n && n.type === 'doc')
-      .slice(0, 35)
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
+      .slice(0, 80)
       .map((d) => ({
         id: d.id,
         title: String(d.name || '').replace(/\.md$/i, ''),
@@ -372,8 +372,10 @@
       '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
       '',
       '제안 작성 원칙:',
-      '- 각 제안은 명확한 전략 차이(예: [추천] 기존 프로젝트 배정 vs [대안] 신규 프로젝트 생성·단계 세분화 vs [간편] 오늘 핵심 즉시 배치)를 가지도록 구성하세요.',
-      '- 모든 할일(create_task)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
+      '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시에는 절대 `create_task`로 새 할일을 중복 생성하지 말고**, 반드시 `## 📥 수신함` 목록의 기존 카드 `id`를 `docId`에 넣어 `assign_para`(연관 프로젝트·영역·자료·보관함 연결) 또는 `delete_doc`(쓸모없는 테스트·임시·빈 파일 삭제)로 처리하세요.',
+      '- 하나의 제안 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
+      '- 각 제안은 명확한 전략 차이(예: [추천] 테스트 삭제 + 기존 프로젝트 연결 vs [대안] 신규 프로젝트/영역 생성 후 분류)를 가지도록 구성하세요.',
+      '- 새로 할일을 만들어 달라는 요청(`create_task`)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
       '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
       '',
@@ -381,9 +383,10 @@
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
       '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "completed": false }',
-      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "completed": false }',
+      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
+      '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요:',
       '{',
@@ -710,6 +713,24 @@
         const pid = resolveParaId('project', act.projectId, act.projectName);
         if (pid) Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: 'AI 배정' });
         logs.push(`📚 자료 생성: ${title}`);
+      } else if (act.op === 'delete_doc') {
+        const doc = resolveDoc(act);
+        if (!doc) {
+          logs.push(`⚠️ 삭제 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || '미지정'})`);
+          return;
+        }
+        if (String(doc.name || '').trim() === INDEX_DOC_NAME) {
+          logs.push(`⚠️ 인덱스 문서는 보호되어 삭제할 수 없습니다.`);
+          return;
+        }
+        const found = Store.findNodeAndParent(doc.id);
+        if (found?.parent && Array.isArray(found.parent.children)) {
+          found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
+          Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);
+          logs.push(`🗑️ 삭제 완료: "${String(doc.name || '').replace(/\.md$/i, '')}"${act.reason ? ` (${act.reason})` : ''}`);
+        } else {
+          logs.push(`⚠️ 삭제 실패 (상위 폴더 없음: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
+        }
       }
     });
 
@@ -730,6 +751,7 @@
     if (a.op === 'update_task') return `✏️ 수정: ${a.title || a.nextAction || '일정/속성'}`;
     if (a.op === 'assign_para') return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.paraType}`;
     if (a.op === 'create_resource_doc') return `📚 자료: ${a.title}`;
+    if (a.op === 'delete_doc') return `🗑️ 삭제: ${a.docTitle || a.title || a.docId || '카드'}${a.reason ? ` (${a.reason})` : ''}`;
     return a.op;
   }
 
@@ -787,8 +809,8 @@
               <h4>무엇을 정리해 드릴까요?</h4>
               <p>요청하시면 현재 프로젝트·할일·수신함 DB를 분석해 <b>여러 가지 실행 제안</b>을 드립니다.<br>마음에 드는 안을 <b>수락</b>하거나, 다른 의견을 <b>리플라이</b>해 조율할 수 있어요.</p>
               <div class="aim-preset-grid">
-                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 미분류 카드들을 분석해서 프로젝트·영역·자료로 분류하는 여러 가지 안을 제안해줘.">
-                  <span>📥</span><b>수신함 자동 분류 제안</b>
+                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)하는 안을 제안해줘. (새 할일 중복 생성 금지)">
+                  <span>🧹</span><b>수신함 정리 (테스트 삭제 + 분류)</b>
                 </button>
                 <button type="button" class="aim-preset-card" data-aim-preset="현재 진행 중인 할일과 마감일을 보고 오늘의 핵심 3가지를 선정하는 안을 제안해줘.">
                   <span>⭐</span><b>오늘 핵심 3가지 제안</b>
