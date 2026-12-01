@@ -1050,7 +1050,7 @@
     });
   }
 
-  function openManagerModal() {
+  function openManagerModal(opts = {}) {
     if (document.body.classList.contains('is-local-access')) return;
     if (!modalEl) {
       modalEl = document.createElement('div');
@@ -1062,7 +1062,16 @@
     }
     renderModalUi();
     modalEl.style.display = 'flex';
-    setTimeout(() => modalEl.querySelector('#aim-input')?.focus(), 50);
+    setTimeout(() => {
+      const inp = modalEl.querySelector('#aim-input');
+      if (inp) {
+        if (opts && typeof opts.prefill === 'string' && opts.prefill.trim()) {
+          inp.value = opts.prefill;
+          inp.dispatchEvent(new Event('input'));
+        }
+        inp.focus();
+      }
+    }, 50);
   }
 
   function initManagerButton() {

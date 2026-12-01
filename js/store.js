@@ -4552,6 +4552,49 @@
       persistFS();
     }
 
+    // Seed v3.15 Changelog MD Document into Personal Wiki
+    const v315Name = '세컨드브레인_v3.15_요구사항_및_수정사항.md';
+    if (!allDocs2.some((d) => String(d.name || '').trim() === v315Name)) {
+      const v315Content = [
+        '# 세컨드 브레인 v3.15 요구사항 및 수정사항',
+        '',
+        '> 기준일: 2026-12-02 | 현재 버전: **v3.15**',
+        '',
+        ':::core',
+        '세컨드 브레인 v3.15: 휴대폰(모바일) 화면에도 원클릭 `⏰ 지각방지` 역산 일정 버튼(오늘 할일 헤더)과 `🧹 AI정리` 수신함 정리 버튼(수신함 헤더) 추가 및 `BrainManagerAI.open({ prefill })` 프롬프트 자동 채움 연동',
+        ':::',
+        '',
+        '## v3.15 구현 및 검증 내역',
+        '',
+        '| 번호 | 요청 사항 | 구현 내용 | 검증 |',
+        '|---|---|---|---|',
+        '| 1 | 모바일 화면 지각 방지 역산 일정 원클릭 실행 | `js/mobile-view.js` 오늘 할일 카드 헤더에 `⏰ 지각방지` 버튼(`.ai-only`) 추가, 탭 시 AI비서 모달이 지각 방지 역산 일정(출발·준비·전날 취침) 프롬프트가 채워진 상태로 즉시 열림 | 통과 |',
+        '| 2 | 모바일 수신함 원클릭 AI 정리 버튼 & `open({ prefill })` 지원 | `js/mobile-view.js` 수신함 카드 헤더에 `🧹 AI정리` 버튼(`.ai-only`) 추가, `js/brain-manager-ai.js` `openManagerModal({ prefill })` 자동 입력·높이 조절 연동 | 통과 |',
+        '',
+        '## 수정된 파일 목록',
+        '- `js/mobile-view.js` — 오늘 할일 `⏰ 지각방지` 버튼 및 수신함 `🧹 AI정리` 버튼 추가',
+        '- `js/brain-manager-ai.js` — `open({ prefill })` 프리필 지원 추가',
+        '- `js/store.js` / `index.html` — v3.15 나만의 나무위키 업데이트 노트 시드 및 캐시 버전 갱신'
+      ].join('\n');
+      const v315Doc = touchNode({
+        id: genId(),
+        type: 'doc',
+        name: v315Name,
+        icon: '📱',
+        wikiIcon: '📱',
+        tag: '#v3.15 #업데이트 #모바일 #지각방지 #AI비서',
+        customTags: ['v3.15', '업데이트', '모바일', '지각방지', 'AI비서'],
+        cardRole: 'S',
+        cardKind: 'note',
+        wikiCoreSummary: '세컨드 브레인 v3.15: 휴대폰(모바일) 화면 `⏰ 지각방지` 역산 일정 및 `🧹 AI정리` 원클릭 버튼 추가',
+        summary: v315Content,
+        link: ''
+      });
+      targetFolder2.children.unshift(v315Doc);
+      addRelation({ sourceId: v315Doc.id, targetId: proj.id, type: 'project', label: '버전 이력' });
+      persistFS();
+    }
+
     // #14: 세컨드 브레인 업데이트 노트는 "세컨드브레인" 영역(Area)을 자동 생성해 일괄 분류
     let sbArea = state.paraEntities.find((e) => e && e.paraType === 'area' && String(e.name || '').trim() === '세컨드브레인');
     if (!sbArea) {

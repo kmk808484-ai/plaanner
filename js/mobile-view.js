@@ -921,6 +921,7 @@
               <span>📌 오늘 할일</span>
               <div class="sbm-head-right">
                 <span class="sbm-cnt">${todayDocs.length}건</span>
+                <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
               </div>
             </div>
@@ -947,6 +948,7 @@
               <span>📥 수신함</span>
               <div class="sbm-head-right">
                 <span class="sbm-cnt">${inboxDocs.length}건</span>
+                <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-inbox-clean-btn" title="AI비서 수신함 정리(테스트 삭제 + 프로젝트 연결)">🧹 AI정리</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'inbox' ? ' active' : ''}" data-m-toggle-opts="inbox">⚙️ 속성</button>
               </div>
             </div>
@@ -1258,6 +1260,16 @@
     shell.querySelector('#sbm-toggle-layout')?.addEventListener('click', () => {
       layoutEditorOpen = !layoutEditorOpen;
       renderMobileShell();
+    });
+    shell.querySelector('#sbm-ai-antilate-btn')?.addEventListener('click', () => {
+      global.BrainManagerAI?.open?.({
+        prefill: '내일 오전 9시 [장소] 일정이 있고 [출발지]에서 출발해. 늦지 않게 예비시간 포함 출발·준비·전날 취침 시간까지 역산해서 일정 등록 제안해줘.'
+      });
+    });
+    shell.querySelector('#sbm-ai-inbox-clean-btn')?.addEventListener('click', () => {
+      global.BrainManagerAI?.open?.({
+        prefill: '수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)하는 안을 제안해줘. (새 할일 중복 생성 금지)'
+      });
     });
     shell.querySelector('#sbm-switch-desktop')?.addEventListener('click', () => setMobileMode(false));
     shell.querySelectorAll('[data-m-tab]').forEach((b) => {
