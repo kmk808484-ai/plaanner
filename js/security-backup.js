@@ -218,7 +218,7 @@
   const BACKUP_STORE = 'snapshots';
   const BACKUP_LS_FALLBACK_KEY = 'brainOS_backup_snapshots_v1';
   const MAX_AUTO_SNAPSHOTS = 6;
-  const MAX_PRE_IMPORT_SNAPSHOTS = 4;
+  const MAX_PRE_IMPORT_SNAPSHOTS = 10;
 
   function openBackupIdb() {
     return new Promise((resolve, reject) => {

@@ -367,20 +367,20 @@
     const systemPrompt = [
       '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI비서입니다.',
       isStrict
-        ? '아래 [활성 프로젝트·영역]과 보안 게이트웨이가 선별한 [승인된 관련 카드]를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.'
-        : '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자가 선택할 수 있는 **2~3개의 서로 다른 실행 제안(proposals)**을 제시하세요.',
-      '사용자가 이전 제안에 대해 수정 의견(리플라이)을 주면, 그 피드백을 반영해 더 나은 제안을 다시 제시하세요.',
+        ? '아래 [활성 프로젝트·영역]과 보안 게이트웨이가 선별한 [승인된 관련 카드]를 참조해, 사용자 명령에 대해 **단 1개의 명확한 실행 계획(proposals 배열에 1개만)**을 제시하고 컨펌(실행 여부)을 받으세요.'
+        : '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자 명령에 대해 **단 1개의 명확한 실행 계획(proposals 배열에 1개만)**을 제시하고 컨펌(실행 여부)을 받으세요.',
+      '여러 대안을 나열하지 말고, 가장 정확하고 바로 실행 가능한 1개 계획만 간결하게 제시하세요. 사용자가 수정 의견을 주면 그 피드백을 반영해 수정된 1개 계획을 다시 제시하세요.',
       '',
-      '제안 작성 원칙:',
+      '실행 계획 작성 원칙:',
       '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시에는 절대 `create_task`로 새 할일을 중복 생성하지 말고**, 반드시 `## 📥 수신함` 목록의 기존 카드 `id`를 `docId`에 넣어 `assign_para`(연관 프로젝트·영역·자료·보관함 연결) 또는 `delete_doc`(쓸모없는 테스트·임시·빈 파일 삭제)로 처리하세요.',
-      '- 하나의 제안 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
-      '- 각 제안은 명확한 전략 차이(예: [추천] 테스트 삭제 + 기존 프로젝트 연결 vs [대안] 신규 프로젝트/영역 생성 후 분류)를 가지도록 구성하세요.',
+      '- 하나의 실행 계획 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
       '- 새로 할일을 만들어 달라는 요청(`create_task`)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
       '- **⏰ 지각 방지 역산 스케줄링 규칙 (사용자 습관 반영)**: 사용자가 특정 일정의 **시간·장소·출발지**를 알려주거나 외출·약속 일정을 잡아 달라고 하면, 지각을 막기 위해 반드시 아래 순서로 시간을 역산해 `isSchedule: true` 일정 세트를 `actions`에 함께 구성하세요:',
       '  1) 출발지→장소 예상 이동시간(`travelMins`) + 지각 방지 예비시간(`bufferMins`, 기본 15~20분)을 합산해 **출발 시각** 역산 → `create_task`로 "🚗 [장소] 출발 (예비시간 포함)" 등록',
       '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
       '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
-      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (제안1: 표준 여유 / 제안2: 지각 원천차단 넉넉한 여유 등 2~3개 안 제시)',
+      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
+      '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
       '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
       '',
@@ -392,17 +392,22 @@
       '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
+      '8) { "op": "export_backup_json" } — 전체 DB를 로컬 JSON 백업 파일로 다운로드',
+      '9) { "op": "drive_daily_backup" } — Google Drive에 오늘자 일일 DB 백업 저장 (7일 경과분 자동 삭제)',
+      '10) { "op": "drive_weekly_backup" } — Google Drive(long-term-weekly 폴더)에 장기기억 주간 DB 영구 백업 저장',
+      '11) { "op": "drive_export" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive로 내보내기 진행',
+      '12) { "op": "drive_import" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive에서 받아오기 진행',
       '',
-      '반드시 아래 순수 JSON 형식으로만 응답하세요:',
+      '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
-      '  "reply": "사용자에게 전하는 분석 및 코멘트 (한국어, 1~3문장)",',
+      '  "reply": "사용자에게 전하는 분석 및 실행 요약 (한국어, 1~2문장)",',
       '  "memoryNote": "향후 참고할 사용자 분류 규칙 1줄 (선택, 없으면 빈 문자열)",',
       '  "proposals": [',
       '    {',
-      '      "badge": "추천",',
-      '      "title": "제안 제목 (간결하게)",',
-      '      "summary": "이 제안을 수락하면 DB에 일어나는 핵심 변화 요약",',
-      '      "reason": "이 방식을 추천하는 이유 1문장",',
+      '      "badge": "실행 계획",',
+      '      "title": "실행 제목 (간결하게)",',
+      '      "summary": "컨펌 시 DB·백업에 적용되는 핵심 변경 내용 요약",',
+      '      "reason": "이대로 처리하는 핵심 이유 1문장",',
       '      "actions": [ ... ]',
       '    }',
       '  ]',
@@ -431,10 +436,10 @@
     if (parsed.memoryNote && String(parsed.memoryNote).trim()) {
       getOrUpdateIndexDoc({ force: false, appendMemory: String(parsed.memoryNote).trim() });
     }
-    const proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).map((p, idx) => ({
+    const proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).slice(0, 1).map((p, idx) => ({
       id: `prop_${Date.now()}_${idx}`,
-      badge: p.badge || (idx === 0 ? '추천' : `안 ${idx + 1}`),
-      title: p.title || `제안 ${idx + 1}`,
+      badge: '실행 계획',
+      title: p.title || '실행 계획',
       summary: p.summary || '',
       reason: p.reason || '',
       actions: Array.isArray(p.actions) ? p.actions : [],
@@ -446,7 +451,7 @@
     apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: parsed.reply || '', proposals: proposals.map((p) => ({ title: p.title, summary: p.summary })) }) });
     if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
 
-    return { reply: parsed.reply || '아래 제안 중 원하시는 안을 선택해 수락하거나, 다른 의견을 입력해 주세요.', proposals };
+    return { reply: parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.', proposals };
   }
 
   function executeActions(actions) {
@@ -753,6 +758,41 @@
         } else {
           logs.push(`⚠️ 삭제 실패 (상위 폴더 없음: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
         }
+      } else if (op === 'export_backup_json') {
+        if (global.BrainAppAuth?.exportBackupJson) {
+          global.BrainAppAuth.exportBackupJson();
+          logs.push('⬇️ 로컬 전체 백업 JSON 파일 다운로드 실행');
+        } else {
+          logs.push('⚠️ 로컬 JSON 백업 기능을 찾을 수 없습니다.');
+        }
+      } else if (op === 'drive_daily_backup') {
+        if (global.BrainAppAuth?.runDriveDailyBackup) {
+          global.BrainAppAuth.runDriveDailyBackup();
+          logs.push('🗓️ Google Drive 일일 DB 백업 요청 실행 (7일 보관)');
+        } else {
+          logs.push('⚠️ Google Drive 일일 백업 기능을 찾을 수 없습니다.');
+        }
+      } else if (op === 'drive_weekly_backup') {
+        if (global.BrainAppAuth?.runDriveWeeklyBackup) {
+          global.BrainAppAuth.runDriveWeeklyBackup();
+          logs.push('🏛️ Google Drive 장기기억 주간 DB 영구 백업 요청 실행');
+        } else {
+          logs.push('⚠️ 장기기억 주간 백업 기능을 찾을 수 없습니다.');
+        }
+      } else if (op === 'drive_export') {
+        if (global.BrainAppAuth?.exportDrive) {
+          global.BrainAppAuth.exportDrive();
+          logs.push('☁️⬆️ Google Drive 내보내기 비교 미리보기 창 열기');
+        } else {
+          logs.push('⚠️ Google Drive 내보내기 기능을 찾을 수 없습니다.');
+        }
+      } else if (op === 'drive_import') {
+        if (global.BrainAppAuth?.importDrive) {
+          global.BrainAppAuth.importDrive();
+          logs.push('☁️⬇️ Google Drive 받아오기 비교 미리보기 창 열기');
+        } else {
+          logs.push('⚠️ Google Drive 받아오기 기능을 찾을 수 없습니다.');
+        }
       } else {
         logs.push(`⚠️ 지원하지 않는 액션 무시됨: ${act.op}`);
       }
@@ -782,6 +822,11 @@
     }
     if (op === 'create_resource_doc') return `📚 자료: ${a.title}`;
     if (['delete_doc', 'delete_task', 'remove_doc', 'remove_task', 'delete'].includes(op)) return `🗑️ 삭제: ${a.docTitle || a.title || a.docId || '카드'}${a.reason ? ` (${a.reason})` : ''}`;
+    if (op === 'export_backup_json') return '⬇️ 로컬 JSON 백업 파일 다운로드';
+    if (op === 'drive_daily_backup') return '🗓️ Google Drive 일일 백업 (7일 보관)';
+    if (op === 'drive_weekly_backup') return '🏛️ Google Drive 장기기억 주간 영구 백업';
+    if (op === 'drive_export') return '☁️⬆️ Google Drive 내보내기 (비교 후 업로드)';
+    if (op === 'drive_import') return '☁️⬇️ Google Drive 받아오기 (비교 후 내려받기)';
     return a.op;
   }
 
@@ -836,19 +881,19 @@
           ${thread.length === 0 ? `
             <div class="aim-welcome">
               <div class="aim-welcome-ico">🧠</div>
-              <h4>무엇을 정리해 드릴까요?</h4>
-              <p>요청하시면 현재 프로젝트·할일·수신함 DB를 분석해 <b>여러 가지 실행 제안</b>을 드립니다.<br>마음에 드는 안을 <b>수락</b>하거나, 다른 의견을 <b>리플라이</b>해 조율할 수 있어요.</p>
+              <h4>무엇을 처리해 드릴까요?</h4>
+              <p>명령하시면 현재 DB를 분석해 <b>실행 계획 1건</b>을 제시합니다.<br>확인 후 <b>실행 컨펌</b> 또는 <b>취소</b>만 선택하시면 바로 반영됩니다.</p>
               <div class="aim-preset-grid">
-                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)하는 안을 제안해줘. (새 할일 중복 생성 금지)">
+                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)할 실행 계획을 짜줘. (새 할일 중복 생성 금지)">
                   <span>🧹</span><b>수신함 정리 (테스트 삭제 + 분류)</b>
                 </button>
-                <button type="button" class="aim-preset-card" data-aim-preset="현재 진행 중인 할일과 마감일을 보고 오늘의 핵심 3가지를 선정하는 안을 제안해줘.">
-                  <span>⭐</span><b>오늘 핵심 3가지 제안</b>
+                <button type="button" class="aim-preset-card" data-aim-preset="현재 진행 중인 할일과 마감일을 보고 오늘의 핵심 3가지를 선정해줘.">
+                  <span>⭐</span><b>오늘 핵심 3가지 선정</b>
                 </button>
-                <button type="button" class="aim-preset-card" data-aim-preset="마감이 지났거나 밀린 할일들의 일정을 재조정하는 여러 가지 전략을 제안해줘.">
-                  <span>📅</span><b>밀린 일정 재조정 제안</b>
+                <button type="button" class="aim-preset-card" data-aim-preset="지금 전체 DB를 로컬 JSON 파일로 백업하고 Google Drive 일일 백업도 실행해줘.">
+                  <span>💾</span><b>JSON + 드라이브 일일 백업</b>
                 </button>
-                <button type="button" class="aim-preset-card" data-aim-fill="내일 오전 9시 [장소] 일정이 있고 [출발지]에서 출발해. 늦지 않게 예비시간 포함 출발·준비·전날 취침 시간까지 역산해서 일정 등록 제안해줘.">
+                <button type="button" class="aim-preset-card" data-aim-fill="내일 오전 9시 [장소] 일정이 있고 [출발지]에서 출발해. 늦지 않게 예비시간 포함 출발·준비·전날 취침 시간까지 역산해서 일정 등록해줘.">
                   <span>⏰</span><b>지각 방지 역산 일정 (출발·준비·취침)</b>
                 </button>
               </div>
@@ -879,14 +924,14 @@
                           ` : ''}
                           <div class="aim-prop-foot">
                             ${p.status === 'pending' ? `
-                              <button type="button" class="aim-btn-accept" data-aim-accept="${esc(msg.id)}::${esc(p.id)}">✅ 이 제안 수락</button>
-                              <button type="button" class="aim-btn-reject" data-aim-reject="${esc(msg.id)}::${esc(p.id)}">✕ 거절</button>
-                              <button type="button" class="aim-btn-reply" data-aim-quote="${esc(p.title)}">💬 수정 의견</button>
+                              <button type="button" class="aim-btn-accept" data-aim-accept="${esc(msg.id)}::${esc(p.id)}">✅ 실행 컨펌</button>
+                              <button type="button" class="aim-btn-reject" data-aim-reject="${esc(msg.id)}::${esc(p.id)}">✕ 취소</button>
+                              <button type="button" class="aim-btn-reply" data-aim-quote="${esc(p.title)}">💬 수정 요청</button>
                             ` : p.status === 'accepted' ? `
-                              <div class="aim-status-ok">✅ 수락되어 DB에 반영되었습니다 (${p.logs.length}건)</div>
+                              <div class="aim-status-ok">✅ 컨펌되어 실행 완료되었습니다 (${p.logs.length}건)</div>
                               <div class="aim-exec-logs">${p.logs.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
                             ` : `
-                              <div class="aim-status-rej">✕ 거절된 제안입니다</div>
+                              <div class="aim-status-rej">✕ 취소되었습니다</div>
                             `}
                           </div>
                         </div>
@@ -897,7 +942,7 @@
               </div>
             `;
           }).join('')}
-          ${isBusy ? `<div class="aim-msg is-ai"><div class="aim-bubble is-ai aim-loading">⏳ <b>${esc(curModelObj.label)}</b> 모델이 DB를 분석해 여러 제안을 준비하고 있습니다...</div></div>` : ''}
+          ${isBusy ? `<div class="aim-msg is-ai"><div class="aim-bubble is-ai aim-loading">⏳ <b>${esc(curModelObj.label)}</b> 모델이 실행 계획을 준비하고 있습니다...</div></div>` : ''}
         </div>
 
         <form class="aim-composer" id="aim-form">

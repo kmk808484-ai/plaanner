@@ -1154,13 +1154,27 @@
         </div>
       </header>
 
-      ${backupPanelOpen ? `
+      ${backupPanelOpen ? (() => {
+        const accInfo = global.BrainAppAuth?.getAccountMismatchInfo ? global.BrainAppAuth.getAccountMismatchInfo(signedInEmail) : { currentEmail: signedInEmail, lastEmail: '', isMismatch: false };
+        const lastDaily = signedInEmail && global.BrainDrive?.getDailyBackupMarker ? global.BrainDrive.getDailyBackupMarker(signedInEmail) : '';
+        const lastWeekly = signedInEmail && global.BrainDrive?.getWeeklyBackupMarker ? global.BrainDrive.getWeeklyBackupMarker(signedInEmail) : '';
+        return `
         <div class="sbm-layout-editor" id="sbm-backup-panel">
           <div class="sbm-le-head">
             <strong>💾 백업 파일 &amp; Drive DB 동기화</strong>
             <button type="button" class="sbm-mini-btn" id="sbm-backup-close">✕ 닫기</button>
           </div>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
+            <div style="padding:8px 10px; border-radius:8px; border:1px solid ${accInfo.isMismatch ? 'rgba(239,68,68,0.6)' : 'var(--border, rgba(148,163,184,0.3))'}; background:${accInfo.isMismatch ? 'rgba(239,68,68,0.1)' : 'rgba(59,130,246,0.08)'};">
+              <div style="font-size:11px; opacity:0.75;">현재 로그인 계정</div>
+              <div style="font-size:14.5px; font-weight:800; word-break:break-all; margin-top:2px;">👤 ${esc(signedInEmail || '로그인되지 않음')}</div>
+              ${accInfo.lastEmail ? `<div style="font-size:11px; opacity:0.8; margin-top:2px;">직전 동기화 계정: <b>${esc(accInfo.lastEmail)}</b></div>` : ''}
+              ${accInfo.isMismatch ? `
+                <div style="margin-top:6px; padding:6px 8px; border-radius:6px; background:rgba(239,68,68,0.16); color:#ef4444; font-size:12px; font-weight:800;">
+                  ⚠️ 다른 계정입니다! (직전: ${esc(accInfo.lastEmail)})
+                </div>
+              ` : ''}
+            </div>
             <div>
               <div style="font-size:12px; font-weight:700; margin-bottom:6px; opacity:0.85;">📁 로컬 백업 파일 (JSON)</div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1170,19 +1184,23 @@
               </div>
             </div>
             <div style="border-top:1px solid var(--border, rgba(148,163,184,0.25)); padding-top:8px;">
-              <div style="font-size:12px; font-weight:700; margin-bottom:6px; opacity:0.85;">☁️ Google Drive DB 동기화 (내보내기 / 받아오기 구분)</div>
+              <div style="font-size:12px; font-weight:700; margin-bottom:6px; opacity:0.85;">☁️ Google Drive DB (비교 미리보기 후 실행)</div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="sbm-btn" id="sbm-drive-export" style="flex:1; min-width:130px;">☁️⬆️ 드라이브로 내보내기</button>
                 <button type="button" class="sbm-btn is-primary" id="sbm-drive-import" style="flex:1; min-width:130px;">☁️⬇️ 서버에서 받아오기</button>
               </div>
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; flex-wrap:wrap;">
-                <span style="font-size:11px; opacity:0.78;">📅 하루 1회 자동 일일 백업 · 7일 경과분 자동 삭제${signedInEmail && global.BrainDrive?.getDailyBackupMarker?.(signedInEmail) ? ` (최근: ${esc(global.BrainDrive.getDailyBackupMarker(signedInEmail))})` : ''}</span>
-                <button type="button" class="sbm-mini-btn" id="sbm-drive-daily-bak">🗓️ 일일 백업</button>
+              <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+                <button type="button" class="sbm-mini-btn" id="sbm-drive-daily-bak">🗓️ 일일 백업 (7일${lastDaily ? ` · ${esc(lastDaily)}` : ''})</button>
+                <button type="button" class="sbm-mini-btn" id="sbm-drive-weekly-bak">🏛️ 장기기억 주간 백업 (영구${lastWeekly ? ` · ${esc(lastWeekly)}` : ''})</button>
+              </div>
+              <div style="font-size:11px; opacity:0.75; margin-top:6px; line-height:1.45;">
+                🛡️ 내보내기 직전 <code>backups/pre-export-*</code>(최근 10개) 자동 보존 · 🏛️ 주간 백업(<code>long-term-weekly/</code>) 영구 보관
               </div>
             </div>
           </div>
         </div>
-      ` : ''}
+      `;
+      })() : ''}
 
       ${isInApp ? `
         <div class="sbm-auth-banner is-warn">
@@ -1323,7 +1341,6 @@
         openMobileAuthModal();
         return;
       }
-      if (!confirm('현재 모바일 기기의 DB를 Google Drive로 내보내 덮어쓸까요?\n(오늘자 일일 백업도 함께 저장되고 7일 지난 백업은 자동 삭제됩니다.)')) return;
       global.BrainAppAuth?.exportDrive?.();
     });
     shell.querySelector('#sbm-drive-import')?.addEventListener('click', () => {
@@ -1331,7 +1348,6 @@
         openMobileAuthModal();
         return;
       }
-      if (!confirm('Google Drive 서버의 최신 DB를 이 모바일 기기로 받아올까요?\n(현재 상태는 직전에 안전 스냅샷으로 자동 백업됩니다.)')) return;
       global.BrainAppAuth?.importDrive?.();
     });
     shell.querySelector('#sbm-drive-daily-bak')?.addEventListener('click', () => {
@@ -1340,6 +1356,13 @@
         return;
       }
       global.BrainAppAuth?.runDriveDailyBackup?.();
+    });
+    shell.querySelector('#sbm-drive-weekly-bak')?.addEventListener('click', () => {
+      if (!authUser) {
+        openMobileAuthModal();
+        return;
+      }
+      global.BrainAppAuth?.runDriveWeeklyBackup?.();
     });
     shell.querySelector('#sbm-toggle-layout')?.addEventListener('click', () => {
       layoutEditorOpen = !layoutEditorOpen;

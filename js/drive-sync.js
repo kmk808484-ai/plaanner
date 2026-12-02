@@ -4,10 +4,15 @@
   const ROOT_FOLDER_NAME = 'SecondBrainOS';
   const FILES_FOLDER_NAME = 'files';
   const BACKUPS_FOLDER_NAME = 'backups';
+  const LONG_TERM_WEEKLY_FOLDER_NAME = 'long-term-weekly';
   const DB_FILE_NAME = 'second-brain-db.json';
   const DAILY_BACKUP_PREFIX = 'second-brain-backup-';
+  const PRE_EXPORT_PREFIX = 'pre-export-';
+  const WEEKLY_BACKUP_PREFIX = 'long-term-';
   const DAILY_BACKUP_RETENTION_DAYS = 7;
+  const PRE_EXPORT_MAX_KEEP = 10;
   const DAILY_BACKUP_MARKER_KEY = 'brainOS_drive_daily_backup_date_v1';
+  const WEEKLY_BACKUP_MARKER_KEY = 'brainOS_drive_weekly_backup_week_v1';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
   const MULTIPART_LIMIT_BYTES = 4.5 * 1024 * 1024; // 4.5MB (Google multipart limit is 5MB)
@@ -669,8 +674,9 @@
       const children = await listChildrenInFolder(accessToken, folderId);
       for (const child of children) {
         if (child.mimeType === 'application/vnd.google-apps.folder') {
-          // 일일 DB 자동 백업 폴더(backups)는 파일 탐색기 스캔에서 제외
-          if (depth === 0 && String(child.name || '').toLowerCase() === BACKUPS_FOLDER_NAME) {
+          // 일일 DB 백업(backups) 및 영구 주간 장기기억 백업(long-term-weekly) 폴더는 탐색기 스캔에서 제외
+          const lowerFolder = String(child.name || '').toLowerCase();
+          if (depth === 0 && (lowerFolder === BACKUPS_FOLDER_NAME || lowerFolder === LONG_TERM_WEEKLY_FOLDER_NAME)) {
             continue;
           }
           // 레거시 files 폴더가 남아있으면 하위 파일만 루트로 스캔
@@ -936,12 +942,184 @@
     };
   }
 
+  function getLocalTimestampCompact(dateObj = new Date()) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    const hh = String(dateObj.getHours()).padStart(2, '0');
+    const mm = String(dateObj.getMinutes()).padStart(2, '0');
+    const ss = String(dateObj.getSeconds()).padStart(2, '0');
+    return `${y}${m}${d}-${hh}${mm}${ss}`;
+  }
+
+  async function prunePreExportBackups(accessToken, backupsFolderId, maxKeep = PRE_EXPORT_MAX_KEEP) {
+    const children = await listChildrenInFolder(accessToken, backupsFolderId);
+    const preExports = children
+      .filter((c) => c && c.mimeType !== 'application/vnd.google-apps.folder' && /^pre-export-\d{8}-\d{6}\.json$/i.test(String(c.name || '')))
+      .sort((a, b) => String(b.name || '').localeCompare(String(a.name || '')));
+    const limit = Math.max(1, Number(maxKeep) || PRE_EXPORT_MAX_KEEP);
+    const toDelete = preExports.slice(limit);
+    const deletedNames = [];
+    for (const item of toDelete) {
+      try {
+        await deleteFile(accessToken, item.id);
+        deletedNames.push(item.name);
+      } catch (_) {}
+    }
+    return { deletedCount: deletedNames.length, deletedNames, keptCount: Math.min(preExports.length, limit) };
+  }
+
+  // 내보내기 직전 기존 드라이브 DB본을 backups/pre-export-YYYYMMDD-HHMMSS.json으로 보존 (최근 10개 유지)
+  async function savePreExportBackup(accessToken, existingCloudPayload, userEmail = '', { maxKeep = PRE_EXPORT_MAX_KEEP } = {}) {
+    if (!existingCloudPayload || !existingCloudPayload.fileSystem) {
+      return { backedUp: false, fileName: '', deletedCount: 0 };
+    }
+    const backupsFolderId = await ensureFolderPath(accessToken, [BACKUPS_FOLDER_NAME], userEmail);
+    const fileName = `${PRE_EXPORT_PREFIX}${getLocalTimestampCompact()}.json`;
+    const jsonBlob = new Blob([JSON.stringify(existingCloudPayload)], { type: 'application/json; charset=utf-8' });
+    const boundary = `sb_preexp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const metadata = {
+      name: fileName,
+      parents: [backupsFolderId],
+      mimeType: 'application/json'
+    };
+    const multipartBody = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      JSON.stringify(metadata),
+      `\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      jsonBlob,
+      `\r\n--${boundary}--`
+    ]);
+    const res = await driveFetch(
+      `${UPLOAD_API}/files?uploadType=multipart&fields=id,name,modifiedTime`,
+      accessToken,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body: multipartBody
+      }
+    );
+    const created = await res.json();
+    const pruneRes = await prunePreExportBackups(accessToken, backupsFolderId, maxKeep);
+    return {
+      backedUp: true,
+      fileId: created.id || '',
+      fileName,
+      deletedCount: pruneRes.deletedCount,
+      keptCount: pruneRes.keptCount
+    };
+  }
+
+  function getIsoWeekKey(dateObj = new Date()) {
+    const tmp = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
+    const dayNum = tmp.getUTCDay() || 7;
+    tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((tmp - yearStart) / 86400000) + 1) / 7);
+    return `${tmp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  }
+
+  function getWeeklyBackupMarker(userEmail = '') {
+    try {
+      const raw = localStorage.getItem(WEEKLY_BACKUP_MARKER_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      const key = String(userEmail || 'default').trim().toLowerCase() || 'default';
+      return String(map[key] || '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setWeeklyBackupMarker(userEmail = '', weekKey = '') {
+    try {
+      const raw = localStorage.getItem(WEEKLY_BACKUP_MARKER_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      const key = String(userEmail || 'default').trim().toLowerCase() || 'default';
+      map[key] = String(weekKey || '');
+      localStorage.setItem(WEEKLY_BACKUP_MARKER_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  // 장기기억 DB 영구 주간 백업 (SecondBrainOS/long-term-weekly 폴더, 자동 삭제 없음!)
+  async function ensureWeeklyLongTermBackup(accessToken, payload, userEmail = '', { force = false } = {}) {
+    const weekKey = getIsoWeekKey();
+    const todayStr = getLocalDateYMD();
+    const weekPrefix = `${WEEKLY_BACKUP_PREFIX}${weekKey}_`;
+
+    if (!force && getWeeklyBackupMarker(userEmail) === weekKey) {
+      return { skipped: true, backedUp: false, weekKey, fileName: '' };
+    }
+
+    const weeklyFolderId = await ensureFolderPath(accessToken, [LONG_TERM_WEEKLY_FOLDER_NAME], userEmail);
+    const children = await listChildrenInFolder(accessToken, weeklyFolderId);
+    const existing = children.find((c) => c && c.mimeType !== 'application/vnd.google-apps.folder' && String(c.name || '').startsWith(weekPrefix));
+
+    if (existing && !force) {
+      setWeeklyBackupMarker(userEmail, weekKey);
+      return { skipped: false, backedUp: false, weekKey, fileId: existing.id, fileName: existing.name };
+    }
+
+    const fileName = existing ? existing.name : `${weekPrefix}${todayStr}.json`;
+    const jsonBlob = new Blob([JSON.stringify(payload)], { type: 'application/json; charset=utf-8' });
+    let fileId = existing?.id || '';
+
+    if (existing && force) {
+      const res = await driveFetch(
+        `${UPLOAD_API}/files/${encodeURIComponent(existing.id)}?uploadType=media&fields=id,name,modifiedTime`,
+        accessToken,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: jsonBlob
+        }
+      );
+      const updated = await res.json();
+      fileId = updated.id || existing.id;
+    } else {
+      const boundary = `sb_ltw_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const metadata = {
+        name: fileName,
+        parents: [weeklyFolderId],
+        mimeType: 'application/json'
+      };
+      const multipartBody = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+        JSON.stringify(metadata),
+        `\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+        jsonBlob,
+        `\r\n--${boundary}--`
+      ]);
+      const res = await driveFetch(
+        `${UPLOAD_API}/files?uploadType=multipart&fields=id,name,modifiedTime`,
+        accessToken,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body: multipartBody
+        }
+      );
+      const created = await res.json();
+      fileId = created.id || '';
+    }
+
+    setWeeklyBackupMarker(userEmail, weekKey);
+    return {
+      skipped: false,
+      backedUp: true,
+      weekKey,
+      fileId,
+      fileName
+    };
+  }
+
   global.BrainDrive = {
     ROOT_FOLDER_NAME,
     FILES_FOLDER_NAME,
     BACKUPS_FOLDER_NAME,
+    LONG_TERM_WEEKLY_FOLDER_NAME,
     DB_FILE_NAME,
     DAILY_BACKUP_RETENTION_DAYS,
+    PRE_EXPORT_MAX_KEEP,
     GOOGLE_DOC_MIME,
     GOOGLE_SHEET_MIME,
     GOOGLE_SLIDE_MIME,
@@ -960,6 +1138,10 @@
     ensureDailyBackup,
     pruneOldDailyBackups,
     getDailyBackupMarker,
+    savePreExportBackup,
+    prunePreExportBackups,
+    ensureWeeklyLongTermBackup,
+    getWeeklyBackupMarker,
     uploadFile,
     moveFile,
     upsertTextFile,

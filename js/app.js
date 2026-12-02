@@ -138,7 +138,7 @@
       openAuthModal();
       return;
     }
-    syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true });
+    openDriveSyncPreview('export');
   });
 
   $('btn-more-drive-import')?.addEventListener('click', () => {
@@ -147,7 +147,7 @@
       openAuthModal();
       return;
     }
-    syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true });
+    openDriveSyncPreview('pull');
   });
 
   $('btn-more-local-bridge')?.addEventListener('click', () => {
@@ -3645,12 +3645,33 @@
       btnSignIn.style.display = hasDrive ? 'none' : (isFile ? 'none' : 'flex');
       btnSignIn.disabled = !hasConfig;
       if (driveActions) driveActions.style.display = 'flex';
+      const accBanner = $('auth-drive-account-banner');
+      if (accBanner) {
+        const accInfo = getAccountMismatchInfo(user.email || '');
+        accBanner.innerHTML = `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div>
+              <div style="font-size:11px; opacity:0.75;">현재 로그인 계정</div>
+              <div style="font-size:15px; font-weight:800; color:var(--text-primary, inherit); word-break:break-all;">👤 ${escapeHtml(user.email || '')}</div>
+            </div>
+            ${accInfo.lastEmail ? `<div style="font-size:11px; opacity:0.75;">직전 동기화 계정: <b>${escapeHtml(accInfo.lastEmail)}</b></div>` : ''}
+          </div>
+          ${accInfo.isMismatch ? `
+            <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.5); color:#ef4444; font-size:12px; font-weight:700;">
+              ⚠️ 다른 계정입니다! 직전에 사용하던 계정(<code>${escapeHtml(accInfo.lastEmail)}</code>)과 다릅니다. 내보내기/받아오기 전 계정을 꼭 확인하세요.
+            </div>
+          ` : ''}
+        `;
+      }
       const bakHint = $('auth-drive-backup-hint');
       if (bakHint && BrainDrive?.getDailyBackupMarker) {
         const lastDate = BrainDrive.getDailyBackupMarker(user.email || '');
-        bakHint.innerHTML = lastDate
-          ? `📅 <b>일일 자동 백업</b>: 최근 백업 <b>${escapeHtml(lastDate)}</b> · <code>SecondBrainOS/backups</code> 폴더에 1일 1회 저장, 7일 경과분 자동 삭제`
-          : `📅 <b>일일 자동 백업</b>: 하루 1회 <code>SecondBrainOS/backups/second-brain-backup-YYYY-MM-DD.json</code>으로 자동 저장되며, 7일이 지난 백업본은 자동 삭제됩니다.`;
+        const lastWeek = BrainDrive.getWeeklyBackupMarker ? BrainDrive.getWeeklyBackupMarker(user.email || '') : '';
+        bakHint.innerHTML =
+          `📅 <b>일일 백업</b>(<code>backups/</code>, 7일 보관${lastDate ? `, 최근 ${escapeHtml(lastDate)}` : ''}) · ` +
+          `🛡️ <b>내보내기 직전 백업</b>(<code>pre-export-*</code>, 최근 10개) · ` +
+          `🏛️ <b>장기기억 주간 백업</b>(<code>long-term-weekly/</code>, <b>영구 보관</b>${lastWeek ? `, 최근 ${escapeHtml(lastWeek)}` : ''}) · ` +
+          `💾 <b>받아오기 직전 로컬 스냅샷</b>(최근 10개)`;
       }
       btnSignOut.style.display = 'block';
     } else if (user) {
@@ -3736,9 +3757,11 @@
     login: () => performGoogleLoginFlow(false),
     logout: () => logoutAndLockOS(),
     syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
-    exportDrive: () => syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true }),
-    importDrive: () => syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true }),
+    exportDrive: () => openDriveSyncPreview('export'),
+    importDrive: () => openDriveSyncPreview('pull'),
     runDriveDailyBackup: () => syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true }),
+    runDriveWeeklyBackup: () => syncWithDrive({ mode: 'weekly-backup', interactive: true, showSuccessToast: true }),
+    getAccountMismatchInfo: (email) => getAccountMismatchInfo(email),
     exportBackupJson: () => exportBackupJsonFile(),
     importBackupJsonFile: (file) => importBackupJsonFile(file),
     getFirebaseConfig: () => state.settings.firebaseConfig || {}
@@ -5225,6 +5248,324 @@
     return true;
   }
 
+  const LAST_SYNC_ACCOUNT_KEY = 'brainOS_last_sync_account_v1';
+
+  function getLastSyncAccount() {
+    try {
+      return String(localStorage.getItem(LAST_SYNC_ACCOUNT_KEY) || '').trim().toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setLastSyncAccount(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return;
+    try {
+      localStorage.setItem(LAST_SYNC_ACCOUNT_KEY, clean);
+    } catch (_) {}
+  }
+
+  function getAccountMismatchInfo(currentEmail = '') {
+    const cur = String(currentEmail || BrainAuth.getUser()?.email || '').trim().toLowerCase();
+    const last = getLastSyncAccount();
+    return {
+      currentEmail: cur,
+      lastEmail: last,
+      isMismatch: Boolean(cur && last && cur !== last)
+    };
+  }
+
+  function computeDbStats(payload, fallbackModifiedTime = '') {
+    if (!payload || !payload.fileSystem) {
+      return {
+        exists: false,
+        docs: 0,
+        folders: 0,
+        paraTotal: 0,
+        projects: 0,
+        areas: 0,
+        resources: 0,
+        archives: 0,
+        relations: 0,
+        updatedAt: 0
+      };
+    }
+    let docs = 0;
+    let folders = 0;
+    const walk = (node) => {
+      if (!node) return;
+      if (node.type === 'doc') docs += 1;
+      else if (node.type === 'folder' && node.id !== 'root') folders += 1;
+      if (Array.isArray(node.children)) node.children.forEach(walk);
+    };
+    walk(payload.fileSystem);
+
+    const paraList = Array.isArray(payload.paraEntities) ? payload.paraEntities : [];
+    const projects = paraList.filter((e) => e && e.paraType === 'project').length;
+    const areas = paraList.filter((e) => e && e.paraType === 'area').length;
+    const resources = paraList.filter((e) => e && e.paraType === 'resource').length;
+    const archives = paraList.filter((e) => e && e.paraType === 'archive').length;
+    const relations = Array.isArray(payload.relations) ? payload.relations.length : 0;
+    const updatedAt =
+      Number(payload.updatedAt) ||
+      (fallbackModifiedTime ? Date.parse(fallbackModifiedTime) : 0) ||
+      0;
+
+    return {
+      exists: true,
+      docs,
+      folders,
+      paraTotal: paraList.length,
+      projects,
+      areas,
+      resources,
+      archives,
+      relations,
+      updatedAt
+    };
+  }
+
+  function formatSyncTimeLabel(ts) {
+    const n = Number(ts) || 0;
+    if (!n) return '기록 없음';
+    try {
+      const d = new Date(n);
+      if (Number.isNaN(d.getTime())) return '기록 없음';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const ss = String(d.getSeconds()).padStart(2, '0');
+      return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
+    } catch (_) {
+      return '기록 없음';
+    }
+  }
+
+  function detectExportShrinkage(localStats, cloudStats) {
+    if (!cloudStats || !cloudStats.exists) return { isShrunk: false, reasons: [] };
+    const reasons = [];
+    if (cloudStats.docs >= 5 && localStats.docs < cloudStats.docs * 0.8) {
+      const pct = Math.round(((cloudStats.docs - localStats.docs) / cloudStats.docs) * 100);
+      reasons.push(`문서 수가 20% 넘게 줄어듭니다 (${cloudStats.docs}개 → ${localStats.docs}개, -${pct}%)`);
+    }
+    if (cloudStats.paraTotal - localStats.paraTotal > 3) {
+      const diff = cloudStats.paraTotal - localStats.paraTotal;
+      reasons.push(`PARA 항목이 3개 넘게 줄어듭니다 (${cloudStats.paraTotal}개 → ${localStats.paraTotal}개, -${diff}개)`);
+    }
+    if (cloudStats.relations >= 5 && localStats.relations < cloudStats.relations * 0.8) {
+      const pct = Math.round(((cloudStats.relations - localStats.relations) / cloudStats.relations) * 100);
+      reasons.push(`연결(관계) 수가 20% 넘게 줄어듭니다 (${cloudStats.relations}개 → ${localStats.relations}개, -${pct}%)`);
+    }
+    return { isShrunk: reasons.length > 0, reasons };
+  }
+
+  function openDriveCompareModal({ intent = 'export', localPayload, cloudResult, userEmail = '' }) {
+    return new Promise((resolve) => {
+      const localStats = computeDbStats(localPayload);
+      const cloudStats = computeDbStats(cloudResult?.exists ? cloudResult.data : null, cloudResult?.modifiedTime || '');
+      const shrinkage = detectExportShrinkage(localStats, cloudStats);
+      const accInfo = getAccountMismatchInfo(userEmail);
+      const localNewer = localStats.updatedAt > cloudStats.updatedAt;
+      const cloudNewer = cloudStats.updatedAt > localStats.updatedAt;
+
+      let overlay = document.getElementById('sb-drive-compare-modal');
+      if (overlay) overlay.remove();
+      overlay = document.createElement('div');
+      overlay.id = 'sb-drive-compare-modal';
+      overlay.className = 'modal-overlay';
+      overlay.style.cssText = 'display:flex; z-index:27500; padding:12px;';
+
+      const titleText = intent === 'conflict'
+        ? '⚖️ 로컬 DB와 Google Drive DB 비교 · 선택'
+        : (intent === 'pull' ? '⬇️ 서버에서 받아오기 — 비교 미리보기' : '⬆️ 드라이브로 내보내기 — 비교 미리보기');
+
+      const needExportGuard = shrinkage.isShrunk || accInfo.isMismatch;
+
+      const diffTag = (locVal, cldVal) => {
+        if (!cloudStats.exists) return '';
+        const d = locVal - cldVal;
+        if (d === 0) return '<span style="font-size:11px; opacity:0.65;">(동일)</span>';
+        const color = d > 0 ? '#10b981' : '#ef4444';
+        return `<span style="font-size:11px; font-weight:700; color:${color};">(${d > 0 ? '+' : ''}${d})</span>`;
+      };
+
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width:620px; width:100%; max-height:92vh; overflow-y:auto;">
+          <div class="modal-header">
+            <h3 style="margin:0; font-size:16px;">${titleText}</h3>
+            <button type="button" class="icon-btn-sm" id="dcm-close">✕</button>
+          </div>
+          <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div style="padding:10px 12px; border-radius:10px; border:1px solid ${accInfo.isMismatch ? 'rgba(239,68,68,0.6)' : 'var(--border, rgba(148,163,184,0.35))'}; background:${accInfo.isMismatch ? 'rgba(239,68,68,0.1)' : 'var(--surface-2, rgba(59,130,246,0.08))'};">
+              <div style="font-size:11px; opacity:0.75;">현재 로그인 계정</div>
+              <div style="font-size:16px; font-weight:800; word-break:break-all; margin-top:2px;">👤 ${escapeHtml(userEmail || accInfo.currentEmail || '(미로그인)')}</div>
+              ${accInfo.lastEmail ? `<div style="font-size:12px; opacity:0.8; margin-top:4px;">직전 동기화 계정: <b>${escapeHtml(accInfo.lastEmail)}</b></div>` : ''}
+              ${accInfo.isMismatch ? `
+                <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.16); color:#ef4444; font-size:12.5px; font-weight:800;">
+                  ⚠️ 다른 계정입니다! 직전에 쓰던 계정(${escapeHtml(accInfo.lastEmail)})과 현재 로그인 계정이 다릅니다.
+                </div>
+              ` : ''}
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;">
+              <div style="padding:12px; border-radius:10px; border:2px solid ${intent === 'export' ? 'var(--primary, #3b82f6)' : 'var(--border, rgba(148,163,184,0.35))'}; background:var(--surface-2, rgba(148,163,184,0.06));">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                  <strong style="font-size:14px;">💻 현재 기기 (로컬)</strong>
+                  ${localNewer ? '<span style="font-size:11px; padding:2px 6px; border-radius:99px; background:#10b981; color:#fff; font-weight:700;">최신</span>' : ''}
+                </div>
+                <div style="font-size:13px; display:flex; flex-direction:column; gap:5px;">
+                  <div>📄 문서 수: <b>${localStats.docs}개</b> ${diffTag(localStats.docs, cloudStats.docs)}</div>
+                  <div>🗂️ PARA 수: <b>${localStats.paraTotal}개</b> ${diffTag(localStats.paraTotal, cloudStats.paraTotal)}
+                    <div style="font-size:11px; opacity:0.75; margin-left:16px;">프로젝트 ${localStats.projects} · 영역 ${localStats.areas} · 자료 ${localStats.resources}</div>
+                  </div>
+                  <div>🔗 연결 수: <b>${localStats.relations}개</b> ${diffTag(localStats.relations, cloudStats.relations)}</div>
+                  <div style="margin-top:4px; font-size:11.5px; opacity:0.8;">🕒 저장 시각: <b>${escapeHtml(formatSyncTimeLabel(localStats.updatedAt))}</b></div>
+                </div>
+              </div>
+
+              <div style="padding:12px; border-radius:10px; border:2px solid ${intent === 'pull' || intent === 'conflict' ? 'var(--primary, #3b82f6)' : 'var(--border, rgba(148,163,184,0.35))'}; background:var(--surface-2, rgba(148,163,184,0.06));">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                  <strong style="font-size:14px;">☁️ Google Drive (서버)</strong>
+                  ${cloudNewer ? '<span style="font-size:11px; padding:2px 6px; border-radius:99px; background:#10b981; color:#fff; font-weight:700;">최신</span>' : ''}
+                </div>
+                ${cloudStats.exists ? `
+                  <div style="font-size:13px; display:flex; flex-direction:column; gap:5px;">
+                    <div>📄 문서 수: <b>${cloudStats.docs}개</b></div>
+                    <div>🗂️ PARA 수: <b>${cloudStats.paraTotal}개</b>
+                      <div style="font-size:11px; opacity:0.75; margin-left:16px;">프로젝트 ${cloudStats.projects} · 영역 ${cloudStats.areas} · 자료 ${cloudStats.resources}</div>
+                    </div>
+                    <div>🔗 연결 수: <b>${cloudStats.relations}개</b></div>
+                    <div style="margin-top:4px; font-size:11.5px; opacity:0.8;">🕒 저장 시각: <b>${escapeHtml(formatSyncTimeLabel(cloudStats.updatedAt))}</b></div>
+                  </div>
+                ` : `
+                  <div style="font-size:13px; opacity:0.75; padding:12px 0;">아직 Google Drive에 저장된 DB 파일이 없습니다.</div>
+                `}
+              </div>
+            </div>
+
+            ${shrinkage.isShrunk ? `
+              <div style="padding:10px 12px; border-radius:10px; background:rgba(239,68,68,0.12); border:1.5px solid rgba(239,68,68,0.55); color:#ef4444;">
+                <div style="font-size:13px; font-weight:800; margin-bottom:4px;">🚨 내보내기 축소 감지 — 덮어쓰기 주의!</div>
+                <ul style="margin:4px 0 0 18px; padding:0; font-size:12.5px; font-weight:600;">
+                  ${shrinkage.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
+                </ul>
+                <div style="font-size:11.5px; margin-top:6px; opacity:0.9;">실수로 빈/오래된 기기에서 드라이브를 덮어쓰는 사고를 막기 위해 내보내기가 잠겨 있습니다.</div>
+              </div>
+            ` : ''}
+
+            ${needExportGuard ? `
+              <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; border-radius:8px; border:1px solid rgba(239,68,68,0.4); background:rgba(239,68,68,0.06); font-size:12.5px; cursor:pointer;">
+                <input type="checkbox" id="dcm-confirm-export-guard" style="margin-top:2px;">
+                <span>위 경고(${shrinkage.isShrunk ? '데이터 축소' : ''}${shrinkage.isShrunk && accInfo.isMismatch ? ' · ' : ''}${accInfo.isMismatch ? '계정 불일치' : ''})를 확인했으며, 그래도 <b>로컬 DB로 드라이브를 덮어쓰겠습니다</b>.</span>
+              </label>
+            ` : ''}
+
+            <div style="font-size:11.5px; opacity:0.78; line-height:1.5;">
+              🛡️ <b>내보내기 시</b> 기존 드라이브본은 <code>backups/pre-export-시각.json</code>(최근 10개)으로 자동 보존됩니다.<br>
+              💾 <b>받아오기 시</b> 현재 기기 상태는 브라우저 안전 스냅샷(최근 10개)으로 자동 저장됩니다.
+            </div>
+          </div>
+          <div class="modal-footer" style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary" id="dcm-cancel">취소</button>
+            ${cloudStats.exists ? `
+              <button type="button" class="btn ${intent === 'pull' || intent === 'conflict' ? 'btn-ai' : 'btn-secondary'}" id="dcm-pull">
+                ⬇️ 드라이브 → 로컬로 받아오기${intent === 'conflict' ? ' (권장)' : ''}
+              </button>
+            ` : ''}
+            <button type="button" class="btn ${intent === 'export' ? 'btn-drive' : 'btn-secondary'}" id="dcm-export"${needExportGuard ? ' disabled style="opacity:0.45; cursor:not-allowed;"' : ''}>
+              ⬆️ 로컬 → 드라이브로 내보내기
+            </button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(overlay);
+
+      const finish = (choice) => {
+        overlay.remove();
+        resolve(choice);
+      };
+
+      const exportBtn = overlay.querySelector('#dcm-export');
+      const guardChk = overlay.querySelector('#dcm-confirm-export-guard');
+      if (guardChk && exportBtn) {
+        guardChk.addEventListener('change', () => {
+          const ok = Boolean(guardChk.checked);
+          exportBtn.disabled = !ok;
+          exportBtn.style.opacity = ok ? '1' : '0.45';
+          exportBtn.style.cursor = ok ? 'pointer' : 'not-allowed';
+        });
+      }
+
+      overlay.querySelector('#dcm-close')?.addEventListener('click', () => finish('cancel'));
+      overlay.querySelector('#dcm-cancel')?.addEventListener('click', () => finish('cancel'));
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) finish('cancel');
+      });
+      overlay.querySelector('#dcm-pull')?.addEventListener('click', () => finish('pull'));
+      exportBtn?.addEventListener('click', () => {
+        if (exportBtn.disabled) return;
+        finish('export');
+      });
+    });
+  }
+
+  async function openDriveSyncPreview(intent = 'export') {
+    if (isDriveSyncing) {
+      showToast('⏳ 이미 Google Drive 동기화가 진행 중입니다.');
+      return false;
+    }
+    if (!BrainAuth.isConfigComplete(state.settings.firebaseConfig) || !isOwnerAuthenticated()) {
+      openAuthModal();
+      return false;
+    }
+
+    let token;
+    try {
+      token = await ensureDriveToken(true);
+    } catch (err) {
+      handleDriveError(err);
+      showToast(`⚠️ ${err.message}`);
+      return false;
+    }
+    if (!token) {
+      driveSyncStatus = 'expired';
+      updateDriveStatusUI();
+      showToast('⚠️ Google Drive 연결 토큰이 필요합니다. 다시 로그인해 주세요.');
+      return false;
+    }
+
+    const userEmail = BrainAuth.getUser()?.email || '';
+    showToast('🔍 로컬 DB와 Google Drive 서버 DB를 비교하는 중...');
+    let cloud;
+    try {
+      cloud = await BrainDrive.downloadDatabase(token, userEmail);
+    } catch (err) {
+      handleDriveError(err);
+      showToast(`⚠️ Drive DB 조회 실패: ${err.message}`);
+      return false;
+    }
+
+    const localPayload = buildCloudPayload();
+    const choice = await openDriveCompareModal({
+      intent,
+      localPayload,
+      cloudResult: cloud,
+      userEmail
+    });
+
+    if (choice === 'export') {
+      return syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true, prefetchedCloud: cloud });
+    }
+    if (choice === 'pull') {
+      return syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true, prefetchedCloud: cloud });
+    }
+    return false;
+  }
+
   async function runDailyDriveBackupSafe(token, payload, userEmail, { force = false } = {}) {
     if (!BrainDrive || typeof BrainDrive.ensureDailyBackup !== 'function') return null;
     try {
@@ -5234,7 +5575,16 @@
     }
   }
 
-  async function syncWithDrive({ mode = 'manual', interactive = false, showSuccessToast = false } = {}) {
+  async function runWeeklyLongTermBackupSafe(token, payload, userEmail, { force = false } = {}) {
+    if (!BrainDrive || typeof BrainDrive.ensureWeeklyLongTermBackup !== 'function') return null;
+    try {
+      return await BrainDrive.ensureWeeklyLongTermBackup(token, payload, userEmail, { force });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function syncWithDrive({ mode = 'manual', interactive = false, showSuccessToast = false, prefetchedCloud = null } = {}) {
     if (isDriveSyncing) return false;
     if (!isOwnerAuthenticated() && !interactive) {
       updateDriveStatusUI();
@@ -5275,29 +5625,48 @@
         return true;
       }
 
+      if (mode === 'weekly-backup') {
+        const payload = buildCloudPayload();
+        const wbak = await BrainDrive.ensureWeeklyLongTermBackup(token, payload, userEmail, { force: true });
+        driveSyncStatus = 'synced';
+        if (showSuccessToast) showToast(`🏛️ 장기기억 주간 DB 영구 백업 완료 (long-term-weekly/${wbak?.fileName || '이번주'})`);
+        return true;
+      }
+
       if (mode === 'export') {
+        const existingCloud = prefetchedCloud || await BrainDrive.downloadDatabase(token, userEmail).catch(() => null);
+        let preExpRes = null;
+        if (existingCloud?.exists && existingCloud?.data?.fileSystem && typeof BrainDrive.savePreExportBackup === 'function') {
+          try {
+            preExpRes = await BrainDrive.savePreExportBackup(token, existingCloud.data, userEmail);
+          } catch (_) {}
+        }
         const payload = buildCloudPayload();
         payload.updatedAt = Date.now();
-        const uploaded = await BrainDrive.uploadDatabase(token, payload, localMeta.driveDbFileId, userEmail);
+        const uploaded = await BrainDrive.uploadDatabase(token, payload, existingCloud?.fileId || localMeta.driveDbFileId, userEmail);
         setSyncMeta({
           updatedAt: payload.updatedAt,
           lastSyncedAt: Date.now(),
           driveDbFileId: uploaded.fileId,
           hasUserEdits: true
         });
+        setLastSyncAccount(userEmail);
         const bak = await runDailyDriveBackupSafe(token, payload, userEmail, { force: true });
+        const wbak = await runWeeklyLongTermBackupSafe(token, payload, userEmail, { force: false });
         hasSyncedDriveThisSession = true;
         driveSyncStatus = 'synced';
         if (showSuccessToast) {
-          const delTxt = bak?.deletedCount > 0 ? ` · 7일 경과 백업 ${bak.deletedCount}개 삭제` : '';
-          const bakTxt = bak?.fileName ? ` (일일 백업: ${bak.fileName}${delTxt})` : '';
-          showToast(`☁️⬆️ Google Drive로 DB 내보내기 완료${bakTxt}`);
+          const extras = [];
+          if (preExpRes?.backedUp) extras.push(`직전본 보존(${preExpRes.fileName})`);
+          if (bak?.fileName) extras.push(`일일 백업${bak.deletedCount > 0 ? `·7일경과 ${bak.deletedCount}건 삭제` : ''}`);
+          if (wbak?.backedUp) extras.push(`장기기억 주간백업(${wbak.weekKey})`);
+          showToast(`☁️⬆️ Google Drive로 DB 내보내기 완료${extras.length ? ` · ${extras.join(' / ')}` : ''}`);
         }
         return true;
       }
 
       if (mode === 'pull') {
-        const cloud = await BrainDrive.downloadDatabase(token, userEmail);
+        const cloud = prefetchedCloud || await BrainDrive.downloadDatabase(token, userEmail);
         if (!cloud.exists || !cloud.data || !cloud.data.fileSystem) {
           driveSyncStatus = 'synced';
           if (showSuccessToast) showToast('⚠️ Google Drive에 저장된 DB가 없습니다. 먼저 [내보내기]를 진행해 주세요.');
@@ -5314,6 +5683,7 @@
           } catch (_) {}
         }
         applyCloudPayload(cloud.data, cloud.fileId);
+        setLastSyncAccount(userEmail);
         const scanResult = await syncDriveFolderContents(token, userEmail, {
           removeDefaultWelcomeIfImported: false
         });
@@ -5335,19 +5705,22 @@
           driveDbFileId: uploaded.fileId,
           hasUserEdits: true
         });
+        setLastSyncAccount(userEmail);
         await runDailyDriveBackupSafe(token, payload, userEmail, { force: false });
+        await runWeeklyLongTermBackupSafe(token, payload, userEmail, { force: false });
         hasSyncedDriveThisSession = true;
         driveSyncStatus = 'synced';
         if (showSuccessToast) showToast('☁️ Google Drive(SecondBrainOS)에 저장되었습니다.');
         return true;
       }
 
-      // 'initial' 또는 'manual': 클라우드 DB 확인 + 실제 SecondBrainOS 폴더 내 파일 스캔·병합
+      // 'initial' 또는 'manual': 클라우드 DB 확인 + 충돌 시 비교 미리보기 모달로 선택 + 파일 스캔·병합
       const cloud = await BrainDrive.downloadDatabase(token, userEmail);
       let dbFileId = cloud.fileId || '';
       let hadPriorCloudDb = false;
       let loadedFromCloudDb = false;
       let needPushDb = false;
+      let cancelledByConflict = false;
 
       if (cloud.exists && cloud.data && cloud.data.fileSystem) {
         hadPriorCloudDb = true;
@@ -5356,32 +5729,71 @@
           (cloud.modifiedTime ? Date.parse(cloud.modifiedTime) : 0) ||
           0;
         const localUpdatedAt = Number(localMeta.updatedAt) || 0;
+        const localPayloadNow = buildCloudPayload();
+        const localStatsNow = computeDbStats(localPayloadNow);
+        const cloudStatsNow = computeDbStats(cloud.data, cloud.modifiedTime || '');
+        const shrinkCheck = detectExportShrinkage(localStatsNow, cloudStatsNow);
+        const accCheck = getAccountMismatchInfo(userEmail);
 
-        if (!localMeta.hasUserEdits || cloudUpdatedAt > localUpdatedAt) {
+        if (!localMeta.hasUserEdits) {
           applyCloudPayload(cloud.data, cloud.fileId);
           loadedFromCloudDb = true;
-        } else if (cloudUpdatedAt === localUpdatedAt && localMeta.lastSyncedAt > 0) {
+        } else if (cloudUpdatedAt === localUpdatedAt && localMeta.lastSyncedAt > 0 && !accCheck.isMismatch) {
           setSyncMeta({ lastSyncedAt: Date.now(), driveDbFileId: cloud.fileId });
-        } else {
-          // 로컬이 더 최신인 경우: 최초 연결 충돌이면 사용자 확인
-          if (mode === 'initial' && localMeta.lastSyncedAt === 0 && localMeta.hasUserEdits) {
-            const loadCloud = confirm(
-              'Google Drive(SecondBrainOS 폴더)에 저장된 백업이 있습니다.\n\n' +
-              '[확인] Google Drive 데이터 불러오기 (권장)\n' +
-              '[취소] 현재 PC 데이터로 Google Drive 덮어쓰기'
-            );
-            if (loadCloud) {
-              applyCloudPayload(cloud.data, cloud.fileId);
-              loadedFromCloudDb = true;
-            } else {
-              needPushDb = true;
+        } else if (
+          (mode === 'initial' && localMeta.lastSyncedAt === 0 && localMeta.hasUserEdits) ||
+          accCheck.isMismatch ||
+          (localUpdatedAt > cloudUpdatedAt && shrinkCheck.isShrunk)
+        ) {
+          // 충돌 · 계정 불일치 · 축소 감지 시 자동 덮어쓰기 대신 비교 미리보기 모달에서 직접 선택
+          const choice = await openDriveCompareModal({
+            intent: 'conflict',
+            localPayload: localPayloadNow,
+            cloudResult: cloud,
+            userEmail
+          });
+          if (choice === 'pull') {
+            if (BrainBackup) {
+              try {
+                await BrainBackup.saveSnapshot({
+                  kind: 'pre-import',
+                  label: '초기 동기화 받아오기 직전 안전 스냅샷',
+                  userEmail: getActiveUserEmail() || 'guest',
+                  payload: buildFullBackupPayload()
+                });
+              } catch (_) {}
             }
-          } else {
+            applyCloudPayload(cloud.data, cloud.fileId);
+            loadedFromCloudDb = true;
+          } else if (choice === 'export') {
             needPushDb = true;
+          } else {
+            cancelledByConflict = true;
           }
+        } else if (cloudUpdatedAt > localUpdatedAt) {
+          if (BrainBackup) {
+            try {
+              await BrainBackup.saveSnapshot({
+                kind: 'pre-import',
+                label: '자동 동기화 받아오기 직전 안전 스냅샷',
+                userEmail: getActiveUserEmail() || 'guest',
+                payload: buildFullBackupPayload()
+              });
+            } catch (_) {}
+          }
+          applyCloudPayload(cloud.data, cloud.fileId);
+          loadedFromCloudDb = true;
+        } else {
+          needPushDb = true;
         }
       } else {
         needPushDb = true;
+      }
+
+      if (cancelledByConflict) {
+        driveSyncStatus = 'synced';
+        showToast('⏸️ 동기화 선택을 보류했습니다. 준비되면 [내보내기 / 받아오기]에서 직접 진행해 주세요.');
+        return false;
       }
 
       // 실제 Google Drive SecondBrainOS 폴더 안의 모든 파일·하위폴더 스캔 및 병합
@@ -5393,6 +5805,11 @@
       }
 
       if (needPushDb) {
+        if (cloud.exists && cloud.data?.fileSystem && typeof BrainDrive.savePreExportBackup === 'function') {
+          try {
+            await BrainDrive.savePreExportBackup(token, cloud.data, userEmail);
+          } catch (_) {}
+        }
         const payload = buildCloudPayload();
         const uploaded = await BrainDrive.uploadDatabase(token, payload, dbFileId, userEmail);
         setSyncMeta({
@@ -5403,8 +5820,12 @@
         });
       }
 
-      // 하루 1회 자동 일일 백업(SecondBrainOS/backups) 및 7일 경과 백업 자동 삭제
-      await runDailyDriveBackupSafe(token, buildCloudPayload(), userEmail, { force: false });
+      setLastSyncAccount(userEmail);
+
+      // 하루 1회 자동 일일 백업(SecondBrainOS/backups, 7일 보관) + 주 1회 장기기억 DB 영구 백업(long-term-weekly)
+      const latestPayload = buildCloudPayload();
+      await runDailyDriveBackupSafe(token, latestPayload, userEmail, { force: false });
+      await runWeeklyLongTermBackupSafe(token, latestPayload, userEmail, { force: false });
 
       hasSyncedDriveThisSession = true;
       driveSyncStatus = 'synced';
@@ -7182,17 +7603,19 @@
   });
 
   $('btn-auth-drive-export')?.addEventListener('click', () => {
-    if (!confirm('현재 기기의 DB를 Google Drive(second-brain-db.json)로 내보내 덮어쓸까요?\n(오늘 날짜의 일일 백업본도 함께 저장되고 7일 지난 백업은 자동 정리됩니다.)')) return;
-    syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true });
+    openDriveSyncPreview('export');
   });
 
   $('btn-auth-drive-import')?.addEventListener('click', () => {
-    if (!confirm('Google Drive 서버의 최신 DB를 이 기기로 받아올까요?\n(현재 기기 상태는 직전에 안전 스냅샷으로 자동 백업됩니다.)')) return;
-    syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true });
+    openDriveSyncPreview('pull');
   });
 
   $('btn-auth-drive-daily-backup')?.addEventListener('click', () => {
     syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true });
+  });
+
+  $('btn-auth-drive-weekly-backup')?.addEventListener('click', () => {
+    syncWithDrive({ mode: 'weekly-backup', interactive: true, showSuccessToast: true });
   });
 
   $('btn-auth-open-drive-folder').addEventListener('click', async () => {

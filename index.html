@@ -858,16 +858,18 @@
             <span>Google 계정으로 로그인 (Drive 연결)</span>
           </button>
           <div id="auth-drive-actions" style="display:none; width:100%; flex-direction:column; gap:8px;">
+            <div id="auth-drive-account-banner" style="padding:10px 12px; border-radius:10px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface-2, rgba(59,130,246,0.08));"></div>
             <div class="action-row" style="width:100%;">
-              <button type="button" class="btn btn-drive" id="btn-auth-drive-export" title="현재 기기의 DB를 Google Drive(second-brain-db.json)에 업로드하고 오늘자 일일 백업을 저장합니다">⬆️ 드라이브로 내보내기 (업로드)</button>
-              <button type="button" class="btn btn-ai" id="btn-auth-drive-import" title="Google Drive 서버에 저장된 최신 DB를 이 기기로 내려받아 적용합니다">⬇️ 서버에서 받아오기 (내려받기)</button>
+              <button type="button" class="btn btn-drive" id="btn-auth-drive-export" title="로컬 vs 드라이브를 비교한 뒤 Google Drive로 내보냅니다">⬆️ 드라이브로 내보내기 (비교 후 업로드)</button>
+              <button type="button" class="btn btn-ai" id="btn-auth-drive-import" title="로컬 vs 드라이브를 비교한 뒤 Google Drive 서버에서 받아옵니다">⬇️ 서버에서 받아오기 (비교 후 내려받기)</button>
             </div>
             <div class="action-row" style="width:100%;">
-              <button type="button" class="btn btn-secondary" id="btn-auth-drive-daily-backup" title="오늘 날짜 백업본을 SecondBrainOS/backups 폴더에 저장하고 7일 지난 백업은 자동 삭제합니다">🗓️ 일일 백업 실행 (7일 보관)</button>
-              <button type="button" class="btn btn-secondary" id="btn-auth-open-drive-folder">📂 내 드라이브 폴더 열기</button>
+              <button type="button" class="btn btn-secondary" id="btn-auth-drive-daily-backup" title="오늘 날짜 백업본을 SecondBrainOS/backups 폴더에 저장하고 7일 지난 백업은 자동 삭제합니다">🗓️ 일일 백업 (7일 보관)</button>
+              <button type="button" class="btn btn-secondary" id="btn-auth-drive-weekly-backup" title="주 1회 장기기억 DB를 SecondBrainOS/long-term-weekly 폴더에 영구 보관합니다 (삭제 안 함)">🏛️ 장기기억 주간 백업 (영구)</button>
+              <button type="button" class="btn btn-secondary" id="btn-auth-open-drive-folder">📂 드라이브 폴더</button>
             </div>
-            <div id="auth-drive-backup-hint" class="settings-desc" style="margin:0; font-size:12px;">
-              📅 <b>일일 자동 백업</b>: 하루 1회 <code>SecondBrainOS/backups/second-brain-backup-YYYY-MM-DD.json</code>으로 자동 저장되며, 7일이 지난 백업본은 자동 삭제됩니다.
+            <div id="auth-drive-backup-hint" class="settings-desc" style="margin:0; font-size:12px; line-height:1.5;">
+              📅 <b>일일 백업</b>(<code>backups/</code>, 7일 보관) · 🛡️ <b>내보내기 직전 백업</b>(<code>pre-export-*</code>, 최근 10개) · 🏛️ <b>장기기억 주간 백업</b>(<code>long-term-weekly/</code>, <b>영구 보관</b>) · 💾 <b>받아오기 직전 로컬 스냅샷</b>(최근 10개)
             </div>
           </div>
           <button type="button" class="btn btn-secondary" id="btn-google-signout" style="display:none; width:100%;">🔒 로그아웃 및 로컬 항목 다시 잠그기</button>
@@ -1431,12 +1433,12 @@
 
   <!-- 스크립트 (file:// 및 GitHub Pages 모두 호환) -->
   <script src="js/markdown.js?v=51"></script>
-  <script src="js/security-backup.js?v=40"></script>
+  <script src="js/security-backup.js?v=41"></script>
   <script src="js/store.js?v=108"></script>
   <script src="js/ai-guard.js?v=2"></script>
   <script src="js/ai-client.js?v=42"></script>
   <script src="js/auth.js?v=43"></script>
-  <script src="js/drive-sync.js?v=42"></script>
+  <script src="js/drive-sync.js?v=43"></script>
   <script src="js/local-bridge.js?v=48"></script>
   <script src="js/local-folder-sync.js?v=50"></script>
   <script src="js/window-manager.js?v=68"></script>
@@ -1454,9 +1456,9 @@
   <script src="js/google-calendar.js?v=59"></script>
   <script src="js/project-workspace.js?v=62"></script>
   <script src="js/para-dashboard.js?v=85"></script>
-  <script src="js/mobile-view.js?v=13"></script>
-  <script src="js/brain-manager-ai.js?v=14"></script>
-  <script src="js/app.js?v=78"></script>
+  <script src="js/mobile-view.js?v=14"></script>
+  <script src="js/brain-manager-ai.js?v=15"></script>
+  <script src="js/app.js?v=79"></script>
 </body>
 </html>
 
