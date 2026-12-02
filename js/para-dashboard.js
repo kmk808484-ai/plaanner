@@ -1180,6 +1180,10 @@
         `  <span class="sb-nav-lbl">주간 리뷰</span>` +
         (reviewAlertCnt > 0 ? `<span class="sb-nav-dot" title="정리가 필요한 항목 ${reviewAlertCnt}건"></span>` : '') +
         `</button>` +
+        `<button type="button" class="sb-nav-item${activeView === 'stats' ? ' active' : ''}" data-pnav="stats">` +
+        `  <span class="sb-nav-ico">${svg('chart', 16)}</span>` +
+        `  <span class="sb-nav-lbl">관심도 통계</span>` +
+        `</button>` +
         `<button type="button" class="sb-nav-item${activeView === 'history' ? ' active' : ''}" data-pnav="history">` +
         `  <span class="sb-nav-ico">${svg('clock', 16)}</span>` +
         `  <span class="sb-nav-lbl">변경 이력</span>` +
@@ -5247,6 +5251,201 @@
     }
 
     // ---- Main Render Dispatcher ----
+    let statsPeriodDays = 0; // 0 = 전체, 7, 30, 90
+
+    function computeParaCommitStats(days = 0) {
+      const cutoffMs = days > 0 ? (Date.now() - days * 86400000) : 0;
+      const allDocs = getAllVisibleDocs().filter((d) => d && d.name !== 'AI_매니저_DB_인덱스.md');
+      const logs = Array.isArray(Store.state.changeLogs) ? Store.state.changeLogs : [];
+
+      const buildGroup = (paraType) => {
+        const entities = Store.getParaEntities(paraType, { onlyActive: false }) || [];
+        const map = new Map();
+        entities.forEach((ent) => {
+          map.set(ent.id, {
+            id: ent.id,
+            paraType,
+            code: Store.getParaCode(ent),
+            name: String(ent.name || '이름 없음'),
+            archived: Boolean(ent.archived || ent.status === 'archived' || ent.status === 'completed'),
+            docCount: 0,
+            completedDocs: 0,
+            logCount: 0,
+            totalCommits: 0
+          });
+        });
+
+        const relKey = paraType === 'project' ? 'projects' : (paraType === 'area' ? 'areas' : 'resources');
+        allDocs.forEach((d) => {
+          const ts = Math.max(Number(d.updatedAt || 0), Number(d.createdAt || 0), Number(d.completedAt || 0));
+          if (cutoffMs > 0 && ts < cutoffMs) return;
+          const rels = Store.getRelationsForNode(d.id);
+          const linkedIds = new Set(
+            (rels[relKey] || [])
+              .map((x) => x?.node?.id)
+              .filter((id) => id && map.has(id))
+          );
+          linkedIds.forEach((eid) => {
+            const row = map.get(eid);
+            row.docCount += 1;
+            if (d.completed) row.completedDocs += 1;
+            row.totalCommits += 1;
+          });
+        });
+
+        logs.forEach((log) => {
+          if (!log) return;
+          const ts = Number(log.ts || (log.date ? Date.parse(log.date) : 0) || 0);
+          if (cutoffMs > 0 && ts < cutoffMs) return;
+          const pName = String(log.projectName || '').trim().toLowerCase();
+          if (!pName) return;
+          for (const row of map.values()) {
+            const rn = row.name.trim().toLowerCase();
+            if (rn && (rn === pName || pName.includes(rn) || rn.includes(pName))) {
+              row.logCount += 1;
+              row.totalCommits += 1;
+              break;
+            }
+          }
+        });
+
+        const rows = Array.from(map.values())
+          .sort((a, b) => (b.totalCommits - a.totalCommits) || (b.docCount - a.docCount) || a.name.localeCompare(b.name, 'ko'));
+        const sumCommits = rows.reduce((s, r) => s + r.totalCommits, 0);
+        const maxCommits = rows.reduce((m, r) => Math.max(m, r.totalCommits), 0);
+        return { rows, sumCommits, maxCommits };
+      };
+
+      const area = buildGroup('area');
+      const project = buildGroup('project');
+      const resource = buildGroup('resource');
+      return { area, project, resource };
+    }
+
+    function renderParaStatsView(canvas) {
+      const stats = computeParaCommitStats(statsPeriodDays);
+      const topArea = stats.area.rows.find((r) => r.totalCommits > 0) || null;
+      const topProj = stats.project.rows.find((r) => r.totalCommits > 0) || null;
+      const topRes = stats.resource.rows.find((r) => r.totalCommits > 0) || null;
+      const grandTotal = stats.area.sumCommits + stats.project.sumCommits + stats.resource.sumCommits;
+
+      const renderBarSection = ({ title, subtitle, icon, colorCls, group, paraType }) => {
+        const activeRows = group.rows.filter((r) => r.totalCommits > 0);
+        const zeroCount = group.rows.length - activeRows.length;
+        return `
+          <section class="sb-card sb-stats-card">
+            <div class="sb-card-head">
+              <div class="sb-card-title-wrap">
+                <span class="sb-card-ico">${icon}</span>
+                <div>
+                  <h2 class="sb-card-title">${title}</h2>
+                  <div class="sb-muted-sm">${subtitle} · 총 ${group.sumCommits}회 활동</div>
+                </div>
+              </div>
+              <span class="sb-nav-badge subtle">${activeRows.length}개 활성</span>
+            </div>
+            ${activeRows.length === 0 ? `
+              <div class="sb-empty-line"><span>선택한 기간에 기록된 활동이 없습니다.</span></div>
+            ` : `
+              <div class="sb-bar-chart-list">
+                ${activeRows.map((r, idx) => {
+                  const pctOfMax = group.maxCommits > 0 ? Math.max(4, Math.round((r.totalCommits / group.maxCommits) * 100)) : 0;
+                  const sharePct = group.sumCommits > 0 ? Math.round((r.totalCommits / group.sumCommits) * 100) : 0;
+                  return `
+                    <div class="sb-bar-row" data-stat-jump="${paraType}::${esc(r.id)}" title="클릭하여 ${esc(r.name)} 상세 보기">
+                      <div class="sb-bar-row-top">
+                        <div class="sb-bar-label">
+                          <span class="sb-bar-rank">${idx + 1}</span>
+                          <span class="sb-bar-code">${esc(r.code)}</span>
+                          <strong class="sb-bar-name">${esc(r.name)}</strong>
+                          ${r.archived ? '<span class="sb-muted-sm">(완료/보관)</span>' : ''}
+                        </div>
+                        <div class="sb-bar-nums">
+                          <b>${r.totalCommits}</b><span class="sb-muted-sm">회</span>
+                          <span class="sb-bar-pct">${sharePct}%</span>
+                          <span class="sb-muted-sm">(문서 ${r.docCount}${r.logCount > 0 ? ` · 로그 ${r.logCount}` : ''})</span>
+                        </div>
+                      </div>
+                      <div class="sb-bar-track">
+                        <div class="sb-bar-fill ${colorCls}" style="width:${pctOfMax}%;"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              ${zeroCount > 0 ? `<div class="sb-muted-sm" style="margin-top:8px;">활동 0건인 ${paraType === 'area' ? '영역' : (paraType === 'project' ? '프로젝트' : '자료')} ${zeroCount}개는 숨김 처리됨</div>` : ''}
+            `}
+          </section>
+        `;
+      };
+
+      canvas.innerHTML = `
+        <header class="sb-page-header">
+          <div>
+            <div class="sb-eyebrow">PARA COMMIT &amp; INTEREST ANALYTICS</div>
+            <h1 class="sb-page-title">📊 프로젝트 · 영역 · 자료별 커밋 통계</h1>
+            <p class="sb-page-sub">문서 생성·수정·완료 및 변경 이력 커밋을 집계해 내 관심도와 에너지가 어디에 집중되고 있는지 한눈에 보여줍니다.</p>
+          </div>
+          <div class="sb-subtabs" style="margin:0;">
+            ${[
+              { d: 7, lbl: '최근 7일' },
+              { d: 30, lbl: '최근 30일' },
+              { d: 90, lbl: '최근 90일' },
+              { d: 0, lbl: '전체 기간' }
+            ].map((p) => `<button type="button" class="sb-subtab${statsPeriodDays === p.d ? ' active' : ''}" data-stats-days="${p.d}">${p.lbl}</button>`).join('')}
+          </div>
+        </header>
+
+        <div class="sb-stats-kpi-grid">
+          <div class="sb-card sb-stats-kpi">
+            <div class="sb-kpi-label">총 PARA 활동 (커밋)</div>
+            <div class="sb-kpi-val">${grandTotal}회</div>
+          </div>
+          <div class="sb-card sb-stats-kpi">
+            <div class="sb-kpi-label">🧭 최고 관심 영역</div>
+            <div class="sb-kpi-val is-sm">${topArea ? `${esc(topArea.name)} (${Math.round((topArea.totalCommits / Math.max(1, stats.area.sumCommits)) * 100)}%)` : '-'}</div>
+          </div>
+          <div class="sb-card sb-stats-kpi">
+            <div class="sb-kpi-label">🚀 최다 커밋 프로젝트</div>
+            <div class="sb-kpi-val is-sm">${topProj ? `${esc(topProj.name)} (${topProj.totalCommits}회)` : '-'}</div>
+          </div>
+          <div class="sb-card sb-stats-kpi">
+            <div class="sb-kpi-label">📚 최다 축적 자료</div>
+            <div class="sb-kpi-val is-sm">${topRes ? `${esc(topRes.name)} (${topRes.totalCommits}회)` : '-'}</div>
+          </div>
+        </div>
+
+        <div class="sb-stats-sections">
+          ${renderBarSection({ title: '영역(Area)별 관심도', subtitle: '지속적으로 에너지를 쏟고 있는 삶의 영역', icon: '🧭', colorCls: 'is-area', group: stats.area, paraType: 'area' })}
+          ${renderBarSection({ title: '프로젝트(Project)별 커밋 통계', subtitle: '실행·산출이 가장 활발한 프로젝트 순위', icon: '🚀', colorCls: 'is-project', group: stats.project, paraType: 'project' })}
+          ${renderBarSection({ title: '자료(Resource)별 축적 통계', subtitle: '지식·리서치가 가장 많이 쌓인 관심 주제', icon: '📚', colorCls: 'is-resource', group: stats.resource, paraType: 'resource' })}
+        </div>
+      `;
+
+      canvas.querySelectorAll('[data-stats-days]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          statsPeriodDays = Number(btn.dataset.statsDays || 0);
+          renderParaStatsView(canvas);
+        });
+      });
+
+      canvas.querySelectorAll('[data-stat-jump]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const [pt, eid] = String(row.dataset.statJump || '').split('::');
+          if (pt === 'project' && eid) {
+            openProjectDetail(eid);
+          } else if (pt === 'resource' && eid) {
+            activeResourceId = eid;
+            activeView = 'resource-detail';
+            renderAll();
+          } else if (pt === 'area') {
+            activeView = 'area';
+            renderAll();
+          }
+        });
+      });
+    }
+
     function renderAll() {
       if (typeof window !== 'undefined' && !window.__brainTaskPromoteBound) {
         window.__brainTaskPromoteBound = true;
@@ -5306,6 +5505,7 @@
         `;
         renderUnifiedGantt($('sb-master-gantt-unified-host'), { mode: 'master' });
       }
+      else if (activeView === 'stats') renderParaStatsView(canvas);
       else if (activeView === 'history' && gtd) gtd.renderChangeHistoryView(canvas);
       else if (activeView === 'review') renderWeeklyReviewView(canvas);
       else if (activeView === 'resource-detail' && activeResourceId) {

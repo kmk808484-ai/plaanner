@@ -1110,6 +1110,51 @@
         }).join('');
       };
 
+      const renderHierarchicalProjectChips = (list, selectedSet) => {
+        if (!list.length) return `<span class="sb-muted-sm">등록된 항목이 없습니다. 아래에서 바로 추가할 수 있어요.</span>`;
+        const ordered = global.BrainViewEngine?.buildOrderedProjects
+          ? global.BrainViewEngine.buildOrderedProjects(list).out
+          : list.map((proj) => ({ proj, level: 1 }));
+        // 1레벨 루트 프로젝트별로 하위(2레벨·3레벨...) 프로젝트들을 묶어 표시
+        const rootGroups = [];
+        let curGroup = null;
+        ordered.forEach(({ proj, level }) => {
+          if (level === 1 || !curGroup) {
+            curGroup = { root: proj, children: [] };
+            rootGroups.push(curGroup);
+          } else {
+            curGroup.children.push({ proj, level });
+          }
+        });
+        const renderChip = (ent, level) => {
+          const active = selectedSet.has(ent.id);
+          const indentPrefix = level > 1 ? `${'↳'.repeat(Math.min(level - 1, 3))} ` : '';
+          return `
+            <button type="button" class="sb-cpm-para-chip ${active ? 'active' : ''}" data-cpm-para-group="project" data-eid="${esc(ent.id)}" style="${level === 1 ? 'font-weight:700;' : `margin-left:${Math.min(level - 1, 3) * 10}px;`}">
+              <span class="sb-cpm-chk">${active ? '✓' : '+'}</span>
+              <span class="sb-code-pill-xs">${esc(Store.getParaCode(ent))}</span>
+              <span>${indentPrefix}${esc(ent.name)}</span>
+            </button>
+          `;
+        };
+        return `
+          <div style="display:flex; flex-direction:column; gap:6px; width:100%;">
+            ${rootGroups.map((g) => `
+              <div style="padding:6px 8px; border-radius:8px; border:1px solid var(--border, rgba(148,163,184,0.25)); background:rgba(148,163,184,0.05);">
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                  ${renderChip(g.root, 1)}
+                </div>
+                ${g.children.length > 0 ? `
+                  <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; padding-top:5px; border-top:1px dashed rgba(148,163,184,0.22);">
+                    ${g.children.map((ch) => renderChip(ch.proj, ch.level)).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      };
+
       const ctxOpts = (Array.isArray(opts.contexts) && opts.contexts.length) ? opts.contexts : ['@PC', '@폰', '@외출', '@집', '@회의'];
       const timeOpts = (Array.isArray(opts.times) && opts.times.length) ? opts.times : ['@15분', '@30분', '@1시간', '@2시간'];
       const energyOpts = (Array.isArray(opts.energies) && opts.energies.length) ? opts.energies : ['@높음', '@중간', '@낮음'];
@@ -1321,7 +1366,7 @@
                 <button type="button" class="sb-btn-soft-sm" id="cpm-add-proj-btn">＋</button>
               </div>
             </div>
-            <div class="sb-cpm-chip-list">${renderMultiChips(projects, cpmSelectedProjects, 'project')}</div>
+            <div class="sb-cpm-chip-list">${renderHierarchicalProjectChips(projects, cpmSelectedProjects)}</div>
           </div>
 
           <div class="sb-cpm-para-block">
