@@ -106,9 +106,9 @@
       '## 📚 자료 (id|이름)',
       ...(db.resources.length ? db.resources.map((r) => `- ${r.id}|${r.name}`) : ['- 없음']),
       '',
-      '## ☑️ 활성 할일 (id|제목|다음행동|기간|핵심|프로젝트ID)',
+      '## ☑️ 활성 할일 (id|제목|다음행동|기간/루틴|핵심|프로젝트ID)',
       ...(db.activeTasks.length
-        ? db.activeTasks.map((t) => `- ${t.id}|${t.title}|${t.nextAction || '-'}|${t.start || '-'}${t.end && t.end !== t.start ? `~${t.end}` : ''}${t.time ? ` ${t.time}` : ''}|${t.isCore ? '★' : '-'}|${(t.projects || []).join(',') || '-'}`)
+        ? db.activeTasks.map((t) => `- ${t.id}|${t.title}|${t.nextAction || '-'}|${t.routineBadge ? t.routineBadge : `${t.start || '-'}${t.end && t.end !== t.start ? `~${t.end}` : ''}${t.time ? ` ${t.time}` : ''}`}|${t.isCore ? '★' : '-'}|${(t.projects || []).join(',') || '-'}`)
         : ['- 없음']),
       '',
       '## 📥 수신함 (id|제목|역할|요약)',
@@ -268,6 +268,7 @@
         start: d.startDate || '',
         end: d.endDate || '',
         time: d.startTime || d.coreTime || '',
+        routineBadge: global.BrainViewEngine?.formatRoutineBadge?.(d) || '',
         isCore: Boolean(d.isTodayCore),
         projects: (rels.projects || []).map((x) => x.node?.id).filter(Boolean)
       };
@@ -696,6 +697,8 @@
       '10) { "op": "drive_weekly_backup" } — Google Drive(long-term-weekly 폴더)에 장기기억 주간 DB 영구 백업 저장',
       '11) { "op": "drive_export" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive로 내보내기 진행',
       '12) { "op": "drive_import" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive에서 받아오기 진행',
+      '13) { "op": "set_routine", "docId": "기존카드ID(신규면빈문자)", "title": "루틴 할일명", "days": ["월","수","금"], "time": "07:30", "nextAction": "첫 행동", "projectName": "", "areaName": "" } — 매주 지정 요일·시간에 반복되는 루틴 할일 생성 또는 기존 할일에 루틴 설정 (days는 ["월","화","수","목","금","토","일"] 또는 [1,2,3,4,5,6,0])',
+      '14) { "op": "delete_routine", "docId": "대상카드ID", "docTitle": "대상카드제목", "deleteCard": false } — 해당 할일의 반복 루틴 해제 (사용자가 루틴 카드 자체를 삭제해달라고 하면 deleteCard: true)',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
@@ -1065,6 +1068,80 @@
         } else {
           logs.push(`⚠️ 삭제 실패 (상위 폴더 없음: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
         }
+      } else if (op === 'set_routine') {
+        const rawDays = act.days || act.routineDays || act.routine?.days || [];
+        const normDays = global.BrainViewEngine?.normalizeRoutineDays
+          ? global.BrainViewEngine.normalizeRoutineDays(rawDays)
+          : [];
+        if (normDays.length === 0) {
+          logs.push(`⚠️ 루틴 설정 실패 (반복 요일이 지정되지 않음: ${act.title || act.docTitle || '미지정'})`);
+          return;
+        }
+        const rTime = String(act.time || act.routineTime || act.startTime || act.routine?.time || '').trim();
+        let doc = resolveDoc(act);
+        if (!doc) {
+          const title = String(act.title || act.docTitle || '').trim();
+          if (!title) return;
+          const folder = getDailyFolder();
+          const naText = String(act.nextAction || '').trim();
+          doc = Store.touchNode({
+            id: Store.genId(),
+            type: 'doc',
+            name: title.endsWith('.md') ? title : `${title}.md`,
+            icon: '🔁',
+            tag: '#T #루틴',
+            customTags: ['T', '루틴'],
+            cardRole: 'T',
+            cardKind: 'task',
+            completed: false,
+            startTime: rTime,
+            coreTime: rTime,
+            nextActions: naText ? [{ id: Store.genId(), text: naText, done: false }] : [],
+            summary: `# ${title}\n\n${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
+            dailyDate: getTodayYMD(0)
+          });
+          folder.children.unshift(doc);
+        }
+        doc.routine = {
+          enabled: true,
+          days: normDays,
+          time: rTime,
+          lastCompletedDate: doc.routine?.lastCompletedDate || ''
+        };
+        if (rTime) {
+          doc.startTime = rTime;
+          doc.coreTime = rTime;
+        }
+        if (act.nextAction) {
+          if (!Array.isArray(doc.nextActions)) doc.nextActions = [];
+          if (!doc.nextActions.some((a) => a && !a.done && a.text === act.nextAction)) {
+            doc.nextActions.unshift({ id: Store.genId(), text: act.nextAction, done: false });
+          }
+        }
+        applyAnyParaFields(doc, act);
+        Store.touchNode(doc);
+        const badge = global.BrainViewEngine?.formatRoutineBadge?.(doc) || '🔁 루틴';
+        logs.push(`${badge} 설정 완료: "${String(doc.name || '').replace(/\.md$/i, '')}"`);
+      } else if (op === 'delete_routine' || op === 'remove_routine') {
+        const doc = resolveDoc(act);
+        if (!doc) {
+          logs.push(`⚠️ 루틴 삭제 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || '미지정'})`);
+          return;
+        }
+        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+        if (act.deleteCard) {
+          const found = Store.findNodeAndParent(doc.id);
+          if (found?.parent && Array.isArray(found.parent.children)) {
+            Store.recordDeletedNode?.(doc);
+            found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
+            Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);
+            logs.push(`🗑️ 루틴 카드 삭제 완료: "${cleanTitle}"`);
+          }
+        } else {
+          doc.routine = null;
+          Store.touchNode(doc);
+          logs.push(`🔕 반복 루틴 해제 완료: "${cleanTitle}"`);
+        }
       } else if (op === 'export_backup_json') {
         if (global.BrainAppAuth?.exportBackupJson) {
           global.BrainAppAuth.exportBackupJson();
@@ -1134,6 +1211,14 @@
     if (op === 'drive_weekly_backup') return '🏛️ Google Drive 장기기억 주간 영구 백업';
     if (op === 'drive_export') return '☁️⬆️ Google Drive 내보내기 (비교 후 업로드)';
     if (op === 'drive_import') return '☁️⬇️ Google Drive 받아오기 (비교 후 내려받기)';
+    if (op === 'set_routine') {
+      const days = Array.isArray(a.days || a.routineDays) ? (a.days || a.routineDays).join('·') : '';
+      const tm = a.time || a.routineTime || '';
+      return `🔁 루틴 설정: ${a.title || a.docTitle || '할일'} (${days}${tm ? ` ${tm}` : ''})`;
+    }
+    if (op === 'delete_routine' || op === 'remove_routine') {
+      return `${a.deleteCard ? '🗑️ 루틴 카드 삭제' : '🔕 루틴 해제'}: ${a.docTitle || a.title || a.docId || '할일'}`;
+    }
     return a.op;
   }
 

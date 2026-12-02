@@ -2530,12 +2530,13 @@
 
   // ================= Keyboard Shortcuts =================
   document.addEventListener('keydown', (e) => {
-    const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable;
-    const inFloatingWin = Boolean(e.target.closest && e.target.closest('.os-floating-win'));
-    const inModal = Boolean(e.target.closest && e.target.closest('.modal-overlay'));
+    const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || Boolean(e.target?.isContentEditable);
+    const inFloatingWin = Boolean(e.target?.closest && e.target.closest('.os-floating-win'));
+    const inModal = Boolean(e.target?.closest && e.target.closest('.modal-overlay'));
+    const hasOpenModal = inModal || Array.from(document.querySelectorAll('.modal-overlay')).some((m) => m && m.style.display && m.style.display !== 'none');
 
     // Ctrl+K: 검색 포커스 (플로팅 창 내부가 아닐 때)
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !inFloatingWin) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !inFloatingWin && !hasOpenModal) {
       e.preventDefault();
       elGlobalSearch.focus();
       elGlobalSearch.select();
@@ -2549,7 +2550,8 @@
       return;
     }
 
-    if (isInput || inFloatingWin || inModal) return;
+    // 입력창, 플로팅 창, 모달, 또는 홈 대시보드/모바일 화면에서는 브라우저 기본 Ctrl+C/V/A/X/Z를 절대 가로채지 않음
+    if (isInput || inFloatingWin || hasOpenModal || isHomeMode || document.body.classList.contains('is-mobile-view')) return;
 
     if (e.key === 'F2') {
       e.preventDefault();
@@ -2569,11 +2571,24 @@
 
     if (e.ctrlKey || e.metaKey) {
       const k = e.key.toLowerCase();
-      if (k === 'a') { e.preventDefault(); selectAllVisibleItems(); }
-      else if (k === 'c') { e.preventDefault(); execCopy(); }
-      else if (k === 'x') { e.preventDefault(); execCut(); }
-      else if (k === 'v') { e.preventDefault(); execPaste(); }
-      else if (k === 'z') { e.preventDefault(); execUndo(); }
+      const hasTextSelection = Boolean(window.getSelection && String(window.getSelection().toString() || '').trim());
+      const hasExplorerTarget = selectedItemIds.size > 0 || Boolean(state.selectedItem);
+      if (k === 'a' && !hasTextSelection) {
+        e.preventDefault();
+        selectAllVisibleItems();
+      } else if (k === 'c' && !hasTextSelection && hasExplorerTarget) {
+        e.preventDefault();
+        execCopy();
+      } else if (k === 'x' && !hasTextSelection && hasExplorerTarget) {
+        e.preventDefault();
+        execCut();
+      } else if (k === 'v' && state.clipboard) {
+        e.preventDefault();
+        execPaste();
+      } else if (k === 'z') {
+        e.preventDefault();
+        execUndo();
+      }
     } else if (e.key === 'Delete') {
       execDelete(false);
     }

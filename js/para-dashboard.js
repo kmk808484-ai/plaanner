@@ -371,6 +371,8 @@
         }
       }
       if (opts.period) {
+        const routineTxt = global.BrainViewEngine?.formatRoutineBadge?.(doc);
+        if (routineTxt) pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.16); color:#047857;" title="매주 반복 루틴">${esc(routineTxt)}</span>`);
         const pHtml = formatPeriodBadgeHtml(doc, todayYmd);
         if (pHtml) pills.push(pHtml);
       }
@@ -495,6 +497,10 @@
       }
       if (inboxMetaOpts.urgent && doc.isUrgent) {
         pills.push(`<span class="sb-inbox-urgent-pill">🔥 긴급</span>`);
+      }
+      const inboxRoutineTxt = global.BrainViewEngine?.formatRoutineBadge?.(doc);
+      if (inboxRoutineTxt) {
+        pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.16); color:#047857;" title="매주 반복 루틴">${esc(inboxRoutineTxt)}</span>`);
       }
       if (inboxMetaOpts.nextAction) {
         const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : [])

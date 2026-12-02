@@ -458,6 +458,10 @@
     if (opts.time && Number(doc.estimatedMinutes) > 0) {
       pills.push(`<span class="sbm-pill">⏱ ${Number(doc.estimatedMinutes)}분</span>`);
     }
+    const routineTxt = global.BrainViewEngine?.formatRoutineBadge?.(doc);
+    if (routineTxt) {
+      pills.push(`<span class="sbm-pill" style="background:rgba(16,185,129,0.16); color:#047857; font-weight:700;">${esc(routineTxt)}</span>`);
+    }
     if (opts.period && (doc.startDate || doc.endDate)) {
       const pStr = doc.startDate && doc.endDate && doc.startDate !== doc.endDate
         ? `${doc.startDate.slice(5)}~${doc.endDate.slice(5)}`

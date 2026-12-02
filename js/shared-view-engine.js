@@ -9,6 +9,70 @@
 
   const INDEX_DOC_NAME = 'AI_매니저_DB_인덱스.md';
   const ALLOWED_DOC_EXT_RE = /\.(md|markdown|txt|pptx?|xlsx?|csv|docx?|hwpx?|pdf|html?|htm|gdoc|gsheet|gslides)$/i;
+  const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
+  const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 월~일 표시 순서
+
+  function getWeekdayFromYmd(ymd) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return new Date().getDay();
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay();
+  }
+
+  function normalizeRoutineDays(rawDays) {
+    if (!Array.isArray(rawDays)) return [];
+    const koMap = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6, sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const out = new Set();
+    rawDays.forEach((v) => {
+      if (typeof v === 'number' && v >= 0 && v <= 6) {
+        out.add(Math.floor(v));
+      } else {
+        const s = String(v || '').trim().toLowerCase().replace(/요일$/, '');
+        if (koMap[s] !== undefined) out.add(koMap[s]);
+        else if (/^[0-6]$/.test(s)) out.add(Number(s));
+      }
+    });
+    return WEEKDAY_ORDER.filter((d) => out.has(d));
+  }
+
+  function isRoutineEnabled(doc) {
+    return Boolean(doc?.routine?.enabled && Array.isArray(doc.routine.days) && doc.routine.days.length > 0);
+  }
+
+  function isRoutineActiveOnYmd(doc, ymd) {
+    if (!isRoutineEnabled(doc)) return false;
+    const wd = getWeekdayFromYmd(ymd);
+    return doc.routine.days.includes(wd);
+  }
+
+  function formatRoutineBadge(doc) {
+    if (!isRoutineEnabled(doc)) return '';
+    const days = normalizeRoutineDays(doc.routine.days);
+    let dayTxt = '';
+    if (days.length === 7) dayTxt = '매일';
+    else if (days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d))) dayTxt = '평일';
+    else if (days.length === 2 && days.includes(0) && days.includes(6)) dayTxt = '주말';
+    else dayTxt = `매주 ${days.map((d) => WEEKDAY_LABELS[d]).join('·')}`;
+    const timeStr = String(doc.routine.time || doc.startTime || doc.coreTime || '').trim();
+    return `🔁 ${dayTxt}${timeStr ? ` ${timeStr}` : ''}`;
+  }
+
+  // 이전 날짜에 완료된 루틴 카드가 오늘 요일에 해당하면 자동으로 미완료로 초기화
+  function syncRoutinesForToday(allDocs, todayYmd = toLocalYmd()) {
+    const Store = global.BrainStore;
+    let changed = false;
+    (allDocs || []).forEach((d) => {
+      if (!isRoutineActiveOnYmd(d, todayYmd)) return;
+      if (d.completed) {
+        const compYmd = d.completedAt ? toLocalYmd(d.completedAt) : (d.routine.lastCompletedDate || '');
+        if (compYmd && compYmd !== todayYmd) {
+          d.completed = false;
+          d.completedAt = 0;
+          changed = true;
+        }
+      }
+    });
+    if (changed && Store?.persistFS) Store.persistFS();
+  }
 
   function toLocalYmd(ts) {
     if (!ts) {
@@ -114,8 +178,10 @@
   }
 
   function getTodayDocs(allDocs, todayYmd = toLocalYmd()) {
+    syncRoutinesForToday(allDocs, todayYmd);
     const raw = (allDocs || []).filter((d) => {
       if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
+      if (isRoutineActiveOnYmd(d, todayYmd)) return true;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
@@ -125,6 +191,7 @@
   }
 
   function getInboxPeriodBuckets(allDocs, todayYmd = toLocalYmd()) {
+    syncRoutinesForToday(allDocs, todayYmd);
     const Store = global.BrainStore;
     const [ty, tm, td] = todayYmd.split('-').map(Number);
     const tMs = Date.UTC(ty, tm - 1, td);
@@ -147,6 +214,7 @@
       .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
 
     const todayDocs = openDocs.filter((d) => {
+      if (isRoutineActiveOnYmd(d, todayYmd)) return true;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
@@ -154,6 +222,7 @@
     });
 
     const tomorrowDocs = openDocs.filter((d) => {
+      if (isRoutineActiveOnYmd(d, tomorrowYmd)) return true;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return tomorrowYmd >= s && tomorrowYmd <= e;
@@ -161,6 +230,7 @@
     });
 
     const weekDocs = openDocs.filter((d) => {
+      if (isRoutineEnabled(d)) return true;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return s <= weekEndYmd && e >= todayYmd;
@@ -195,7 +265,7 @@
           return !hasNa;
         }
         if (!inActiveProj) return false;
-        const hasPeriod = Boolean((d.startDate && String(d.startDate).trim()) || (d.endDate && String(d.endDate).trim()));
+        const hasPeriod = isRoutineEnabled(d) || Boolean((d.startDate && String(d.startDate).trim()) || (d.endDate && String(d.endDate).trim()));
         return !hasNa || !hasPeriod;
       })
       .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
@@ -241,7 +311,15 @@
 
   global.BrainViewEngine = {
     INDEX_DOC_NAME,
+    WEEKDAY_LABELS,
+    WEEKDAY_ORDER,
     toLocalYmd,
+    getWeekdayFromYmd,
+    normalizeRoutineDays,
+    isRoutineEnabled,
+    isRoutineActiveOnYmd,
+    formatRoutineBadge,
+    syncRoutinesForToday,
     isInboxAllowedDoc,
     getPrimaryNextAction,
     hasOpenNextAction,

@@ -1080,6 +1080,10 @@
     let cpmSelectedRole = 'T';
     let cpmWfPickerSlot = null; // null | 'parent' | 'prev' | 'next' | 'sub'
     let cpmWfPickerQuery = '';
+    const cpmProjCollapsedIds = new Set();
+    let cpmProjTopOnly = false;
+    const cpmWfCollapsedIds = new Set();
+    let cpmWfTopOnly = false;
 
     function renderCardPropsBody(doc) {
       const bodyEl = $('cpm-body');
@@ -1139,18 +1143,95 @@
         };
         return `
           <div style="display:flex; flex-direction:column; gap:6px; width:100%;">
-            ${rootGroups.map((g) => `
-              <div style="padding:6px 8px; border-radius:8px; border:1px solid var(--border, rgba(148,163,184,0.25)); background:rgba(148,163,184,0.05);">
-                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-                  ${renderChip(g.root, 1)}
-                </div>
-                ${g.children.length > 0 ? `
-                  <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; padding-top:5px; border-top:1px dashed rgba(148,163,184,0.22);">
-                    ${g.children.map((ch) => renderChip(ch.proj, ch.level)).join('')}
+            ${rootGroups.map((g) => {
+              const hasKids = g.children.length > 0;
+              const isCollapsed = cpmProjTopOnly || cpmProjCollapsedIds.has(g.root.id);
+              return `
+                <div style="padding:6px 8px; border-radius:8px; border:1px solid var(--border, rgba(148,163,184,0.25)); background:rgba(148,163,184,0.05);">
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    ${hasKids ? `<button type="button" class="sb-icon-btn-xs" data-cpm-proj-collapse="${esc(g.root.id)}" title="${isCollapsed ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기 (1레벨만 보기)'}" style="font-weight:800; width:22px; height:22px;">${isCollapsed ? '+' : '−'}</button>` : ''}
+                    ${renderChip(g.root, 1)}
+                    ${hasKids && isCollapsed ? `<span class="sb-muted-sm" style="font-size:11px;">(하위 ${g.children.length}개 접힘)</span>` : ''}
                   </div>
-                ` : ''}
-              </div>
-            `).join('')}
+                  ${hasKids && !isCollapsed ? `
+                    <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; padding-top:5px; border-top:1px dashed rgba(148,163,184,0.22);">
+                      ${g.children.map((ch) => renderChip(ch.proj, ch.level)).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      };
+
+      const renderHierarchicalWfCandidates = (candidates) => {
+        if (!candidates.length) return `<span class="sb-muted-sm">선택할 수 있는 카드가 없습니다.</span>`;
+        const byId = new Map(candidates.map((c) => [c.id, c]));
+        const childrenMap = new Map();
+        candidates.forEach((c) => {
+          const pid = (c.parentCardId && byId.has(c.parentCardId)) ? c.parentCardId : '__ROOT__';
+          if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+          childrenMap.get(pid).push(c);
+        });
+        const rootGroups = [];
+        const visited = new Set();
+        const collectDesc = (pid, level, out) => {
+          (childrenMap.get(pid) || []).forEach((child) => {
+            if (visited.has(child.id)) return;
+            visited.add(child.id);
+            out.push({ card: child, level });
+            collectDesc(child.id, level + 1, out);
+          });
+        };
+        (childrenMap.get('__ROOT__') || []).forEach((root) => {
+          if (visited.has(root.id)) return;
+          visited.add(root.id);
+          const kids = [];
+          collectDesc(root.id, 2, kids);
+          rootGroups.push({ root, children: kids });
+        });
+        candidates.forEach((c) => {
+          if (!visited.has(c.id)) {
+            visited.add(c.id);
+            rootGroups.push({ root: c, children: [] });
+          }
+        });
+
+        const renderCardChip = (cand, level) => {
+          const r = Store.getCardRole(cand);
+          const isCur = (cpmWfPickerSlot === 'parent' && doc.parentCardId === cand.id)
+            || (cpmWfPickerSlot === 'prev' && doc.prevStepId === cand.id)
+            || (cpmWfPickerSlot === 'next' && doc.nextStepId === cand.id);
+          const indentPrefix = level > 1 ? `${'↳'.repeat(Math.min(level - 1, 3))} ` : '';
+          return `
+            <button type="button" class="sb-cpm-para-chip ${isCur ? 'active' : ''}" data-wf2d-assign="${esc(cand.id)}" style="${level === 1 ? 'font-weight:700;' : `margin-left:${Math.min(level - 1, 3) * 10}px;`}">
+              <span class="sb-role-pill-xs is-role-${r.toLowerCase()}">${r}</span>
+              <span>${indentPrefix}${esc(String(cand.name || '').replace(/\.md$/i, ''))}</span>
+            </button>
+          `;
+        };
+
+        return `
+          <div style="display:flex; flex-direction:column; gap:5px; width:100%;">
+            ${rootGroups.map((g) => {
+              const hasKids = g.children.length > 0;
+              const isCollapsed = cpmWfTopOnly || cpmWfCollapsedIds.has(g.root.id);
+              return `
+                <div style="padding:5px 7px; border-radius:7px; border:1px solid var(--border, rgba(148,163,184,0.22)); background:rgba(148,163,184,0.04);">
+                  <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+                    ${hasKids ? `<button type="button" class="sb-icon-btn-xs" data-cpm-wf-collapse="${esc(g.root.id)}" title="${isCollapsed ? '하위 카드 펼치기' : '하위 카드 접기 (1레벨만 보기)'}" style="font-weight:800; width:20px; height:20px;">${isCollapsed ? '+' : '−'}</button>` : ''}
+                    ${renderCardChip(g.root, 1)}
+                    ${hasKids && isCollapsed ? `<span class="sb-muted-sm" style="font-size:11px;">(하위 ${g.children.length}개 접힘)</span>` : ''}
+                  </div>
+                  ${hasKids && !isCollapsed ? `
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; padding-top:4px; border-top:1px dashed rgba(148,163,184,0.2);">
+                      ${g.children.map((ch) => renderCardChip(ch.card, ch.level)).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
         `;
       };
@@ -1352,6 +1433,46 @@
                 <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
               </label>
             </div>
+            ${(() => {
+              const rObj = doc.routine || {};
+              const rOn = Boolean(rObj.enabled && Array.isArray(rObj.days) && rObj.days.length > 0);
+              const rDays = new Set(Array.isArray(rObj.days) ? rObj.days.map(Number) : []);
+              const rTime = String(rObj.time || doc.startTime || doc.coreTime || '');
+              const wdList = [
+                { d: 1, lbl: '월' }, { d: 2, lbl: '화' }, { d: 3, lbl: '수' },
+                { d: 4, lbl: '목' }, { d: 5, lbl: '금' }, { d: 6, lbl: '토' }, { d: 0, lbl: '일' }
+              ];
+              return `
+                <div class="sb-cpm-routine-box" style="margin-top:10px; padding:10px; border-radius:9px; border:1px solid var(--border, rgba(148,163,184,0.3)); background:rgba(16,185,129,0.06);">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <label class="sb-check-inline" style="font-weight:700;">
+                      <input type="checkbox" id="cpm-routine-enabled"${rOn ? ' checked' : ''}>
+                      <span>🔁 매주 반복 루틴</span>
+                    </label>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                      <button type="button" class="sb-btn-soft-sm" data-cpm-routine-preset="weekdays" style="font-size:11px; padding:2px 7px;">평일</button>
+                      <button type="button" class="sb-btn-soft-sm" data-cpm-routine-preset="weekend" style="font-size:11px; padding:2px 7px;">주말</button>
+                      <button type="button" class="sb-btn-soft-sm" data-cpm-routine-preset="daily" style="font-size:11px; padding:2px 7px;">매일</button>
+                      <button type="button" class="sb-btn-soft-sm" data-cpm-routine-preset="clear" style="font-size:11px; padding:2px 7px; color:#ef4444;">해제</button>
+                    </div>
+                  </div>
+                  <div id="cpm-routine-controls" style="display:${rOn ? 'flex' : 'none'}; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                    <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                      ${wdList.map((w) => `
+                        <label style="display:inline-flex; align-items:center; gap:3px; padding:3px 7px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); font-size:12px; font-weight:700; cursor:pointer;">
+                          <input type="checkbox" data-cpm-routine-day="${w.d}"${rDays.has(w.d) ? ' checked' : ''}>
+                          <span>${w.lbl}</span>
+                        </label>
+                      `).join('')}
+                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600;">
+                      <span>⏰ 루틴 시간</span>
+                      <input type="time" id="cpm-routine-time" class="edit-input input-sm" style="width:118px;" value="${esc(rTime)}">
+                    </label>
+                  </div>
+                </div>
+              `;
+            })()}
           `}
         </div>
 
@@ -1360,7 +1481,10 @@
 
           <div class="sb-cpm-para-block">
             <div class="sb-cpm-para-head">
-              <span>🚀 프로젝트 (${cpmSelectedProjects.size}개 선택)</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span>🚀 프로젝트 (${cpmSelectedProjects.size}개 선택)</span>
+                <button type="button" class="sb-btn-soft-sm" id="cpm-proj-top-only-btn" style="font-size:11px; padding:2px 7px;" title="1레벨 상위 프로젝트만 보거나 전체 펼치기">${cpmProjTopOnly ? '＋ 모두 펼치기' : '− 1레벨만'}</button>
+              </div>
               <div class="sb-cpm-quick-add">
                 <input type="text" id="cpm-new-proj" class="edit-input input-sm" placeholder="새 프로젝트 바로 추가...">
                 <button type="button" class="sb-btn-soft-sm" id="cpm-add-proj-btn">＋</button>
@@ -1430,6 +1554,7 @@
                 </div>
                 <div class="sb-wf2d-picker-tools">
                   <input type="text" id="cpm-wf2d-search" class="edit-input input-sm" value="${esc(cpmWfPickerQuery)}" placeholder="카드 이름 검색...">
+                  <button type="button" class="sb-btn-soft-sm" id="cpm-wf2d-top-only-btn" style="font-size:11px; padding:2px 8px; white-space:nowrap;" title="1레벨 상위 카드만 보거나 하위 카드 펼치기">${cpmWfTopOnly ? '＋ 하위 펼치기' : '− 1레벨만'}</button>
                   ${cpmWfPickerSlot === 'parent' && parentDoc ? `<button type="button" class="sb-btn-soft-sm" id="cpm-wf2d-clear-parent" style="color:#dc2626;">상위 해제</button>` : ''}
                 </div>
                 ${cpmWfPickerSlot === 'sub' ? `
@@ -1462,21 +1587,8 @@
                     <button type="button" class="sb-btn-primary-sm" id="cpm-wf2d-newnext-btn">＋ 다음단계(동급) 생성</button>
                   </div>
                 ` : ''}
-                <div class="sb-cpm-chip-list" style="margin-top:6px; max-height:130px; overflow-y:auto;">
-                  ${wfPickerCandidates.length === 0
-                    ? `<span class="sb-muted-sm">선택할 수 있는 카드가 없습니다.</span>`
-                    : wfPickerCandidates.map((cand) => {
-                        const r = Store.getCardRole(cand);
-                        const isCur = (cpmWfPickerSlot === 'parent' && doc.parentCardId === cand.id)
-                          || (cpmWfPickerSlot === 'prev' && doc.prevStepId === cand.id)
-                          || (cpmWfPickerSlot === 'next' && doc.nextStepId === cand.id);
-                        return `
-                          <button type="button" class="sb-cpm-para-chip ${isCur ? 'active' : ''}" data-wf2d-assign="${esc(cand.id)}">
-                            <span class="sb-role-pill-xs is-role-${r.toLowerCase()}">${r}</span>
-                            <span>${esc(String(cand.name || '').replace(/\.md$/i, ''))}</span>
-                          </button>
-                        `;
-                      }).join('')}
+                <div class="sb-cpm-chip-list" style="margin-top:6px; max-height:210px; overflow-y:auto;">
+                  ${renderHierarchicalWfCandidates(wfPickerCandidates)}
                 </div>
               </div>
             ` : ''}
@@ -1576,6 +1688,76 @@
           </div>
         </div>
       `;
+
+      // Bind Project & Workflow Picker Level-1 (-) collapse / expand toggles
+      bodyEl.querySelector('#cpm-proj-top-only-btn')?.addEventListener('click', () => {
+        cpmProjTopOnly = !cpmProjTopOnly;
+        if (!cpmProjTopOnly) cpmProjCollapsedIds.clear();
+        renderCardPropsBody(doc);
+      });
+      bodyEl.querySelectorAll('[data-cpm-proj-collapse]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = btn.dataset.cpmProjCollapse;
+          if (!pid) return;
+          if (cpmProjTopOnly) {
+            cpmProjTopOnly = false;
+            projects.forEach((p) => { if (p.id !== pid) cpmProjCollapsedIds.add(p.id); });
+            cpmProjCollapsedIds.delete(pid);
+          } else if (cpmProjCollapsedIds.has(pid)) {
+            cpmProjCollapsedIds.delete(pid);
+          } else {
+            cpmProjCollapsedIds.add(pid);
+          }
+          renderCardPropsBody(doc);
+        });
+      });
+      bodyEl.querySelector('#cpm-wf2d-top-only-btn')?.addEventListener('click', () => {
+        cpmWfTopOnly = !cpmWfTopOnly;
+        if (!cpmWfTopOnly) cpmWfCollapsedIds.clear();
+        renderCardPropsBody(doc);
+      });
+      bodyEl.querySelectorAll('[data-cpm-wf-collapse]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const cid = btn.dataset.cpmWfCollapse;
+          if (!cid) return;
+          if (cpmWfTopOnly) {
+            cpmWfTopOnly = false;
+            wfPickerCandidates.forEach((c) => { if (c.id !== cid) cpmWfCollapsedIds.add(c.id); });
+            cpmWfCollapsedIds.delete(cid);
+          } else if (cpmWfCollapsedIds.has(cid)) {
+            cpmWfCollapsedIds.delete(cid);
+          } else {
+            cpmWfCollapsedIds.add(cid);
+          }
+          renderCardPropsBody(doc);
+        });
+      });
+
+      // Bind routine toggle & weekday presets
+      const rEnableChk = bodyEl.querySelector('#cpm-routine-enabled');
+      const rCtrlBox = bodyEl.querySelector('#cpm-routine-controls');
+      rEnableChk?.addEventListener('change', () => {
+        if (rCtrlBox) rCtrlBox.style.display = rEnableChk.checked ? 'flex' : 'none';
+      });
+      bodyEl.querySelectorAll('[data-cpm-routine-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.dataset.cpmRoutinePreset;
+          const presetMap = {
+            weekdays: [1, 2, 3, 4, 5],
+            weekend: [6, 0],
+            daily: [1, 2, 3, 4, 5, 6, 0],
+            clear: []
+          };
+          const set = new Set(presetMap[p] || []);
+          bodyEl.querySelectorAll('[data-cpm-routine-day]').forEach((c) => {
+            c.checked = set.has(Number(c.dataset.cpmRoutineDay));
+          });
+          if (rEnableChk) rEnableChk.checked = set.size > 0;
+          if (rCtrlBox) rCtrlBox.style.display = set.size > 0 ? 'flex' : 'none';
+        });
+      });
 
       // Bind interactive controls inside body
       bodyEl.querySelectorAll('[data-cpm-jump-doc]').forEach((btn) => {
@@ -2224,6 +2406,29 @@
       const enTimeEl = bodyEl.querySelector('#cpm-end-time');
       if (!isResourceRole && stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
       if (!isResourceRole && enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
+      const rEnableEl = bodyEl.querySelector('#cpm-routine-enabled');
+      if (!isResourceRole && rEnableEl) {
+        const checkedDays = Array.from(bodyEl.querySelectorAll('[data-cpm-routine-day]:checked'))
+          .map((c) => Number(c.dataset.cpmRoutineDay))
+          .filter((d) => Number.isFinite(d) && d >= 0 && d <= 6);
+        const rTimeVal = String(bodyEl.querySelector('#cpm-routine-time')?.value || doc.startTime || doc.coreTime || '').trim();
+        if (rEnableEl.checked && checkedDays.length > 0) {
+          doc.routine = {
+            enabled: true,
+            days: global.BrainViewEngine?.normalizeRoutineDays ? global.BrainViewEngine.normalizeRoutineDays(checkedDays) : checkedDays,
+            time: rTimeVal,
+            lastCompletedDate: doc.routine?.lastCompletedDate || ''
+          };
+          if (rTimeVal) {
+            doc.startTime = rTimeVal;
+            doc.coreTime = rTimeVal;
+          }
+        } else {
+          doc.routine = null;
+        }
+      } else if (isResourceRole) {
+        doc.routine = null;
+      }
       const tagsEl = bodyEl.querySelector('#cpm-tags');
       const schedChkEl = bodyEl.querySelector('#cpm-is-schedule');
       if (tagsEl) {
