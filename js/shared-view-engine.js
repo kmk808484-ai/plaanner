@@ -1,0 +1,255 @@
+/* ============================================================
+   Second Brain OS — Shared View Data & Filter Engine
+   PC(para-dashboard.js · project-workspace.js)와 모바일(mobile-view.js)이
+   핵심3 · 오늘할일 · 수신함(오늘추가·계획미지정·기간별) · 간트 계층 · 다음단계를
+   단일 소스(Single Source of Truth)로 공유합니다.
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const INDEX_DOC_NAME = 'AI_매니저_DB_인덱스.md';
+  const ALLOWED_DOC_EXT_RE = /\.(md|markdown|txt|pptx?|xlsx?|csv|docx?|hwpx?|pdf|html?|htm|gdoc|gsheet|gslides)$/i;
+
+  function toLocalYmd(ts) {
+    if (!ts) {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
+    const n = Number(ts);
+    if (!n || Number.isNaN(n)) return '';
+    const dt = new Date(n);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function isInboxAllowedDoc(node) {
+    if (!node || node.type !== 'doc') return false;
+    const name = String(node.name || '').trim();
+    if (!name || name === INDEX_DOC_NAME) return false;
+    if (node.driveFile && node.driveFile.mimeType) {
+      const m = String(node.driveFile.mimeType).toLowerCase();
+      if (m.startsWith('image/') || m.startsWith('video/') || m.startsWith('audio/')) return false;
+    }
+    if (/\.[a-z0-9]{1,8}$/i.test(name)) {
+      return ALLOWED_DOC_EXT_RE.test(name);
+    }
+    return true;
+  }
+
+  function getPrimaryNextAction(doc) {
+    const list = Array.isArray(doc?.nextActions) ? doc.nextActions : [];
+    const open = list.find((a) => a && !a.done && String(a.text || '').trim());
+    if (open) return String(open.text).trim();
+    return '';
+  }
+
+  function hasOpenNextAction(doc) {
+    return Boolean(getPrimaryNextAction(doc));
+  }
+
+  function getNextStepInfo(doc) {
+    const Store = global.BrainStore;
+    if (!doc || !Store) return null;
+    if (doc.nextStepId) {
+      const nxt = Store.findNodeAndParent(doc.nextStepId)?.node;
+      if (nxt && !nxt.completed) {
+        return {
+          id: nxt.id,
+          title: String(nxt.name || '').replace(/\.md$/i, '').trim(),
+          nextAction: getPrimaryNextAction(nxt),
+          doc: nxt
+        };
+      }
+    }
+    // 하위 카드 중 미완료 선행 단계가 있으면 다음 단계로 반환
+    if (Array.isArray(doc.subCardIds) && doc.subCardIds.length > 0) {
+      const kids = doc.subCardIds
+        .map((id) => Store.findNodeAndParent(id)?.node)
+        .filter((n) => n && !n.completed);
+      if (kids.length > 0) {
+        const ready = kids.find((k) => {
+          if (!k.prevStepId) return true;
+          const prev = Store.findNodeAndParent(k.prevStepId)?.node;
+          return !prev || Boolean(prev.completed);
+        }) || kids[0];
+        return {
+          id: ready.id,
+          title: String(ready.name || '').replace(/\.md$/i, '').trim(),
+          nextAction: getPrimaryNextAction(ready),
+          doc: ready
+        };
+      }
+    }
+    return null;
+  }
+
+  function filterOutParentsWithActiveChild(docs) {
+    const Store = global.BrainStore;
+    if (!Store || !Array.isArray(docs)) return [];
+    const listSet = new Set(docs.map((d) => d.id));
+    return docs.filter((d) => {
+      if (Array.isArray(d.subCardIds) && d.subCardIds.length > 0) {
+        const activeKids = d.subCardIds
+          .map((sid) => Store.findNodeAndParent(sid)?.node)
+          .filter((n) => n && !n.completed);
+        if (activeKids.length > 0 && activeKids.some((k) => listSet.has(k.id))) {
+          return false;
+        }
+      }
+      if (d.prevStepId) {
+        const prev = Store.findNodeAndParent(d.prevStepId)?.node;
+        if (prev && !prev.completed && listSet.has(prev.id)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  function getCoreDocs(allDocs, todayYmd = toLocalYmd()) {
+    const Store = global.BrainStore;
+    const raw = (allDocs || []).filter(
+      (d) => d && Boolean(d.isTodayCore) && !d.completed && (Store?.isCardDateArrived ? Store.isCardDateArrived(d, todayYmd) : true)
+    );
+    return filterOutParentsWithActiveChild(raw).slice(0, 3);
+  }
+
+  function getTodayDocs(allDocs, todayYmd = toLocalYmd()) {
+    const raw = (allDocs || []).filter((d) => {
+      if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
+      const s = d.startDate || '';
+      const e = d.endDate || '';
+      if (s && e) return todayYmd >= s && todayYmd <= e;
+      return s === todayYmd || e === todayYmd;
+    });
+    return filterOutParentsWithActiveChild(raw);
+  }
+
+  function getInboxPeriodBuckets(allDocs, todayYmd = toLocalYmd()) {
+    const Store = global.BrainStore;
+    const [ty, tm, td] = todayYmd.split('-').map(Number);
+    const tMs = Date.UTC(ty, tm - 1, td);
+    const toUtcYmd = (ms) => {
+      const d = new Date(ms);
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+    const tomorrowYmd = toUtcYmd(tMs + 86400000);
+    const weekEndYmd = toUtcYmd(tMs + 7 * 86400000);
+
+    const visibleDocs = Array.isArray(allDocs) ? allDocs : [];
+    const openDocs = visibleDocs.filter((d) => d && !d.completed && isInboxAllowedDoc(d));
+
+    const overdueDocs = openDocs
+      .filter((d) => {
+        const r = Store ? Store.getCardRole(d) : (d.cardRole || 'T');
+        if (r === 'R' || r === 'S') return false;
+        return Boolean(d.endDate && d.endDate < todayYmd);
+      })
+      .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
+
+    const todayDocs = openDocs.filter((d) => {
+      const s = d.startDate || '';
+      const e = d.endDate || '';
+      if (s && e) return todayYmd >= s && todayYmd <= e;
+      return s === todayYmd || e === todayYmd;
+    });
+
+    const tomorrowDocs = openDocs.filter((d) => {
+      const s = d.startDate || '';
+      const e = d.endDate || '';
+      if (s && e) return tomorrowYmd >= s && tomorrowYmd <= e;
+      return s === tomorrowYmd || e === tomorrowYmd;
+    });
+
+    const weekDocs = openDocs.filter((d) => {
+      const s = d.startDate || '';
+      const e = d.endDate || '';
+      if (s && e) return s <= weekEndYmd && e >= todayYmd;
+      const single = e || s;
+      return Boolean(single && single >= todayYmd && single <= weekEndYmd);
+    });
+
+    // 지정/미지정 여부와 관계없이 오늘 새로 추가된 모든 메모·문서
+    const todayAddedDocs = visibleDocs
+      .filter((d) => {
+        if (!d || !isInboxAllowedDoc(d)) return false;
+        if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
+        return d.dailyDate === todayYmd;
+      })
+      .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+
+    // 계획미지정:
+    // 1) 진행 중 프로젝트 내 할일(T/M): 다음행동 또는 기간 미지정
+    // 2) 진행 중 프로젝트 또는 자료(Resource)에 속한 자료(R/S) 중 미완료: 추가 보완할 점(다음행동) 미지정
+    const activeProjIdSet = new Set((Store?.getParaEntities?.('project', { onlyActive: true }) || []).map((p) => p.id));
+    const activeResIdSet = new Set((Store?.getParaEntities?.('resource', { onlyActive: true }) || []).map((r) => r.id));
+    const missingPlanDocs = openDocs
+      .filter((d) => {
+        if (!Store) return false;
+        const r = Store.getCardRole(d);
+        const rels = Store.getRelationsForNode(d.id);
+        const inActiveProj = (rels.projects || []).some((x) => x.node && activeProjIdSet.has(x.node.id));
+        const inActiveRes = (rels.resources || []).some((x) => x.node && activeResIdSet.has(x.node.id));
+        const hasNa = hasOpenNextAction(d);
+        if (r === 'R' || r === 'S') {
+          if (!inActiveProj && !inActiveRes) return false;
+          return !hasNa;
+        }
+        if (!inActiveProj) return false;
+        const hasPeriod = Boolean((d.startDate && String(d.startDate).trim()) || (d.endDate && String(d.endDate).trim()));
+        return !hasNa || !hasPeriod;
+      })
+      .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+
+    return {
+      todayYmd,
+      tomorrowYmd,
+      weekEndYmd,
+      overdueDocs,
+      todayDocs,
+      tomorrowDocs,
+      weekDocs,
+      todayAddedDocs,
+      missingPlanDocs
+    };
+  }
+
+  function buildOrderedProjects(projects) {
+    const list = Array.isArray(projects) ? projects : [];
+    const map = new Map(list.map((p) => [p.id, p]));
+    const childrenMap = new Map();
+    list.forEach((p) => {
+      const pid = (p.parentProjectId && map.has(p.parentProjectId)) ? p.parentProjectId : '__ROOT__';
+      if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+      childrenMap.get(pid).push(p);
+    });
+    childrenMap.forEach((arr) => {
+      arr.sort((a, b) => (Number(a.ganttOrder || 0) - Number(b.ganttOrder || 0)) || String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
+    });
+    const out = [];
+    const visited = new Set();
+    const walk = (pid, level) => {
+      (childrenMap.get(pid) || []).forEach((p) => {
+        if (visited.has(p.id)) return;
+        visited.add(p.id);
+        out.push({ proj: p, level });
+        walk(p.id, level + 1);
+      });
+    };
+    walk('__ROOT__', 1);
+    return { out, map, childrenMap };
+  }
+
+  global.BrainViewEngine = {
+    INDEX_DOC_NAME,
+    toLocalYmd,
+    isInboxAllowedDoc,
+    getPrimaryNextAction,
+    hasOpenNextAction,
+    getNextStepInfo,
+    filterOutParentsWithActiveChild,
+    getCoreDocs,
+    getTodayDocs,
+    getInboxPeriodBuckets,
+    buildOrderedProjects
+  };
+})(window);

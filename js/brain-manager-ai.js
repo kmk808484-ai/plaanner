@@ -42,6 +42,8 @@
   const MANAGER_PREF_KEY = 'brainOS_ai_manager_pref_v2';
   const INDEX_DOC_NAME = 'AI_매니저_DB_인덱스.md';
   const MEMORY_HEADING = '## 🧠 AI 매니저 학습 메모 (사용자 규칙 · 직접 편집 가능)';
+  const EDIT_HISTORY_HEADING = '## ✏️ 사용자 분류 수정 이력 (최근 30건 · 타이틀/분류 스타일 학습용)';
+  const MAX_EDIT_HISTORY_LINES = 30;
 
   function computeDbSignature() {
     const Store = global.BrainStore;
@@ -68,7 +70,23 @@
     if (idx < 0) {
       return `${MEMORY_HEADING}\n- (예: "민규심 관련 업무는 항상 해당 프로젝트에 배정해줘" 처럼 자주 쓰는 규칙을 자유롭게 적어두세요.)`;
     }
+    const histIdx = text.indexOf(EDIT_HISTORY_HEADING, idx);
+    return (histIdx >= 0 ? text.slice(idx, histIdx) : text.slice(idx)).trim();
+  }
+
+  function extractEditHistorySection(rawText) {
+    const text = String(rawText || '');
+    const idx = text.indexOf(EDIT_HISTORY_HEADING);
+    if (idx < 0) {
+      return `${EDIT_HISTORY_HEADING}\n- (아직 기록된 수정 이력이 없습니다. 분류 초안을 수정·컨펌하면 자동으로 기록되어 다음 분류에 반영됩니다.)`;
+    }
     return text.slice(idx).trim();
+  }
+
+  function appendClassificationEditHistory(entries = []) {
+    const clean = (Array.isArray(entries) ? entries : []).map((s) => String(s || '').trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    getOrUpdateIndexDoc({ force: false, appendEditHistory: clean });
   }
 
   function buildCompactIndexMarkdown(existingText = '') {
@@ -98,19 +116,22 @@
         ? db.inbox.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.nextAction || d.snippet || '-'}`)
         : ['- 없음']),
       '',
-      extractMemorySection(existingText)
+      extractMemorySection(existingText),
+      '',
+      extractEditHistorySection(existingText)
     ];
     return lines.join('\n');
   }
 
   // DB 변경이 없으면 기존 인덱스 문서를 그대로 재사용(재탐색 0회 + 프롬프트 캐시 극대화!)
-  function getOrUpdateIndexDoc({ force = false, appendMemory = '' } = {}) {
+  function getOrUpdateIndexDoc({ force = false, appendMemory = '', appendEditHistory = [] } = {}) {
     const Store = global.BrainStore;
     if (!Store || !Store.state?.fileSystem) return { doc: null, content: '', estTokens: 0, updated: false };
 
     const sig = computeDbSignature();
     let doc = findIndexDoc();
     let updated = false;
+    const hasHistAppend = Array.isArray(appendEditHistory) && appendEditHistory.length > 0;
 
     if (!doc) {
       const root = Store.state.fileSystem;
@@ -121,7 +142,11 @@
         root.children.unshift(folder);
       }
       if (!Array.isArray(folder.children)) folder.children = [];
-      const content = buildCompactIndexMarkdown('');
+      let seedText = '';
+      if (hasHistAppend) {
+        seedText = `${EDIT_HISTORY_HEADING}\n${appendEditHistory.slice(-MAX_EDIT_HISTORY_LINES).map((e) => `- ${e}`).join('\n')}`;
+      }
+      const content = buildCompactIndexMarkdown(seedText);
       doc = Store.touchNode({
         id: Store.genId(),
         type: 'doc',
@@ -142,15 +167,22 @@
       }
       Store.persistFS();
       updated = true;
-    } else if (force || doc.aiIndexSignature !== sig || appendMemory) {
-      let baseText = String(doc.summary || '');
-      if (appendMemory) {
-        const memSec = extractMemorySection(baseText);
-        if (!memSec.includes(appendMemory)) {
-          baseText = `${memSec}\n- ${appendMemory}`;
-        }
+    } else if (force || doc.aiIndexSignature !== sig || appendMemory || hasHistAppend) {
+      let memSec = extractMemorySection(doc.summary || '');
+      let histSec = extractEditHistorySection(doc.summary || '');
+      if (appendMemory && !memSec.includes(appendMemory)) {
+        memSec = `${memSec}\n- ${appendMemory}`;
       }
-      doc.summary = buildCompactIndexMarkdown(baseText);
+      if (hasHistAppend) {
+        const existingLines = histSec
+          .split('\n')
+          .slice(1)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('- ') && !l.includes('아직 기록된 수정 이력이 없습니다'));
+        const nextLines = [...existingLines, ...appendEditHistory.map((e) => `- ${e}`)].slice(-MAX_EDIT_HISTORY_LINES);
+        histSec = `${EDIT_HISTORY_HEADING}\n${nextLines.join('\n')}`;
+      }
+      doc.summary = buildCompactIndexMarkdown(`${memSec}\n\n${histSec}`);
       doc.aiIndexSignature = sig;
       Store.touchNode(doc);
       Store.persistFS();
@@ -379,23 +411,47 @@
     return String(act?.paraName || act?.projectName || act?.areaName || act?.resourceName || act?.targetName || '').trim();
   }
 
+  function formatTargetsSummary(act) {
+    if (!act) return '-';
+    if (act._isDelete || DELETE_OPS.has(String(act.op || '').trim().toLowerCase())) return '삭제';
+    const catNames = { project: '프로젝트', area: '영역', resource: '자료' };
+    const list = Array.isArray(act._targets) ? act._targets.filter((t) => t && t.paraName) : [];
+    if (list.length === 0) return '미지정';
+    return list.map((t) => `${catNames[t.paraType] || t.paraType}(${t.paraName})`).join(' + ');
+  }
+
   function normalizeActionForDraft(act) {
     if (!act || typeof act !== 'object') return act;
     const copy = { ...act };
     if (typeof copy._checked !== 'boolean') copy._checked = !copy._fallback;
     if (isClassificationAction(copy)) {
       const cat = getActionCategoryKey(copy);
-      if (cat === 'delete') {
+      const isDel = cat === 'delete' || Boolean(copy._isDelete);
+      copy._isDelete = isDel;
+      if (!Array.isArray(copy._targets)) {
+        const targets = [];
+        if (!isDel) {
+          // archive는 선택지에서 제외 (자료로 변환)
+          const cleanType = (cat === 'project' || cat === 'area' || cat === 'resource') ? cat : 'resource';
+          const tName = getActionTargetName(copy);
+          targets.push({ paraType: cleanType, paraId: String(copy.paraId || '').trim(), paraName: tName });
+          if (copy.areaName && cleanType !== 'area') targets.push({ paraType: 'area', paraId: String(copy.areaId || '').trim(), paraName: String(copy.areaName).trim() });
+          if (copy.resourceName && cleanType !== 'resource') targets.push({ paraType: 'resource', paraId: String(copy.resourceId || '').trim(), paraName: String(copy.resourceName).trim() });
+        }
+        copy._targets = targets;
+      }
+      if (isDel) {
         copy.op = 'delete_doc';
       } else {
         copy.op = 'assign_para';
-        copy.paraType = cat;
-        copy.paraName = getActionTargetName(copy);
+        if (copy._targets.length === 0) copy._targets.push({ paraType: 'project', paraId: '', paraName: '' });
+        copy.paraType = copy._targets[0].paraType;
+        copy.paraName = copy._targets[0].paraName;
+        copy.paraId = copy._targets[0].paraId || '';
       }
       if (!copy._origCaptured) {
         copy._origCaptured = true;
-        copy._origCat = cat;
-        copy._origTarget = copy.paraName || '';
+        copy._origSummary = formatTargetsSummary(copy);
       }
     }
     return copy;
@@ -421,6 +477,7 @@
     const resources = Store.getParaEntities('resource', { onlyActive: true }).map((r) => `${r.id}|${r.name}`);
     const indexDoc = findIndexDoc();
     const memorySec = indexDoc ? extractMemorySection(indexDoc.summary || '') : '';
+    const editHistSec = indexDoc ? extractEditHistorySection(indexDoc.summary || '') : '';
 
     const CHUNK_SIZE = 15;
     const chunks = [];
@@ -447,8 +504,9 @@
         '',
         '규칙:',
         '- 테스트 메모·빈 메모·불필요한 임시 스크린샷은 `delete_doc`으로 처리하세요.',
-        '- 나머지 모든 항목은 성격에 맞게 `assign_para`로 `project`(프로젝트), `area`(영역), `resource`(자료), `archive`(보관함) 중 하나로 분류하세요.',
+        '- 나머지 모든 항목은 성격에 맞게 `assign_para`로 `project`(프로젝트), `area`(영역), `resource`(자료) 중 하나로 분류하세요. (`archive`/보관함은 사용하지 마세요.)',
         '- 가능하면 아래 기존 프로젝트/영역/자료 목록의 정확한 이름과 `paraId`를 사용하세요. 마땅한 항목이 없으면 적절한 새 `paraName`을 지정하세요.',
+        '- 아래 [사용자 분류 수정 이력]이 있다면 사용자가 카드 제목(네이밍) 패턴을 어떤 프로젝트·영역·자료로 분류하는지 경향을 파악해 동일한 스타일로 분류하세요.',
         '- 절대 `create_task`를 쓰지 마세요.',
         '',
         '=== 기존 프로젝트 (id|이름) ===',
@@ -458,9 +516,10 @@
         '=== 기존 자료 (id|이름) ===',
         resources.join('\n') || '없음',
         memorySec ? `\n${memorySec}` : '',
+        editHistSec ? `\n${editHistSec}` : '',
         '',
         '허용 스키마:',
-        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource|archive", "paraId": "기존ID또는빈문자", "paraName": "대상명" }',
+        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource", "paraId": "기존ID또는빈문자", "paraName": "대상명" }',
         '- { "op": "delete_doc", "docId": "ID", "docTitle": "제목", "reason": "삭제사유" }',
         '',
         '반드시 순수 JSON으로만 응답: { "actions": [ ... ] }'
@@ -818,6 +877,13 @@
 
     const applyAnyParaFields = (doc, act) => {
       let linked = false;
+      if (Array.isArray(act._targets) && act._targets.length > 0) {
+        act._targets.forEach((t) => {
+          if (!t || (!t.paraId && !t.paraName)) return;
+          if (linkDocToPara(doc, t.paraType || 'project', t.paraId || '', t.paraName || '')) linked = true;
+        });
+        if (linked) return true;
+      }
       if (act.projectId || act.projectName) {
         if (linkDocToPara(doc, 'project', act.projectId, act.projectName)) linked = true;
       }
@@ -992,6 +1058,7 @@
         }
         const found = Store.findNodeAndParent(doc.id);
         if (found?.parent && Array.isArray(found.parent.children)) {
+          Store.recordDeletedNode?.(doc);
           found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
           Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);
           logs.push(`🗑️ 삭제 완료: "${String(doc.name || '').replace(/\.md$/i, '')}"${act.reason ? ` (${act.reason})` : ''}`);
@@ -1070,105 +1137,155 @@
     return a.op;
   }
 
-  const DRAFT_GROUPS = [
-    { key: 'project', icon: '🚀', label: '프로젝트', color: '#3b82f6' },
-    { key: 'area', icon: '🧭', label: '영역', color: '#10b981' },
-    { key: 'resource', icon: '📚', label: '자료', color: '#8b5cf6' },
-    { key: 'archive', icon: '📦', label: '보관함', color: '#64748b' },
-    { key: 'delete', icon: '🗑️', label: '삭제', color: '#ef4444' }
+  const PARA_TYPE_OPTIONS = [
+    { key: 'project', icon: '🚀', label: '프로젝트' },
+    { key: 'area', icon: '🧭', label: '영역' },
+    { key: 'resource', icon: '📚', label: '자료' }
   ];
+
+  // 진행 중(비-아카이브) 프로젝트를 1레벨 → 2레벨 → 3레벨 순으로 묶어 반환
+  function buildLeveledProjectGroups(projects) {
+    const list = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.archived && p.status !== 'archived' && p.status !== 'completed');
+    const byId = new Map(list.map((p) => [p.id, p]));
+    const getLevel = (p) => {
+      let lv = 1;
+      let cur = p;
+      const seen = new Set();
+      while (cur && cur.parentProjectId && byId.has(cur.parentProjectId) && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        cur = byId.get(cur.parentProjectId);
+        lv += 1;
+      }
+      return lv;
+    };
+    const grouped = new Map();
+    list.forEach((p) => {
+      const lv = getLevel(p);
+      const parentName = p.parentProjectId && byId.has(p.parentProjectId) ? byId.get(p.parentProjectId).name : '';
+      if (!grouped.has(lv)) grouped.set(lv, []);
+      grouped.get(lv).push({ ...p, _level: lv, _parentName: parentName });
+    });
+    return Array.from(grouped.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([level, items]) => ({
+        level,
+        items: items.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'))
+      }));
+  }
+
+  function renderTargetSelectOptions(paraType, curTarget, entitiesByType, leveledProjGroups) {
+    const catLabelMap = { project: '프로젝트', area: '영역', resource: '자료' };
+    const cleanTarget = String(curTarget || '').trim();
+    if (paraType === 'project') {
+      const allProjs = leveledProjGroups.flatMap((g) => g.items);
+      const hasInList = cleanTarget && allProjs.some((e) => String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase());
+      return `
+        <option value="">-- 프로젝트 선택 --</option>
+        ${cleanTarget && !hasInList ? `<option value="${esc(cleanTarget)}" selected>✨ ${esc(cleanTarget)} (신규 생성)</option>` : ''}
+        ${leveledProjGroups.map((g) => `
+          <optgroup label="── ${g.level}레벨 프로젝트 ──">
+            ${g.items.map((e) => {
+              const sel = cleanTarget && String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase();
+              const label = e._parentName ? `[L${g.level}] ${e.name} (← ${e._parentName})` : `[L${g.level}] ${e.name}`;
+              return `<option value="${esc(e.name)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
+            }).join('')}
+          </optgroup>
+        `).join('')}
+        <option value="__CUSTOM__">✏️ 새 이름 직접 입력...</option>
+      `;
+    }
+    const list = (entitiesByType[paraType] || []).filter((e) => e && !e.archived && e.status !== 'archived');
+    const hasInList = cleanTarget && list.some((e) => String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase());
+    return `
+      <option value="">-- ${catLabelMap[paraType] || '대상'} 선택 --</option>
+      ${cleanTarget && !hasInList ? `<option value="${esc(cleanTarget)}" selected>✨ ${esc(cleanTarget)} (신규 생성)</option>` : ''}
+      ${list.map((e) => {
+        const sel = cleanTarget && String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase();
+        return `<option value="${esc(e.name)}"${sel ? ' selected' : ''}>${esc(e.name)}</option>`;
+      }).join('')}
+      <option value="__CUSTOM__">✏️ 새 이름 직접 입력...</option>
+    `;
+  }
 
   function renderClassificationDraftForm(msg, prop) {
     const Store = global.BrainStore;
+    const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [];
+    const leveledProjGroups = buildLeveledProjectGroups(activeProjs);
     const entitiesByType = {
-      project: Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [],
+      project: activeProjs,
       area: Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [],
       resource: Store?.getParaEntities ? Store.getParaEntities('resource', { onlyActive: true }) : []
     };
 
-    const grouped = { project: [], area: [], resource: [], archive: [], delete: [] };
+    const cardItems = [];
     const otherActions = [];
     let checkedTotal = 0;
+    let delCount = 0;
 
     prop.actions.forEach((act, idx) => {
       if (!act) return;
       if (isClassificationAction(act)) {
-        const cat = getActionCategoryKey(act);
         if (act._checked !== false) checkedTotal += 1;
-        (grouped[cat] || grouped.project).push({ act, idx });
+        if (act._isDelete) delCount += 1;
+        cardItems.push({ act, idx });
       } else {
         if (act._checked !== false) checkedTotal += 1;
         otherActions.push({ act, idx });
       }
     });
 
-    const catLabelMap = { project: '프로젝트', area: '영역', resource: '자료', archive: '보관함', delete: '삭제' };
-
-    const renderGroup = (g) => {
-      const items = grouped[g.key] || [];
-      if (items.length === 0) return '';
-      const checkedInGroup = items.filter((it) => it.act._checked !== false).length;
-      const allInGroupChecked = checkedInGroup === items.length;
-      return `
-        <div class="aim-draft-group" style="margin-top:8px; border:1px solid var(--border, rgba(148,163,184,0.28)); border-radius:10px; overflow:hidden;">
-          <div class="aim-draft-group-head" style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:rgba(148,163,184,0.1); border-left:3px solid ${g.color};">
-            <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:800; cursor:pointer; margin:0;">
-              <input type="checkbox" data-draft-grp-chk="${esc(msg.id)}::${esc(prop.id)}::${g.key}"${allInGroupChecked ? ' checked' : ''}>
-              <span>${g.icon} ${g.label} (${checkedInGroup}/${items.length}건)</span>
-            </label>
-          </div>
-          <div class="aim-draft-rows" style="display:flex; flex-direction:column;">
-            ${items.map(({ act, idx }) => {
-              const checked = act._checked !== false;
-              const title = String(act.docTitle || act.title || act.docId || '제목 없음').replace(/\.md$/i, '');
-              const curTarget = getActionTargetName(act);
-              const list = entitiesByType[g.key] || [];
-              const hasInList = curTarget && list.some((e) => String(e.name || '').trim().toLowerCase() === curTarget.toLowerCase());
-              const isModified = act._origCaptured && (act._origCat !== g.key || (g.key !== 'delete' && g.key !== 'archive' && String(act._origTarget || '') !== curTarget));
-              return `
-                <div class="aim-draft-row" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 10px; border-top:1px solid rgba(148,163,184,0.14); opacity:${checked ? '1' : '0.48'}; background:${isModified ? 'rgba(59,130,246,0.06)' : 'transparent'};">
-                  <label style="display:flex; align-items:center; gap:6px; flex:1 1 170px; min-width:140px; cursor:pointer; margin:0;">
-                    <input type="checkbox" data-draft-chk="${esc(msg.id)}::${esc(prop.id)}::${idx}"${checked ? ' checked' : ''}>
-                    <span style="font-size:12.5px; font-weight:600; word-break:break-word;">${esc(title)}${act._fallback ? ' <small style="color:#f59e0b;">(직접 선택)</small>' : ''}${isModified ? ' <small style="color:#3b82f6;">(수정됨)</small>' : ''}</span>
-                  </label>
-                  <div style="display:flex; align-items:center; gap:5px; flex:1 1 200px; flex-wrap:wrap;">
-                    <select class="aim-draft-sel" data-draft-type="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
-                      ${DRAFT_GROUPS.map((opt) => `<option value="${opt.key}"${opt.key === g.key ? ' selected' : ''}>${opt.icon} ${opt.label}</option>`).join('')}
-                    </select>
-                    ${(g.key === 'project' || g.key === 'area' || g.key === 'resource') ? `
-                      <select class="aim-draft-sel" data-draft-target="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="flex:1; min-width:120px; max-width:210px; font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
-                        <option value="">-- ${catLabelMap[g.key]} 선택 --</option>
-                        ${curTarget && !hasInList ? `<option value="${esc(curTarget)}" selected>✨ ${esc(curTarget)} (신규 생성)</option>` : ''}
-                        ${list.map((e) => {
-                          const sel = curTarget && String(e.name || '').trim().toLowerCase() === curTarget.toLowerCase();
-                          return `<option value="${esc(e.name)}"${sel ? ' selected' : ''}>${esc(e.name)}</option>`;
-                        }).join('')}
-                        <option value="__CUSTOM__">✏️ 새 이름 직접 입력...</option>
-                      </select>
-                    ` : (g.key === 'delete' && act.reason ? `<span style="font-size:11px; opacity:0.75;">(${esc(act.reason)})</span>` : '')}
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    };
-
     return `
       <div class="aim-draft-wrap" style="margin-top:8px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:6px 8px; border-radius:8px; background:rgba(59,130,246,0.08); font-size:12px;">
-          <div><b>선택됨 ${checkedTotal} / ${prop.actions.length}건</b> · 체크박스·유형·대상을 자유롭게 바꿀 수 있어요</div>
+          <div><b>카드별 분류 초안 · 선택 ${checkedTotal} / ${prop.actions.length}건</b> (삭제 예정 ${delCount}건)</div>
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
             <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::all" style="font-size:11px; padding:3px 7px;">☑️ 전체선택</button>
             <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::none" style="font-size:11px; padding:3px 7px;">☐ 전체해제</button>
-            ${grouped.delete.length > 0 ? `<button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::nodelete" style="font-size:11px; padding:3px 7px;">🛡️ 삭제만 해제</button>` : ''}
+            ${delCount > 0 ? `<button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::nodelete" style="font-size:11px; padding:3px 7px;">🛡️ 삭제만 해제</button>` : ''}
           </div>
         </div>
-        <div style="max-height:360px; overflow-y:auto; padding-right:2px;">
-          ${DRAFT_GROUPS.map(renderGroup).join('')}
+        <div style="max-height:390px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; padding-right:2px;">
+          ${cardItems.map(({ act, idx }) => {
+            const checked = act._checked !== false;
+            const isDel = Boolean(act._isDelete);
+            const title = String(act.docTitle || act.title || act.docId || '제목 없음').replace(/\.md$/i, '');
+            const targets = Array.isArray(act._targets) ? act._targets : [];
+            const curSum = formatTargetsSummary(act);
+            const isModified = act._origCaptured && act._origSummary !== curSum;
+            return `
+              <div class="aim-draft-card" style="border:1px solid ${isDel ? 'rgba(239,68,68,0.45)' : (isModified ? 'rgba(59,130,246,0.5)' : 'var(--border, rgba(148,163,184,0.28))')}; border-radius:9px; padding:8px 10px; opacity:${checked ? '1' : '0.48'}; background:${isDel ? 'rgba(239,68,68,0.05)' : (isModified ? 'rgba(59,130,246,0.05)' : 'transparent')};">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <label style="display:flex; align-items:center; gap:6px; flex:1; min-width:150px; cursor:pointer; margin:0;">
+                    <input type="checkbox" data-draft-chk="${esc(msg.id)}::${esc(prop.id)}::${idx}"${checked ? ' checked' : ''}>
+                    <span style="font-size:12.5px; font-weight:700; word-break:break-word;">${esc(title)}${act._fallback ? ' <small style="color:#f59e0b;">(직접 선택)</small>' : ''}${isModified ? ' <small style="color:#3b82f6;">(수정됨)</small>' : ''}</span>
+                  </label>
+                  <div style="display:flex; align-items:center; gap:4px;">
+                    ${!isDel ? `<button type="button" class="aim-pill-btn" data-draft-add-target="${esc(msg.id)}::${esc(prop.id)}::${idx}" title="이 카드에 영역·자료·프로젝트 분류 추가" style="font-size:11px; padding:2px 7px;">＋ 분류 추가</button>` : ''}
+                    <button type="button" class="aim-pill-btn" data-draft-toggle-del="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="font-size:11px; padding:2px 7px;${isDel ? ' background:#ef4444; color:#fff; border-color:#ef4444;' : ''}">${isDel ? '↩️ 삭제 취소' : '🗑️ 삭제'}</button>
+                  </div>
+                </div>
+                ${isDel ? `
+                  <div style="margin-top:5px; font-size:11.5px; color:#ef4444;">🗑️ 삭제 예정${act.reason ? ` (${esc(act.reason)})` : ''} — [삭제 취소]를 누르면 프로젝트/영역/자료로 분류할 수 있습니다.</div>
+                ` : `
+                  <div style="display:flex; flex-direction:column; gap:5px; margin-top:6px;">
+                    ${targets.map((t, tIdx) => `
+                      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        <select class="aim-draft-sel" data-draft-t-type="${esc(msg.id)}::${esc(prop.id)}::${idx}::${tIdx}" style="font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
+                          ${PARA_TYPE_OPTIONS.map((opt) => `<option value="${opt.key}"${opt.key === t.paraType ? ' selected' : ''}>${opt.icon} ${opt.label}</option>`).join('')}
+                        </select>
+                        <select class="aim-draft-sel" data-draft-t-name="${esc(msg.id)}::${esc(prop.id)}::${idx}::${tIdx}" style="flex:1; min-width:140px; font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
+                          ${renderTargetSelectOptions(t.paraType, t.paraName, entitiesByType, leveledProjGroups)}
+                        </select>
+                        ${targets.length > 1 ? `<button type="button" class="aim-pill-btn" data-draft-del-target="${esc(msg.id)}::${esc(prop.id)}::${idx}::${tIdx}" title="이 분류 제거" style="font-size:11px; padding:2px 7px; color:#ef4444;">－</button>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+              </div>
+            `;
+          }).join('')}
           ${otherActions.length > 0 ? `
-            <div class="aim-prop-actions-list" style="margin-top:8px;">
+            <div class="aim-prop-actions-list" style="margin-top:6px;">
               ${otherActions.map(({ act }) => `<span class="aim-act-pill">${esc(formatActionPill(act))}</span>`).join('')}
             </div>
           ` : ''}
@@ -1177,24 +1294,36 @@
     `;
   }
 
+  function collectDraftEditHistoryEntries(prop) {
+    const todayStr = getTodayYMD(0);
+    const entries = [];
+    (prop?.actions || []).forEach((act) => {
+      if (!act || !isClassificationAction(act) || !act._origCaptured) return;
+      const title = String(act.docTitle || act.title || act.docId || '').replace(/\.md$/i, '').trim();
+      if (!title) return;
+      if (act._checked === false) return;
+      const curSum = formatTargetsSummary(act);
+      if (act._origSummary !== curSum) {
+        entries.push(`[${todayStr}] "${title}": [AI초안: ${act._origSummary}] → [사용자수정: ${curSum}]`);
+      }
+    });
+    return entries;
+  }
+
   function buildReRequestPromptFromDraft(prop) {
-    const catNames = { project: '프로젝트', area: '영역', resource: '자료', archive: '보관함', delete: '삭제' };
     const changes = [];
     const unchecked = [];
     (prop.actions || []).forEach((act) => {
       if (!act || !isClassificationAction(act)) return;
       const title = String(act.docTitle || act.title || act.docId || '').replace(/\.md$/i, '');
-      const curCat = getActionCategoryKey(act);
-      const curTarget = getActionTargetName(act);
+      const curSum = formatTargetsSummary(act);
       if (act._checked === false) {
         unchecked.push(`"${title}"`);
-      } else if (act._origCaptured && (act._origCat !== curCat || (curCat !== 'delete' && curCat !== 'archive' && String(act._origTarget || '') !== curTarget))) {
-        const before = act._origCat === 'delete' ? '삭제' : `${catNames[act._origCat] || act._origCat}(${act._origTarget || '-'})`;
-        const after = curCat === 'delete' ? '삭제' : `${catNames[curCat] || curCat}(${curTarget || '-'})`;
-        changes.push(`- "${title}": ${before} → ${after}`);
+      } else if (act._origCaptured && act._origSummary !== curSum) {
+        changes.push(`- "${title}": ${act._origSummary} → ${curSum}`);
       }
     });
-    const parts = ['방금 제시한 수신함 분류 초안을 아래와 같이 수정했습니다. 이 기준을 학습 메모에도 반영하고 수정된 기준으로 분류 초안을 다시 작성해줘:'];
+    const parts = ['방금 제시한 수신함 분류 초안을 아래와 같이 수정했습니다. 내 타이틀 네이밍과 분류 경향을 학습 메모 및 수정 이력에 반영하고, 수정된 기준으로 분류 초안을 다시 작성해줘:'];
     if (changes.length > 0) {
       parts.push('\n[분류 변경 항목]', ...changes.slice(0, 30));
     }
@@ -1447,7 +1576,7 @@
       handleSend(inpEl?.value || '');
     });
 
-    // Interactive Draft Form handlers (checkboxes, group toggles, category/target dropdowns, bulk buttons)
+    // Interactive Card-by-Card Multi-PARA Draft Form handlers
     const findProp = (mid, pid) => thread.find((m) => m.id === mid)?.proposals?.find((p) => p.id === pid);
 
     modalEl.querySelectorAll('[data-draft-chk]').forEach((chk) => {
@@ -1461,20 +1590,6 @@
       });
     });
 
-    modalEl.querySelectorAll('[data-draft-grp-chk]').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        const [mid, pid, grpKey] = String(chk.dataset.draftGrpChk || '').split('::');
-        const prop = findProp(mid, pid);
-        if (!prop) return;
-        prop.actions.forEach((a) => {
-          if (a && isClassificationAction(a) && getActionCategoryKey(a) === grpKey) {
-            a._checked = Boolean(chk.checked);
-          }
-        });
-        renderModalUi({ preserveScroll: true });
-      });
-    });
-
     modalEl.querySelectorAll('[data-draft-bulk]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const [mid, pid, mode] = String(btn.dataset.draftBulk || '').split('::');
@@ -1484,71 +1599,101 @@
           if (!a) return;
           if (mode === 'all') a._checked = true;
           else if (mode === 'none') a._checked = false;
-          else if (mode === 'nodelete' && getActionCategoryKey(a) === 'delete') a._checked = false;
+          else if (mode === 'nodelete' && a._isDelete) a._checked = false;
         });
         renderModalUi({ preserveScroll: true });
       });
     });
 
-    modalEl.querySelectorAll('[data-draft-type]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const [mid, pid, idxStr] = String(sel.dataset.draftType || '').split('::');
+    modalEl.querySelectorAll('[data-draft-toggle-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [mid, pid, idxStr] = String(btn.dataset.draftToggleDel || '').split('::');
         const prop = findProp(mid, pid);
         const act = prop?.actions?.[Number(idxStr)];
         if (!act) return;
-        const nextCat = sel.value;
+        act._isDelete = !act._isDelete;
         act._checked = true;
         act._fallback = false;
-        if (nextCat === 'delete') {
+        if (act._isDelete) {
           act.op = 'delete_doc';
-          act.paraType = '';
-          act.paraId = '';
-          act.paraName = '';
           if (!act.reason) act.reason = '사용자 삭제 선택';
         } else {
           act.op = 'assign_para';
-          act.paraType = nextCat;
-          act.paraId = '';
-          act.projectId = '';
-          act.areaId = '';
-          act.resourceId = '';
-          act.projectName = '';
-          act.areaName = '';
-          act.resourceName = '';
-          // 유형 변경 시 해당 유형의 첫 번째 기존 엔티티가 있으면 유지/초기화
-          const Store = global.BrainStore;
-          const list = Store?.getParaEntities && ['project', 'area', 'resource'].includes(nextCat)
-            ? Store.getParaEntities(nextCat, { onlyActive: true })
-            : [];
-          act.paraName = nextCat === 'archive' ? '보관함' : (list[0]?.name || '');
-          act.paraId = nextCat === 'archive' ? '' : (list[0]?.id || '');
+          if (!Array.isArray(act._targets) || act._targets.length === 0) {
+            act._targets = [{ paraType: 'project', paraId: '', paraName: '' }];
+          }
         }
         renderModalUi({ preserveScroll: true });
       });
     });
 
-    modalEl.querySelectorAll('[data-draft-target]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const [mid, pid, idxStr] = String(sel.dataset.draftTarget || '').split('::');
+    modalEl.querySelectorAll('[data-draft-add-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [mid, pid, idxStr] = String(btn.dataset.draftAddTarget || '').split('::');
         const prop = findProp(mid, pid);
         const act = prop?.actions?.[Number(idxStr)];
         if (!act) return;
+        if (!Array.isArray(act._targets)) act._targets = [];
+        const used = new Set(act._targets.map((t) => t.paraType));
+        const nextType = !used.has('area') ? 'area' : (!used.has('resource') ? 'resource' : 'project');
+        act._targets.push({ paraType: nextType, paraId: '', paraName: '' });
+        act._checked = true;
+        act._isDelete = false;
+        act.op = 'assign_para';
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-del-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [mid, pid, idxStr, tIdxStr] = String(btn.dataset.draftDelTarget || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act || !Array.isArray(act._targets) || act._targets.length <= 1) return;
+        act._targets.splice(Number(tIdxStr), 1);
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-t-type]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const [mid, pid, idxStr, tIdxStr] = String(sel.dataset.draftTType || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        const t = act?._targets?.[Number(tIdxStr)];
+        if (!t) return;
+        const nextType = sel.value;
+        t.paraType = nextType;
+        t.paraId = '';
+        const Store = global.BrainStore;
+        const list = Store?.getParaEntities ? Store.getParaEntities(nextType, { onlyActive: true }) : [];
+        t.paraName = list[0]?.name || '';
+        act._checked = true;
+        act._fallback = false;
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-t-name]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const [mid, pid, idxStr, tIdxStr] = String(sel.dataset.draftTName || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        const t = act?._targets?.[Number(tIdxStr)];
+        if (!t) return;
         let val = sel.value;
         if (val === '__CUSTOM__') {
-          const custom = prompt('새로 만들 프로젝트/영역/자료 이름을 입력해 주세요:', act.paraName || '');
+          const custom = prompt('새로 만들 프로젝트/영역/자료 이름을 입력해 주세요:', t.paraName || '');
           if (!custom || !custom.trim()) {
             renderModalUi({ preserveScroll: true });
             return;
           }
           val = custom.trim();
         }
+        t.paraName = val;
+        t.paraId = '';
         act._checked = true;
         act._fallback = false;
-        act.paraName = val;
-        act.paraId = '';
-        act.projectName = '';
-        act.areaName = '';
-        act.resourceName = '';
         renderModalUi({ preserveScroll: true });
       });
     });
@@ -1558,6 +1703,8 @@
         const [mid, pid] = String(b.dataset.aimRerequest || '').split('::');
         const prop = findProp(mid, pid);
         if (!prop || prop.status !== 'pending') return;
+        const histEntries = collectDraftEditHistoryEntries(prop);
+        if (histEntries.length > 0) appendClassificationEditHistory(histEntries);
         const followUp = buildReRequestPromptFromDraft(prop);
         handleSend(followUp);
       });
@@ -1572,7 +1719,12 @@
         if (!prop || prop.status !== 'pending') return;
         const selectedActions = (prop.actions || []).filter((a) => a && a._checked !== false);
         if (selectedActions.length === 0) return;
+        const histEntries = collectDraftEditHistoryEntries(prop);
+        if (histEntries.length > 0) appendClassificationEditHistory(histEntries);
         const execRes = executeActions(selectedActions);
+        if (histEntries.length > 0) {
+          execRes.logs.push(`🧠 사용자 분류 수정 이력 ${histEntries.length}건 학습 메모에 자동 기록됨`);
+        }
         prop.status = 'accepted';
         prop.logs = execRes.logs;
         apiHistory.push({ role: 'user', content: `[사용자 컨펌] "${prop.title}"에서 선택한 ${selectedActions.length}건을 실행하고 DB에 반영했습니다.` });

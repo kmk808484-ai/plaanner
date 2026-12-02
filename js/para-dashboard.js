@@ -136,6 +136,9 @@
 
     function computeInboxPeriodBuckets() {
       const todayYmd = hooks.getTodayYMD();
+      if (global.BrainViewEngine && typeof global.BrainViewEngine.getInboxPeriodBuckets === 'function') {
+        return global.BrainViewEngine.getInboxPeriodBuckets(getAllVisibleDocs(), todayYmd);
+      }
       const [ty, tm, td] = todayYmd.split('-').map(Number);
       const tMs = Date.UTC(ty, tm - 1, td);
       const toYmd = (ms) => {
@@ -147,7 +150,11 @@
       const openDocs = getAllVisibleDocs().filter((d) => !d.completed && isInboxAllowedDoc(d));
 
       const overdueDocs = openDocs
-        .filter((d) => Boolean(d.endDate && d.endDate < todayYmd))
+        .filter((d) => {
+          const r = Store.getCardRole(d);
+          if (r === 'R' || r === 'S') return false;
+          return Boolean(d.endDate && d.endDate < todayYmd);
+        })
         .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
 
       const todayDocs = openDocs.filter((d) => {
@@ -187,7 +194,23 @@
         })
         .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
 
-      return { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs, tomorrowDocs, weekDocs, todayAddedDocs };
+      // 진행 중 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목 (자료 R/S 제외)
+      const activeProjIdSet = new Set(Store.getParaEntities('project', { onlyActive: true }).map((p) => p.id));
+      const missingPlanDocs = openDocs
+        .filter((d) => {
+          if (!d || d.name === 'AI_매니저_DB_인덱스.md') return false;
+          const r = Store.getCardRole(d);
+          if (r === 'R' || r === 'S') return false;
+          const rels = Store.getRelationsForNode(d.id);
+          const inActiveProj = (rels.projects || []).some((x) => x.node && activeProjIdSet.has(x.node.id));
+          if (!inActiveProj) return false;
+          const hasNextAction = Array.isArray(d.nextActions) && d.nextActions.some((a) => a && !a.done && String(a.text || '').trim());
+          const hasPeriod = Boolean((d.startDate && String(d.startDate).trim()) || (d.endDate && String(d.endDate).trim()));
+          return !hasNextAction || !hasPeriod;
+        })
+        .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+
+      return { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs, tomorrowDocs, weekDocs, todayAddedDocs, missingPlanDocs };
     }
 
     function formatPeriodBadgeHtml(doc, todayYmd) {
@@ -327,7 +350,13 @@
         if (proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
       }
       if (primaryNa) {
+        pills.unshift(`<span class="sb-next-step-highlight" title="지금 바로 실행할 다음 행동">▶ ${esc(primaryNa)}</span>`);
         pills.push(`<span class="sb-outcome-pill" title="할일(결과)">🎯 ${esc(cleanTitle)}</span>`);
+      }
+      const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc);
+      if (nextStep) {
+        const nsTxt = nextStep.nextAction ? `${nextStep.nextAction} (${nextStep.title})` : nextStep.title;
+        pills.unshift(`<span class="sb-next-step-highlight is-step" title="연결된 다음 단계">⏭️ 다음 단계: ${esc(nsTxt)}</span>`);
       }
       if (opts.urgent && doc.isUrgent) pills.push(`<span class="sb-inbox-urgent-pill">🔥 긴급</span>`);
       if (opts.nextAction && !primaryNa && Store.getCardRole(doc) === 'T') {
@@ -470,9 +499,16 @@
       if (inboxMetaOpts.nextAction) {
         const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : [])
           .filter((a) => !a.done && String(a.text || '').trim());
+        const role = Store.getCardRole(doc);
         if (openActions[0]) {
           const extraCnt = openActions.length > 1 ? ` +${openActions.length - 1}` : '';
-          pills.push(`<span class="sb-inbox-na-pill" title="다음 행동">▶ ${esc(openActions[0].text)}${extraCnt}</span>`);
+          const lbl = (role === 'R' || role === 'S') ? '📝 보완' : '▶';
+          pills.unshift(`<span class="sb-next-step-highlight" title="${(role === 'R' || role === 'S') ? '추가 보완할 점' : '다음 행동'}">${lbl} ${esc(openActions[0].text)}${extraCnt}</span>`);
+        }
+        const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc);
+        if (nextStep) {
+          const nsTxt = nextStep.nextAction ? `${nextStep.nextAction} (${nextStep.title})` : nextStep.title;
+          pills.unshift(`<span class="sb-next-step-highlight is-step" title="연결된 다음 단계">⏭️ 다음 단계: ${esc(nsTxt)}</span>`);
         }
       }
       if (inboxMetaOpts.energy) {
@@ -539,6 +575,7 @@
       const found = Store.findNodeAndParent(doc.id);
       if (!found || !found.parent || !Array.isArray(found.parent.children)) return false;
       Store.saveStateForUndo();
+      Store.recordDeletedNode?.(doc);
       found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
       Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);
       Store.persistRelations();
@@ -1727,6 +1764,7 @@
               <div class="sb-home-inbox-tabs" id="sb-home-inbox-tabs">
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'all' ? ' active' : ''}" data-hitab="all">전체 <span>${inbox.totalCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'todayAdded' ? ' active' : ''}" data-hitab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 메모">📝 오늘 추가 <span>${periodBuckets.todayAddedDocs.length}</span></button>
+                <button type="button" class="sb-hi-tab${homeInboxTab === 'missingPlan' ? ' active' : ''}" data-hitab="missingPlan" title="진행 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목">⚡ 계획미지정 <span>${periodBuckets.missingPlanDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'overdue' ? ' active' : ''}${periodBuckets.overdueDocs.length > 0 ? ' is-danger' : ''}" data-hitab="overdue">기간지남 <span>${periodBuckets.overdueDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'today' ? ' active' : ''}" data-hitab="today">오늘 할일 <span>${periodBuckets.todayDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'tomorrow' ? ' active' : ''}" data-hitab="tomorrow">내일 할일 <span>${periodBuckets.tomorrowDocs.length}</span></button>
@@ -3918,6 +3956,7 @@
       const b = buckets || computeInboxPeriodBuckets();
       let listSource = inbox.unassignedDocs;
       if (homeInboxTab === 'todayAdded') listSource = b.todayAddedDocs || [];
+      else if (homeInboxTab === 'missingPlan') listSource = b.missingPlanDocs || [];
       else if (homeInboxTab === 'overdue') listSource = b.overdueDocs;
       else if (homeInboxTab === 'today') listSource = b.todayDocs;
       else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs;
@@ -3927,12 +3966,13 @@
       const rootDocs = (homeInboxTab === 'all'
         ? listSource.filter((d) => !d.parentCardId || !sourceIdSet.has(d.parentCardId))
         : listSource
-      ).slice(0, homeInboxTab === 'todayAdded' ? 30 : 14);
+      ).slice(0, (homeInboxTab === 'todayAdded' || homeInboxTab === 'missingPlan') ? 30 : 14);
 
       if (rootDocs.length === 0 && (homeInboxTab !== 'all' || inbox.backlogTasks.length === 0)) {
         const emptyMsgs = {
           all: '수신함이 비어 있어요',
           todayAdded: '오늘 새로 추가된 메모가 아직 없어요',
+          missingPlan: '프로젝트 내 다음행동·기간 미지정 항목이 없어요 👍',
           overdue: '기간이 지난 미완료 할일이 없어요 👍',
           today: '오늘 예정된 할일이 없어요',
           tomorrow: '내일 예정된 할일이 없어요',
@@ -4211,7 +4251,7 @@
         (resources.length ? `<optgroup label="자료">${resources.map((e) => `<option value="resource::${esc(e.id)}">${esc(e.name)}</option>`).join('')}</optgroup>` : '');
 
       const buckets = computeInboxPeriodBuckets();
-      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs, todayAddedDocs } = buckets;
+      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs, todayAddedDocs, missingPlanDocs } = buckets;
 
       canvas.innerHTML = `
         <header class="sb-page-header">
@@ -4262,6 +4302,7 @@
           <div class="sb-subtabs">
             <button type="button" class="sb-subtab${inboxTab === 'all' ? ' active' : ''}" data-itab="all">전체 <span>${inbox.totalCount}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'todayAdded' ? ' active' : ''}" data-itab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 모든 메모">📝 오늘 추가 <span>${todayAddedDocs.length}</span></button>
+            <button type="button" class="sb-subtab${inboxTab === 'missingPlan' ? ' active' : ''}" data-itab="missingPlan" title="진행 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목">⚡ 계획미지정 <span>${missingPlanDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'overdue' ? ' active' : ''}${overdueDocs.length > 0 ? ' is-danger' : ''}" data-itab="overdue">⚠️ 기간지남 <span>${overdueDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'today' ? ' active' : ''}" data-itab="today">오늘 할일 <span>${todayTaskDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'tomorrow' ? ' active' : ''}" data-itab="tomorrow">내일 할일 <span>${tomorrowTaskDocs.length}</span></button>
@@ -4389,17 +4430,19 @@
 
       const docsToShow = inboxTab === 'todayAdded'
         ? todayAddedDocs
-        : (inboxTab === 'overdue'
-          ? overdueDocs
-          : (inboxTab === 'today'
-            ? todayTaskDocs
-            : (inboxTab === 'tomorrow'
-              ? tomorrowTaskDocs
-              : (inboxTab === 'week'
-                ? weekTaskDocs
-                : (inboxTab === 'memos'
-                  ? inbox.memos
-                  : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : [])))))));
+        : (inboxTab === 'missingPlan'
+          ? missingPlanDocs
+          : (inboxTab === 'overdue'
+            ? overdueDocs
+            : (inboxTab === 'today'
+              ? todayTaskDocs
+              : (inboxTab === 'tomorrow'
+                ? tomorrowTaskDocs
+                : (inboxTab === 'week'
+                  ? weekTaskDocs
+                  : (inboxTab === 'memos'
+                    ? inbox.memos
+                    : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : []))))))));
       const tasksToShow = (inboxTab === 'tasks' || inboxTab === 'all') ? inbox.backlogTasks : [];
 
       if (docsToShow.length === 0 && tasksToShow.length === 0) {

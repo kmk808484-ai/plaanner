@@ -811,6 +811,28 @@
     } catch (_) {}
   }
 
+  async function trashFile(accessToken, fileId) {
+    if (!fileId) return false;
+    try {
+      await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, accessToken, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({ trashed: true })
+      });
+      return true;
+    } catch (err) {
+      if (err?.status === 404) return true;
+      try {
+        await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, accessToken, {
+          method: 'DELETE'
+        });
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
   async function deleteFile(accessToken, fileId) {
     if (!fileId) return false;
     try {
@@ -1134,6 +1156,7 @@
     getRootFolderUrl,
     downloadDatabase,
     uploadDatabase,
+    trashFile,
     deleteFile,
     ensureDailyBackup,
     pruneOldDailyBackups,

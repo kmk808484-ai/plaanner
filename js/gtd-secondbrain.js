@@ -150,6 +150,7 @@
         const found = Store.findNodeAndParent(clarifyDoc.id);
         if (found?.parent?.children) {
           Store.saveStateForUndo();
+          Store.recordDeletedNode?.(clarifyDoc);
           found.parent.children = found.parent.children.filter((c) => c.id !== clarifyDoc.id);
           Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== clarifyDoc.id && r.targetId !== clarifyDoc.id);
           Store.persistRelations();
@@ -562,7 +563,9 @@
         row.querySelector('[data-sdact="del"]')?.addEventListener('click', () => {
           const found = Store.findNodeAndParent(doc.id);
           if (found?.parent?.children) {
-            found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
+            Store.recordDeletedNode?.(doc);
+            Store.recordDeletedNode?.(doc);
+          found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
             hooks.saveAndRender();
             renderNextActionsView(canvas, { onOpenProjectDetail });
           }
@@ -1259,12 +1262,10 @@
               <input type="checkbox" id="cpm-is-schedule" ${(doc.isSchedule || Store.getCardTags(doc).some((t) => /^(일정|스케줄|schedule)$/i.test(t))) ? 'checked' : ''}>
               <span>📅 일정 태그</span>
             </label>
-            ${(role === 'T' || role === 'M') ? `
-              <label class="sb-check-inline">
-                <input type="checkbox" id="cpm-completed" ${doc.completed ? 'checked' : ''}>
-                <span>☑️ 완료 처리</span>
-              </label>
-            ` : ''}
+            <label class="sb-check-inline">
+              <input type="checkbox" id="cpm-completed" ${doc.completed ? 'checked' : ''}>
+              <span>${(role === 'R' || role === 'S') ? '☑️ 보완 완료 (계획미지정 제외)' : '☑️ 완료 처리'}</span>
+            </label>
             <label class="sb-check-inline" title="AI 전송 시 이 카드의 공개 등급 (민감 태그·업무 영역이면 자동 하향)">
               <span>🛡️ AI 공개:</span>
               <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
@@ -1283,24 +1284,30 @@
 
         <div class="sb-cpm-section">
           <div class="sb-cpm-sec-title">📅 설정 기간 · 시간 블록 <span class="sb-muted-sm">(구글 캘린더 · 수신함 기간 탭 연동)</span></div>
-          <div class="sb-cpm-row-2">
-            <label class="sb-cpm-field">
-              <span>시작일</span>
-              <input type="date" id="cpm-start" class="edit-input" value="${esc(doc.startDate || '')}">
-            </label>
-            <label class="sb-cpm-field">
-              <span>종료 / 마일스톤일</span>
-              <input type="date" id="cpm-end" class="edit-input" value="${esc(doc.endDate || '')}">
-            </label>
-            <label class="sb-cpm-field" style="max-width:125px;">
-              <span>시작 시간 (선택)</span>
-              <input type="time" id="cpm-start-time" class="edit-input" value="${esc(doc.startTime || doc.coreTime || '')}">
-            </label>
-            <label class="sb-cpm-field" style="max-width:125px;">
-              <span>종료 시간 (선택)</span>
-              <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
-            </label>
-          </div>
+          ${(role === 'R' || role === 'S') ? `
+            <div class="sb-muted-sm" style="padding:8px 10px; border-radius:8px; background:rgba(148,163,184,0.12);">
+              📚 자료(${role}) 카드는 기간지남이 의미 없으므로 기간을 설정하지 않습니다. (할일(T) 또는 마일스톤(M)으로 역할을 변경하면 기간을 설정할 수 있습니다.)
+            </div>
+          ` : `
+            <div class="sb-cpm-row-2">
+              <label class="sb-cpm-field">
+                <span>시작일</span>
+                <input type="date" id="cpm-start" class="edit-input" value="${esc(doc.startDate || '')}">
+              </label>
+              <label class="sb-cpm-field">
+                <span>종료 / 마일스톤일</span>
+                <input type="date" id="cpm-end" class="edit-input" value="${esc(doc.endDate || '')}">
+              </label>
+              <label class="sb-cpm-field" style="max-width:125px;">
+                <span>시작 시간 (선택)</span>
+                <input type="time" id="cpm-start-time" class="edit-input" value="${esc(doc.startTime || doc.coreTime || '')}">
+              </label>
+              <label class="sb-cpm-field" style="max-width:125px;">
+                <span>종료 시간 (선택)</span>
+                <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
+              </label>
+            </div>
+          `}
         </div>
 
         <div class="sb-cpm-section">
@@ -1481,10 +1488,13 @@
         `}
 
         <div class="sb-cpm-section">
-          <div class="sb-cpm-sec-title">⚡ 다음 행동 (GTD) <span class="sb-muted-sm">${actions.filter((a) => !a.done).length}건 대기</span></div>
+          <div class="sb-cpm-sec-title">
+            ${(role === 'R' || role === 'S') ? '📝 추가 보완할 점 (다음 행동)' : '⚡ 다음 행동 (GTD)'}
+            <span class="sb-muted-sm">${actions.filter((a) => !a.done).length}건 대기${(role === 'R' || role === 'S') ? ' · 미입력 시 [⚡ 계획미지정] 탭 표시' : ''}</span>
+          </div>
           <div class="sb-cpm-na-list">
             ${actions.length === 0
-              ? `<div class="sb-muted-sm">등록된 다음 행동이 없습니다. 아래에서 바로 추가하세요.</div>`
+              ? `<div class="sb-muted-sm">${(role === 'R' || role === 'S') ? '등록된 보완할 점이 없습니다. 보완할 내용을 적거나 상단 [보완 완료]를 체크하세요.' : '등록된 다음 행동이 없습니다. 아래에서 바로 추가하세요.'}</div>`
               : actions.map((a) => `
                 <div class="sb-cpm-na-row ${a.done ? 'is-done' : ''}" data-na-id="${esc(a.id)}">
                   <button type="button" class="sb-checkbox-sm ${a.done ? 'checked' : ''}" data-cpm-na-toggle="${esc(a.id)}">${a.done ? '✓' : ''}</button>
@@ -1499,7 +1509,7 @@
               `).join('')}
           </div>
           <div class="sb-cpm-na-add">
-            <input type="text" id="cpm-na-text" class="edit-input input-sm" placeholder="다음 행동 입력 (예: 치과 예약 전화하기)...">
+            <input type="text" id="cpm-na-text" class="edit-input input-sm" placeholder="${(role === 'R' || role === 'S') ? '보완해야 할 내용 입력 (예: 실험 결과 표 추가, 출처 정리)...' : '다음 행동 입력 (예: 치과 예약 전화하기)...'}">
             <select id="cpm-na-ctx" class="sb-select-sm">${ctxOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
             <select id="cpm-na-time" class="sb-select-sm">${timeOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
             <select id="cpm-na-energy" class="sb-select-sm">${energyOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
@@ -2151,9 +2161,15 @@
         if (doc.completed && !doc.completedAt) doc.completedAt = Date.now();
         if (!doc.completed) doc.completedAt = 0;
       }
+      const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S';
       const startEl = bodyEl.querySelector('#cpm-start');
       const endEl = bodyEl.querySelector('#cpm-end');
-      if (startEl || endEl) {
+      if (isResourceRole) {
+        Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
+        doc.startTime = '';
+        doc.endTime = '';
+        doc.coreTime = '';
+      } else if (startEl || endEl) {
         Store.updateCardSchedule(doc, {
           startDate: startEl ? startEl.value : doc.startDate,
           endDate: endEl ? endEl.value : doc.endDate
@@ -2161,8 +2177,8 @@
       }
       const stTimeEl = bodyEl.querySelector('#cpm-start-time');
       const enTimeEl = bodyEl.querySelector('#cpm-end-time');
-      if (stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
-      if (enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
+      if (!isResourceRole && stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
+      if (!isResourceRole && enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
       const tagsEl = bodyEl.querySelector('#cpm-tags');
       const schedChkEl = bodyEl.querySelector('#cpm-is-schedule');
       if (tagsEl) {
@@ -2275,6 +2291,7 @@
         if (!confirm(`"${doc.name.replace(/\.md$/i, '')}" 카드를 삭제할까요?`)) return;
         Store.saveStateForUndo();
         if (found.parent && Array.isArray(found.parent.children)) {
+          Store.recordDeletedNode?.(doc);
           found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
         }
         Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);

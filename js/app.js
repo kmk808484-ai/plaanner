@@ -1679,6 +1679,7 @@
           folderSegs: getRelativeFolderPathForItem(deletedId),
           entryName: target.type === 'folder' ? target.name : getLocalFileNameForItem(target)
         });
+        BrainStore.recordDeletedNode?.(found.node || target);
         found.parent.children = found.parent.children.filter((c) => c.id !== deletedId);
       }
       WinManager.getWindow(`md-${deletedId}`)?.close();

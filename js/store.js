@@ -5214,6 +5214,29 @@
     return { files, paraEntities, relations };
   }
 
+  // ================= Delete Linked Google Drive Files (Move to Trash) =================
+  function recordDeletedNode(node) {
+    if (!node) return;
+    const driveIdsToTrash = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.type === 'folder') {
+        (Array.isArray(n.children) ? n.children : []).forEach(walk);
+        return;
+      }
+      if (n.driveDocId) driveIdsToTrash.push(String(n.driveDocId).trim());
+      if (n.driveFile?.id) driveIdsToTrash.push(String(n.driveFile.id).trim());
+    };
+    walk(node);
+
+    const token = global.BrainAuth?.getDriveAccessToken?.();
+    if (token && global.BrainDrive?.trashFile && driveIdsToTrash.length > 0) {
+      Array.from(new Set(driveIdsToTrash)).forEach((fid) => {
+        global.BrainDrive.trashFile(token, fid).catch(() => {});
+      });
+    }
+  }
+
   global.BrainStore = {
     DEFAULT_FIREBASE_CONFIG,
     PARA_ROOTS,
@@ -5328,6 +5351,7 @@
     getPathToNode,
     searchNodes,
     collectDocsInFolder,
+    recordDeletedNode,
     getTheme,
     setTheme
   };

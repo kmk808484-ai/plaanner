@@ -23060,3 +23060,34 @@ body.is-mobile-view .aim-pill-btn {
 .aigs-log-st { font-weight: 800; }
 .aigs-log-row.is-blocked .aigs-log-st { color: #ef4444; }
 .aigs-log-row.is-sent .aigs-log-st { color: #10b981; }
+
+/* ===== Prominent Next Action & Next Step Highlight (Widgets · Projects · Mobile) ===== */
+.sb-next-step-highlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.14);
+  border-left: 3px solid #2563eb;
+  line-height: 1.35;
+  max-width: 100%;
+}
+.sb-next-step-highlight.is-step {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.15);
+  border-left-color: #10b981;
+}
+[data-theme="dark"] .sb-next-step-highlight {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.24);
+  border-left-color: #60a5fa;
+}
+[data-theme="dark"] .sb-next-step-highlight.is-step {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.24);
+  border-left-color: #34d399;
+}

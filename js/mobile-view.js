@@ -494,8 +494,14 @@
   function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false } = {}) {
     const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
     const primaryNa = getPrimaryNextAction(doc);
-    const headline = (opts.nextAction !== false && primaryNa) ? `▶ ${primaryNa}` : cleanTitle;
+    const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc) || null;
+    const role = doc.cardRole || (doc.cardKind === 'task' ? 'T' : 'S');
+    const naPrefix = (role === 'R' || role === 'S') ? '📝 보완: ' : '▶ ';
+    const headline = (opts.nextAction !== false && primaryNa) ? `${naPrefix}${primaryNa}` : cleanTitle;
     const isNaHead = Boolean(opts.nextAction !== false && primaryNa);
+    const nextStepHtml = nextStep
+      ? `<div class="sb-next-step-highlight is-step" style="margin-top:3px;">⏭️ 다음 단계: ${esc(nextStep.nextAction ? `${nextStep.nextAction} (${nextStep.title})` : nextStep.title)}</div>`
+      : '';
     const metaHtml = renderCardMetaPills(doc, opts, todayStr);
     const hierHtml = renderCardHierarchyHtml(doc, opts);
     let snippetHtml = '';
@@ -508,6 +514,7 @@
         <button type="button" class="sbm-chk${doc.completed ? ' is-done' : ''}" data-m-done="${esc(doc.id)}" title="완료">${doc.completed ? '✓' : ''}</button>
         <div class="sbm-item-body" data-m-open="${esc(doc.id)}">
           <div class="sbm-item-head${isNaHead ? ' is-na' : ''}">${esc(headline)}</div>
+          ${nextStepHtml}
           ${metaHtml ? `<div class="sbm-item-sub">${metaHtml}</div>` : ''}
           ${snippetHtml}
           ${hierHtml}
@@ -546,6 +553,9 @@
   }
 
   function buildOrderedProjects(projects) {
+    if (global.BrainViewEngine && typeof global.BrainViewEngine.buildOrderedProjects === 'function') {
+      return global.BrainViewEngine.buildOrderedProjects(projects);
+    }
     const map = new Map(projects.map((p) => [p.id, p]));
     const childrenMap = new Map();
     projects.forEach((p) => {
@@ -841,31 +851,26 @@
         return !(prev && !prev.completed);
       });
     };
-    const coreDocs = filterOutParentsWithChild(
-      allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed && (Store.isCardDateArrived ? Store.isCardDateArrived(d, todayStr) : true))
-    ).slice(0, 3);
-    const todayDocs = filterOutParentsWithChild(allDocs.filter((d) => {
-      if (d.completed || !isInboxDocAllowed(d)) return false;
-      const s = d.startDate || '';
-      const e = d.endDate || '';
-      if (s && e) return todayStr >= s && todayStr <= e;
-      return s === todayStr || e === todayStr;
-    }));
-    const inboxDocs = Store.getUnassignedNodes().filter(isInboxDocAllowed);
-    const toLocalYmd = (ts) => {
-      const n = Number(ts);
-      if (!n || Number.isNaN(n)) return '';
-      const dt = new Date(n);
-      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    };
-    const todayAddedDocs = allDocs
-      .filter((d) => {
-        if (!d || d.name === 'AI_매니저_DB_인덱스.md' || !isInboxDocAllowed(d)) return false;
-        if (d.createdAt) return toLocalYmd(d.createdAt) === todayStr;
-        return d.dailyDate === todayStr;
-      })
-      .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+    const Engine = global.BrainViewEngine;
+    const coreDocs = Engine?.getCoreDocs
+      ? Engine.getCoreDocs(allDocs, todayStr)
+      : filterOutParentsWithChild(
+          allDocs.filter((d) => Boolean(d.isTodayCore) && !d.completed && (Store.isCardDateArrived ? Store.isCardDateArrived(d, todayStr) : true))
+        ).slice(0, 3);
+    const todayDocs = Engine?.getTodayDocs
+      ? Engine.getTodayDocs(allDocs, todayStr)
+      : filterOutParentsWithChild(allDocs.filter((d) => {
+          if (d.completed || !isInboxDocAllowed(d)) return false;
+          const s = d.startDate || '';
+          const e = d.endDate || '';
+          if (s && e) return todayStr >= s && todayStr <= e;
+          return s === todayStr || e === todayStr;
+        }));
+    const inboxDocs = Store.getUnassignedNodes().filter((n) => (Engine?.isInboxAllowedDoc ? Engine.isInboxAllowedDoc(n) : isInboxDocAllowed(n)));
+    const sharedBuckets = Engine?.getInboxPeriodBuckets ? Engine.getInboxPeriodBuckets(allDocs, todayStr) : null;
+    const todayAddedDocs = sharedBuckets ? sharedBuckets.todayAddedDocs : [];
     const activeProjects = Store.getParaEntities('project', { onlyActive: true });
+    const missingPlanDocs = sharedBuckets ? sharedBuckets.missingPlanDocs : [];
     const { out: orderedProjects, map: projMap } = buildOrderedProjects(activeProjects);
 
     const allWikiPages = global.BrainWiki ? global.BrainWiki.getAllPages() : [];
@@ -957,7 +962,9 @@
         `;
       }
       if (mod.id === 'inbox') {
-        const displayInboxDocs = inboxSubTab === 'todayAdded' ? todayAddedDocs : inboxDocs;
+        const displayInboxDocs = inboxSubTab === 'todayAdded'
+          ? todayAddedDocs
+          : (inboxSubTab === 'missingPlan' ? missingPlanDocs : inboxDocs);
         return `
           <section class="sbm-card" data-m-mod="inbox">
             <div class="sbm-card-head">
@@ -971,6 +978,7 @@
             <div class="sbm-wiki-tabs" style="margin-bottom:8px;">
               <button type="button" class="sbm-wiki-tab${inboxSubTab === 'unassigned' ? ' active' : ''}" data-m-inbox-tab="unassigned">📥 미분류 (${inboxDocs.length})</button>
               <button type="button" class="sbm-wiki-tab${inboxSubTab === 'todayAdded' ? ' active' : ''}" data-m-inbox-tab="todayAdded">📝 오늘 추가 (${todayAddedDocs.length})</button>
+              <button type="button" class="sbm-wiki-tab${inboxSubTab === 'missingPlan' ? ' active' : ''}" data-m-inbox-tab="missingPlan">⚡ 계획미지정 (${missingPlanDocs.length})</button>
             </div>
             ${renderOptsPanelHtml('inbox', inboxOpts, [
               { k: 'project', lbl: '프로젝트' }, { k: 'nextAction', lbl: '다음행동' },
@@ -979,7 +987,7 @@
               { k: 'snippet', lbl: '본문요약' }
             ])}
             <div class="sbm-list sbm-scroll-list">
-              ${displayInboxDocs.length ? displayInboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">${inboxSubTab === 'todayAdded' ? '오늘 새로 추가된 메모가 없습니다.' : '수신함이 비어 있습니다.'}</div>`}
+              ${displayInboxDocs.length ? displayInboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">${inboxSubTab === 'todayAdded' ? '오늘 새로 추가된 메모가 없습니다.' : (inboxSubTab === 'missingPlan' ? '프로젝트 내 다음행동·기간 미지정 항목이 없습니다.' : '수신함이 비어 있습니다.')}</div>`}
             </div>
           </section>
         `;
