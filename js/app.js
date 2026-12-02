@@ -132,9 +132,22 @@
     openLocalFolderModal();
   });
 
-  $('btn-more-drive-sync')?.addEventListener('click', () => {
+  $('btn-more-drive-export')?.addEventListener('click', () => {
     closeMoreMenu();
-    $('btn-drive-sync')?.click();
+    if (!BrainAuth.isConfigComplete(state.settings.firebaseConfig) || !isOwnerAuthenticated()) {
+      openAuthModal();
+      return;
+    }
+    syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true });
+  });
+
+  $('btn-more-drive-import')?.addEventListener('click', () => {
+    closeMoreMenu();
+    if (!BrainAuth.isConfigComplete(state.settings.firebaseConfig) || !isOwnerAuthenticated()) {
+      openAuthModal();
+      return;
+    }
+    syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true });
   });
 
   $('btn-more-local-bridge')?.addEventListener('click', () => {
@@ -2991,6 +3004,7 @@
     normalizeParaWorkspace();
     saveAndRender();
     if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
+    if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
   }
 
   function updateVaultModalUI() {
@@ -3190,35 +3204,54 @@
     );
   });
 
-  $('btn-export-json').addEventListener('click', () => {
+  function exportBackupJsonFile() {
     const payload = buildFullBackupPayload();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `second-brain-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const now = new Date();
+    const ymd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    a.download = `second-brain-backup-${ymd}.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('⬇️ 전체 백업 JSON 파일(파일·PARA·관계·일정 포함, API 키 제외)이 다운로드되었습니다.');
-  });
+  }
+
+  function importBackupJsonFile(file) {
+    if (!file) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          await applyBackupPayload(parsed, { reasonLabel: `JSON 가져오기 전 (${file.name})` });
+          await renderBackupSnapshotList();
+          if (elSettingsModal && elSettingsModal.style.display === 'flex') closeSettingsModal();
+          showToast('⬆️ 가져오기 전 안전 스냅샷을 저장하고 데이터를 복원했습니다.');
+          resolve(true);
+        } catch (err) {
+          showToast(`복원 실패: ${err.message}`);
+          resolve(false);
+        }
+      };
+      reader.onerror = () => {
+        showToast('복원 실패: 백업 파일을 읽지 못했습니다.');
+        resolve(false);
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  $('btn-export-json').addEventListener('click', exportBackupJsonFile);
 
   $('btn-import-json').addEventListener('click', () => $('import-file-input').click());
-  $('import-file-input').addEventListener('change', (e) => {
+  $('import-file-input').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        await applyBackupPayload(parsed, { reasonLabel: `JSON 가져오기 전 (${file.name})` });
-        await renderBackupSnapshotList();
-        closeSettingsModal();
-        showToast('⬆️ 가져오기 전 안전 스냅샷을 저장하고 데이터를 복원했습니다.');
-      } catch (err) {
-        showToast(`복원 실패: ${err.message}`);
-      }
-    };
-    reader.readAsText(file, 'utf-8');
+    await importBackupJsonFile(file);
     e.target.value = '';
   });
 
@@ -3607,11 +3640,18 @@
       card.classList.add('unlocked');
       titleEl.textContent = `🔓 본인 인증 완료 (${user.email})`;
       subEl.textContent = hasDrive
-        ? 'Google Drive(내 드라이브 / SecondBrainOS 폴더)에 메모·HTML·MD·이미지·PDF·PPT가 자동 동기화됩니다.'
-        : '로그인되어 있으나 Google Drive 토큰이 만료/미연결 상태입니다. 아래 [지금 동기화] 또는 다시 로그인을 눌러 연결하세요.';
+        ? 'Google Drive(내 드라이브 / SecondBrainOS 폴더)에 메모·HTML·MD·이미지·PDF·PPT가 동기화되며, 하루 1회 일일 백업(7일 보관)이 자동 실행됩니다.'
+        : '로그인되어 있으나 Google Drive 토큰이 만료/미연결 상태입니다. 아래 [내보내기 / 받아오기] 또는 다시 로그인을 눌러 연결하세요.';
       btnSignIn.style.display = hasDrive ? 'none' : (isFile ? 'none' : 'flex');
       btnSignIn.disabled = !hasConfig;
       if (driveActions) driveActions.style.display = 'flex';
+      const bakHint = $('auth-drive-backup-hint');
+      if (bakHint && BrainDrive?.getDailyBackupMarker) {
+        const lastDate = BrainDrive.getDailyBackupMarker(user.email || '');
+        bakHint.innerHTML = lastDate
+          ? `📅 <b>일일 자동 백업</b>: 최근 백업 <b>${escapeHtml(lastDate)}</b> · <code>SecondBrainOS/backups</code> 폴더에 1일 1회 저장, 7일 경과분 자동 삭제`
+          : `📅 <b>일일 자동 백업</b>: 하루 1회 <code>SecondBrainOS/backups/second-brain-backup-YYYY-MM-DD.json</code>으로 자동 저장되며, 7일이 지난 백업본은 자동 삭제됩니다.`;
+      }
       btnSignOut.style.display = 'block';
     } else if (user) {
       card.classList.add('denied');
@@ -3696,6 +3736,11 @@
     login: () => performGoogleLoginFlow(false),
     logout: () => logoutAndLockOS(),
     syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
+    exportDrive: () => syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true }),
+    importDrive: () => syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true }),
+    runDriveDailyBackup: () => syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true }),
+    exportBackupJson: () => exportBackupJsonFile(),
+    importBackupJsonFile: (file) => importBackupJsonFile(file),
     getFirebaseConfig: () => state.settings.firebaseConfig || {}
   };
 
@@ -5176,7 +5221,17 @@
       clearSelectionView();
     }
     if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
+    if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
     return true;
+  }
+
+  async function runDailyDriveBackupSafe(token, payload, userEmail, { force = false } = {}) {
+    if (!BrainDrive || typeof BrainDrive.ensureDailyBackup !== 'function') return null;
+    try {
+      return await BrainDrive.ensureDailyBackup(token, payload, userEmail, { force });
+    } catch (_) {
+      return null;
+    }
   }
 
   async function syncWithDrive({ mode = 'manual', interactive = false, showSuccessToast = false } = {}) {
@@ -5211,6 +5266,66 @@
     updateDriveStatusUI();
 
     try {
+      if (mode === 'daily-backup') {
+        const payload = buildCloudPayload();
+        const bak = await BrainDrive.ensureDailyBackup(token, payload, userEmail, { force: true });
+        driveSyncStatus = 'synced';
+        const delTxt = bak?.deletedCount > 0 ? ` · 7일 경과 ${bak.deletedCount}개 삭제` : '';
+        if (showSuccessToast) showToast(`🗓️ 드라이브 일일 백업 완료 (${bak?.fileName || '오늘'}${delTxt})`);
+        return true;
+      }
+
+      if (mode === 'export') {
+        const payload = buildCloudPayload();
+        payload.updatedAt = Date.now();
+        const uploaded = await BrainDrive.uploadDatabase(token, payload, localMeta.driveDbFileId, userEmail);
+        setSyncMeta({
+          updatedAt: payload.updatedAt,
+          lastSyncedAt: Date.now(),
+          driveDbFileId: uploaded.fileId,
+          hasUserEdits: true
+        });
+        const bak = await runDailyDriveBackupSafe(token, payload, userEmail, { force: true });
+        hasSyncedDriveThisSession = true;
+        driveSyncStatus = 'synced';
+        if (showSuccessToast) {
+          const delTxt = bak?.deletedCount > 0 ? ` · 7일 경과 백업 ${bak.deletedCount}개 삭제` : '';
+          const bakTxt = bak?.fileName ? ` (일일 백업: ${bak.fileName}${delTxt})` : '';
+          showToast(`☁️⬆️ Google Drive로 DB 내보내기 완료${bakTxt}`);
+        }
+        return true;
+      }
+
+      if (mode === 'pull') {
+        const cloud = await BrainDrive.downloadDatabase(token, userEmail);
+        if (!cloud.exists || !cloud.data || !cloud.data.fileSystem) {
+          driveSyncStatus = 'synced';
+          if (showSuccessToast) showToast('⚠️ Google Drive에 저장된 DB가 없습니다. 먼저 [내보내기]를 진행해 주세요.');
+          return false;
+        }
+        if (BrainBackup) {
+          try {
+            await BrainBackup.saveSnapshot({
+              kind: 'pre-import',
+              label: 'Drive 받아오기 직전 안전 스냅샷',
+              userEmail: getActiveUserEmail() || 'guest',
+              payload: buildFullBackupPayload()
+            });
+          } catch (_) {}
+        }
+        applyCloudPayload(cloud.data, cloud.fileId);
+        const scanResult = await syncDriveFolderContents(token, userEmail, {
+          removeDefaultWelcomeIfImported: false
+        });
+        hasSyncedDriveThisSession = true;
+        driveSyncStatus = 'synced';
+        if (showSuccessToast) {
+          const extra = scanResult.importedCount > 0 ? ` (+ 새 파일 ${scanResult.importedCount}개)` : '';
+          showToast(`☁️⬇️ Google Drive 서버에서 최신 DB를 받아왔습니다.${extra}`);
+        }
+        return true;
+      }
+
       if (mode === 'push') {
         const payload = buildCloudPayload();
         const uploaded = await BrainDrive.uploadDatabase(token, payload, localMeta.driveDbFileId, userEmail);
@@ -5220,6 +5335,7 @@
           driveDbFileId: uploaded.fileId,
           hasUserEdits: true
         });
+        await runDailyDriveBackupSafe(token, payload, userEmail, { force: false });
         hasSyncedDriveThisSession = true;
         driveSyncStatus = 'synced';
         if (showSuccessToast) showToast('☁️ Google Drive(SecondBrainOS)에 저장되었습니다.');
@@ -5286,6 +5402,9 @@
           hasUserEdits: true
         });
       }
+
+      // 하루 1회 자동 일일 백업(SecondBrainOS/backups) 및 7일 경과 백업 자동 삭제
+      await runDailyDriveBackupSafe(token, buildCloudPayload(), userEmail, { force: false });
 
       hasSyncedDriveThisSession = true;
       driveSyncStatus = 'synced';
@@ -7043,15 +7162,7 @@
   });
 
   $('btn-drive-sync').addEventListener('click', () => {
-    if (!BrainAuth.isConfigComplete(state.settings.firebaseConfig) || !isOwnerAuthenticated()) {
-      openAuthModal();
-      return;
-    }
-    if (driveSyncStatus === 'error' && lastDriveErrorCode === 'API_DISABLED') {
-      openAuthModal();
-      return;
-    }
-    syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true });
+    openAuthModal();
   });
 
   $('btn-reset-firebase-default').addEventListener('click', async () => {
@@ -7070,8 +7181,18 @@
     showToast('🧹 Firebase 설정이 초기화되었습니다. 본인 Firebase 프로젝트 정보를 입력해 주세요.');
   });
 
-  $('btn-auth-drive-sync').addEventListener('click', () => {
-    syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true });
+  $('btn-auth-drive-export')?.addEventListener('click', () => {
+    if (!confirm('현재 기기의 DB를 Google Drive(second-brain-db.json)로 내보내 덮어쓸까요?\n(오늘 날짜의 일일 백업본도 함께 저장되고 7일 지난 백업은 자동 정리됩니다.)')) return;
+    syncWithDrive({ mode: 'export', interactive: true, showSuccessToast: true });
+  });
+
+  $('btn-auth-drive-import')?.addEventListener('click', () => {
+    if (!confirm('Google Drive 서버의 최신 DB를 이 기기로 받아올까요?\n(현재 기기 상태는 직전에 안전 스냅샷으로 자동 백업됩니다.)')) return;
+    syncWithDrive({ mode: 'pull', interactive: true, showSuccessToast: true });
+  });
+
+  $('btn-auth-drive-daily-backup')?.addEventListener('click', () => {
+    syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true });
   });
 
   $('btn-auth-open-drive-folder').addEventListener('click', async () => {

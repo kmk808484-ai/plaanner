@@ -272,6 +272,7 @@
   // ---- UI State ----
   let activeTab = 'all'; // 'all' | moduleId
   let layoutEditorOpen = false;
+  let backupPanelOpen = false;
   let mobileActive = false;
   let openOptsPanel = ''; // '' | 'top3' | 'today' | 'inbox' | 'projects'
   let mdSearchQuery = '';
@@ -1147,10 +1148,41 @@
           <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
             ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
           </button>
+          <button type="button" class="sbm-top-btn${backupPanelOpen ? ' active' : ''}" id="sbm-toggle-backup" title="백업 파일 내보내기·불러오기 및 Drive 동기화">💾 백업</button>
           <button type="button" class="sbm-top-btn${layoutEditorOpen ? ' active' : ''}" id="sbm-toggle-layout">⚙️ 배치</button>
           <button type="button" class="sbm-top-btn" id="sbm-switch-desktop">🖥️ PC</button>
         </div>
       </header>
+
+      ${backupPanelOpen ? `
+        <div class="sbm-layout-editor" id="sbm-backup-panel">
+          <div class="sbm-le-head">
+            <strong>💾 백업 파일 &amp; Drive DB 동기화</strong>
+            <button type="button" class="sbm-mini-btn" id="sbm-backup-close">✕ 닫기</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
+            <div>
+              <div style="font-size:12px; font-weight:700; margin-bottom:6px; opacity:0.85;">📁 로컬 백업 파일 (JSON)</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="sbm-btn is-primary" id="sbm-export-json" style="flex:1; min-width:130px;">⬇️ 백업 파일 내보내기</button>
+                <button type="button" class="sbm-btn" id="sbm-import-json" style="flex:1; min-width:130px;">⬆️ 백업 파일 불러오기</button>
+                <input type="file" id="sbm-import-json-input" accept=".json,application/json" style="display:none;">
+              </div>
+            </div>
+            <div style="border-top:1px solid var(--border, rgba(148,163,184,0.25)); padding-top:8px;">
+              <div style="font-size:12px; font-weight:700; margin-bottom:6px; opacity:0.85;">☁️ Google Drive DB 동기화 (내보내기 / 받아오기 구분)</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="sbm-btn" id="sbm-drive-export" style="flex:1; min-width:130px;">☁️⬆️ 드라이브로 내보내기</button>
+                <button type="button" class="sbm-btn is-primary" id="sbm-drive-import" style="flex:1; min-width:130px;">☁️⬇️ 서버에서 받아오기</button>
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; flex-wrap:wrap;">
+                <span style="font-size:11px; opacity:0.78;">📅 하루 1회 자동 일일 백업 · 7일 경과분 자동 삭제${signedInEmail && global.BrainDrive?.getDailyBackupMarker?.(signedInEmail) ? ` (최근: ${esc(global.BrainDrive.getDailyBackupMarker(signedInEmail))})` : ''}</span>
+                <button type="button" class="sbm-mini-btn" id="sbm-drive-daily-bak">🗓️ 일일 백업</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
 
       ${isInApp ? `
         <div class="sbm-auth-banner is-warn">
@@ -1257,8 +1289,61 @@
         openMobileAuthModal();
       }
     });
+    shell.querySelector('#sbm-toggle-backup')?.addEventListener('click', () => {
+      backupPanelOpen = !backupPanelOpen;
+      if (backupPanelOpen) layoutEditorOpen = false;
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-backup-close')?.addEventListener('click', () => {
+      backupPanelOpen = false;
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-export-json')?.addEventListener('click', () => {
+      if (global.BrainAppAuth?.exportBackupJson) {
+        global.BrainAppAuth.exportBackupJson();
+      } else {
+        document.getElementById('btn-export-json')?.click();
+      }
+    });
+    shell.querySelector('#sbm-import-json')?.addEventListener('click', () => {
+      shell.querySelector('#sbm-import-json-input')?.click();
+    });
+    shell.querySelector('#sbm-import-json-input')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (global.BrainAppAuth?.importBackupJsonFile) {
+        await global.BrainAppAuth.importBackupJsonFile(file);
+      }
+      e.target.value = '';
+      backupPanelOpen = false;
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-drive-export')?.addEventListener('click', () => {
+      if (!authUser) {
+        openMobileAuthModal();
+        return;
+      }
+      if (!confirm('현재 모바일 기기의 DB를 Google Drive로 내보내 덮어쓸까요?\n(오늘자 일일 백업도 함께 저장되고 7일 지난 백업은 자동 삭제됩니다.)')) return;
+      global.BrainAppAuth?.exportDrive?.();
+    });
+    shell.querySelector('#sbm-drive-import')?.addEventListener('click', () => {
+      if (!authUser) {
+        openMobileAuthModal();
+        return;
+      }
+      if (!confirm('Google Drive 서버의 최신 DB를 이 모바일 기기로 받아올까요?\n(현재 상태는 직전에 안전 스냅샷으로 자동 백업됩니다.)')) return;
+      global.BrainAppAuth?.importDrive?.();
+    });
+    shell.querySelector('#sbm-drive-daily-bak')?.addEventListener('click', () => {
+      if (!authUser) {
+        openMobileAuthModal();
+        return;
+      }
+      global.BrainAppAuth?.runDriveDailyBackup?.();
+    });
     shell.querySelector('#sbm-toggle-layout')?.addEventListener('click', () => {
       layoutEditorOpen = !layoutEditorOpen;
+      if (layoutEditorOpen) backupPanelOpen = false;
       renderMobileShell();
     });
     shell.querySelector('#sbm-ai-antilate-btn')?.addEventListener('click', () => {
