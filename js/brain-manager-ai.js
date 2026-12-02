@@ -288,7 +288,7 @@
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents,
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.3, maxOutputTokens: 8192 }
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -343,10 +343,250 @@
   let apiHistory = [];
   let showSettingsBar = false;
   let isBusy = false;
+  let busyStatusText = '';
+
+  const CLASSIFY_OPS = new Set([
+    'assign_para', 'assign_project', 'assign_area', 'assign_resource',
+    'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'
+  ]);
+  const DELETE_OPS = new Set(['delete_doc', 'delete_task', 'remove_doc', 'remove_task', 'delete']);
+
+  function isClassificationAction(act) {
+    const op = String(act?.op || '').trim().toLowerCase();
+    return CLASSIFY_OPS.has(op) || DELETE_OPS.has(op);
+  }
+
+  function isClassificationProposal(prop) {
+    if (!prop || !Array.isArray(prop.actions) || prop.actions.length === 0) return false;
+    return prop.actions.some(isClassificationAction);
+  }
+
+  function getActionCategoryKey(act) {
+    const op = String(act?.op || '').trim().toLowerCase();
+    if (DELETE_OPS.has(op)) return 'delete';
+    if (op === 'assign_area') return 'area';
+    if (op === 'assign_resource' || op === 'link_resource') return 'resource';
+    if (act?.areaName || act?.areaId) return 'area';
+    if (act?.resourceName || act?.resourceId) return 'resource';
+    const raw = String(act?.paraType || '').trim().toLowerCase();
+    if (raw === 'area' || raw === 'areas' || raw === 'a' || raw.includes('영역')) return 'area';
+    if (raw === 'resource' || raw === 'resources' || raw === 'r' || raw === 's' || raw.includes('자료') || raw.includes('리소스')) return 'resource';
+    if (raw === 'archive' || raw === 'archives' || raw.includes('보관') || raw.includes('아카이브')) return 'archive';
+    return 'project';
+  }
+
+  function getActionTargetName(act) {
+    return String(act?.paraName || act?.projectName || act?.areaName || act?.resourceName || act?.targetName || '').trim();
+  }
+
+  function normalizeActionForDraft(act) {
+    if (!act || typeof act !== 'object') return act;
+    const copy = { ...act };
+    if (typeof copy._checked !== 'boolean') copy._checked = !copy._fallback;
+    if (isClassificationAction(copy)) {
+      const cat = getActionCategoryKey(copy);
+      if (cat === 'delete') {
+        copy.op = 'delete_doc';
+      } else {
+        copy.op = 'assign_para';
+        copy.paraType = cat;
+        copy.paraName = getActionTargetName(copy);
+      }
+      if (!copy._origCaptured) {
+        copy._origCaptured = true;
+        copy._origCat = cat;
+        copy._origTarget = copy.paraName || '';
+      }
+    }
+    return copy;
+  }
+
+  function isInboxClassifyRequest(promptText) {
+    const t = String(promptText || '').trim();
+    if (!t) return false;
+    // 단순 개수 질문만 하는 경우는 제외하고, 실제 분류·정리·초안·삭제 요청일 때 병렬 배치 가동
+    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox)/i.test(t);
+    const hasActionWord = /(정리|분류|배정|초안|전수|일괄|삭제|처리)/i.test(t);
+    return hasInboxWord && hasActionWord;
+  }
+
+  async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey }) {
+    const Store = global.BrainStore;
+    const allInbox = Store.getUnassignedNodes()
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+    if (allInbox.length === 0) return null;
+
+    const projects = Store.getParaEntities('project', { onlyActive: true }).map((p) => `${p.id}|${p.name}`);
+    const areas = Store.getParaEntities('area', { onlyActive: true }).map((a) => `${a.id}|${a.name}`);
+    const resources = Store.getParaEntities('resource', { onlyActive: true }).map((r) => `${r.id}|${r.name}`);
+    const indexDoc = findIndexDoc();
+    const memorySec = indexDoc ? extractMemorySection(indexDoc.summary || '') : '';
+
+    const CHUNK_SIZE = 15;
+    const chunks = [];
+    for (let i = 0; i < allInbox.length; i += CHUNK_SIZE) {
+      chunks.push(allInbox.slice(i, i + CHUNK_SIZE));
+    }
+
+    let completedChunks = 0;
+    busyStatusText = `⏳ 병렬 배치로 수신함 전체 ${allInbox.length}건 분류 중 (0/${chunks.length} 배치)...`;
+    renderModalUi();
+
+    const runOneChunk = async (chunkDocs, chunkIdx) => {
+      const itemsText = chunkDocs.map((d) => {
+        const title = String(d.name || '').replace(/\.md$/i, '').trim();
+        const role = Store.getCardRole(d);
+        const snip = String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+        return `- ${d.id}|${title}|${role}|${snip || '-'}`;
+      }).join('\n');
+
+      const batchSysPrompt = [
+        '당신은 Second Brain OS의 수신함 전수 분류 엔진입니다.',
+        `이번 배치(${chunkIdx + 1}/${chunks.length})에는 정확히 ${chunkDocs.length}개의 수신함 항목이 있습니다.`,
+        `반드시 아래 ${chunkDocs.length}개 항목을 **단 1개도 빠뜨리지 말고 전부** actions 배열에 담아 응답하세요.`,
+        '',
+        '규칙:',
+        '- 테스트 메모·빈 메모·불필요한 임시 스크린샷은 `delete_doc`으로 처리하세요.',
+        '- 나머지 모든 항목은 성격에 맞게 `assign_para`로 `project`(프로젝트), `area`(영역), `resource`(자료), `archive`(보관함) 중 하나로 분류하세요.',
+        '- 가능하면 아래 기존 프로젝트/영역/자료 목록의 정확한 이름과 `paraId`를 사용하세요. 마땅한 항목이 없으면 적절한 새 `paraName`을 지정하세요.',
+        '- 절대 `create_task`를 쓰지 마세요.',
+        '',
+        '=== 기존 프로젝트 (id|이름) ===',
+        projects.join('\n') || '없음',
+        '=== 기존 영역 (id|이름) ===',
+        areas.join('\n') || '없음',
+        '=== 기존 자료 (id|이름) ===',
+        resources.join('\n') || '없음',
+        memorySec ? `\n${memorySec}` : '',
+        '',
+        '허용 스키마:',
+        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource|archive", "paraId": "기존ID또는빈문자", "paraName": "대상명" }',
+        '- { "op": "delete_doc", "docId": "ID", "docTitle": "제목", "reason": "삭제사유" }',
+        '',
+        '반드시 순수 JSON으로만 응답: { "actions": [ ... ] }'
+      ].join('\n');
+
+      const batchUserMsg = [
+        `사용자 요청: ${userPrompt}`,
+        '',
+        `=== 분류 대상 수신함 항목 (${chunkDocs.length}건, 전부 빠짐없이 처리 필수) ===`,
+        itemsText
+      ].join('\n');
+
+      const msgs = [{ role: 'user', content: batchUserMsg }];
+      const raw = global.AIGuard?.send
+        ? await global.AIGuard.send({
+            provider,
+            model,
+            apiKey,
+            query: batchUserMsg,
+            systemPrompt: batchSysPrompt,
+            messages: msgs,
+            candidateCards: [],
+            maxCards: 10,
+            temperature: 0.2,
+            kind: 'ai'
+          })
+        : await callSmartLLM({ provider, model, apiKey, systemPrompt: batchSysPrompt, messages: msgs });
+
+      completedChunks += 1;
+      busyStatusText = `⏳ 병렬 배치로 수신함 전체 ${allInbox.length}건 분류 중 (${completedChunks}/${chunks.length} 배치 완료)...`;
+      renderModalUi();
+
+      const parsed = extractJsonBlock(raw);
+      return Array.isArray(parsed?.actions) ? parsed.actions : (Array.isArray(parsed?.proposals?.[0]?.actions) ? parsed.proposals[0].actions : []);
+    };
+
+    // 최대 4개 배치 병렬 실행
+    const results = new Array(chunks.length);
+    let nextIdx = 0;
+    const workerCount = Math.min(4, chunks.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIdx < chunks.length) {
+        const cur = nextIdx++;
+        try {
+          results[cur] = await runOneChunk(chunks[cur], cur);
+        } catch (_) {
+          results[cur] = [];
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    // 결과 병합 + 누락 항목 0건 보장(미응답 항목은 체크 해제 상태로 폼에 포함)
+    const merged = [];
+    const seenDocIds = new Set();
+    const inboxById = new Map(allInbox.map((d) => [d.id, d]));
+
+    for (const arr of results) {
+      for (const rawAct of (arr || [])) {
+        if (!rawAct || !rawAct.op) continue;
+        const norm = normalizeActionForDraft(rawAct);
+        const did = String(norm.docId || '').trim();
+        if (did && seenDocIds.has(did)) continue;
+        if (did && inboxById.has(did)) {
+          seenDocIds.add(did);
+          if (!norm.docTitle) norm.docTitle = String(inboxById.get(did).name || '').replace(/\.md$/i, '');
+        }
+        merged.push(norm);
+      }
+    }
+
+    let missedCount = 0;
+    for (const d of allInbox) {
+      if (!seenDocIds.has(d.id)) {
+        missedCount += 1;
+        merged.push(normalizeActionForDraft({
+          op: 'assign_para',
+          docId: d.id,
+          docTitle: String(d.name || '').replace(/\.md$/i, ''),
+          paraType: 'resource',
+          paraId: '',
+          paraName: '',
+          _checked: false,
+          _fallback: true
+        }));
+      }
+    }
+
+    const cnt = { project: 0, area: 0, resource: 0, archive: 0, delete: 0 };
+    merged.forEach((a) => {
+      const k = getActionCategoryKey(a);
+      if (cnt[k] !== undefined) cnt[k] += 1;
+    });
+
+    const summaryLine = `총 ${allInbox.length}건 전수 분석 (${chunks.length}개 병렬 배치) — 프로젝트 ${cnt.project} · 영역 ${cnt.area} · 자료 ${cnt.resource} · 보관 ${cnt.archive} · 삭제 ${cnt.delete}${missedCount > 0 ? ` (미분류 보류 ${missedCount}건)` : ''}`;
+    const prop = {
+      id: `prop_${Date.now()}_batch`,
+      badge: `분류 초안 (${allInbox.length}건)`,
+      title: `수신함 전체(${allInbox.length}건) 분류 초안 — 체크박스 확인·수정 후 실행`,
+      summary: summaryLine,
+      reason: '병렬 배치 처리로 수신함 전체 항목을 누락 없이 불러왔습니다. 체크박스·분류 유형·대상을 바꾼 뒤 바로 실행하거나 수정 내용으로 AI에게 재요청할 수 있습니다.',
+      actions: merged,
+      status: 'pending',
+      logs: []
+    };
+
+    apiHistory.push({ role: 'user', content: userPrompt });
+    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: summaryLine, proposals: [{ title: prop.title, summary: summaryLine }] }) });
+    if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
+
+    return {
+      reply: `수신함 전체 ${allInbox.length}건을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 체크박스나 프로젝트·영역·자료 분류를 수정한 뒤 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
+      proposals: [prop]
+    };
+  }
 
   async function requestProposals(userPrompt, { provider, model, apiKey }) {
     const Store = global.BrainStore;
     const isStrict = Boolean(global.AIGuard?.loadConfig?.()?.strictMode);
+
+    // 수신함 전수 분류/정리 요청 시 병렬 배치 엔진으로 누락 없이 전체 처리
+    if (!isStrict && Store && isInboxClassifyRequest(userPrompt)) {
+      const batchRes = await requestInboxBatchClassification(userPrompt, { provider, model, apiKey });
+      if (batchRes) return batchRes;
+    }
+
     const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [];
     const activeAreas = Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [];
     const allDocs = Store?.collectAllNodes
@@ -442,7 +682,7 @@
       title: p.title || '실행 계획',
       summary: p.summary || '',
       reason: p.reason || '',
-      actions: Array.isArray(p.actions) ? p.actions : [],
+      actions: (Array.isArray(p.actions) ? p.actions : []).map(normalizeActionForDraft),
       status: 'pending',
       logs: []
     }));
@@ -830,9 +1070,147 @@
     return a.op;
   }
 
+  const DRAFT_GROUPS = [
+    { key: 'project', icon: '🚀', label: '프로젝트', color: '#3b82f6' },
+    { key: 'area', icon: '🧭', label: '영역', color: '#10b981' },
+    { key: 'resource', icon: '📚', label: '자료', color: '#8b5cf6' },
+    { key: 'archive', icon: '📦', label: '보관함', color: '#64748b' },
+    { key: 'delete', icon: '🗑️', label: '삭제', color: '#ef4444' }
+  ];
+
+  function renderClassificationDraftForm(msg, prop) {
+    const Store = global.BrainStore;
+    const entitiesByType = {
+      project: Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [],
+      area: Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [],
+      resource: Store?.getParaEntities ? Store.getParaEntities('resource', { onlyActive: true }) : []
+    };
+
+    const grouped = { project: [], area: [], resource: [], archive: [], delete: [] };
+    const otherActions = [];
+    let checkedTotal = 0;
+
+    prop.actions.forEach((act, idx) => {
+      if (!act) return;
+      if (isClassificationAction(act)) {
+        const cat = getActionCategoryKey(act);
+        if (act._checked !== false) checkedTotal += 1;
+        (grouped[cat] || grouped.project).push({ act, idx });
+      } else {
+        if (act._checked !== false) checkedTotal += 1;
+        otherActions.push({ act, idx });
+      }
+    });
+
+    const catLabelMap = { project: '프로젝트', area: '영역', resource: '자료', archive: '보관함', delete: '삭제' };
+
+    const renderGroup = (g) => {
+      const items = grouped[g.key] || [];
+      if (items.length === 0) return '';
+      const checkedInGroup = items.filter((it) => it.act._checked !== false).length;
+      const allInGroupChecked = checkedInGroup === items.length;
+      return `
+        <div class="aim-draft-group" style="margin-top:8px; border:1px solid var(--border, rgba(148,163,184,0.28)); border-radius:10px; overflow:hidden;">
+          <div class="aim-draft-group-head" style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:rgba(148,163,184,0.1); border-left:3px solid ${g.color};">
+            <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:800; cursor:pointer; margin:0;">
+              <input type="checkbox" data-draft-grp-chk="${esc(msg.id)}::${esc(prop.id)}::${g.key}"${allInGroupChecked ? ' checked' : ''}>
+              <span>${g.icon} ${g.label} (${checkedInGroup}/${items.length}건)</span>
+            </label>
+          </div>
+          <div class="aim-draft-rows" style="display:flex; flex-direction:column;">
+            ${items.map(({ act, idx }) => {
+              const checked = act._checked !== false;
+              const title = String(act.docTitle || act.title || act.docId || '제목 없음').replace(/\.md$/i, '');
+              const curTarget = getActionTargetName(act);
+              const list = entitiesByType[g.key] || [];
+              const hasInList = curTarget && list.some((e) => String(e.name || '').trim().toLowerCase() === curTarget.toLowerCase());
+              const isModified = act._origCaptured && (act._origCat !== g.key || (g.key !== 'delete' && g.key !== 'archive' && String(act._origTarget || '') !== curTarget));
+              return `
+                <div class="aim-draft-row" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 10px; border-top:1px solid rgba(148,163,184,0.14); opacity:${checked ? '1' : '0.48'}; background:${isModified ? 'rgba(59,130,246,0.06)' : 'transparent'};">
+                  <label style="display:flex; align-items:center; gap:6px; flex:1 1 170px; min-width:140px; cursor:pointer; margin:0;">
+                    <input type="checkbox" data-draft-chk="${esc(msg.id)}::${esc(prop.id)}::${idx}"${checked ? ' checked' : ''}>
+                    <span style="font-size:12.5px; font-weight:600; word-break:break-word;">${esc(title)}${act._fallback ? ' <small style="color:#f59e0b;">(직접 선택)</small>' : ''}${isModified ? ' <small style="color:#3b82f6;">(수정됨)</small>' : ''}</span>
+                  </label>
+                  <div style="display:flex; align-items:center; gap:5px; flex:1 1 200px; flex-wrap:wrap;">
+                    <select class="aim-draft-sel" data-draft-type="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
+                      ${DRAFT_GROUPS.map((opt) => `<option value="${opt.key}"${opt.key === g.key ? ' selected' : ''}>${opt.icon} ${opt.label}</option>`).join('')}
+                    </select>
+                    ${(g.key === 'project' || g.key === 'area' || g.key === 'resource') ? `
+                      <select class="aim-draft-sel" data-draft-target="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="flex:1; min-width:120px; max-width:210px; font-size:12px; padding:3px 6px; border-radius:6px; border:1px solid var(--border, rgba(148,163,184,0.35)); background:var(--surface, #fff); color:var(--text-primary, inherit);">
+                        <option value="">-- ${catLabelMap[g.key]} 선택 --</option>
+                        ${curTarget && !hasInList ? `<option value="${esc(curTarget)}" selected>✨ ${esc(curTarget)} (신규 생성)</option>` : ''}
+                        ${list.map((e) => {
+                          const sel = curTarget && String(e.name || '').trim().toLowerCase() === curTarget.toLowerCase();
+                          return `<option value="${esc(e.name)}"${sel ? ' selected' : ''}>${esc(e.name)}</option>`;
+                        }).join('')}
+                        <option value="__CUSTOM__">✏️ 새 이름 직접 입력...</option>
+                      </select>
+                    ` : (g.key === 'delete' && act.reason ? `<span style="font-size:11px; opacity:0.75;">(${esc(act.reason)})</span>` : '')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    return `
+      <div class="aim-draft-wrap" style="margin-top:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:6px 8px; border-radius:8px; background:rgba(59,130,246,0.08); font-size:12px;">
+          <div><b>선택됨 ${checkedTotal} / ${prop.actions.length}건</b> · 체크박스·유형·대상을 자유롭게 바꿀 수 있어요</div>
+          <div style="display:flex; gap:4px; flex-wrap:wrap;">
+            <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::all" style="font-size:11px; padding:3px 7px;">☑️ 전체선택</button>
+            <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::none" style="font-size:11px; padding:3px 7px;">☐ 전체해제</button>
+            ${grouped.delete.length > 0 ? `<button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::nodelete" style="font-size:11px; padding:3px 7px;">🛡️ 삭제만 해제</button>` : ''}
+          </div>
+        </div>
+        <div style="max-height:360px; overflow-y:auto; padding-right:2px;">
+          ${DRAFT_GROUPS.map(renderGroup).join('')}
+          ${otherActions.length > 0 ? `
+            <div class="aim-prop-actions-list" style="margin-top:8px;">
+              ${otherActions.map(({ act }) => `<span class="aim-act-pill">${esc(formatActionPill(act))}</span>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildReRequestPromptFromDraft(prop) {
+    const catNames = { project: '프로젝트', area: '영역', resource: '자료', archive: '보관함', delete: '삭제' };
+    const changes = [];
+    const unchecked = [];
+    (prop.actions || []).forEach((act) => {
+      if (!act || !isClassificationAction(act)) return;
+      const title = String(act.docTitle || act.title || act.docId || '').replace(/\.md$/i, '');
+      const curCat = getActionCategoryKey(act);
+      const curTarget = getActionTargetName(act);
+      if (act._checked === false) {
+        unchecked.push(`"${title}"`);
+      } else if (act._origCaptured && (act._origCat !== curCat || (curCat !== 'delete' && curCat !== 'archive' && String(act._origTarget || '') !== curTarget))) {
+        const before = act._origCat === 'delete' ? '삭제' : `${catNames[act._origCat] || act._origCat}(${act._origTarget || '-'})`;
+        const after = curCat === 'delete' ? '삭제' : `${catNames[curCat] || curCat}(${curTarget || '-'})`;
+        changes.push(`- "${title}": ${before} → ${after}`);
+      }
+    });
+    const parts = ['방금 제시한 수신함 분류 초안을 아래와 같이 수정했습니다. 이 기준을 학습 메모에도 반영하고 수정된 기준으로 분류 초안을 다시 작성해줘:'];
+    if (changes.length > 0) {
+      parts.push('\n[분류 변경 항목]', ...changes.slice(0, 30));
+    }
+    if (unchecked.length > 0) {
+      parts.push(`\n[체크 해제(보류/제외) 항목 ${unchecked.length}건]: ${unchecked.slice(0, 20).join(', ')}${unchecked.length > 20 ? ' 외' : ''}`);
+    }
+    if (changes.length === 0 && unchecked.length === 0) {
+      parts.push('\n(아직 수정한 항목은 없으며, 더 정교한 프로젝트·영역·자료 분류 초안으로 다시 정리해줘.)');
+    }
+    return parts.join('\n');
+  }
+
   let modalEl = null;
 
-  function renderModalUi() {
+  function renderModalUi({ preserveScroll = false } = {}) {
+    const prevFeedScroll = preserveScroll ? (modalEl?.querySelector('#aim-feed')?.scrollTop ?? null) : null;
     const pref = loadManagerPref();
     const isLocalProv = pref.provider === 'local';
     const curKey = isLocalProv ? 'local' : getApiKeyForProvider(pref.provider);
@@ -917,17 +1295,21 @@
                           </div>
                           ${p.summary ? `<div class="aim-prop-summary">${esc(p.summary)}</div>` : ''}
                           ${p.reason ? `<div class="aim-prop-reason">💡 ${esc(p.reason)}</div>` : ''}
-                          ${p.actions.length > 0 ? `
-                            <div class="aim-prop-actions-list">
-                              ${p.actions.map((a) => `<span class="aim-act-pill">${esc(formatActionPill(a))}</span>`).join('')}
-                            </div>
-                          ` : ''}
+                          ${p.actions.length > 0 ? (
+                            p.status === 'pending' && isClassificationProposal(p)
+                              ? renderClassificationDraftForm(msg, p)
+                              : `<div class="aim-prop-actions-list">${p.actions.map((a) => `<span class="aim-act-pill">${esc(formatActionPill(a))}</span>`).join('')}</div>`
+                          ) : ''}
                           <div class="aim-prop-foot">
-                            ${p.status === 'pending' ? `
-                              <button type="button" class="aim-btn-accept" data-aim-accept="${esc(msg.id)}::${esc(p.id)}">✅ 실행 컨펌</button>
-                              <button type="button" class="aim-btn-reject" data-aim-reject="${esc(msg.id)}::${esc(p.id)}">✕ 취소</button>
-                              <button type="button" class="aim-btn-reply" data-aim-quote="${esc(p.title)}">💬 수정 요청</button>
-                            ` : p.status === 'accepted' ? `
+                            ${p.status === 'pending' ? (() => {
+                              const selectedCnt = p.actions.filter((a) => a && a._checked !== false).length;
+                              const isDraft = isClassificationProposal(p);
+                              return `
+                                <button type="button" class="aim-btn-accept" data-aim-accept="${esc(msg.id)}::${esc(p.id)}"${selectedCnt === 0 ? ' disabled style="opacity:0.45;"' : ''}>✅ ${isDraft ? `선택 항목 실행 컨펌 (${selectedCnt}건)` : '실행 컨펌'}</button>
+                                ${isDraft ? `<button type="button" class="aim-btn-reply" data-aim-rerequest="${esc(msg.id)}::${esc(p.id)}">🔄 수정 내용으로 AI 재요청</button>` : `<button type="button" class="aim-btn-reply" data-aim-quote="${esc(p.title)}">💬 수정 요청</button>`}
+                                <button type="button" class="aim-btn-reject" data-aim-reject="${esc(msg.id)}::${esc(p.id)}">✕ 취소</button>
+                              `;
+                            })() : p.status === 'accepted' ? `
                               <div class="aim-status-ok">✅ 컨펌되어 실행 완료되었습니다 (${p.logs.length}건)</div>
                               <div class="aim-exec-logs">${p.logs.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
                             ` : `
@@ -942,7 +1324,7 @@
               </div>
             `;
           }).join('')}
-          ${isBusy ? `<div class="aim-msg is-ai"><div class="aim-bubble is-ai aim-loading">⏳ <b>${esc(curModelObj.label)}</b> 모델이 실행 계획을 준비하고 있습니다...</div></div>` : ''}
+          ${isBusy ? `<div class="aim-msg is-ai"><div class="aim-bubble is-ai aim-loading">${busyStatusText ? esc(busyStatusText) : `⏳ <b>${esc(curModelObj.label)}</b> 모델이 실행 계획을 준비하고 있습니다...`}</div></div>` : ''}
         </div>
 
         <form class="aim-composer" id="aim-form">
@@ -952,9 +1334,12 @@
       </div>
     `;
 
-    // Scroll feed to bottom
+    // Scroll feed to bottom (unless preserving scroll during draft checkbox edits)
     const feedEl = modalEl.querySelector('#aim-feed');
-    if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
+    if (feedEl) {
+      if (prevFeedScroll !== null) feedEl.scrollTop = prevFeedScroll;
+      else feedEl.scrollTop = feedEl.scrollHeight;
+    }
 
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
     modalEl.querySelector('#aim-open-guard')?.addEventListener('click', () => {
@@ -1015,6 +1400,7 @@
 
       thread.push({ id: `u_${Date.now()}`, role: 'user', text });
       isBusy = true;
+      busyStatusText = '';
       renderModalUi();
 
       try {
@@ -1025,6 +1411,7 @@
         thread.push({ id: `e_${Date.now()}`, role: 'ai', text: `⚠️ API 오류: ${err?.message || String(err)}` });
       } finally {
         isBusy = false;
+        busyStatusText = '';
         renderModalUi();
       }
     };
@@ -1060,6 +1447,122 @@
       handleSend(inpEl?.value || '');
     });
 
+    // Interactive Draft Form handlers (checkboxes, group toggles, category/target dropdowns, bulk buttons)
+    const findProp = (mid, pid) => thread.find((m) => m.id === mid)?.proposals?.find((p) => p.id === pid);
+
+    modalEl.querySelectorAll('[data-draft-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const [mid, pid, idxStr] = String(chk.dataset.draftChk || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act._checked = Boolean(chk.checked);
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-grp-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const [mid, pid, grpKey] = String(chk.dataset.draftGrpChk || '').split('::');
+        const prop = findProp(mid, pid);
+        if (!prop) return;
+        prop.actions.forEach((a) => {
+          if (a && isClassificationAction(a) && getActionCategoryKey(a) === grpKey) {
+            a._checked = Boolean(chk.checked);
+          }
+        });
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-bulk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [mid, pid, mode] = String(btn.dataset.draftBulk || '').split('::');
+        const prop = findProp(mid, pid);
+        if (!prop) return;
+        prop.actions.forEach((a) => {
+          if (!a) return;
+          if (mode === 'all') a._checked = true;
+          else if (mode === 'none') a._checked = false;
+          else if (mode === 'nodelete' && getActionCategoryKey(a) === 'delete') a._checked = false;
+        });
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-type]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const [mid, pid, idxStr] = String(sel.dataset.draftType || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        const nextCat = sel.value;
+        act._checked = true;
+        act._fallback = false;
+        if (nextCat === 'delete') {
+          act.op = 'delete_doc';
+          act.paraType = '';
+          act.paraId = '';
+          act.paraName = '';
+          if (!act.reason) act.reason = '사용자 삭제 선택';
+        } else {
+          act.op = 'assign_para';
+          act.paraType = nextCat;
+          act.paraId = '';
+          act.projectId = '';
+          act.areaId = '';
+          act.resourceId = '';
+          act.projectName = '';
+          act.areaName = '';
+          act.resourceName = '';
+          // 유형 변경 시 해당 유형의 첫 번째 기존 엔티티가 있으면 유지/초기화
+          const Store = global.BrainStore;
+          const list = Store?.getParaEntities && ['project', 'area', 'resource'].includes(nextCat)
+            ? Store.getParaEntities(nextCat, { onlyActive: true })
+            : [];
+          act.paraName = nextCat === 'archive' ? '보관함' : (list[0]?.name || '');
+          act.paraId = nextCat === 'archive' ? '' : (list[0]?.id || '');
+        }
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-target]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const [mid, pid, idxStr] = String(sel.dataset.draftTarget || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        let val = sel.value;
+        if (val === '__CUSTOM__') {
+          const custom = prompt('새로 만들 프로젝트/영역/자료 이름을 입력해 주세요:', act.paraName || '');
+          if (!custom || !custom.trim()) {
+            renderModalUi({ preserveScroll: true });
+            return;
+          }
+          val = custom.trim();
+        }
+        act._checked = true;
+        act._fallback = false;
+        act.paraName = val;
+        act.paraId = '';
+        act.projectName = '';
+        act.areaName = '';
+        act.resourceName = '';
+        renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-aim-rerequest]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const [mid, pid] = String(b.dataset.aimRerequest || '').split('::');
+        const prop = findProp(mid, pid);
+        if (!prop || prop.status !== 'pending') return;
+        const followUp = buildReRequestPromptFromDraft(prop);
+        handleSend(followUp);
+      });
+    });
+
     // Accept / Reject / Quote-Reply handlers
     modalEl.querySelectorAll('[data-aim-accept]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1067,10 +1570,12 @@
         const msg = thread.find((m) => m.id === mid);
         const prop = msg?.proposals?.find((p) => p.id === pid);
         if (!prop || prop.status !== 'pending') return;
-        const execRes = executeActions(prop.actions);
+        const selectedActions = (prop.actions || []).filter((a) => a && a._checked !== false);
+        if (selectedActions.length === 0) return;
+        const execRes = executeActions(selectedActions);
         prop.status = 'accepted';
         prop.logs = execRes.logs;
-        apiHistory.push({ role: 'user', content: `[사용자 선택] "${prop.title}" 제안을 수락하고 DB에 반영했습니다.` });
+        apiHistory.push({ role: 'user', content: `[사용자 컨펌] "${prop.title}"에서 선택한 ${selectedActions.length}건을 실행하고 DB에 반영했습니다.` });
         renderModalUi();
       });
     });

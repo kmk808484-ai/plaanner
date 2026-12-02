@@ -600,7 +600,10 @@
           parts: [{ text: m.content }]
         }))
       };
-      if (Number.isFinite(temperature)) body.generationConfig = { temperature };
+      body.generationConfig = {
+        maxOutputTokens: 8192,
+        ...(Number.isFinite(temperature) ? { temperature } : {})
+      };
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

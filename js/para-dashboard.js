@@ -172,7 +172,22 @@
         return Boolean(single && single >= todayYmd && single <= weekEndYmd);
       });
 
-      return { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs, tomorrowDocs, weekDocs };
+      const toLocalYmd = (ts) => {
+        const n = Number(ts);
+        if (!n || Number.isNaN(n)) return '';
+        const dt = new Date(n);
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      };
+      // 지정/미지정 여부와 관계없이 오늘 추가된 모든 메모·문서 (최신순)
+      const todayAddedDocs = getAllVisibleDocs()
+        .filter((d) => {
+          if (!d || d.name === 'AI_매니저_DB_인덱스.md' || !isInboxAllowedDoc(d)) return false;
+          if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
+          return d.dailyDate === todayYmd;
+        })
+        .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+
+      return { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs, tomorrowDocs, weekDocs, todayAddedDocs };
     }
 
     function formatPeriodBadgeHtml(doc, todayYmd) {
@@ -1711,6 +1726,7 @@
               </div>
               <div class="sb-home-inbox-tabs" id="sb-home-inbox-tabs">
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'all' ? ' active' : ''}" data-hitab="all">전체 <span>${inbox.totalCount}</span></button>
+                <button type="button" class="sb-hi-tab${homeInboxTab === 'todayAdded' ? ' active' : ''}" data-hitab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 메모">📝 오늘 추가 <span>${periodBuckets.todayAddedDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'overdue' ? ' active' : ''}${periodBuckets.overdueDocs.length > 0 ? ' is-danger' : ''}" data-hitab="overdue">기간지남 <span>${periodBuckets.overdueDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'today' ? ' active' : ''}" data-hitab="today">오늘 할일 <span>${periodBuckets.todayDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'tomorrow' ? ' active' : ''}" data-hitab="tomorrow">내일 할일 <span>${periodBuckets.tomorrowDocs.length}</span></button>
@@ -3901,7 +3917,8 @@
       if (!container) return;
       const b = buckets || computeInboxPeriodBuckets();
       let listSource = inbox.unassignedDocs;
-      if (homeInboxTab === 'overdue') listSource = b.overdueDocs;
+      if (homeInboxTab === 'todayAdded') listSource = b.todayAddedDocs || [];
+      else if (homeInboxTab === 'overdue') listSource = b.overdueDocs;
       else if (homeInboxTab === 'today') listSource = b.todayDocs;
       else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs;
       else if (homeInboxTab === 'week') listSource = b.weekDocs;
@@ -3910,11 +3927,12 @@
       const rootDocs = (homeInboxTab === 'all'
         ? listSource.filter((d) => !d.parentCardId || !sourceIdSet.has(d.parentCardId))
         : listSource
-      ).slice(0, 14);
+      ).slice(0, homeInboxTab === 'todayAdded' ? 30 : 14);
 
       if (rootDocs.length === 0 && (homeInboxTab !== 'all' || inbox.backlogTasks.length === 0)) {
         const emptyMsgs = {
           all: '수신함이 비어 있어요',
+          todayAdded: '오늘 새로 추가된 메모가 아직 없어요',
           overdue: '기간이 지난 미완료 할일이 없어요 👍',
           today: '오늘 예정된 할일이 없어요',
           tomorrow: '내일 예정된 할일이 없어요',
@@ -4193,7 +4211,7 @@
         (resources.length ? `<optgroup label="자료">${resources.map((e) => `<option value="resource::${esc(e.id)}">${esc(e.name)}</option>`).join('')}</optgroup>` : '');
 
       const buckets = computeInboxPeriodBuckets();
-      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs } = buckets;
+      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs, todayAddedDocs } = buckets;
 
       canvas.innerHTML = `
         <header class="sb-page-header">
@@ -4243,6 +4261,7 @@
         <section class="sb-card">
           <div class="sb-subtabs">
             <button type="button" class="sb-subtab${inboxTab === 'all' ? ' active' : ''}" data-itab="all">전체 <span>${inbox.totalCount}</span></button>
+            <button type="button" class="sb-subtab${inboxTab === 'todayAdded' ? ' active' : ''}" data-itab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 모든 메모">📝 오늘 추가 <span>${todayAddedDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'overdue' ? ' active' : ''}${overdueDocs.length > 0 ? ' is-danger' : ''}" data-itab="overdue">⚠️ 기간지남 <span>${overdueDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'today' ? ' active' : ''}" data-itab="today">오늘 할일 <span>${todayTaskDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'tomorrow' ? ' active' : ''}" data-itab="tomorrow">내일 할일 <span>${tomorrowTaskDocs.length}</span></button>
@@ -4368,17 +4387,19 @@
         return;
       }
 
-      const docsToShow = inboxTab === 'overdue'
-        ? overdueDocs
-        : (inboxTab === 'today'
-          ? todayTaskDocs
-          : (inboxTab === 'tomorrow'
-            ? tomorrowTaskDocs
-            : (inboxTab === 'week'
-              ? weekTaskDocs
-              : (inboxTab === 'memos'
-                ? inbox.memos
-                : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : []))))));
+      const docsToShow = inboxTab === 'todayAdded'
+        ? todayAddedDocs
+        : (inboxTab === 'overdue'
+          ? overdueDocs
+          : (inboxTab === 'today'
+            ? todayTaskDocs
+            : (inboxTab === 'tomorrow'
+              ? tomorrowTaskDocs
+              : (inboxTab === 'week'
+                ? weekTaskDocs
+                : (inboxTab === 'memos'
+                  ? inbox.memos
+                  : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : [])))))));
       const tasksToShow = (inboxTab === 'tasks' || inboxTab === 'all') ? inbox.backlogTasks : [];
 
       if (docsToShow.length === 0 && tasksToShow.length === 0) {

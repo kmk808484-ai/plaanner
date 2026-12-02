@@ -278,6 +278,7 @@
   let mdSearchQuery = '';
   let wikiSearchQuery = '';
   let wikiCatTab = 'resources'; // 'resources' (기본 첫 화면) | 'uncategorized' | resourceId
+  let inboxSubTab = 'unassigned'; // 'unassigned' | 'todayAdded'
   let ganttProjFilter = '';
   let ganttMaxLevel = 99;
   let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
@@ -851,6 +852,19 @@
       return s === todayStr || e === todayStr;
     }));
     const inboxDocs = Store.getUnassignedNodes().filter(isInboxDocAllowed);
+    const toLocalYmd = (ts) => {
+      const n = Number(ts);
+      if (!n || Number.isNaN(n)) return '';
+      const dt = new Date(n);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+    const todayAddedDocs = allDocs
+      .filter((d) => {
+        if (!d || d.name === 'AI_매니저_DB_인덱스.md' || !isInboxDocAllowed(d)) return false;
+        if (d.createdAt) return toLocalYmd(d.createdAt) === todayStr;
+        return d.dailyDate === todayStr;
+      })
+      .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
     const activeProjects = Store.getParaEntities('project', { onlyActive: true });
     const { out: orderedProjects, map: projMap } = buildOrderedProjects(activeProjects);
 
@@ -943,15 +957,20 @@
         `;
       }
       if (mod.id === 'inbox') {
+        const displayInboxDocs = inboxSubTab === 'todayAdded' ? todayAddedDocs : inboxDocs;
         return `
           <section class="sbm-card" data-m-mod="inbox">
             <div class="sbm-card-head">
               <span>📥 수신함</span>
               <div class="sbm-head-right">
-                <span class="sbm-cnt">${inboxDocs.length}건</span>
+                <span class="sbm-cnt">${displayInboxDocs.length}건</span>
                 <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-inbox-clean-btn" title="AI비서 수신함 정리(테스트 삭제 + 프로젝트 연결)">🧹 AI정리</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'inbox' ? ' active' : ''}" data-m-toggle-opts="inbox">⚙️ 속성</button>
               </div>
+            </div>
+            <div class="sbm-wiki-tabs" style="margin-bottom:8px;">
+              <button type="button" class="sbm-wiki-tab${inboxSubTab === 'unassigned' ? ' active' : ''}" data-m-inbox-tab="unassigned">📥 미분류 (${inboxDocs.length})</button>
+              <button type="button" class="sbm-wiki-tab${inboxSubTab === 'todayAdded' ? ' active' : ''}" data-m-inbox-tab="todayAdded">📝 오늘 추가 (${todayAddedDocs.length})</button>
             </div>
             ${renderOptsPanelHtml('inbox', inboxOpts, [
               { k: 'project', lbl: '프로젝트' }, { k: 'nextAction', lbl: '다음행동' },
@@ -960,7 +979,7 @@
               { k: 'snippet', lbl: '본문요약' }
             ])}
             <div class="sbm-list sbm-scroll-list">
-              ${inboxDocs.length ? inboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">수신함이 비어 있습니다.</div>`}
+              ${displayInboxDocs.length ? displayInboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">${inboxSubTab === 'todayAdded' ? '오늘 새로 추가된 메모가 없습니다.' : '수신함이 비어 있습니다.'}</div>`}
             </div>
           </section>
         `;
@@ -1380,6 +1399,12 @@
       });
     });
     shell.querySelector('#sbm-switch-desktop')?.addEventListener('click', () => setMobileMode(false));
+    shell.querySelectorAll('[data-m-inbox-tab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        inboxSubTab = b.dataset.mInboxTab || 'unassigned';
+        renderMobileShell();
+      });
+    });
     shell.querySelectorAll('[data-m-tab]').forEach((b) => {
       b.addEventListener('click', () => {
         activeTab = b.dataset.mTab || 'all';
