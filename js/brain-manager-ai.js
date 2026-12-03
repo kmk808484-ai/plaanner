@@ -2055,7 +2055,7 @@
             ${delCount > 0 ? `<button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::nodelete" style="font-size:11px; padding:3px 7px;">🛡️ 삭제만 해제</button>` : ''}
           </div>
         </div>
-        <div style="max-height:390px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; padding-right:2px;">
+        <div class="aim-draft-scroll" data-draft-scroll="${esc(msg.id)}::${esc(prop.id)}" style="max-height:390px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; padding-right:2px;">
           ${cardItems.map(({ act, idx }) => {
             const checked = act._checked !== false;
             const isDel = Boolean(act._isDelete);
@@ -2239,6 +2239,14 @@
 
   function renderModalUi({ preserveScroll = false } = {}) {
     const prevFeedScroll = preserveScroll ? (modalEl?.querySelector('#aim-feed')?.scrollTop ?? null) : null;
+    const prevCleanScroll = preserveScroll ? (modalEl?.querySelector('#aim-clean-panel')?.scrollTop ?? null) : null;
+    const prevDraftScrolls = new Map();
+    if (preserveScroll && modalEl) {
+      modalEl.querySelectorAll('.aim-draft-scroll[data-draft-scroll]').forEach((el) => {
+        const key = el.dataset.draftScroll;
+        if (key) prevDraftScrolls.set(key, el.scrollTop);
+      });
+    }
     const pref = loadManagerPref();
     const isLocalProv = pref.provider === 'local';
     const curKey = isLocalProv ? 'local' : getApiKeyForProvider(pref.provider);
@@ -2495,6 +2503,18 @@
     if (feedEl) {
       if (prevFeedScroll !== null) feedEl.scrollTop = prevFeedScroll;
       else feedEl.scrollTop = feedEl.scrollHeight;
+    }
+    if (prevCleanScroll !== null) {
+      const cleanEl = modalEl.querySelector('#aim-clean-panel');
+      if (cleanEl) cleanEl.scrollTop = prevCleanScroll;
+    }
+    if (prevDraftScrolls.size > 0) {
+      modalEl.querySelectorAll('.aim-draft-scroll[data-draft-scroll]').forEach((el) => {
+        const key = el.dataset.draftScroll;
+        if (key && prevDraftScrolls.has(key)) {
+          el.scrollTop = prevDraftScrolls.get(key);
+        }
+      });
     }
 
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
