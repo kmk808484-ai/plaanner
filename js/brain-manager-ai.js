@@ -3015,8 +3015,396 @@
     }
   }
 
+  function openTaskBreakdown({ projectId = '', docId = '', onDone = null } = {}) {
+    const Store = global.BrainStore;
+    if (!Store) return;
+    const proj = projectId ? (Store.findParaEntity ? Store.findParaEntity(projectId) : Store.getParaEntityById?.(projectId)) : null;
+    const doc = docId ? Store.findNodeAndParent(docId)?.node : null;
+    let linkedProj = proj;
+    if (!linkedProj && doc) {
+      const rels = Store.getRelationsForNode(doc.id);
+      linkedProj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
+    }
+
+    const targetLabel = doc
+      ? String(doc.name || '').replace(/\.md$/i, '')
+      : (proj ? proj.name : '새 업무');
+    const defaultDue = doc?.endDate || proj?.dueDate || '';
+
+    const old = document.getElementById('sb-ai-breakdown-modal');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'sb-ai-breakdown-modal';
+    overlay.className = 'modal-overlay';
+    overlay.style.cssText = 'display:flex; z-index:26700;';
+    document.body.appendChild(overlay);
+
+    const state = {
+      step: 'form', // 'form' | 'loading' | 'review'
+      what: targetLabel,
+      why: doc ? String(doc.summary || '').replace(/^#.*\n?/m, '').trim().slice(0, 180) : (proj?.description || proj?.summary || ''),
+      deadline: defaultDue,
+      timeUnit: '일주일 단위',
+      process: '',
+      outputPref: 'auto', // 'auto' | 'card' | 'checkbox'
+      errorMsg: '',
+      aiSummary: '',
+      items: [] // [{ checked, mode: 'card'|'checkbox', title, amount, nextAction, startDate, endDate, reason }]
+    };
+
+    const runAiBreakdown = async () => {
+      const pref = loadManagerPref();
+      const isLocal = pref.provider === 'local';
+      const apiKey = isLocal ? '' : getApiKeyForProvider(pref.provider);
+      if (!isLocal && !apiKey) {
+        state.errorMsg = `먼저 AI비서 상단 [⚙️ 모델·키]에서 ${SMART_PROVIDERS[pref.provider]?.label || pref.provider} API 키를 등록해 주세요.`;
+        state.step = 'form';
+        render();
+        return;
+      }
+      state.step = 'loading';
+      state.errorMsg = '';
+      render();
+
+      const todayStr = getTodayYMD(0);
+      const sysPrompt = [
+        '당신은 Second Brain OS의 GTD 업무 쪼개기(WBS) 전문 AI비서입니다.',
+        `오늘 날짜는 ${todayStr}입니다.`,
+        '사용자가 입력한 5가지 정보(무엇을, 왜, 마감기한, 시간 단위, 주요 업무 프로세스)를 바탕으로 실행 가능한 단위 업무로 쪼개 주세요.',
+        '',
+        '분할 원칙:',
+        '- 각 항목의 `mode`는 `"card"`(독립 할일 카드로 생성) 또는 `"checkbox"`(너무 작거나 세부 체크항목이라 본문 체크박스로 삽입) 중 하나로 결정하세요.',
+        state.outputPref === 'card'
+          ? '- 사용자가 **할일 카드(`card`)**로 쪼개기를 원합니다. 모든 항목을 `mode: "card"`로 제안하세요.'
+          : (state.outputPref === 'checkbox'
+            ? '- 사용자가 **본문 체크박스(`checkbox`)**로 쪼개기를 원합니다. 모든 항목을 `mode: "checkbox"`로 제안하세요.'
+            : '- 큰 단계/마일스톤/일정 배치가 필요한 단위는 `mode: "card"`, 15~30분 내외의 작은 세부 실행항목이나 쪼개기 애매한 보조 항목은 `mode: "checkbox"`로 적절히 혼합해 제안하세요.'),
+        '- `startDate`, `endDate`는 오늘부터 마감기한 사이에 사용자가 요청한 시간 단위(예: 일주일 단위, 하루 단위, 2시간 단위 등)에 맞춰 현실적으로 배분하세요.',
+        '- `amount`에는 예상 소요 시간 또는 분량(예: "1주차 · 약 4시간", "2시간", "30분")을 간결히 적으세요.',
+        '- `nextAction`에는 바로 5분 안에 착수할 구체적 첫 행동을 적으세요.',
+        '',
+        '반드시 순수 JSON으로만 응답하세요:',
+        '{',
+        '  "summary": "전체 분할 전략 1~2문장 요약",',
+        '  "items": [',
+        '    {',
+        '      "mode": "card|checkbox",',
+        '      "title": "단위 업무 제목",',
+        '      "amount": "예상 분량/시간 (예: 1주차 · 3시간)",',
+        '      "nextAction": "바로 착수할 첫 행동",',
+        '      "startDate": "YYYY-MM-DD",',
+        '      "endDate": "YYYY-MM-DD",',
+        '      "reason": "이 단위로 나눈 이유 1줄"',
+        '    }',
+        '  ]',
+        '}'
+      ].join('\n');
+
+      const userMsg = [
+        `대상 위치: ${doc ? `할일/카드 "${targetLabel}"` : `프로젝트 "${targetLabel}"`}${linkedProj ? ` (소속 프로젝트: ${linkedProj.name})` : ''}`,
+        `1. 어떤 업무를 수행해야 하는지: ${state.what || targetLabel}`,
+        `2. 왜 해야 하는지 (목적): ${state.why || '(미입력)'}`,
+        `3. 마감기한: ${state.deadline || '(미지정 — 현실적 일정 제안)'}`,
+        `4. 시간 단위 기준: ${state.timeUnit || '적절히 판단'}`,
+        `5. 주요 업무 프로세스: ${state.process || '(미입력 — 표준 프로세스로 구성)'}`
+      ].join('\n');
+
+      try {
+        const msgs = [{ role: 'user', content: userMsg }];
+        const raw = global.AIGuard?.send
+          ? await global.AIGuard.send({
+              provider: pref.provider,
+              model: pref.model,
+              apiKey,
+              query: userMsg,
+              systemPrompt: sysPrompt,
+              messages: msgs,
+              candidateCards: [],
+              maxCards: 5,
+              temperature: 0.3,
+              kind: 'ai'
+            })
+          : await callSmartLLM({ provider: pref.provider, model: pref.model, apiKey, systemPrompt: sysPrompt, messages: msgs });
+
+        const parsed = extractJsonBlock(raw);
+        const list = Array.isArray(parsed?.items) ? parsed.items : [];
+        if (list.length === 0) throw new Error('AI가 분할 항목을 생성하지 못했습니다. 다시 시도해 주세요.');
+
+        state.aiSummary = String(parsed.summary || '').trim();
+        state.items = list.map((it) => ({
+          checked: true,
+          mode: (String(it.mode || '').toLowerCase() === 'checkbox') ? 'checkbox' : 'card',
+          title: String(it.title || '').trim() || '세부 업무',
+          amount: String(it.amount || it.estimatedAmount || '').trim(),
+          nextAction: String(it.nextAction || '').trim(),
+          startDate: String(it.startDate || '').trim(),
+          endDate: String(it.endDate || '').trim(),
+          reason: String(it.reason || '').trim()
+        }));
+        state.step = 'review';
+      } catch (err) {
+        state.errorMsg = `⚠️ AI 오류: ${err?.message || String(err)}`;
+        state.step = 'form';
+      }
+      render();
+    };
+
+    const applyBreakdownConfirm = () => {
+      const selected = state.items.filter((it) => it.checked && String(it.title || '').trim());
+      if (selected.length === 0) return;
+
+      Store.saveStateForUndo?.();
+      const root = Store.state.fileSystem;
+      if (!Array.isArray(root.children)) root.children = [];
+      let folder = root.children.find((c) => c.type === 'folder' && c.name === '일일 메모');
+      if (!folder) {
+        folder = Store.touchNode({ id: Store.genId(), type: 'folder', name: '일일 메모', icon: '📝', children: [] });
+        root.children.unshift(folder);
+      }
+      if (!Array.isArray(folder.children)) folder.children = [];
+
+      const todayStr = getTodayYMD(0);
+      const cardItems = selected.filter((it) => it.mode === 'card');
+      const chkItems = selected.filter((it) => it.mode === 'checkbox');
+
+      // 1) 할일 카드(T) 생성
+      cardItems.forEach((it) => {
+        const cleanT = String(it.title || '').trim();
+        const na = String(it.nextAction || '').trim();
+        const amt = String(it.amount || '').trim();
+        const newDoc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: cleanT.endsWith('.md') ? cleanT : `${cleanT}.md`,
+          icon: '☑️',
+          tag: `#T #업무쪼개기${it.startDate ? ` #${it.startDate}` : ''}`,
+          customTags: ['T', '업무쪼개기'],
+          cardRole: 'T',
+          cardKind: 'task',
+          completed: false,
+          startDate: it.startDate || '',
+          endDate: it.endDate || it.startDate || '',
+          parentCardId: doc ? doc.id : '',
+          nextActions: na ? [{ id: Store.genId(), text: na, done: false }] : [],
+          summary: `# ${cleanT}\n\n${amt ? `- ⏱️ 예상 분량: ${amt}\n` : ''}${na ? `- ⚡ 다음 행동: ${na}\n` : ''}${it.reason ? `- 💡 메모: ${it.reason}\n` : ''}`,
+          dailyDate: it.startDate || todayStr
+        });
+        folder.children.unshift(newDoc);
+        if (linkedProj) {
+          Store.addRelation({ sourceId: newDoc.id, targetId: linkedProj.id, type: 'project', label: linkedProj.name });
+        }
+        if (doc) {
+          Store.linkSubCard?.(doc, newDoc, { inheritPara: true });
+        }
+      });
+
+      // 2) 본문 체크박스 추가
+      if (chkItems.length > 0) {
+        const chkMdLines = [
+          '',
+          `## 🧩 업무 쪼개기 체크리스트 (${todayStr})`,
+          ...chkItems.map((it) => `- [ ] ${it.title}${it.amount ? ` (${it.amount})` : ''}${it.endDate ? ` [~${it.endDate}]` : ''}${it.nextAction ? ` — ▶ ${it.nextAction}` : ''}`)
+        ].join('\n');
+
+        if (doc) {
+          doc.summary = `${String(doc.summary || '').trimEnd()}\n${chkMdLines}\n`;
+          Store.touchNode(doc);
+        } else {
+          const chkDocTitle = `${targetLabel} — 세부 체크리스트`;
+          const chkDoc = Store.touchNode({
+            id: Store.genId(),
+            type: 'doc',
+            name: `${chkDocTitle}.md`,
+            icon: '☑️',
+            tag: `#T #업무쪼개기 #체크리스트`,
+            customTags: ['T', '업무쪼개기', '체크리스트'],
+            cardRole: 'T',
+            cardKind: 'task',
+            completed: false,
+            startDate: todayStr,
+            endDate: state.deadline || todayStr,
+            summary: `# ${chkDocTitle}\n${chkMdLines}\n`,
+            dailyDate: todayStr
+          });
+          folder.children.unshift(chkDoc);
+          if (linkedProj) {
+            Store.addRelation({ sourceId: chkDoc.id, targetId: linkedProj.id, type: 'project', label: linkedProj.name });
+          }
+        }
+      }
+
+      Store.persistFS();
+      Store.persistRelations?.();
+      overlay.remove();
+      if (typeof onDone === 'function') onDone();
+      const msgParts = [];
+      if (cardItems.length > 0) msgParts.push(`할일 카드 ${cardItems.length}건 추가`);
+      if (chkItems.length > 0) msgParts.push(`본문 체크박스 ${chkItems.length}건 삽입`);
+      if (typeof global.showToast === 'function') {
+        global.showToast(`🧩 업무 쪼개기 완료: ${msgParts.join(' · ')}`);
+      }
+    };
+
+    const render = () => {
+      const checkedCount = state.items.filter((it) => it.checked).length;
+      overlay.innerHTML = `
+        <div class="modal-content aim-bd-modal">
+          <div class="aim-bd-head">
+            <div>
+              <strong>🧩 AI 업무 쪼개기</strong>
+              <span class="aim-bd-target">${doc ? '☑️ 카드' : '🚀 프로젝트'}: ${esc(targetLabel)}</span>
+            </div>
+            <button type="button" class="aim-pill-btn" id="aim-bd-close">✕</button>
+          </div>
+
+          ${state.step === 'form' ? `
+            <div class="aim-bd-body">
+              ${state.errorMsg ? `<div class="aim-bd-err">${esc(state.errorMsg)}</div>` : ''}
+              <label class="aim-bd-field">
+                <span>1. 어떤 업무를 수행해야 하나요?</span>
+                <input type="text" id="aim-bd-what" class="aim-key-inp" value="${esc(state.what)}" placeholder="예: PT 앱 출시 준비, 영어 회화 루틴 구축">
+              </label>
+              <label class="aim-bd-field">
+                <span>2. 왜 해야 하나요? (목적 · 기대 결과)</span>
+                <textarea id="aim-bd-why" rows="2" class="aim-key-inp" placeholder="예: 4개월 뒤 실사용 가능한 MVP를 완성해 운동 기록을 자동화하기 위함">${esc(state.why)}</textarea>
+              </label>
+              <div class="aim-bd-row2">
+                <label class="aim-bd-field">
+                  <span>3. 마감기한은 언제인가요?</span>
+                  <input type="date" id="aim-bd-deadline" class="aim-select" value="${esc(state.deadline)}">
+                </label>
+                <label class="aim-bd-field">
+                  <span>4. 시간 단위를 얼마 기준으로 나눌까요?</span>
+                  <input type="text" id="aim-bd-unit" class="aim-key-inp" value="${esc(state.timeUnit)}" placeholder="예: 일주일 단위, 2시간 단위, 하루 단위">
+                </label>
+              </div>
+              <div class="aim-bd-unit-chips">
+                ${['30분~1시간 단위', '하루 단위', '일주일 단위', '2주 단위', '월 단위'].map((u) => `
+                  <button type="button" class="aim-pill-btn${state.timeUnit === u ? ' active' : ''}" data-bd-unit="${esc(u)}" style="font-size:11px; padding:2px 8px;">${esc(u)}</button>
+                `).join('')}
+              </div>
+              <label class="aim-bd-field">
+                <span>5. 주요 업무 프로세스 / 단계는 어떻게 되나요?</span>
+                <textarea id="aim-bd-proc" rows="3" class="aim-key-inp" placeholder="예: 요구사항 정리 → 화면 설계 → 핵심 기능 개발 → 테스트 → 배포 (비워두면 AI가 표준 단계로 구성)">${esc(state.process)}</textarea>
+              </label>
+              <label class="aim-bd-field">
+                <span>분할 결과 형태</span>
+                <select id="aim-bd-pref" class="aim-select">
+                  <option value="auto"${state.outputPref === 'auto' ? ' selected' : ''}>🤖 AI 자동 판단 (큰 단위=할일 카드, 작은 단위=본문 체크박스)</option>
+                  <option value="card"${state.outputPref === 'card' ? ' selected' : ''}>📋 모두 할일 카드(T)로 쪼개기</option>
+                  <option value="checkbox"${state.outputPref === 'checkbox' ? ' selected' : ''}>☑️ 모두 본문 체크박스로 넣기</option>
+                </select>
+              </label>
+            </div>
+            <div class="aim-bd-foot">
+              <button type="button" class="aim-pill-btn" id="aim-bd-cancel">취소</button>
+              <button type="button" class="aim-save-key-btn" id="aim-bd-run">✨ AI에게 업무 쪼개기 요청</button>
+            </div>
+          ` : state.step === 'loading' ? `
+            <div class="aim-bd-loading">
+              ⏳ AI가 마감기한과 시간 단위에 맞춰 업무를 쪼개고 있습니다...
+            </div>
+          ` : `
+            <div class="aim-bd-body">
+              ${state.aiSummary ? `<div class="aim-bd-summary">💡 ${esc(state.aiSummary)}</div>` : ''}
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                <strong style="font-size:12.5px;">제안된 분할 항목 (${checkedCount} / ${state.items.length}건 선택 · 제목/분량/방식 직접 수정 가능)</strong>
+                <button type="button" class="aim-pill-btn" id="aim-bd-add-row" style="font-size:11px;">＋ 항목 추가</button>
+              </div>
+              <div class="aim-bd-list">
+                ${state.items.map((it, idx) => `
+                  <div class="aim-bd-item${it.checked ? '' : ' is-off'}">
+                    <div class="aim-bd-item-top">
+                      <input type="checkbox" data-bd-chk="${idx}"${it.checked ? ' checked' : ''}>
+                      <select class="aim-select" data-bd-mode="${idx}" style="font-size:11.5px; padding:2px 6px;">
+                        <option value="card"${it.mode === 'card' ? ' selected' : ''}>📋 할일 카드</option>
+                        <option value="checkbox"${it.mode === 'checkbox' ? ' selected' : ''}>☑️ 본문 체크박스</option>
+                      </select>
+                      <input type="text" class="aim-key-inp" data-bd-title="${idx}" value="${esc(it.title)}" placeholder="업무 제목" style="flex:1; font-weight:700; font-size:12.5px;">
+                      <button type="button" class="aim-pill-btn" data-bd-del="${idx}" style="font-size:11px; color:#ef4444; padding:2px 6px;">✕</button>
+                    </div>
+                    <div class="aim-bd-item-sub">
+                      <input type="text" class="aim-key-inp" data-bd-amt="${idx}" value="${esc(it.amount)}" placeholder="예상 분량 (예: 2시간)" style="width:130px; font-size:11.5px;">
+                      <input type="text" class="aim-key-inp" data-bd-na="${idx}" value="${esc(it.nextAction)}" placeholder="다음 행동 (선택)" style="flex:1; min-width:130px; font-size:11.5px;">
+                      <input type="date" class="aim-select" data-bd-start="${idx}" value="${esc(it.startDate)}" style="width:124px; font-size:11px;">
+                      <input type="date" class="aim-select" data-bd-end="${idx}" value="${esc(it.endDate)}" style="width:124px; font-size:11px;">
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+            <div class="aim-bd-foot">
+              <button type="button" class="aim-pill-btn" id="aim-bd-back">← 질문 다시 수정</button>
+              <button type="button" class="aim-save-key-btn" id="aim-bd-confirm"${checkedCount === 0 ? ' disabled style="opacity:0.45;"' : ''}>✅ 컨펌 및 반영 (${checkedCount}건)</button>
+            </div>
+          `}
+        </div>
+      `;
+
+      overlay.querySelector('#aim-bd-close')?.addEventListener('click', () => overlay.remove());
+      overlay.querySelector('#aim-bd-cancel')?.addEventListener('click', () => overlay.remove());
+      overlay.querySelectorAll('[data-bd-unit]').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.what = overlay.querySelector('#aim-bd-what')?.value || state.what;
+          state.why = overlay.querySelector('#aim-bd-why')?.value || state.why;
+          state.deadline = overlay.querySelector('#aim-bd-deadline')?.value || state.deadline;
+          state.process = overlay.querySelector('#aim-bd-proc')?.value || state.process;
+          state.outputPref = overlay.querySelector('#aim-bd-pref')?.value || state.outputPref;
+          state.timeUnit = b.dataset.bdUnit || '';
+          render();
+        });
+      });
+      overlay.querySelector('#aim-bd-run')?.addEventListener('click', () => {
+        state.what = overlay.querySelector('#aim-bd-what')?.value || '';
+        state.why = overlay.querySelector('#aim-bd-why')?.value || '';
+        state.deadline = overlay.querySelector('#aim-bd-deadline')?.value || '';
+        state.timeUnit = overlay.querySelector('#aim-bd-unit')?.value || '';
+        state.process = overlay.querySelector('#aim-bd-proc')?.value || '';
+        state.outputPref = overlay.querySelector('#aim-bd-pref')?.value || 'auto';
+        runAiBreakdown();
+      });
+      overlay.querySelector('#aim-bd-back')?.addEventListener('click', () => {
+        state.step = 'form';
+        render();
+      });
+      overlay.querySelector('#aim-bd-add-row')?.addEventListener('click', () => {
+        state.items.push({ checked: true, mode: 'card', title: '', amount: '', nextAction: '', startDate: getTodayYMD(0), endDate: state.deadline || getTodayYMD(0), reason: '' });
+        render();
+      });
+      overlay.querySelectorAll('[data-bd-chk]').forEach((el) => {
+        el.addEventListener('change', () => { state.items[Number(el.dataset.bdChk)].checked = el.checked; render(); });
+      });
+      overlay.querySelectorAll('[data-bd-mode]').forEach((el) => {
+        el.addEventListener('change', () => { state.items[Number(el.dataset.bdMode)].mode = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-title]').forEach((el) => {
+        el.addEventListener('input', () => { state.items[Number(el.dataset.bdTitle)].title = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-amt]').forEach((el) => {
+        el.addEventListener('input', () => { state.items[Number(el.dataset.bdAmt)].amount = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-na]').forEach((el) => {
+        el.addEventListener('input', () => { state.items[Number(el.dataset.bdNa)].nextAction = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-start]').forEach((el) => {
+        el.addEventListener('change', () => { state.items[Number(el.dataset.bdStart)].startDate = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-end]').forEach((el) => {
+        el.addEventListener('change', () => { state.items[Number(el.dataset.bdEnd)].endDate = el.value; });
+      });
+      overlay.querySelectorAll('[data-bd-del]').forEach((el) => {
+        el.addEventListener('click', () => { state.items.splice(Number(el.dataset.bdDel), 1); render(); });
+      });
+      overlay.querySelector('#aim-bd-confirm')?.addEventListener('click', applyBreakdownConfirm);
+    };
+
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+    render();
+  }
+
   global.BrainManagerAI = {
     open: openManagerModal,
+    openTaskBreakdown,
     requestProposals,
     executeActions,
     buildRichDbSnapshot,

@@ -256,6 +256,703 @@
     let activeProjectId = null;
     let inboxTab = 'all';    // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week' | 'memos' | 'files' | 'tasks' | 'done'
     let homeInboxTab = 'all'; // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week'
+    let homeInboxTagFilter = '';
+    const CORE_ROLLOVER_KEY = 'sb_last_core_rollover_ymd_v1';
+    const COMPANY_EMAIL_KEY = 'sb_company_email_v1';
+
+    function getDocTagList(doc) {
+      if (!doc) return [];
+      const set = new Set();
+      if (Array.isArray(doc.customTags)) {
+        doc.customTags.forEach((t) => {
+          const c = String(t || '').trim().replace(/^#+/, '');
+          if (c) set.add(c);
+        });
+      }
+      const rawTag = String(doc.tag || '');
+      const re = /#([^\s#,;]+)/g;
+      let m;
+      while ((m = re.exec(rawTag)) !== null) {
+        const c = String(m[1] || '').trim();
+        if (c) set.add(c);
+      }
+      return Array.from(set);
+    }
+
+    function extractProjectMentionsAndStrip(rawText) {
+      const text = String(rawText || '');
+      if (!text.includes('@')) return { cleanText: text, matchedProjects: [] };
+      const activeProjs = Store.getParaEntities('project', { onlyActive: true }) || [];
+      const matchedMap = new Map();
+      let out = text;
+
+      // 1) @[프로젝트명] 형식 우선 추출
+      out = out.replace(/@\[([^\]]+)\]/g, (full, inner) => {
+        const key = String(inner || '').trim().toLowerCase();
+        const hit = activeProjs.find((p) => String(p.name || '').trim().toLowerCase() === key)
+          || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().includes(key));
+        if (hit) {
+          matchedMap.set(hit.id, hit);
+          return '';
+        }
+        return full;
+      });
+
+      // 2) @프로젝트명 (공백 없는 단일 토큰) 보조 추출
+      out = out.replace(/(^|\s)@([^\s@\[\],.;:!?]{2,30})/g, (full, lead, token) => {
+        const key = String(token || '').trim().toLowerCase();
+        const hit = activeProjs.find((p) => String(p.name || '').trim().toLowerCase().replace(/\s+/g, '') === key)
+          || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().startsWith(key));
+        if (hit) {
+          matchedMap.set(hit.id, hit);
+          return lead;
+        }
+        return full;
+      });
+
+      return {
+        cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
+        matchedProjects: Array.from(matchedMap.values())
+      };
+    }
+
+    let projMentionPopEl = null;
+    function closeProjMentionPop() {
+      if (projMentionPopEl) projMentionPopEl.style.display = 'none';
+    }
+
+    function attachProjectMentionAutocomplete(inputEl) {
+      if (!inputEl || inputEl.dataset.projMentionBound === '1') return;
+      inputEl.dataset.projMentionBound = '1';
+      let activeIdx = 0;
+      let curMatches = [];
+      let curTokenStart = -1;
+      let curCaret = -1;
+
+      const ensurePop = () => {
+        if (!projMentionPopEl) {
+          projMentionPopEl = document.createElement('div');
+          projMentionPopEl.id = 'sb-proj-mention-pop';
+          projMentionPopEl.className = 'sb-proj-mention-pop';
+          document.body.appendChild(projMentionPopEl);
+          document.addEventListener('click', (ev) => {
+            if (projMentionPopEl && projMentionPopEl.style.display !== 'none' && !projMentionPopEl.contains(ev.target)) {
+              closeProjMentionPop();
+            }
+          });
+        }
+        return projMentionPopEl;
+      };
+
+      const applyPick = (proj) => {
+        if (!proj || curTokenStart < 0) return;
+        const val = String(inputEl.value || '');
+        const before = val.slice(0, curTokenStart);
+        const after = val.slice(curCaret);
+        const insert = `@[${proj.name}] `;
+        inputEl.value = before + insert + after;
+        const nextPos = before.length + insert.length;
+        try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
+        inputEl.focus();
+        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        closeProjMentionPop();
+      };
+
+      const renderPop = () => {
+        const pop = ensurePop();
+        if (curMatches.length === 0) {
+          closeProjMentionPop();
+          return;
+        }
+        const rect = inputEl.getBoundingClientRect();
+        pop.innerHTML = `
+          <div class="sb-pm-head">🚀 @프로젝트 바로 지정 (Enter 선택)</div>
+          ${curMatches.map((p, idx) => `
+            <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
+              <span class="sb-pm-code">${esc(Store.getParaCode(p) || 'P')}</span>
+              <span class="sb-pm-name">${esc(p.name)}</span>
+            </button>
+          `).join('')}
+        `;
+        pop.style.display = 'block';
+        const popH = pop.offsetHeight || 180;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const top = spaceBelow >= popH + 10 ? rect.bottom + 4 : Math.max(8, rect.top - popH - 4);
+        const left = Math.min(window.innerWidth - 270, Math.max(8, rect.left));
+        pop.style.left = `${left}px`;
+        pop.style.top = `${top}px`;
+        pop.style.minWidth = `${Math.min(320, Math.max(220, rect.width * 0.75))}px`;
+        pop.querySelectorAll('[data-pm-idx]').forEach((b) => {
+          b.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            applyPick(curMatches[Number(b.dataset.pmIdx)]);
+          });
+        });
+      };
+
+      const updateMention = () => {
+        const val = String(inputEl.value || '');
+        const pos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
+        const upToCaret = val.slice(0, pos);
+        const m = upToCaret.match(/(?:^|[\s(\[])@([^\s@\[\]\n]{0,24})$/);
+        if (!m) {
+          curMatches = [];
+          curTokenStart = -1;
+          closeProjMentionPop();
+          return;
+        }
+        const q = String(m[1] || '').trim().toLowerCase();
+        curTokenStart = pos - m[1].length - 1;
+        curCaret = pos;
+        const activeProjs = Store.getParaEntities('project', { onlyActive: true }) || [];
+        curMatches = activeProjs
+          .filter((p) => {
+            if (!q) return true;
+            const n = String(p.name || '').toLowerCase();
+            const code = String(Store.getParaCode(p) || '').toLowerCase();
+            return n.includes(q) || code.includes(q);
+          })
+          .slice(0, 10);
+        activeIdx = 0;
+        renderPop();
+      };
+
+      inputEl.addEventListener('input', updateMention);
+      inputEl.addEventListener('keydown', (e) => {
+        if (!projMentionPopEl || projMentionPopEl.style.display === 'none' || curMatches.length === 0) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeIdx = (activeIdx + 1) % curMatches.length;
+          renderPop();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeIdx = (activeIdx - 1 + curMatches.length) % curMatches.length;
+          renderPop();
+        } else if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          applyPick(curMatches[activeIdx]);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          closeProjMentionPop();
+        }
+      });
+    }
+
+    global.BrainProjectMention = {
+      attach: attachProjectMentionAutocomplete,
+      extractProjectMentionsAndStrip
+    };
+
+    function rolloverTodayCoreIfNewDay() {
+      const todayYmd = hooks.getTodayYMD();
+      let lastYmd = '';
+      try { lastYmd = localStorage.getItem(CORE_ROLLOVER_KEY) || ''; } catch (_) {}
+      const isNewDay = Boolean(lastYmd && lastYmd < todayYmd);
+      const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      let changed = false;
+
+      allDocs.forEach((d) => {
+        if (!d.isTodayCore) return;
+        const assignedYmd = String(d.coreAssignedDate || '').trim();
+        if (isNewDay || (assignedYmd && assignedYmd < todayYmd)) {
+          d.isTodayCore = false;
+          d.coreAssignedDate = '';
+          Store.touchNode(d);
+          changed = true;
+        }
+      });
+
+      if (isNewDay) {
+        const dfp = hooks.loadDfpState();
+        if (Array.isArray(dfp.top3) && dfp.top3.length > 0) {
+          dfp.top3 = [];
+          hooks.saveDfpState(dfp);
+          changed = true;
+        }
+      }
+
+      if (lastYmd !== todayYmd) {
+        try { localStorage.setItem(CORE_ROLLOVER_KEY, todayYmd); } catch (_) {}
+      }
+      if (changed) {
+        Store.persistFS();
+      }
+    }
+
+    let urlQuickCaptureHandled = false;
+    function processUrlQuickCaptureOnce() {
+      if (urlQuickCaptureHandled || typeof window === 'undefined') return;
+      urlQuickCaptureHandled = true;
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        const rawMemo = String(params.get('quick_memo') || params.get('memo') || '').trim();
+        if (!rawMemo) return;
+        const roleParam = String(params.get('role') || '').trim().toUpperCase();
+        const projParam = String(params.get('project') || '').trim().toLowerCase();
+        let paraType = '';
+        let paraId = '';
+        if (projParam) {
+          const hit = (Store.getParaEntities('project', { onlyActive: true }) || [])
+            .find((p) => String(p.name || '').trim().toLowerCase().includes(projParam));
+          if (hit) { paraType = 'project'; paraId = hit.id; }
+        }
+        captureQuickMemo({
+          title: '',
+          body: rawMemo,
+          cardRole: ['T', 'S', 'R', 'M'].includes(roleParam) ? roleParam : 'S',
+          paraType,
+          paraId
+        });
+        params.delete('quick_memo');
+        params.delete('memo');
+        params.delete('role');
+        params.delete('project');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', nextUrl);
+      } catch (_) {}
+    }
+
+    function buildTodayBriefingData() {
+      const todayYmd = hooks.getTodayYMD();
+      const weekday = ['일', '월', '화', '수', '목', '금', '토'][new Date().getDay()];
+      const dfp = hooks.loadDfpState();
+      const coreDocs = filterOutParentsWhenChildPresent(getTodayCoreCards());
+      const legacyTop3 = (dfp.top3 || []).filter((t) => !t.docId || !coreDocs.some((d) => d.id === t.docId));
+      const buckets = computeInboxPeriodBuckets();
+      const todayDocs = filterOutParentsWhenChildPresent(buckets.todayDocs || []);
+      const activeProjs = getActiveProjects();
+      const tree = global.BrainViewEngine?.buildTodayTasksProjectTree
+        ? global.BrainViewEngine.buildTodayTasksProjectTree(todayDocs, activeProjs)
+        : { roots: [], unassignedDocs: todayDocs };
+      const getProjLabel = (doc) => {
+        const rels = Store.getRelationsForNode(doc.id);
+        const p = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+        return p ? p.name : '';
+      };
+      return { todayYmd, weekday, coreDocs, legacyTop3, todayDocs, tree, getProjLabel };
+    }
+
+    function buildTodayBriefingPlainText() {
+      const { todayYmd, weekday, coreDocs, legacyTop3, tree, getProjLabel } = buildTodayBriefingData();
+      const lines = [
+        `[세컨드 브레인] ${todayYmd} (${weekday}) 오늘의 핵심 & 할일`,
+        '========================================',
+        '',
+        `⭐ 오늘의 핵심 (${coreDocs.length + legacyTop3.length}건)`
+      ];
+      if (coreDocs.length === 0 && legacyTop3.length === 0) {
+        lines.push('- 지정된 핵심 할일 없음');
+      } else {
+        coreDocs.forEach((d, idx) => {
+          const title = String(d.name || '').replace(/\.md$/i, '');
+          const na = getPrimaryNextAction(d);
+          const pName = getProjLabel(d);
+          const tStr = d.coreTime ? ` [${formatKoreanTime(d.coreTime)}]` : '';
+          lines.push(`${idx + 1}. [${d.completed ? 'x' : ' '}] ${title}${tStr}${pName ? ` (${pName})` : ''}`);
+          if (na) lines.push(`   ▶ 다음 행동: ${na}`);
+        });
+        legacyTop3.forEach((t, idx) => {
+          lines.push(`${coreDocs.length + idx + 1}. [ ] ${t.title}${t.time ? ` [${formatKoreanTime(t.time)}]` : ''}`);
+        });
+      }
+
+      lines.push('', '📌 오늘 할일 (프로젝트별)');
+      const pushNode = (node, depth = 0) => {
+        const indent = '  '.repeat(depth);
+        lines.push(`${indent}■ ${node.proj.name} (${node.totalCount}건)`);
+        (node.directDocs || []).forEach((d) => {
+          const title = String(d.name || '').replace(/\.md$/i, '');
+          const na = getPrimaryNextAction(d);
+          const tStr = (d.coreTime || d.startTime) ? ` [${formatKoreanTime(d.coreTime || d.startTime)}]` : '';
+          lines.push(`${indent}  - [${d.completed ? 'x' : ' '}] ${title}${tStr}`);
+          if (na) lines.push(`${indent}      ▶ ${na}`);
+        });
+        (node.children || []).forEach((c) => pushNode(c, depth + 1));
+      };
+      (tree.roots || []).forEach((r) => pushNode(r, 0));
+      if ((tree.unassignedDocs || []).length > 0) {
+        lines.push(`■ 프로젝트 미지정 (${tree.unassignedDocs.length}건)`);
+        tree.unassignedDocs.forEach((d) => {
+          const title = String(d.name || '').replace(/\.md$/i, '');
+          const na = getPrimaryNextAction(d);
+          const tStr = (d.coreTime || d.startTime) ? ` [${formatKoreanTime(d.coreTime || d.startTime)}]` : '';
+          lines.push(`  - [${d.completed ? 'x' : ' '}] ${title}${tStr}`);
+          if (na) lines.push(`      ▶ ${na}`);
+        });
+      }
+      return {
+        subject: `[세컨드 브레인] ${todayYmd} (${weekday}) 오늘의 핵심 & 할일`,
+        body: lines.join('\n')
+      };
+    }
+
+    function exportTodayBriefingPdf() {
+      const { todayYmd, weekday, coreDocs, legacyTop3, todayDocs, tree, getProjLabel } = buildTodayBriefingData();
+      const renderTreeHtml = (node, depth = 0) => `
+        <div class="grp" style="margin-left:${depth * 14}px;">
+          <div class="grp-title">L${node.level} · ${esc(node.proj.name)} <span>(${node.totalCount}건)</span></div>
+          ${(node.directDocs || []).map((d) => {
+            const na = getPrimaryNextAction(d);
+            const tStr = (d.coreTime || d.startTime) ? formatKoreanTime(d.coreTime || d.startTime) : '';
+            return `<div class="row"><span class="chk">${d.completed ? '☑' : '☐'}</span><div class="row-main"><div class="row-title">${esc(String(d.name || '').replace(/\.md$/i, ''))}${tStr ? ` <span class="time">${esc(tStr)}</span>` : ''}</div>${na ? `<div class="na">▶ ${esc(na)}</div>` : ''}</div></div>`;
+          }).join('')}
+          ${(node.children || []).map((c) => renderTreeHtml(c, depth + 1)).join('')}
+        </div>
+      `;
+
+      const html = `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>세컨드 브레인 ${esc(todayYmd)} 오늘의 핵심 & 할일</title>
+<style>
+  @page { size: A4; margin: 14mm 14mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: #0f172a; margin: 0; padding: 18px 22px; line-height: 1.5; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #4f46e5; padding-bottom: 10px; margin-bottom: 16px; }
+  .head h1 { margin: 0; font-size: 20px; color: #1e1b4b; }
+  .head .meta { font-size: 12px; color: #64748b; }
+  h2 { font-size: 14px; margin: 16px 0 8px; padding: 5px 10px; background: #eef2ff; color: #3730a3; border-left: 4px solid #4f46e5; border-radius: 4px; }
+  .core-box { border: 1px solid #c7d2fe; border-radius: 8px; padding: 10px 12px; background: #fafbff; }
+  .grp { margin-bottom: 10px; }
+  .grp-title { font-size: 12.5px; font-weight: 800; color: #334155; margin: 6px 0 4px; padding-bottom: 2px; border-bottom: 1px solid #e2e8f0; }
+  .grp-title span { font-weight: 500; color: #64748b; }
+  .row { display: flex; align-items: flex-start; gap: 7px; padding: 4px 2px; font-size: 12.5px; border-bottom: 1px dashed #f1f5f9; }
+  .chk { font-size: 13px; color: #4f46e5; flex-shrink: 0; }
+  .row-main { flex: 1; }
+  .row-title { font-weight: 600; }
+  .time { font-size: 11px; color: #4f46e5; background: #eef2ff; padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+  .proj-pill { font-size: 10.5px; color: #475569; background: #f1f5f9; padding: 1px 6px; border-radius: 999px; margin-left: 4px; }
+  .na { font-size: 11.5px; color: #64748b; margin-top: 2px; }
+  .no-print { text-align: right; margin-bottom: 12px; }
+  .no-print button { padding: 7px 14px; border: none; border-radius: 8px; background: #4f46e5; color: #fff; font-weight: 700; cursor: pointer; }
+  @media print { .no-print { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+  <div class="no-print"><button onclick="window.print()">📄 PDF로 저장 / 인쇄</button></div>
+  <div class="head">
+    <h1>⭐ 오늘의 핵심 &amp; 할일 브리핑</h1>
+    <div class="meta">${esc(todayYmd)} (${esc(weekday)}) · 핵심 ${coreDocs.length + legacyTop3.length}건 · 오늘 할일 ${todayDocs.length}건</div>
+  </div>
+  <h2>⭐ 오늘의 핵심 3가지</h2>
+  <div class="core-box">
+    ${(coreDocs.length === 0 && legacyTop3.length === 0) ? '<div class="na">지정된 오늘의 핵심이 없습니다.</div>' : ''}
+    ${coreDocs.map((d, i) => {
+      const na = getPrimaryNextAction(d);
+      const pName = getProjLabel(d);
+      const tStr = d.coreTime ? formatKoreanTime(d.coreTime) : '';
+      return `<div class="row"><span class="chk">${i + 1}. ${d.completed ? '☑' : '☐'}</span><div class="row-main"><div class="row-title">${esc(String(d.name || '').replace(/\.md$/i, ''))}${tStr ? ` <span class="time">${esc(tStr)}</span>` : ''}${pName ? `<span class="proj-pill">${esc(pName)}</span>` : ''}</div>${na ? `<div class="na">▶ ${esc(na)}</div>` : ''}</div></div>`;
+    }).join('')}
+    ${legacyTop3.map((t, i) => `<div class="row"><span class="chk">${coreDocs.length + i + 1}. ☐</span><div class="row-main"><div class="row-title">${esc(t.title)}${t.time ? ` <span class="time">${esc(formatKoreanTime(t.time))}</span>` : ''}</div></div></div>`).join('')}
+  </div>
+  <h2>📌 오늘 할일 (프로젝트별)</h2>
+  ${(tree.roots || []).map((r) => renderTreeHtml(r, 0)).join('')}
+  ${(tree.unassignedDocs || []).length > 0 ? `
+    <div class="grp">
+      <div class="grp-title">📥 프로젝트 미지정 <span>(${tree.unassignedDocs.length}건)</span></div>
+      ${tree.unassignedDocs.map((d) => {
+        const na = getPrimaryNextAction(d);
+        const tStr = (d.coreTime || d.startTime) ? formatKoreanTime(d.coreTime || d.startTime) : '';
+        return `<div class="row"><span class="chk">${d.completed ? '☑' : '☐'}</span><div class="row-main"><div class="row-title">${esc(String(d.name || '').replace(/\.md$/i, ''))}${tStr ? ` <span class="time">${esc(tStr)}</span>` : ''}</div>${na ? `<div class="na">▶ ${esc(na)}</div>` : ''}</div></div>`;
+      }).join('')}
+    </div>
+  ` : ''}
+</body>
+</html>`;
+
+      const win = window.open('', '_blank', 'width=860,height=920');
+      if (!win) {
+        hooks.showToast('팝업이 차단되었습니다. 브라우저 팝업을 허용한 뒤 다시 눌러 주세요.');
+        return;
+      }
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      setTimeout(() => { try { win.focus(); win.print(); } catch (_) {} }, 250);
+    }
+
+    function openTodayBriefingMailModal() {
+      const { subject, body } = buildTodayBriefingPlainText();
+      let savedEmail = '';
+      try { savedEmail = localStorage.getItem(COMPANY_EMAIL_KEY) || ''; } catch (_) {}
+      const old = document.getElementById('sb-briefing-mail-modal');
+      if (old) old.remove();
+      const overlay = document.createElement('div');
+      overlay.id = 'sb-briefing-mail-modal';
+      overlay.className = 'modal-overlay';
+      overlay.style.cssText = 'display:flex; z-index:26600;';
+      overlay.innerHTML = `
+        <div class="modal-content" style="max-width:560px; width:94vw; padding:18px; border-radius:14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+            <strong style="font-size:15px;">✉️ 오늘의 핵심 · 할일 회사 메일 보내기</strong>
+            <button type="button" class="sb-btn-subtle" id="sb-bm-close">✕</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <label style="font-size:12px; font-weight:700;">받는 메일 주소 (회사 이메일 · 자동 저장)
+              <input type="email" id="sb-bm-to" class="edit-input" style="width:100%; margin-top:4px;" value="${esc(savedEmail)}" placeholder="예: name@company.com">
+            </label>
+            <label style="font-size:12px; font-weight:700;">메일 제목
+              <input type="text" id="sb-bm-subj" class="edit-input" style="width:100%; margin-top:4px;" value="${esc(subject)}">
+            </label>
+            <label style="font-size:12px; font-weight:700;">본문 미리보기 (수정 가능)
+              <textarea id="sb-bm-body" rows="11" class="sb-field-textarea" style="width:100%; margin-top:4px; font-size:12px; font-family:inherit;">${esc(body)}</textarea>
+            </label>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-top:4px;">
+              <button type="button" class="sb-btn-subtle" id="sb-bm-copy">📋 내용 복사</button>
+              <button type="button" class="sb-btn-subtle" id="sb-bm-pdf">📄 PDF 함께 저장</button>
+              <button type="button" class="sb-btn-subtle" id="sb-bm-mailto">✉️ 기본 메일 앱</button>
+              <button type="button" class="sb-btn-primary-sm" id="sb-bm-gmail">📨 Gmail로 보내기</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+      const saveEmail = () => {
+        const to = String(overlay.querySelector('#sb-bm-to')?.value || '').trim();
+        try { localStorage.setItem(COMPANY_EMAIL_KEY, to); } catch (_) {}
+        return to;
+      };
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+      overlay.querySelector('#sb-bm-close')?.addEventListener('click', () => overlay.remove());
+      overlay.querySelector('#sb-bm-pdf')?.addEventListener('click', () => exportTodayBriefingPdf());
+      overlay.querySelector('#sb-bm-copy')?.addEventListener('click', async () => {
+        const s = overlay.querySelector('#sb-bm-subj')?.value || '';
+        const b = overlay.querySelector('#sb-bm-body')?.value || '';
+        try {
+          await navigator.clipboard.writeText(`${s}\n\n${b}`);
+          hooks.showToast('📋 오늘의 핵심·할일 브리핑이 클립보드에 복사되었습니다.');
+        } catch (_) {
+          hooks.showToast('복사에 실패했습니다. 본문을 직접 선택해 복사해 주세요.');
+        }
+      });
+      overlay.querySelector('#sb-bm-mailto')?.addEventListener('click', () => {
+        const to = saveEmail();
+        const s = overlay.querySelector('#sb-bm-subj')?.value || '';
+        const b = overlay.querySelector('#sb-bm-body')?.value || '';
+        window.location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(s)}&body=${encodeURIComponent(b)}`;
+      });
+      overlay.querySelector('#sb-bm-gmail')?.addEventListener('click', () => {
+        const to = saveEmail();
+        const s = overlay.querySelector('#sb-bm-subj')?.value || '';
+        const b = overlay.querySelector('#sb-bm-body')?.value || '';
+        const url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(s)}&body=${encodeURIComponent(b)}`;
+        window.open(url, '_blank', 'noopener');
+      });
+    }
+
+    function openRoutineTimerModal(doc, { onComplete } = {}) {
+      if (!doc) return;
+      const cleanTitle = String(doc.name || '루틴').replace(/\.md$/i, '');
+      if (!doc.routine) doc.routine = { enabled: true, days: [1, 2, 3, 4, 5], time: '', completedDates: {} };
+      if (!doc.routine.timer || !Array.isArray(doc.routine.timer.sets) || doc.routine.timer.sets.length === 0) {
+        doc.routine.timer = {
+          sets: [
+            { label: '1세트', workSec: 60, restSec: 15 },
+            { label: '2세트', workSec: 60, restSec: 15 },
+            { label: '3세트', workSec: 60, restSec: 0 }
+          ]
+        };
+      }
+      let sets = doc.routine.timer.sets.map((s, i) => ({
+        label: String(s?.label || `${i + 1}세트`),
+        workSec: Math.max(5, Number(s?.workSec || 60)),
+        restSec: Math.max(0, Number(s?.restSec || 0))
+      }));
+
+      let curIdx = 0;
+      let phase = 'work'; // 'work' | 'rest' | 'done'
+      let remainSec = sets[0]?.workSec || 60;
+      let running = false;
+      let tickHandle = null;
+
+      const beep = (freq = 880, dur = 0.18) => {
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.value = 0.12;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(() => { osc.stop(); ctx.close(); }, dur * 1000);
+        } catch (_) {}
+      };
+
+      const old = document.getElementById('sb-routine-timer-modal');
+      if (old) old.remove();
+      const overlay = document.createElement('div');
+      overlay.id = 'sb-routine-timer-modal';
+      overlay.className = 'modal-overlay';
+      overlay.style.cssText = 'display:flex; z-index:26600;';
+      document.body.appendChild(overlay);
+
+      const stopTimer = () => {
+        running = false;
+        if (tickHandle) { clearInterval(tickHandle); tickHandle = null; }
+      };
+
+      const persistSets = () => {
+        doc.routine.timer = { sets: sets.map((s) => ({ ...s })) };
+        Store.touchNode(doc);
+        Store.persistFS();
+      };
+
+      const fmtSec = (sec) => {
+        const s = Math.max(0, Math.floor(sec));
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      };
+
+      const advancePhase = () => {
+        const curSet = sets[curIdx];
+        if (!curSet) {
+          stopTimer();
+          phase = 'done';
+          render();
+          return;
+        }
+        if (phase === 'work' && curSet.restSec > 0 && curIdx < sets.length - 1) {
+          phase = 'rest';
+          remainSec = curSet.restSec;
+          beep(660, 0.16);
+        } else if (curIdx < sets.length - 1) {
+          curIdx += 1;
+          phase = 'work';
+          remainSec = sets[curIdx].workSec;
+          beep(880, 0.22);
+        } else {
+          stopTimer();
+          phase = 'done';
+          remainSec = 0;
+          beep(1046, 0.3);
+          const Engine = global.BrainViewEngine;
+          const todayYmd = hooks.getTodayYMD();
+          if (Engine && !Engine.isRoutineCheckedOnDate(doc, todayYmd)) {
+            Engine.toggleRoutineCheckedOnDate(doc, todayYmd);
+            Store.touchNode(doc);
+            Store.persistFS();
+          }
+          hooks.showToast(`🎉 "${cleanTitle}" 전체 ${sets.length}세트 완료! 오늘 루틴이 자동 체크되었습니다.`);
+          if (typeof onComplete === 'function') onComplete();
+        }
+        render();
+      };
+
+      const startTimer = () => {
+        if (running) return;
+        if (phase === 'done') {
+          curIdx = 0;
+          phase = 'work';
+          remainSec = sets[0]?.workSec || 60;
+        }
+        running = true;
+        tickHandle = setInterval(() => {
+          remainSec -= 1;
+          if (remainSec <= 0) {
+            advancePhase();
+          } else {
+            const clk = overlay.querySelector('#sb-rt-clock');
+            if (clk) clk.textContent = fmtSec(remainSec);
+          }
+        }, 1000);
+        render();
+      };
+
+      const render = () => {
+        const curSet = sets[curIdx] || sets[0];
+        const phaseTxt = phase === 'done'
+          ? '🎉 모든 세트 완료!'
+          : (phase === 'rest' ? `😮‍💨 휴식 중 (${curSet?.label || ''} 후)` : `🔥 ${curSet?.label || `${curIdx + 1}세트`} 진행 중 (${curIdx + 1}/${sets.length})`);
+        overlay.innerHTML = `
+          <div class="modal-content" style="max-width:480px; width:94vw; padding:18px; border-radius:14px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+              <strong style="font-size:15px;">⏱️ ${esc(cleanTitle)} — 세트 타이머</strong>
+              <button type="button" class="sb-btn-subtle" id="sb-rt-close">✕</button>
+            </div>
+            <div class="sb-rt-stage is-${phase}">
+              <div class="sb-rt-phase">${esc(phaseTxt)}</div>
+              <div class="sb-rt-clock" id="sb-rt-clock">${fmtSec(remainSec)}</div>
+              <div class="sb-rt-controls">
+                <button type="button" class="sb-btn-primary-sm" id="sb-rt-toggle">${running ? '⏸ 일시정지' : (phase === 'done' ? '🔁 다시 시작' : '▶ 시작')}</button>
+                <button type="button" class="sb-btn-subtle" id="sb-rt-next"${phase === 'done' ? ' disabled' : ''}>⏭ 현재 세트 완료</button>
+                <button type="button" class="sb-btn-subtle" id="sb-rt-reset">↺ 초기화</button>
+              </div>
+            </div>
+            <div style="margin-top:12px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <span style="font-size:12px; font-weight:700;">세트 구성 (${sets.length}세트)</span>
+                <button type="button" class="sb-btn-subtle" id="sb-rt-add-set" style="font-size:11.5px;">＋ 세트 추가</button>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:5px; max-height:190px; overflow-y:auto;">
+                ${sets.map((s, idx) => `
+                  <div class="sb-rt-set-row${idx === curIdx && phase !== 'done' ? ' is-current' : ''}${idx < curIdx || phase === 'done' ? ' is-done' : ''}">
+                    <span class="sb-rt-set-num">${idx < curIdx || phase === 'done' ? '✓' : idx + 1}</span>
+                    <input type="text" class="edit-input input-sm" data-rt-lbl="${idx}" value="${esc(s.label)}" style="flex:1; min-width:80px;">
+                    <label style="font-size:11px; display:flex; align-items:center; gap:3px;">실행<input type="number" min="5" max="3600" class="edit-input input-sm" data-rt-work="${idx}" value="${s.workSec}" style="width:62px;">초</label>
+                    <label style="font-size:11px; display:flex; align-items:center; gap:3px;">휴식<input type="number" min="0" max="600" class="edit-input input-sm" data-rt-rest="${idx}" value="${s.restSec}" style="width:54px;">초</label>
+                    ${sets.length > 1 ? `<button type="button" class="sb-btn-subtle" data-rt-del="${idx}" style="padding:2px 6px; color:#ef4444;">✕</button>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+        overlay.querySelector('#sb-rt-close')?.addEventListener('click', () => { stopTimer(); persistSets(); overlay.remove(); if (typeof onComplete === 'function') onComplete(); });
+        overlay.querySelector('#sb-rt-toggle')?.addEventListener('click', () => { if (running) { stopTimer(); render(); } else startTimer(); });
+        overlay.querySelector('#sb-rt-next')?.addEventListener('click', () => advancePhase());
+        overlay.querySelector('#sb-rt-reset')?.addEventListener('click', () => {
+          stopTimer();
+          curIdx = 0;
+          phase = 'work';
+          remainSec = sets[0]?.workSec || 60;
+          render();
+        });
+        overlay.querySelector('#sb-rt-add-set')?.addEventListener('click', () => {
+          const last = sets[sets.length - 1] || { workSec: 60, restSec: 15 };
+          sets.push({ label: `${sets.length + 1}세트`, workSec: last.workSec, restSec: last.restSec || 15 });
+          persistSets();
+          render();
+        });
+        overlay.querySelectorAll('[data-rt-lbl]').forEach((inp) => {
+          inp.addEventListener('change', () => { sets[Number(inp.dataset.rtLbl)].label = inp.value.trim() || `${Number(inp.dataset.rtLbl) + 1}세트`; persistSets(); });
+        });
+        overlay.querySelectorAll('[data-rt-work]').forEach((inp) => {
+          inp.addEventListener('change', () => {
+            const idx = Number(inp.dataset.rtWork);
+            sets[idx].workSec = Math.max(5, Number(inp.value) || 60);
+            if (idx === curIdx && !running && phase === 'work') remainSec = sets[idx].workSec;
+            persistSets();
+            render();
+          });
+        });
+        overlay.querySelectorAll('[data-rt-rest]').forEach((inp) => {
+          inp.addEventListener('change', () => { sets[Number(inp.dataset.rtRest)].restSec = Math.max(0, Number(inp.value) || 0); persistSets(); });
+        });
+        overlay.querySelectorAll('[data-rt-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.rtDel);
+            sets.splice(idx, 1);
+            if (curIdx >= sets.length) curIdx = Math.max(0, sets.length - 1);
+            if (!running) remainSec = sets[curIdx]?.workSec || 60;
+            persistSets();
+            render();
+          });
+        });
+      };
+
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) {
+          stopTimer();
+          persistSets();
+          overlay.remove();
+          if (typeof onComplete === 'function') onComplete();
+        }
+      });
+      render();
+    }
     let dragProjectId = null;
     let projectFilter = 'all'; // 'all' | 'active' | 'hold'
     let archiveFilter = 'all'; // 'all' | 'project' | 'area' | 'resource'
@@ -1304,9 +2001,16 @@
       startDate = '',
       endDate = ''
     }) {
-      const rawTitle = String(title || '').trim();
-      const rawBody = String(body || '').trim();
-      if (!rawTitle && !rawBody) return null;
+      const rawTitleIn = String(title || '').trim();
+      const rawBodyIn = String(body || '').trim();
+      if (!rawTitleIn && !rawBodyIn) return null;
+
+      const titleMention = extractProjectMentionsAndStrip(rawTitleIn);
+      const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
+      const rawTitle = titleMention.cleanText;
+      const rawBody = bodyMention.cleanText;
+      const mentionedProjs = new Map();
+      [...titleMention.matchedProjects, ...bodyMention.matchedProjects].forEach((p) => mentionedProjs.set(p.id, p));
 
       Store.saveStateForUndo();
       const todayStr = hooks.getTodayYMD();
@@ -1334,11 +2038,12 @@
         icon: roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : '📝'),
         tag: cleanTags.length
           ? cleanTags.map((t) => `#${t}`).join(' ')
-          : (paraId ? `#메모 #${todayStr}` : `#수신함 #${todayStr}`),
+          : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : `#수신함 #${todayStr}`),
         customTags: cleanTags,
         cardRole: roleVal,
         cardKind: roleVal === 'T' ? 'task' : (roleVal === 'R' ? 'deliverable' : 'note'),
         isTodayCore: coreFlag,
+        coreAssignedDate: coreFlag ? todayStr : '',
         coreTime: String(coreTime || '').trim(),
         completed: false,
         parentCardId: parentDoc ? parentDoc.id : '',
@@ -1356,20 +2061,26 @@
       if (paraType && paraId && Store.findParaEntity(paraId)) {
         Store.addRelation({ sourceId: newDoc.id, targetId: paraId, type: paraType });
       }
+      mentionedProjs.forEach((p) => {
+        Store.addRelation({ sourceId: newDoc.id, targetId: p.id, type: 'project', label: p.name });
+      });
       if (parentDoc) {
         Store.linkSubCard(parentDoc, newDoc, { inheritPara: true });
         expandedDashIds.add(parentDoc.id);
       }
 
+      const linkedProjNames = Array.from(mentionedProjs.values()).map((p) => p.name);
       hooks.saveAndRender();
       hooks.syncDocAfterSave(newDoc);
       renderAll();
       hooks.showToast(
         parentDoc
           ? `↳ 하위 카드 저장됨: ${firstLine}`
-          : (coreFlag
-            ? `★ 오늘의 핵심 + 수신함에 저장됨: ${firstLine}`
-            : (paraId ? `저장됨: ${fileName}` : `수신함(Inbox)에 자동 저장됨: ${fileName}`))
+          : (linkedProjNames.length > 0
+            ? `🚀 [${linkedProjNames.join(', ')}]에 바로 지정 저장됨: ${firstLine}`
+            : (coreFlag
+              ? `★ 오늘의 핵심 + 수신함에 저장됨: ${firstLine}`
+              : (paraId ? `저장됨: ${fileName}` : `수신함(Inbox)에 자동 저장됨: ${fileName}`)))
       );
       return newDoc;
     }
@@ -1979,13 +2690,15 @@
                   <h2 class="sb-card-title">오늘의 핵심 3가지</h2>
                 </div>
                 <div class="sb-card-head-actions">
+                  <button type="button" class="sb-link-btn" id="sb-today-pdf-btn" title="오늘의 핵심 + 오늘 할일을 PDF로 저장·인쇄">📄 PDF</button>
+                  <button type="button" class="sb-link-btn" id="sb-today-mail-btn" title="오늘의 핵심 + 오늘 할일을 회사 메일로 보내기">✉️ 메일</button>
                   ${renderTop3OptsPopoverHtml()}
                   <span class="sb-pill-counter" id="dfp-completion-badge">${doneToday} / 3</span>
                 </div>
               </div>
               <div class="sb-top3-list" id="sb-home-top3-list"></div>
               <form class="sb-top3-quick-form" id="sb-top3-quick-form">
-                <input type="text" id="sb-top3-quick-input" class="sb-inline-input" placeholder="핵심 할 일 입력 후 Enter...">
+                <input type="text" id="sb-top3-quick-input" class="sb-inline-input" placeholder="핵심 할 일 입력 (@로 프로젝트 호출) 후 Enter...">
                 <input type="time" id="sb-top3-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
                 <button type="submit" class="sb-btn-subtle">추가</button>
               </form>
@@ -2002,7 +2715,7 @@
                 ${renderTodayProjActiveChipsHtml()}
                 <div class="sb-today-sub-list" id="sb-home-today-tasks-list"></div>
                 <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-task-quick-form">
-                  <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="오늘 할일 입력 후 Enter...">
+                  <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="오늘 할일 입력 (@로 프로젝트 호출) 후 Enter...">
                   <input type="time" id="sb-today-task-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
                   <button type="submit" class="sb-btn-subtle">추가</button>
                 </form>
@@ -2038,7 +2751,7 @@
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'week' ? ' active' : ''}" data-hitab="week">이번 주 <span>${periodBuckets.weekDocs.length}</span></button>
               </div>
               <div class="sb-quick-composer${showInlineComposer ? '' : ' is-hidden'}" id="sb-inline-composer">
-                <textarea id="sb-qm-body" rows="5" class="sb-field-textarea sb-qm-tall-textarea" placeholder="떠오르는 생각, 메모, 할일을 편하게 바로 적으세요... (Ctrl+Enter 저장 · 저장 후 자료/할일·기간·프로젝트 지정 가능)"></textarea>
+                <textarea id="sb-qm-body" rows="5" class="sb-field-textarea sb-qm-tall-textarea" placeholder="떠오르는 생각, 메모, 할일을 편하게 바로 적으세요... (@로 프로젝트 바로 지정 · Ctrl+Enter 저장)"></textarea>
                 <div class="sb-qm-foot">
                   <span class="sb-muted-sm">일단 기록하고 저장한 뒤, 필요할 때 세부 속성을 지정하세요.</span>
                   <button type="button" class="sb-btn-primary-sm" id="sb-qm-save">저장</button>
@@ -2602,6 +3315,12 @@
           renderAll();
         });
       });
+      $('sb-today-pdf-btn')?.addEventListener('click', () => exportTodayBriefingPdf());
+      $('sb-today-mail-btn')?.addEventListener('click', () => openTodayBriefingMailModal());
+      attachProjectMentionAutocomplete($('sb-top3-quick-input'));
+      attachProjectMentionAutocomplete($('sb-today-task-quick-input'));
+      attachProjectMentionAutocomplete($('sb-qm-body'));
+
       $('sb-top3-quick-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
         const inp = $('sb-top3-quick-input');
@@ -4415,13 +5134,39 @@
       else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs;
       else if (homeInboxTab === 'week') listSource = b.weekDocs;
 
-      const sourceIdSet = new Set(listSource.map((d) => d.id));
-      const rootDocs = (homeInboxTab === 'all'
-        ? listSource.filter((d) => !d.parentCardId || !sourceIdSet.has(d.parentCardId))
-        : listSource
-      ).slice(0, (homeInboxTab === 'todayAdded' || homeInboxTab === 'missingPlan') ? 30 : 14);
+      // 수신함 특정 #태그 필터링 바 계산
+      const tagCountMap = new Map();
+      listSource.forEach((d) => {
+        getDocTagList(d).forEach((tg) => {
+          tagCountMap.set(tg, (tagCountMap.get(tg) || 0) + 1);
+        });
+      });
+      const sortedTags = Array.from(tagCountMap.entries())
+        .sort((a, c) => (c[1] - a[1]) || a[0].localeCompare(c[0], 'ko'))
+        .slice(0, 14);
+      if (homeInboxTagFilter && !tagCountMap.has(homeInboxTagFilter)) {
+        homeInboxTagFilter = '';
+      }
+      const tagBarHtml = sortedTags.length > 0 ? `
+        <div class="sb-inbox-tag-bar" id="sb-inbox-tag-bar">
+          <button type="button" class="sb-itag-chip${!homeInboxTagFilter ? ' is-active' : ''}" data-itag-filter="">전체 태그</button>
+          ${sortedTags.map(([tg, cnt]) => `
+            <button type="button" class="sb-itag-chip${homeInboxTagFilter === tg ? ' is-active' : ''}" data-itag-filter="${esc(tg)}">#${esc(tg)} <span>${cnt}</span></button>
+          `).join('')}
+        </div>
+      ` : '';
 
-      if (rootDocs.length === 0 && (homeInboxTab !== 'all' || inbox.backlogTasks.length === 0)) {
+      const filteredSource = homeInboxTagFilter
+        ? listSource.filter((d) => getDocTagList(d).includes(homeInboxTagFilter))
+        : listSource;
+
+      const sourceIdSet = new Set(filteredSource.map((d) => d.id));
+      const rootDocs = (homeInboxTab === 'all'
+        ? filteredSource.filter((d) => !d.parentCardId || !sourceIdSet.has(d.parentCardId))
+        : filteredSource
+      ).slice(0, (homeInboxTagFilter || homeInboxTab === 'todayAdded' || homeInboxTab === 'missingPlan') ? 30 : 14);
+
+      if (rootDocs.length === 0 && (homeInboxTab !== 'all' || homeInboxTagFilter || inbox.backlogTasks.length === 0)) {
         const emptyMsgs = {
           all: '수신함이 비어 있어요',
           todayAdded: '오늘 새로 추가된 메모가 아직 없어요',
@@ -4431,12 +5176,19 @@
           tomorrow: '내일 예정된 할일이 없어요',
           week: '이번 주 예정된 할일이 없어요'
         };
-        container.innerHTML = `
+        container.innerHTML = `${tagBarHtml}
           <div class="sb-empty-line">
-            <span>${emptyMsgs[homeInboxTab] || '항목이 비어 있어요'}</span>
+            <span>${homeInboxTagFilter ? `#${esc(homeInboxTagFilter)} 태그 항목이 없습니다.` : (emptyMsgs[homeInboxTab] || '항목이 비어 있어요')}</span>
             <button type="button" class="sb-empty-cta" id="sb-empty-new-memo">· 빠른 메모/할일 추가</button>
           </div>
         `;
+        container.querySelectorAll('[data-itag-filter]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const next = btn.dataset.itagFilter || '';
+            homeInboxTagFilter = homeInboxTagFilter === next ? '' : next;
+            renderInboxPreviewInto(container, inbox, b);
+          });
+        });
         $('sb-empty-new-memo')?.addEventListener('click', () => {
           showInlineComposer = true;
           $('sb-inline-composer')?.classList.remove('is-hidden');
@@ -4507,7 +5259,15 @@
           `).join('')
         : '';
 
-      container.innerHTML = rowsHtml + taskPreviewHtml;
+      container.innerHTML = tagBarHtml + rowsHtml + taskPreviewHtml;
+
+      container.querySelectorAll('[data-itag-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.itagFilter || '';
+          homeInboxTagFilter = homeInboxTagFilter === next ? '' : next;
+          renderInboxPreviewInto(container, inbox, b);
+        });
+      });
 
       container.querySelectorAll('.sb-inbox-item-wrap[data-doc-id]').forEach((wrap) => {
         const doc = Store.findNodeAndParent(wrap.dataset.docId)?.node;
@@ -5746,6 +6506,8 @@
               const schedSet = new Set(Engine.normalizeRoutineDays(doc.routine?.days || []));
               const prog = Engine.getRoutineWeekProgress(doc, weekDays);
               const untilTxt = doc.routine?.calendarSyncedUntil ? `📅 ~${doc.routine.calendarSyncedUntil.slice(5)}` : '📅 미반영';
+              const timerSets = Array.isArray(doc.routine?.timer?.sets) ? doc.routine.timer.sets : [];
+              const timerLabel = timerSets.length > 0 ? `⏱️ ${timerSets.length}세트` : '⏱️ 타이머';
               return `
                 <div class="sb-routine-row" draggable="true" data-rdoc="${esc(doc.id)}">
                   <div class="sb-routine-col-name" data-ract="open" title="클릭하여 루틴 요일·시간·다음행동 편집 · 좌측 손잡이 드래그로 순서 변경">
@@ -5753,6 +6515,7 @@
                       <span class="sb-routine-grip" title="드래그하여 루틴 순서 변경">⋮⋮</span>
                       <strong>${esc(cleanTitle)}</strong>
                       ${rTime ? `<span class="sb-routine-time-tag">⏰ ${esc(rTime)}</span>` : ''}
+                      <button type="button" class="sb-routine-timer-btn${timerSets.length > 0 ? ' is-set' : ''}" data-ract="timer" title="루틴 세트 타이머 실행·설정">${timerLabel}</button>
                       <span class="sb-muted-sm" style="font-size:11px;">${esc(untilTxt)}</span>
                     </div>
                     ${primaryNa ? `<div class="sb-routine-na-line">▶ ${esc(primaryNa)}</div>` : ''}
@@ -5859,6 +6622,10 @@
         row.addEventListener('dragend', () => {
           dragRoutineId = null;
           clearRoutineDragClasses();
+        });
+        row.querySelector('[data-ract="timer"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openRoutineTimerModal(doc, { onComplete: () => renderRoutineBoxInto(container, { compact }) });
         });
         row.querySelector('[data-ract="open"]')?.addEventListener('click', () => openCardProps(doc));
         row.querySelectorAll('[data-ract="toggle-day"]').forEach((btn) => {
@@ -6406,6 +7173,8 @@
     }
 
     function renderAll() {
+      rolloverTodayCoreIfNewDay();
+      processUrlQuickCaptureOnce();
       if (typeof window !== 'undefined' && !window.__brainTaskPromoteBound) {
         window.__brainTaskPromoteBound = true;
         window.addEventListener('brainos:task-promoted', (ev) => {
@@ -6637,6 +7406,7 @@
         <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
+        <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
         <div class="sb-ctx-sep"></div>
         <div class="sb-ctx-sec">🚀 프로젝트 바로 지정</div>
@@ -6710,6 +7480,14 @@
       cardCtxMenuEl.querySelector('[data-ctx-act="props"]')?.addEventListener('click', () => {
         closeCardCtxMenu();
         openCardProps(doc);
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-act="breakdown"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        if (global.BrainManagerAI?.openTaskBreakdown) {
+          global.BrainManagerAI.openTaskBreakdown({ docId: doc.id, onDone: () => renderAll() });
+        } else {
+          hooks.showToast('⚠️ AI비서 모듈을 불러오지 못했습니다.');
+        }
       });
       cardCtxMenuEl.querySelector('[data-ctx-act="toggle-sel"]')?.addEventListener('click', () => {
         closeCardCtxMenu();

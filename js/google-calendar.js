@@ -360,9 +360,10 @@
                 em = 59;
               }
             }
+            const ianaTz = (Intl.DateTimeFormat?.().resolvedOptions?.().timeZone) || 'Asia/Seoul';
             const enIso = `${eYmd}T${pad2(eh)}:${pad2(em)}:00${tz}`;
-            startObj = { dateTime: stIso };
-            endObj = { dateTime: enIso };
+            startObj = { dateTime: stIso, timeZone: ianaTz };
+            endObj = { dateTime: enIso, timeZone: ianaTz };
           } else {
             const nextEnd = ymdFromDate(addDays(parseYmd(eYmd), 1));
             startObj = { date: sYmd };
@@ -576,11 +577,14 @@
         let startObj;
         let endObj;
         let rrule;
+        const ianaTz = (Intl.DateTimeFormat?.().resolvedOptions?.().timeZone) || 'Asia/Seoul';
         if (startMin !== null) {
           const sHH = minutesToHHMM(startMin);
-          const eHH = minutesToHHMM(Math.min(23 * 60 + 55, startMin + durMins));
-          startObj = { dateTime: `${firstMatch}T${sHH}:00${tzOffset}` };
-          endObj = { dateTime: `${firstMatch}T${eHH}:00${tzOffset}` };
+          const totalEndMin = startMin + durMins;
+          const endDateYmd = totalEndMin >= 24 * 60 ? ymdFromDate(addDays(parseYmd(firstMatch), 1)) : firstMatch;
+          const eHH = minutesToHHMM(totalEndMin % (24 * 60));
+          startObj = { dateTime: `${firstMatch}T${sHH}:00${tzOffset}`, timeZone: ianaTz };
+          endObj = { dateTime: `${endDateYmd}T${eHH}:00${tzOffset}`, timeZone: ianaTz };
           rrule = `RRULE:FREQ=WEEKLY;BYDAY=${byDayStr};UNTIL=${untilCompact}T235959Z`;
         } else {
           const nextDay = ymdFromDate(addDays(parseYmd(firstMatch), 1));

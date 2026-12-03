@@ -643,6 +643,7 @@
             </p>
           </div>
           <div class="sb-pd-header-actions">
+            <button type="button" class="sb-btn-subtle" id="sb-pd-breakdown-btn" style="color:#6366f1; font-weight:700;" title="AI비서와 함께 이 프로젝트를 시간 단위 할일·체크박스로 쪼개기">🧩 AI 업무 쪼개기</button>
             <button type="button" class="sb-btn-subtle" id="sb-pd-qr-btn" title="이 프로젝트와 하위 카드를 자료구조 DB CSV로 내보내기">📄 CSV 내보내기</button>
             <button type="button" class="sb-btn-subtle" id="sb-pd-edit-btn">속성 편집</button>
             ${!proj.archived ? `<button type="button" class="sb-btn-primary-sm" id="sb-pd-archive-btn">완료 검증 · 보관</button>` : ''}
@@ -675,6 +676,13 @@
 
       const rerender = () => renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal });
       $('sb-pd-back-btn')?.addEventListener('click', () => onBack?.());
+      $('sb-pd-breakdown-btn')?.addEventListener('click', () => {
+        if (global.BrainManagerAI?.openTaskBreakdown) {
+          global.BrainManagerAI.openTaskBreakdown({ projectId: proj.id, onDone: rerender });
+        } else {
+          hooks.showToast('⚠️ AI비서 모듈을 불러오지 못했습니다.');
+        }
+      });
       $('sb-pd-qr-btn')?.addEventListener('click', () => {
         if (!global.BrainQrSync) { hooks.showToast('CSV 내보내기 모듈을 불러오지 못했습니다.'); return; }
         const pkg = global.BrainQrSync.buildParaEntityCsv(proj.id);
@@ -1432,7 +1440,7 @@
         <form class="sb-pd-add-event-box" id="sb-pd-add-card-form">
           <div class="sb-pd-add-head">＋ 프로젝트 세부 추가</div>
           <div class="sb-pd-add-grid">
-            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목" required>
+            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 프로젝트 추가 지정 가능)" required>
             <select id="sb-pd-new-role" class="sb-field-select">
               <option value="T">할일</option>
               <option value="P">🚀 프로젝트</option>
@@ -1718,9 +1726,14 @@
       });
 
       // Bind bottom quick-add card/event form
+      global.BrainProjectMention?.attach?.($('sb-pd-new-title'));
       $('sb-pd-add-card-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        const title = $('sb-pd-new-title')?.value || '';
+        const rawTitle = $('sb-pd-new-title')?.value || '';
+        const mentionRes = global.BrainProjectMention?.extractProjectMentionsAndStrip
+          ? global.BrainProjectMention.extractProjectMentionsAndStrip(rawTitle)
+          : { cleanText: rawTitle, matchedProjects: [] };
+        const title = mentionRes.cleanText || rawTitle;
         const role = $('sb-pd-new-role')?.value || 'T';
         const tagsRaw = $('sb-pd-new-tags')?.value || '';
         const isSameDay = Boolean($('sb-pd-new-sameday')?.checked);
@@ -1746,7 +1759,15 @@
           rerender();
           return;
         }
-        createProjectCard(proj, { title, role, tagsRaw, startDate, endDate, isTodayCore, isUrgent });
+        const createdDoc = createProjectCard(proj, { title, role, tagsRaw, startDate, endDate, isTodayCore, isUrgent });
+        if (createdDoc && mentionRes.matchedProjects.length > 0) {
+          mentionRes.matchedProjects.forEach((mp) => {
+            if (mp && mp.id !== proj.id) {
+              Store.addRelation({ sourceId: createdDoc.id, targetId: mp.id, type: 'project', label: mp.name });
+            }
+          });
+          Store.persistRelations?.();
+        }
         hooks.showToast(`"${title.trim()}" 추가되었습니다.`);
         rerender();
       });
