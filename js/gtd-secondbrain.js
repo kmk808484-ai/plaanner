@@ -2417,16 +2417,28 @@
             enabled: true,
             days: global.BrainViewEngine?.normalizeRoutineDays ? global.BrainViewEngine.normalizeRoutineDays(checkedDays) : checkedDays,
             time: rTimeVal,
-            lastCompletedDate: doc.routine?.lastCompletedDate || ''
+            checkedDates: (doc.routine?.checkedDates && typeof doc.routine.checkedDates === 'object') ? doc.routine.checkedDates : {},
+            lastCompletedDate: doc.routine?.lastCompletedDate || '',
+            calendarSyncedUntil: doc.routine?.calendarSyncedUntil || '',
+            gcalSeriesIds: Array.isArray(doc.routine?.gcalSeriesIds) ? doc.routine.gcalSeriesIds : []
           };
+          doc.completed = false;
           if (rTimeVal) {
             doc.startTime = rTimeVal;
             doc.coreTime = rTimeVal;
           }
+          // Google Calendar 연결되어 있으면 1개월(30일) 단위 자동 반영
+          global.BrainGoogleCalendar?.syncRoutinesToGoogleCalendar?.({ interactive: false, targetDoc: doc, showToast: false, force: true });
         } else {
+          if (doc.routine?.gcalSeriesIds?.length) {
+            global.BrainGoogleCalendar?.removeRoutineFromGoogleCalendar?.(doc);
+          }
           doc.routine = null;
         }
       } else if (isResourceRole) {
+        if (doc.routine?.gcalSeriesIds?.length) {
+          global.BrainGoogleCalendar?.removeRoutineFromGoogleCalendar?.(doc);
+        }
         doc.routine = null;
       }
       const tagsEl = bodyEl.querySelector('#cpm-tags');

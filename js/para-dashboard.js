@@ -271,6 +271,7 @@
     const INBOX_OPTS_KEY = 'brainOS_inbox_meta_opts_v1';
     const DEFAULT_INBOX_OPTS = {
       project: true,
+      taskTitle: true,
       nextAction: true,
       energy: true,
       urgent: true,
@@ -293,7 +294,7 @@
 
     // Persisted Today's Core display options (managed independently from Today Tasks!)
     const TOP3_OPTS_KEY = 'brainOS_top3_meta_opts_v1';
-    const DEFAULT_TOP3_OPTS = { parentCard: true, subCards: true, project: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
+    const DEFAULT_TOP3_OPTS = { parentCard: true, subCards: true, project: true, taskTitle: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
     let top3MetaOpts = (() => {
       try { const raw = localStorage.getItem(TOP3_OPTS_KEY); if (raw) return { ...DEFAULT_TOP3_OPTS, ...JSON.parse(raw) }; } catch (_) {}
       return { ...DEFAULT_TOP3_OPTS };
@@ -303,13 +304,88 @@
 
     // Persisted Today Tasks display options (managed independently from Today's Core!)
     const TODAY_TASK_OPTS_KEY = 'brainOS_today_task_meta_opts_v1';
-    const DEFAULT_TODAY_TASK_OPTS = { parentCard: false, subCards: false, project: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
+    const DEFAULT_TODAY_TASK_OPTS = { parentCard: false, subCards: false, project: true, taskTitle: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
     let todayTaskMetaOpts = (() => {
       try { const raw = localStorage.getItem(TODAY_TASK_OPTS_KEY); if (raw) return { ...DEFAULT_TODAY_TASK_OPTS, ...JSON.parse(raw) }; } catch (_) {}
       return { ...DEFAULT_TODAY_TASK_OPTS };
     })();
     function saveTodayTaskMetaOpts() { try { localStorage.setItem(TODAY_TASK_OPTS_KEY, JSON.stringify(todayTaskMetaOpts)); } catch (_) {} }
     let showTodayTaskOptsPop = false;
+
+    // Persisted Today Tasks hierarchical project filter (shared with mobile via localStorage)
+    const TODAY_PROJ_FILTER_KEY = 'brainOS_today_proj_filter_v1';
+    const todayProjFilterIds = new Set((() => {
+      try {
+        const raw = localStorage.getItem(TODAY_PROJ_FILTER_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : [];
+      } catch (_) { return []; }
+    })());
+    function saveTodayProjFilterIds() {
+      try { localStorage.setItem(TODAY_PROJ_FILTER_KEY, JSON.stringify(Array.from(todayProjFilterIds))); } catch (_) {}
+    }
+    let showTodayProjFilterPop = false;
+    const todayProjFilterCollapsed = new Set();
+    let todayProjFilterTopOnly = false;
+
+    function buildTodayProjTreeData(todayDocs = []) {
+      const allProjs = getActiveProjects();
+      const ordered = (global.BrainViewEngine && typeof global.BrainViewEngine.buildOrderedProjects === 'function')
+        ? global.BrainViewEngine.buildOrderedProjects(allProjs)
+        : { out: allProjs.map((proj) => ({ proj, level: 1 })), map: new Map(allProjs.map((p) => [p.id, p])), childrenMap: new Map([['__ROOT__', allProjs]]) };
+      const childrenMap = ordered.childrenMap || new Map();
+      const map = ordered.map || new Map();
+      const roots = childrenMap.get('__ROOT__') || [];
+
+      const descendantsMap = new Map();
+      const collectDesc = (pid, acc) => {
+        const kids = childrenMap.get(pid) || [];
+        kids.forEach((k) => {
+          if (acc.includes(k.id)) return;
+          acc.push(k.id);
+          collectDesc(k.id, acc);
+        });
+        return acc;
+      };
+      allProjs.forEach((p) => {
+        descendantsMap.set(p.id, collectDesc(p.id, []));
+      });
+
+      const directCountMap = new Map();
+      let unassignedCount = 0;
+      (todayDocs || []).forEach((doc) => {
+        if (!doc) return;
+        const rels = Store.getRelationsForNode(doc.id);
+        const pids = (rels.projects || []).map((x) => x.node?.id).filter((id) => id && map.has(id));
+        if (pids.length === 0) {
+          unassignedCount += 1;
+        } else {
+          pids.forEach((pid) => directCountMap.set(pid, (directCountMap.get(pid) || 0) + 1));
+        }
+      });
+
+      const subtreeCountMap = new Map();
+      allProjs.forEach((p) => {
+        let cnt = directCountMap.get(p.id) || 0;
+        (descendantsMap.get(p.id) || []).forEach((cid) => {
+          cnt += (directCountMap.get(cid) || 0);
+        });
+        subtreeCountMap.set(p.id, cnt);
+      });
+
+      return { ordered: ordered.out || [], roots, map, childrenMap, descendantsMap, directCountMap, subtreeCountMap, unassignedCount };
+    }
+
+    function filterTodayDocsByProjects(docs = []) {
+      if (todayProjFilterIds.size === 0) return docs;
+      return (docs || []).filter((doc) => {
+        if (!doc) return false;
+        const rels = Store.getRelationsForNode(doc.id);
+        const pids = (rels.projects || []).map((x) => x.node?.id).filter(Boolean);
+        if (pids.length === 0) return todayProjFilterIds.has('__UNASSIGNED__');
+        return pids.some((pid) => todayProjFilterIds.has(pid));
+      });
+    }
 
     // Persisted Project Table display options & Home Project tab ('active' | 'hold' | 'completed')
     const PROJ_OPTS_KEY = 'brainOS_proj_view_opts_v1';
@@ -340,18 +416,29 @@
       return anyAct ? String(anyAct.text).trim() : '';
     }
 
+    function resolveCardTitleAndSub(doc, opts) {
+      const cleanTitle = String(doc?.name || '').replace(/\.md$/i, '');
+      const primaryNa = getPrimaryNextAction(doc);
+      const showNa = opts?.nextAction !== false;
+      const showTitle = opts?.taskTitle !== false;
+      if (primaryNa && showNa) {
+        return { headline: `▶ ${primaryNa}`, isNaHead: true, showOutcomeTitle: showTitle, cleanTitle, primaryNa };
+      }
+      return { headline: cleanTitle, isNaHead: false, showOutcomeTitle: false, cleanTitle, primaryNa };
+    }
+
     function renderTop3MetaLineHtml(doc, todayYmd, opts = top3MetaOpts) {
       const pills = [];
-      const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-      const primaryNa = getPrimaryNextAction(doc);
+      const { cleanTitle, primaryNa, showOutcomeTitle } = resolveCardTitleAndSub(doc, opts);
       if (opts.project) {
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
         if (proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
       }
-      if (primaryNa) {
-        pills.unshift(`<span class="sb-next-step-highlight" title="지금 바로 실행할 다음 행동">▶ ${esc(primaryNa)}</span>`);
-        pills.push(`<span class="sb-outcome-pill" title="할일(결과)">🎯 ${esc(cleanTitle)}</span>`);
+      if (primaryNa && opts.nextAction !== false) {
+        if (showOutcomeTitle) {
+          pills.push(`<span class="sb-outcome-pill" title="할일(결과)">🎯 ${esc(cleanTitle)}</span>`);
+        }
       }
       const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc);
       if (nextStep) {
@@ -414,10 +501,11 @@
 
     function renderTop3OptsPopoverHtml() {
       const items = [
+        { k: 'taskTitle', lbl: '🎯 할일 제목(결과)' },
+        { k: 'nextAction', lbl: '▶ 다음 행동' },
         { k: 'parentCard', lbl: '⬆️ 상위카드' },
         { k: 'subCards', lbl: '↳ 하위카드' },
         { k: 'project', lbl: '소속 프로젝트' },
-        { k: 'nextAction', lbl: '다음 행동' },
         { k: 'energy', lbl: '에너지' },
         { k: 'urgent', lbl: '긴급 여부' },
         { k: 'time', lbl: '목표 시각' },
@@ -438,10 +526,11 @@
 
     function renderTodayTaskOptsPopoverHtml() {
       const items = [
+        { k: 'taskTitle', lbl: '🎯 할일 제목(결과)' },
+        { k: 'nextAction', lbl: '▶ 다음 행동' },
         { k: 'parentCard', lbl: '⬆️ 상위카드' },
         { k: 'subCards', lbl: '↳ 하위카드' },
         { k: 'project', lbl: '소속 프로젝트' },
-        { k: 'nextAction', lbl: '다음 행동' },
         { k: 'energy', lbl: '에너지' },
         { k: 'urgent', lbl: '긴급 여부' },
         { k: 'time', lbl: '목표 시각' },
@@ -456,6 +545,98 @@
               ${items.map((o) => `<label class="sb-iop-row"><input type="checkbox" data-today-opt="${o.k}"${todayTaskMetaOpts[o.k] ? ' checked' : ''}><span>${o.lbl}</span></label>`).join('')}
             </div>
           ` : ''}
+        </div>
+      `;
+    }
+
+    function renderTodayProjFilterPopoverHtml(todayDocs = []) {
+      const selCount = todayProjFilterIds.size;
+      let popBodyHtml = '';
+      if (showTodayProjFilterPop) {
+        const tree = buildTodayProjTreeData(todayDocs);
+        const renderBranch = (proj, level) => {
+          const kids = tree.childrenMap.get(proj.id) || [];
+          const hasKids = kids.length > 0;
+          const isCollapsed = todayProjFilterCollapsed.has(proj.id);
+          const descIds = tree.descendantsMap.get(proj.id) || [];
+          const isChecked = todayProjFilterIds.has(proj.id);
+          const someDescChecked = !isChecked && descIds.some((id) => todayProjFilterIds.has(id));
+          const code = Store.getParaCode(proj);
+          const cnt = hasKids ? (tree.subtreeCountMap.get(proj.id) || 0) : (tree.directCountMap.get(proj.id) || 0);
+          const padLeft = Math.max(0, (level - 1) * 14);
+          const rowHtml = `
+            <div class="sb-tpf-row sb-tpf-lv${Math.min(level, 3)}${isChecked ? ' is-selected' : ''}" style="padding-left:${padLeft}px;">
+              ${hasKids
+                ? `<button type="button" class="sb-tpf-exp-btn" data-tpf-toggle="${esc(proj.id)}" title="${isCollapsed ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isCollapsed ? '+' : '−'}</button>`
+                : `<span class="sb-tpf-exp-spacer">${level > 1 ? '↳' : ''}</span>`}
+              <label class="sb-tpf-lbl">
+                <input type="checkbox" data-tpf-chk="${esc(proj.id)}" data-tpf-level="${level}"${isChecked ? ' checked' : ''}${someDescChecked ? ' data-tpf-indet="1"' : ''}>
+                <span class="sb-tpf-lv-tag">L${level}</span>
+                <span class="sb-tpf-name" title="${esc(code ? `${code} ${proj.name}` : proj.name)}">${esc(proj.name)}</span>
+                ${cnt > 0 ? `<span class="sb-tpf-cnt">${cnt}</span>` : ''}
+              </label>
+            </div>
+          `;
+          if (!hasKids || isCollapsed) return rowHtml;
+          return rowHtml + kids.map((k) => renderBranch(k, level + 1)).join('');
+        };
+
+        const rowsHtml = tree.roots.length > 0
+          ? tree.roots.map((r) => renderBranch(r, 1)).join('')
+          : `<div class="sb-muted-sm" style="padding:6px 2px;">진행 중인 프로젝트가 없습니다.</div>`;
+
+        popBodyHtml = `
+          <div class="sb-inbox-opts-pop sb-tpf-pop" id="sb-today-proj-filter-pop">
+            <div class="sb-tpf-head">
+              <span class="sb-iop-title" style="border:none; padding:0;">프로젝트 필터</span>
+              <div class="sb-tpf-head-btns">
+                <button type="button" class="sb-tpf-mini-btn" data-tpf-top-only="1" title="1레벨만 보기 / 모두 펼치기">${todayProjFilterTopOnly ? '＋ 펼치기' : '− 1레벨만'}</button>
+                <button type="button" class="sb-tpf-mini-btn${selCount > 0 ? ' is-active' : ''}" data-tpf-reset="1" title="필터 초기화 (전체 보기)">초기화</button>
+              </div>
+            </div>
+            <div class="sb-tpf-hint">체크 시 선택한 프로젝트의 오늘 할일만 표시 · L1 체크 시 하위 일괄 선택</div>
+            <div class="sb-tpf-list">
+              <div class="sb-tpf-row sb-tpf-unassigned${todayProjFilterIds.has('__UNASSIGNED__') ? ' is-selected' : ''}">
+                <span class="sb-tpf-exp-spacer"></span>
+                <label class="sb-tpf-lbl">
+                  <input type="checkbox" data-tpf-chk="__UNASSIGNED__" data-tpf-level="0"${todayProjFilterIds.has('__UNASSIGNED__') ? ' checked' : ''}>
+                  <span class="sb-tpf-name">📥 프로젝트 미지정</span>
+                  ${tree.unassignedCount > 0 ? `<span class="sb-tpf-cnt">${tree.unassignedCount}</span>` : ''}
+                </label>
+              </div>
+              ${rowsHtml}
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="sb-inbox-opts-wrap">
+          <button type="button" class="sb-link-btn sb-tpf-trigger${selCount > 0 ? ' is-active' : ''}" id="sb-today-proj-filter-btn" title="프로젝트별 오늘 할일 필터링 (L1 하위 펼치기/접기)">🔍 프로젝트${selCount > 0 ? ` (${selCount})` : ''}</button>
+          ${popBodyHtml}
+        </div>
+      `;
+    }
+
+    function renderTodayProjActiveChipsHtml() {
+      if (todayProjFilterIds.size === 0) return '';
+      const allProjs = getActiveProjects();
+      const map = new Map(allProjs.map((p) => [p.id, p]));
+      const chips = [];
+      todayProjFilterIds.forEach((pid) => {
+        if (pid === '__UNASSIGNED__') {
+          chips.push({ id: '__UNASSIGNED__', label: '📥 미지정' });
+        } else if (map.has(pid)) {
+          chips.push({ id: pid, label: map.get(pid).name });
+        }
+      });
+      if (chips.length === 0) return '';
+      const visible = chips.slice(0, 6);
+      const hiddenCount = chips.length - visible.length;
+      return `
+        <div class="sb-tpf-active-bar">
+          ${visible.map((c) => `<span class="sb-tpf-chip">${esc(c.label)}<button type="button" class="sb-tpf-chip-x" data-tpf-remove-chip="${esc(c.id)}" title="필터 해제">×</button></span>`).join('')}
+          ${hiddenCount > 0 ? `<span class="sb-tpf-chip-more">+${hiddenCount}</span>` : ''}
+          <button type="button" class="sb-tpf-clear-link" data-tpf-reset="1">전체 보기</button>
         </div>
       `;
     }
@@ -540,8 +721,9 @@
 
     function renderInboxOptsPopoverHtml(btnId = 'sb-inbox-opts-btn') {
       const optItems = [
+        { k: 'taskTitle', lbl: '🎯 할일 제목(결과)' },
+        { k: 'nextAction', lbl: '▶ 다음 행동' },
         { k: 'project', lbl: '소속 프로젝트·영역' },
-        { k: 'nextAction', lbl: '다음 행동' },
         { k: 'energy', lbl: '에너지' },
         { k: 'urgent', lbl: '긴급 여부' },
         { k: 'period', lbl: '기간' },
@@ -1159,9 +1341,13 @@
       const reviewAlertCnt = getReviewAlerts().totalAlerts;
 
       const nextActCnt = Store.getProjectNextActionEntries(null, hooks.isItemVisible).length;
+      const routineCnt = global.BrainViewEngine?.getRoutineDocs
+        ? global.BrainViewEngine.getRoutineDocs(getAllVisibleDocs()).length
+        : 0;
       const items = [
         { id: 'home', label: '홈', icon: 'home', badge: 0 },
         { id: 'inbox', label: '수신함', icon: 'inbox', badge: kpis.inboxCount },
+        { id: 'routine', label: '루틴함', icon: 'clock', badge: routineCnt },
         { id: 'next-actions', label: '다음 행동', icon: 'check', badge: nextActCnt },
         { id: 'calendar', label: '캘린더', icon: 'calendar', badge: 0 },
         { id: 'wiki', label: '나만의 위키', icon: 'resource', badge: global.BrainWiki ? global.BrainWiki.getAllPages().length : 0, subtle: true },
@@ -1359,6 +1545,7 @@
     const DEFAULT_DASH_LAYOUT = [
       { id: 'top3', cols: 6, rows: 2, heightPx: 0 },
       { id: 'inbox', cols: 6, rows: 1, heightPx: 0 },
+      { id: 'routine-widget', cols: 6, rows: 1, heightPx: 0 },
       { id: 'recent', cols: 6, rows: 1, heightPx: 0 }
     ];
     const DASH_APP_CARDS = [
@@ -1626,6 +1813,13 @@
           `);
         }
 
+        if (w.id === 'routine-widget') {
+          return wrap('routine-widget', `
+            <div class="sb-card sb-routine-widget-card">
+              <div id="sb-home-routine-widget-host"></div>
+            </div>
+          `, true);
+        }
         if (w.id === 'gantt-widget') {
           return wrap('gantt-widget', `
             <div class="sb-card sb-gantt-widget-card">
@@ -1739,10 +1933,12 @@
                 <div class="sb-today-sub-head">
                   <span>📌 오늘 할일</span>
                   <div style="display:flex; align-items:center; gap:8px;">
+                    ${renderTodayProjFilterPopoverHtml(periodBuckets.todayDocs)}
                     ${renderTodayTaskOptsPopoverHtml()}
-                    <span class="sb-muted-sm">${periodBuckets.todayDocs.length}건</span>
+                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(periodBuckets.todayDocs).length} / ${periodBuckets.todayDocs.length}건` : `${periodBuckets.todayDocs.length}건`}</span>
                   </div>
                 </div>
+                ${renderTodayProjActiveChipsHtml()}
                 <div class="sb-today-sub-list" id="sb-home-today-tasks-list"></div>
                 <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-task-quick-form">
                   <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="오늘 할일 입력 후 Enter...">
@@ -1922,6 +2118,7 @@
         const activeIds = new Set(dashLayout.map((x) => x.id));
         const catalog = [
           { id: 'top3', icon: '⭐', name: '오늘의 핵심 · 오늘 할일' },
+          { id: 'routine-widget', icon: '🔁', name: '루틴함 (주간 체크 · 캘린더 1개월)' },
           { id: 'inbox', icon: '📥', name: '수신함 (기간별 탭)' },
           { id: 'recent', icon: '📄', name: '최근 자료' },
           { id: 'projects', icon: '🚀', name: '진행 중 프로젝트' },
@@ -2222,13 +2419,93 @@
       renderHomeTop3Into($('sb-home-top3-list'), dfp);
       renderHomeTodayTasksInto($('sb-home-today-tasks-list'), periodBuckets.todayDocs);
 
-      $('sb-top3-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTop3OptsPop = !showTop3OptsPop; showTodayTaskOptsPop = false; renderAll(); });
+      $('sb-top3-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTop3OptsPop = !showTop3OptsPop; showTodayTaskOptsPop = false; showTodayProjFilterPop = false; renderAll(); });
       canvas.querySelectorAll('[data-top3-opt]').forEach((chk) => {
         chk.addEventListener('change', () => { top3MetaOpts[chk.dataset.top3Opt] = chk.checked; saveTop3MetaOpts(); renderAll(); });
       });
-      $('sb-today-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTodayTaskOptsPop = !showTodayTaskOptsPop; showTop3OptsPop = false; renderAll(); });
+      $('sb-today-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTodayTaskOptsPop = !showTodayTaskOptsPop; showTop3OptsPop = false; showTodayProjFilterPop = false; renderAll(); });
       canvas.querySelectorAll('[data-today-opt]').forEach((chk) => {
         chk.addEventListener('change', () => { todayTaskMetaOpts[chk.dataset.todayOpt] = chk.checked; saveTodayTaskMetaOpts(); renderAll(); });
+      });
+
+      // Bind Today Tasks hierarchical project filter popover & chips
+      $('sb-today-proj-filter-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTodayProjFilterPop = !showTodayProjFilterPop;
+        showTodayTaskOptsPop = false;
+        showTop3OptsPop = false;
+        renderAll();
+      });
+      $('sb-today-proj-filter-pop')?.addEventListener('click', (e) => { e.stopPropagation(); });
+      canvas.querySelectorAll('input[data-tpf-indet="1"]').forEach((chk) => { chk.indeterminate = true; });
+      canvas.querySelectorAll('[data-tpf-toggle]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = btn.dataset.tpfToggle;
+          if (!pid) return;
+          if (todayProjFilterCollapsed.has(pid)) todayProjFilterCollapsed.delete(pid);
+          else todayProjFilterCollapsed.add(pid);
+          todayProjFilterTopOnly = false;
+          renderAll();
+        });
+      });
+      canvas.querySelectorAll('[data-tpf-top-only]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          todayProjFilterTopOnly = !todayProjFilterTopOnly;
+          todayProjFilterCollapsed.clear();
+          if (todayProjFilterTopOnly) {
+            const tree = buildTodayProjTreeData(periodBuckets.todayDocs);
+            tree.ordered.forEach(({ proj }) => {
+              if ((tree.childrenMap.get(proj.id) || []).length > 0) todayProjFilterCollapsed.add(proj.id);
+            });
+          }
+          renderAll();
+        });
+      });
+      canvas.querySelectorAll('[data-tpf-reset]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          todayProjFilterIds.clear();
+          saveTodayProjFilterIds();
+          renderAll();
+        });
+      });
+      canvas.querySelectorAll('[data-tpf-remove-chip]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = btn.dataset.tpfRemoveChip;
+          if (pid) todayProjFilterIds.delete(pid);
+          saveTodayProjFilterIds();
+          renderAll();
+        });
+      });
+      canvas.querySelectorAll('[data-tpf-chk]').forEach((chk) => {
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const pid = chk.dataset.tpfChk;
+          const lv = Number(chk.dataset.tpfLevel || 0);
+          if (!pid) return;
+          if (pid === '__UNASSIGNED__') {
+            if (chk.checked) todayProjFilterIds.add(pid);
+            else todayProjFilterIds.delete(pid);
+          } else if (lv === 1) {
+            const tree = buildTodayProjTreeData(periodBuckets.todayDocs);
+            const desc = tree.descendantsMap.get(pid) || [];
+            if (chk.checked) {
+              todayProjFilterIds.add(pid);
+              desc.forEach((cid) => todayProjFilterIds.add(cid));
+            } else {
+              todayProjFilterIds.delete(pid);
+              desc.forEach((cid) => todayProjFilterIds.delete(cid));
+            }
+          } else {
+            if (chk.checked) todayProjFilterIds.add(pid);
+            else todayProjFilterIds.delete(pid);
+          }
+          saveTodayProjFilterIds();
+          renderAll();
+        });
       });
 
       // Bind Inbox Display Options popover (Home)
@@ -2358,6 +2635,12 @@
             openGoogleCalendarWindow();
           }
         });
+      }
+
+      // Fill Routine Box Widget (Weekly Mon-Sun checkboxes)
+      const routineWidgetHost = $('sb-home-routine-widget-host');
+      if (routineWidgetHost) {
+        renderRoutineBoxInto(routineWidgetHost, { compact: true });
       }
 
       // Fill Unified Hierarchical Gantt Chart Widget
@@ -3659,15 +3942,24 @@
 
     function renderHomeTodayTasksInto(container, todayDocs = []) {
       if (!container) return;
-      const dedupedTodayDocs = filterOutParentsWhenChildPresent(todayDocs);
+      const projFilteredDocs = filterTodayDocsByProjects(todayDocs);
+      const dedupedTodayDocs = filterOutParentsWhenChildPresent(projFilteredDocs);
       if (!dedupedTodayDocs || dedupedTodayDocs.length === 0) {
-        container.innerHTML = `<div class="sb-today-sub-empty">오늘 예정된 할일이 없습니다.</div>`;
+        if (todayProjFilterIds.size > 0 && todayDocs.length > 0) {
+          container.innerHTML = `<div class="sb-today-sub-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sb-link-btn" data-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`;
+          container.querySelector('[data-tpf-reset]')?.addEventListener('click', () => {
+            todayProjFilterIds.clear();
+            saveTodayProjFilterIds();
+            renderAll();
+          });
+        } else {
+          container.innerHTML = `<div class="sb-today-sub-empty">오늘 예정된 할일이 없습니다.</div>`;
+        }
         return;
       }
-      container.innerHTML = dedupedTodayDocs.slice(0, 12).map((doc) => {
-        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-        const primaryNa = getPrimaryNextAction(doc);
-        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
+      const maxShown = todayProjFilterIds.size > 0 ? 50 : 12;
+      container.innerHTML = dedupedTodayDocs.slice(0, maxShown).map((doc) => {
+        const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, todayTaskMetaOpts);
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
         const isCompact = !metaHtml && !hierHtml;
@@ -3678,7 +3970,7 @@
               <div class="sb-today-sub-main" data-tact="open">
                 <div class="sb-today-sub-top">
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
-                  <span class="sb-today-sub-title${primaryNa ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
+                  <span class="sb-today-sub-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                   ${todayTaskMetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
                 ${metaHtml}
@@ -3773,9 +4065,7 @@
         const isExp = expandedDashIds.has(doc.id);
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
-        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-        const primaryNa = getPrimaryNextAction(doc);
-        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
+        const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, top3MetaOpts);
         const rankCls = idx === 0 ? ' is-rank-1' : (idx === 1 ? ' is-rank-2' : (idx === 2 ? ' is-rank-3' : ''));
         const top3MetaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), top3MetaOpts);
         const top3HierHtml = renderTop3HierarchyTextHtml(doc, top3MetaOpts);
@@ -3790,7 +4080,7 @@
               <button type="button" class="sb-checkbox-box" data-cact="complete" title="완료 처리 (내부/외부처리)" aria-label="완료">${svg('check', 12)}</button>
               <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;">
                 <div style="display:flex; align-items:center; gap:6px; min-width:0;">
-                  <button type="button" class="sb-top3-title sb-top3-title-btn${primaryNa ? ' is-next-action-head' : ''}" data-cact="open" title="클릭하여 카드 열기">${esc(displayHeadline)}</button>
+                  <button type="button" class="sb-top3-title sb-top3-title-btn${isNaHead ? ' is-next-action-head' : ''}" data-cact="open" title="클릭하여 카드 열기">${esc(displayHeadline)}</button>
                   ${top3MetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
                 ${top3MetaHtml}
@@ -4008,9 +4298,7 @@
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
         const hasSub = subKids.length > 0;
         const isExp = expandedDashIds.has(doc.id);
-        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-        const primaryNa = getPrimaryNextAction(doc);
-        const displayHeadline = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
+        const { headline: displayHeadline, isNaHead, showOutcomeTitle, cleanTitle } = resolveCardTitleAndSub(doc, inboxMetaOpts);
         const metaLineHtml = renderInboxMetaLineHtml(doc, b.todayYmd);
         return `
           <div class="sb-inbox-item-wrap" draggable="true" data-doc-id="${esc(doc.id)}" title="드래그하여 구글 캘린더 시간표로 배치할 수 있습니다">
@@ -4024,9 +4312,9 @@
                 <div class="sb-inbox-item-title-row">
                   ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role}</span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star" title="오늘의 핵심">★</span>` : ''}
-                  <span class="sb-inbox-item-title${primaryNa ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
+                  <span class="sb-inbox-item-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                 </div>
-                ${primaryNa ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
+                ${showOutcomeTitle ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
                 ${metaLineHtml}
               </div>
               <div class="sb-par-btns sb-par-btns-minimal">
@@ -4476,6 +4764,7 @@
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
         const hasSub = subKids.length > 0;
         const isExp = expandedDashIds.has(doc.id);
+        const { headline: displayHeadline, isNaHead, showOutcomeTitle, cleanTitle } = resolveCardTitleAndSub(doc, inboxMetaOpts);
         const metaLineHtml = renderInboxMetaLineHtml(doc, todayYmd);
         const isOverdue = canComplete && !doc.completed && doc.endDate && doc.endDate < todayYmd;
         return `
@@ -4490,8 +4779,9 @@
                 <div class="sb-inbox-item-title-row">
                   ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role}</span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star" title="오늘의 핵심">★</span>` : ''}
-                  <span class="sb-inbox-item-title">${esc(doc.name.replace(/\.md$/i, ''))}</span>
+                  <span class="sb-inbox-item-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                 </div>
+                ${showOutcomeTitle ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
                 ${metaLineHtml}
               </div>
               <div class="sb-par-btns sb-par-btns-minimal">
@@ -5257,6 +5547,197 @@
     }
 
     // ---- Main Render Dispatcher ----
+    function renderRoutineBoxInto(container, { compact = false } = {}) {
+      if (!container) return;
+      const Engine = global.BrainViewEngine;
+      const allDocs = getAllVisibleDocs();
+      Engine?.syncRoutinesForToday?.(allDocs, hooks.getTodayYMD());
+      const routines = Engine?.getRoutineDocs ? Engine.getRoutineDocs(allDocs) : [];
+      const weekDays = Engine?.getCurrentWeekDays ? Engine.getCurrentWeekDays(hooks.getTodayYMD()) : [];
+
+      container.innerHTML = `
+        <div class="sb-card-head" style="margin-bottom:8px;">
+          <div class="sb-card-title-wrap">
+            <span class="sb-card-ico">🔁</span>
+            <div>
+              <h2 class="sb-card-title">루틴함 (주간 체크)</h2>
+              <div class="sb-muted-sm">하루 완료해도 사라지지 않음 · 1개월(30일) 단위 구글 캘린더 자동 연동</div>
+            </div>
+          </div>
+          <div class="sb-card-head-actions">
+            <button type="button" class="sb-link-btn" data-rb-sync-gcal="1" title="등록된 루틴을 향후 1개월(30일) 구글 캘린더에 반영 · 만료 시 자동 연장">📅 캘린더 1개월 반영</button>
+            ${compact ? `<button type="button" class="sb-link-btn" data-rb-open-full="1">전체 →</button>` : ''}
+          </div>
+        </div>
+
+        ${routines.length === 0 ? `
+          <div class="sb-empty-line"><span>등록된 반복 루틴이 아직 없습니다. 아래에서 바로 추가하거나 AI비서에게 루틴 등록을 요청해 보세요.</span></div>
+        ` : `
+          <div class="sb-routine-table">
+            <div class="sb-routine-head-row">
+              <div class="sb-routine-col-name">루틴 / 다음 행동</div>
+              <div class="sb-routine-week-grid">
+                ${weekDays.map((w) => `
+                  <div class="sb-rw-head-cell${w.isToday ? ' is-today' : ''}">
+                    <span>${w.label}</span>
+                    <small>${w.shortDate}</small>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="sb-routine-col-prog">이번 주</div>
+            </div>
+            ${routines.map((doc) => {
+              const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+              const primaryNa = getPrimaryNextAction(doc);
+              const rTime = String(doc.routine?.time || doc.startTime || '').trim();
+              const schedSet = new Set(Engine.normalizeRoutineDays(doc.routine?.days || []));
+              const prog = Engine.getRoutineWeekProgress(doc, weekDays);
+              const untilTxt = doc.routine?.calendarSyncedUntil ? `📅 ~${doc.routine.calendarSyncedUntil.slice(5)}` : '📅 미반영';
+              return `
+                <div class="sb-routine-row" data-rdoc="${esc(doc.id)}">
+                  <div class="sb-routine-col-name" data-ract="open" title="클릭하여 루틴 요일·시간·다음행동 편집">
+                    <div class="sb-routine-name-line">
+                      <strong>${esc(cleanTitle)}</strong>
+                      ${rTime ? `<span class="sb-routine-time-tag">⏰ ${esc(rTime)}</span>` : ''}
+                      <span class="sb-muted-sm" style="font-size:11px;">${esc(untilTxt)}</span>
+                    </div>
+                    ${primaryNa ? `<div class="sb-routine-na-line">▶ ${esc(primaryNa)}</div>` : ''}
+                  </div>
+                  <div class="sb-routine-week-grid">
+                    ${weekDays.map((w) => {
+                      const isSched = schedSet.has(w.dayNum);
+                      const isChecked = Engine.isRoutineCheckedOnDate(doc, w.ymd);
+                      return `
+                        <button type="button" class="sb-rw-chk${isChecked ? ' is-checked' : ''}${isSched ? ' is-sched' : ' is-off'}${w.isToday ? ' is-today' : ''}"
+                          data-ract="toggle-day" data-ymd="${w.ymd}"
+                          title="${w.ymd} (${w.label}) ${isChecked ? '완료됨 · 클릭해 취소' : (isSched ? '예정된 루틴 · 클릭해 완료 체크' : '비예정 요일 · 클릭해 추가 체크')}">
+                          ${isChecked ? '✓' : (isSched ? '○' : '·')}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                  <div class="sb-routine-col-prog">
+                    <span class="sb-routine-prog-pill${prog.scheduled > 0 && prog.done >= prog.scheduled ? ' is-all-done' : ''}">${prog.done}/${prog.scheduled}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+
+        <form class="sb-routine-add-form" data-rb-add-form="1">
+          <input type="text" class="edit-input input-sm" data-rb-title placeholder="새 루틴 이름 (예: 아침 스트레칭)..." style="flex:1; min-width:140px;">
+          <input type="text" class="edit-input input-sm" data-rb-na placeholder="구체적 첫 행동 (선택)..." style="flex:1; min-width:130px;">
+          <input type="time" class="edit-input input-sm" data-rb-time value="08:00" style="width:105px;">
+          <div class="sb-routine-day-picks">
+            ${[
+              { d: 1, l: '월' }, { d: 2, l: '화' }, { d: 3, l: '수' },
+              { d: 4, l: '목' }, { d: 5, l: '금' }, { d: 6, l: '토' }, { d: 0, l: '일' }
+            ].map((w) => `
+              <label class="sb-rday-chip">
+                <input type="checkbox" data-rb-day="${w.d}"${w.d >= 1 && w.d <= 5 ? ' checked' : ''}>
+                <span>${w.l}</span>
+              </label>
+            `).join('')}
+          </div>
+          <button type="submit" class="sb-btn-primary-sm">＋ 루틴 추가</button>
+        </form>
+      `;
+
+      container.querySelector('[data-rb-open-full]')?.addEventListener('click', () => {
+        activeView = 'routine';
+        renderAll();
+      });
+
+      container.querySelector('[data-rb-sync-gcal]')?.addEventListener('click', async () => {
+        const cal = getGoogleCalendar();
+        if (cal?.syncRoutinesToGoogleCalendar) {
+          await cal.syncRoutinesToGoogleCalendar({ interactive: true, showToast: true, force: false });
+          renderRoutineBoxInto(container, { compact });
+        } else {
+          hooks.showToast?.('⚠️ Google Calendar 모듈을 불러오지 못했습니다.');
+        }
+      });
+
+      container.querySelectorAll('.sb-routine-row[data-rdoc]').forEach((row) => {
+        const doc = Store.findNodeAndParent(row.dataset.rdoc)?.node;
+        if (!doc) return;
+        row.querySelector('[data-ract="open"]')?.addEventListener('click', () => openCardProps(doc));
+        row.querySelectorAll('[data-ract="toggle-day"]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const ymd = btn.dataset.ymd;
+            if (!ymd) return;
+            Engine?.toggleRoutineCheckedOnDate?.(doc, ymd);
+            renderRoutineBoxInto(container, { compact });
+          });
+        });
+      });
+
+      container.querySelector('[data-rb-add-form]')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const title = String(form.querySelector('[data-rb-title]')?.value || '').trim();
+        if (!title) return;
+        const na = String(form.querySelector('[data-rb-na]')?.value || '').trim();
+        const rTime = String(form.querySelector('[data-rb-time]')?.value || '').trim();
+        const days = Array.from(form.querySelectorAll('[data-rb-day]:checked'))
+          .map((c) => Number(c.dataset.rbDay))
+          .filter((n) => Number.isFinite(n));
+        if (days.length === 0) {
+          hooks.showToast?.('⚠️ 반복할 요일을 1개 이상 체크해 주세요.');
+          return;
+        }
+        const folder = hooks.getOrCreateDailyMemoFolder?.() || Store.state.fileSystem;
+        if (!Array.isArray(folder.children)) folder.children = [];
+        const doc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: title.endsWith('.md') ? title : `${title}.md`,
+          icon: '🔁',
+          tag: '#T #루틴',
+          customTags: ['T', '루틴'],
+          cardRole: 'T',
+          cardKind: 'task',
+          completed: false,
+          startTime: rTime,
+          coreTime: rTime,
+          routine: {
+            enabled: true,
+            days: Engine?.normalizeRoutineDays ? Engine.normalizeRoutineDays(days) : days,
+            time: rTime,
+            checkedDates: {},
+            lastCompletedDate: '',
+            calendarSyncedUntil: '',
+            gcalSeriesIds: []
+          },
+          nextActions: na ? [{ id: Store.genId(), text: na, done: false }] : [],
+          summary: `# ${title}\n\n${na ? `- ⚡ 다음 행동: ${na}\n` : ''}`,
+          dailyDate: hooks.getTodayYMD()
+        });
+        folder.children.unshift(doc);
+        Store.persistFS();
+        hooks.showToast?.(`🔁 "${title}" 루틴이 등록되었습니다. (구글 캘린더 1개월 반영 중...)`);
+        getGoogleCalendar()?.syncRoutinesToGoogleCalendar?.({ interactive: false, targetDoc: doc, showToast: false, force: true })
+          ?.finally(() => renderAll());
+        renderAll();
+      });
+    }
+
+    function renderRoutinePageView(canvas) {
+      canvas.innerHTML = `
+        <header class="sb-page-header">
+          <div>
+            <div class="sb-eyebrow">WEEKLY ROUTINE TRACKER</div>
+            <h1 class="sb-page-title">🔁 루틴함</h1>
+            <p class="sb-page-sub">오늘 할일과 분리되어 관리됩니다. 하루 완료 체크를 해도 사라지지 않으며, 구글 캘린더에 1개월(30일) 단위로 자동 등록·연장됩니다.</p>
+          </div>
+        </header>
+        <section class="sb-card" id="sb-routine-full-host"></section>
+      `;
+      renderRoutineBoxInto($('sb-routine-full-host'), { compact: false });
+    }
+
     let statsPeriodDays = 0; // 0 = 전체, 7, 30, 90
 
     function computeParaCommitStats(days = 0) {
@@ -5483,6 +5964,7 @@
       canvas.classList.toggle('is-full-width', activeView === 'calendar' || activeView === 'wiki');
       if (activeView === 'home') renderHomeView(canvas);
       else if (activeView === 'inbox') renderInboxView(canvas);
+      else if (activeView === 'routine') renderRoutinePageView(canvas);
       else if (activeView === 'calendar') {
         const cal = getGoogleCalendar();
         if (cal) cal.renderCalendarView(canvas);
@@ -5792,6 +6274,7 @@
     global.BrainParaDashboard.openProjectDetail = openProjectDetail;
     global.BrainParaDashboard.renderAll = api.renderAll;
     global.BrainParaDashboard.renderUnifiedGantt = renderUnifiedGantt;
+    global.BrainParaDashboard.getGoogleCalendar = getGoogleCalendar;
 
     return api;
   }

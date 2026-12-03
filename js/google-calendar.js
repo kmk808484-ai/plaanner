@@ -178,6 +178,10 @@
 
         remoteItems.forEach((ev) => {
           if (!ev || ev.status === 'cancelled' || !ev.id) return;
+          // 세컨드 브레인 루틴(1개월 단위 반복 일정)은 일반 할일 카드로 중복 가져오기 방지
+          if (ev.extendedProperties?.private?.sbRoutineId || String(ev.description || '').includes('[SecondBrain Routine:')) {
+            return;
+          }
           remoteIdSet.add(ev.id);
           const title = String(ev.summary || '(제목 없는 일정)').trim();
           let startDate = '';
@@ -392,10 +396,17 @@
           }
         }
 
+        // 3) ROUTINE 1개월(30일) 단위 자동 등록 · 만료 시 다음 1개월 자동 연장
+        let routineSynced = 0;
+        try {
+          const rRes = await syncRoutinesToGoogleCalendarInternal(token, { force: false });
+          routineSynced = rRes.syncedCount || 0;
+        } catch (_) {}
+
         lastGcalSyncAt = Date.now();
         Store.persistFS();
         hooks.saveAndRender?.();
-        return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg };
+        return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg, routineSynced };
       };
 
       try {
@@ -412,9 +423,10 @@
           }
         }
         const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const routinePart = res.routineSynced > 0 ? ` · 루틴 1개월 반영 ${res.routineSynced}건` : '';
         const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
         hooks.showToast?.(
-          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${failPart})`
+          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
         );
         if (typeof onDone === 'function') onDone(res);
         return res;
@@ -427,6 +439,168 @@
         return { ok: false, error: err };
       } finally {
         isGcalSyncing = false;
+      }
+    }
+
+    const GCAL_BYDAY_MAP = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+    async function removeRoutineFromGoogleCalendar(doc) {
+      if (!doc || !doc.routine) return;
+      const ids = Array.isArray(doc.routine.gcalSeriesIds) ? [...doc.routine.gcalSeriesIds] : [];
+      if (ids.length === 0) return;
+      const token = global.BrainAuth?.getDriveAccessToken?.();
+      if (!token) return;
+      for (const eid of ids) {
+        try {
+          await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(eid)}`, token, { method: 'DELETE' });
+        } catch (_) {}
+      }
+      if (doc.routine) {
+        doc.routine.gcalSeriesIds = [];
+        doc.routine.calendarSyncedUntil = '';
+      }
+    }
+
+    async function syncRoutinesToGoogleCalendarInternal(token, { targetDoc = null, force = false } = {}) {
+      const Engine = global.BrainViewEngine;
+      if (!Engine || !token) return { ok: false, syncedCount: 0, skippedCount: 0 };
+      const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      const routineDocs = targetDoc
+        ? (Engine.isRoutineEnabled(targetDoc) ? [targetDoc] : [])
+        : Engine.getRoutineDocs(allDocs);
+
+      const todayYmd = hooks.getTodayYMD();
+      const tzOffset = getLocalTzOffsetStr();
+      let syncedCount = 0;
+      let skippedCount = 0;
+
+      for (const doc of routineDocs) {
+        const days = Engine.normalizeRoutineDays(doc.routine?.days || []);
+        if (days.length === 0) continue;
+
+        const prevUntil = String(doc.routine.calendarSyncedUntil || '').trim();
+        // 한 달이 지나지 않았고 강제 재등록이 아니면 건너뜀 (만료 1일 전~만료 후 자동 연장)
+        const renewTriggerYmd = prevUntil ? ymdFromDate(addDays(parseYmd(prevUntil), -1)) : '';
+        if (!force && prevUntil && todayYmd < renewTriggerYmd) {
+          skippedCount += 1;
+          continue;
+        }
+
+        // 강제 재등록(요일/시간 변경) 시 기존 시리즈 삭제 후 새 1개월 블록 등록
+        if (force && Array.isArray(doc.routine.gcalSeriesIds) && doc.routine.gcalSeriesIds.length > 0) {
+          for (const oldId of doc.routine.gcalSeriesIds) {
+            try {
+              await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(oldId)}`, token, { method: 'DELETE' });
+            } catch (_) {}
+          }
+          doc.routine.gcalSeriesIds = [];
+          doc.routine.calendarSyncedUntil = '';
+        }
+
+        const startBaseYmd = (!force && prevUntil && prevUntil >= todayYmd)
+          ? ymdFromDate(addDays(parseYmd(prevUntil), 1))
+          : todayYmd;
+        const winEndYmd = ymdFromDate(addDays(parseYmd(startBaseYmd), 30)); // 1개월(30일) 기준
+
+        // Google Calendar에 해당 기간에 이미 등록된 다음 루틴 일정이 있는지 확인
+        const checkMin = `${startBaseYmd}T00:00:00${tzOffset}`;
+        const checkMax = `${winEndYmd}T23:59:59${tzOffset}`;
+        try {
+          const checkUrl = `${GCAL_API_BASE}?privateExtendedProperty=${encodeURIComponent(`sbRoutineId=${doc.id}`)}&timeMin=${encodeURIComponent(checkMin)}&timeMax=${encodeURIComponent(checkMax)}&singleEvents=true&maxResults=5`;
+          const checkData = await gcalFetch(checkUrl, token, { method: 'GET' });
+          if (Array.isArray(checkData?.items) && checkData.items.length > 0) {
+            doc.routine.calendarSyncedUntil = winEndYmd;
+            Store.touchNode(doc);
+            skippedCount += 1;
+            continue;
+          }
+        } catch (_) {}
+
+        // 시작일 이후 첫 번째 해당 요일 찾기
+        let firstMatch = null;
+        for (let i = 0; i <= 30; i++) {
+          const cand = addDays(parseYmd(startBaseYmd), i);
+          if (days.includes(cand.getDay())) {
+            firstMatch = ymdFromDate(cand);
+            break;
+          }
+        }
+        if (!firstMatch) continue;
+
+        const byDayStr = days.map((d) => GCAL_BYDAY_MAP[d]).filter(Boolean).join(',');
+        const cleanTitle = String(doc.name || '루틴').replace(/\.md$/i, '').trim();
+        const primaryNa = Engine.getPrimaryNextAction(doc);
+        const rTime = String(doc.routine.time || doc.startTime || doc.coreTime || '').trim();
+        const startMin = parseHHMMToMinutes(rTime);
+        const durMins = Math.max(15, Number(doc.estimatedMinutes || 30));
+        const untilCompact = winEndYmd.replace(/-/g, '');
+
+        let startObj;
+        let endObj;
+        let rrule;
+        if (startMin !== null) {
+          const sHH = minutesToHHMM(startMin);
+          const eHH = minutesToHHMM(Math.min(23 * 60 + 55, startMin + durMins));
+          startObj = { dateTime: `${firstMatch}T${sHH}:00${tzOffset}` };
+          endObj = { dateTime: `${firstMatch}T${eHH}:00${tzOffset}` };
+          rrule = `RRULE:FREQ=WEEKLY;BYDAY=${byDayStr};UNTIL=${untilCompact}T235959Z`;
+        } else {
+          const nextDay = ymdFromDate(addDays(parseYmd(firstMatch), 1));
+          startObj = { date: firstMatch };
+          endObj = { date: nextDay };
+          rrule = `RRULE:FREQ=WEEKLY;BYDAY=${byDayStr};UNTIL=${untilCompact}`;
+        }
+
+        const body = {
+          summary: `🔁 ${cleanTitle}`,
+          description: `[SecondBrain Routine:${doc.id}]${primaryNa ? `\n▶ 다음 행동: ${primaryNa}` : ''}\n(1개월 단위 자동 등록: ${startBaseYmd} ~ ${winEndYmd})`,
+          start: startObj,
+          end: endObj,
+          recurrence: [rrule],
+          extendedProperties: {
+            private: {
+              sbRoutineId: String(doc.id),
+              sbRoutineUntil: winEndYmd
+            }
+          }
+        };
+
+        const created = await gcalFetch(GCAL_API_BASE, token, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        doc.routine.calendarSyncedUntil = winEndYmd;
+        if (!Array.isArray(doc.routine.gcalSeriesIds)) doc.routine.gcalSeriesIds = [];
+        if (created?.id) doc.routine.gcalSeriesIds.push(created.id);
+        Store.touchNode(doc);
+        syncedCount += 1;
+      }
+
+      if (syncedCount > 0) Store.persistFS();
+      return { ok: true, syncedCount, skippedCount };
+    }
+
+    async function syncRoutinesToGoogleCalendar({ interactive = true, targetDoc = null, showToast = true, force = false } = {}) {
+      try {
+        let token = await ensureCalendarToken(false).catch(() => '');
+        if (!token && interactive) token = await ensureCalendarToken(true);
+        if (!token) {
+          if (showToast) hooks.showToast?.('⚠️ Google Calendar 연결이 필요합니다. 먼저 Google 로그인해 주세요.');
+          return { ok: false, syncedCount: 0 };
+        }
+        const res = await syncRoutinesToGoogleCalendarInternal(token, { targetDoc, force });
+        if (showToast) {
+          if (res.syncedCount > 0) {
+            hooks.showToast?.(`📅 루틴 ${res.syncedCount}건을 Google 캘린더에 1개월(30일) 단위로 반영했습니다.`);
+          } else {
+            hooks.showToast?.('✅ 모든 루틴이 이미 향후 1개월 Google 캘린더에 반영되어 있습니다.');
+          }
+        }
+        return res;
+      } catch (err) {
+        if (showToast) hooks.showToast?.(`⚠️ 루틴 캘린더 반영 실패: ${err?.message || err}`);
+        return { ok: false, error: err };
       }
     }
     let sidebarWidthPx = (() => {
@@ -504,6 +678,44 @@
       const docs = typeof hooks.getAllVisibleDocs === 'function' ? hooks.getAllVisibleDocs() : [];
 
       docs.forEach((doc) => {
+        // 루틴 카드는 별도 1개월 반복 블록으로 캘린더에 표시
+        if (global.BrainViewEngine?.isRoutineEnabled?.(doc)) {
+          const days = global.BrainViewEngine.normalizeRoutineDays(doc.routine.days);
+          const untilYmd = doc.routine.calendarSyncedUntil || ymdFromDate(addDays(parseYmd(todayYmd), 30));
+          const effStart = rangeStartYmd;
+          const effEnd = rangeEndYmd <= untilYmd ? rangeEndYmd : untilYmd;
+          if (effStart <= effEnd) {
+            const sObj = parseYmd(effStart);
+            const eObj = parseYmd(effEnd);
+            const startMin = parseHHMMToMinutes(doc.routine.time || doc.startTime || doc.coreTime || '');
+            const isTimed = startMin !== null;
+            const durMins = Math.max(15, Number(doc.estimatedMinutes || 30));
+            const endMin = isTimed ? Math.min(24 * 60, startMin + durMins) : null;
+            const cleanName = String(doc.name || '').replace(/\.md$/i, '');
+            for (let cur = new Date(sObj); cur <= eObj; cur = addDays(cur, 1)) {
+              if (!days.includes(cur.getDay())) continue;
+              const dYmd = ymdFromDate(cur);
+              const isDoneDay = global.BrainViewEngine.isRoutineCheckedOnDate(doc, dYmd);
+              events.push({
+                id: `routine:${doc.id}:${dYmd}`,
+                kind: 'doc',
+                doc,
+                title: `🔁 ${isDoneDay ? '✓ ' : ''}${cleanName}`,
+                startYmd: dYmd,
+                endYmd: dYmd,
+                isAllDay: !isTimed,
+                startMin,
+                endMin,
+                color: isDoneDay ? '#64748b' : '#059669',
+                isOverdue: false,
+                completed: isDoneDay,
+                projLabel: '🔁 루틴'
+              });
+            }
+          }
+          return;
+        }
+
         const s = doc.startDate || doc.endDate || '';
         const e = doc.endDate || doc.startDate || '';
         if (!s || !e) return;
@@ -1868,15 +2080,39 @@
       });
     }
 
-    return {
+    const api = {
       renderCalendarView,
       renderDashboardCalendarWidget,
       syncTwoWayGoogleCalendar,
+      syncRoutinesToGoogleCalendar,
+      removeRoutineFromGoogleCalendar,
       setViewMode(m) { viewMode = m; }
     };
+    activeCalendarInstance = api;
+    return api;
+  }
+
+  let activeCalendarInstance = null;
+
+  function resolveCalendarInstance() {
+    if (activeCalendarInstance) return activeCalendarInstance;
+    if (global.BrainParaDashboard && typeof global.BrainParaDashboard.getGoogleCalendar === 'function') {
+      const inst = global.BrainParaDashboard.getGoogleCalendar();
+      if (inst) {
+        activeCalendarInstance = inst;
+        return inst;
+      }
+    }
+    return null;
   }
 
   global.BrainGoogleCalendar = {
-    createGoogleCalendar
+    createGoogleCalendar,
+    getInstance: resolveCalendarInstance,
+    renderCalendarView: (container) => resolveCalendarInstance()?.renderCalendarView?.(container),
+    renderDashboardCalendarWidget: (container, opts) => resolveCalendarInstance()?.renderDashboardCalendarWidget?.(container, opts),
+    syncTwoWayGoogleCalendar: (opts) => resolveCalendarInstance()?.syncTwoWayGoogleCalendar?.(opts),
+    syncRoutinesToGoogleCalendar: (opts) => resolveCalendarInstance()?.syncRoutinesToGoogleCalendar?.(opts),
+    removeRoutineFromGoogleCalendar: (doc) => resolveCalendarInstance()?.removeRoutineFromGoogleCalendar?.(doc)
   };
 })(window);

@@ -56,19 +56,92 @@
     return `🔁 ${dayTxt}${timeStr ? ` ${timeStr}` : ''}`;
   }
 
-  // 이전 날짜에 완료된 루틴 카드가 오늘 요일에 해당하면 자동으로 미완료로 초기화
+  // 이번 주 월~일 7일 배열 반환 [{ ymd, dayNum, label, shortDate, isToday }]
+  function getCurrentWeekDays(anchorYmd = toLocalYmd()) {
+    const m = String(anchorYmd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const base = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+    const wd = base.getDay(); // 0=Sun..6=Sat
+    const diffToMon = wd === 0 ? -6 : (1 - wd);
+    const mon = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMon);
+    const todayYmd = toLocalYmd();
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+      const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      const dNum = dt.getDay();
+      out.push({
+        ymd,
+        dayNum: dNum,
+        label: WEEKDAY_LABELS[dNum],
+        shortDate: `${dt.getMonth() + 1}/${dt.getDate()}`,
+        isToday: ymd === todayYmd
+      });
+    }
+    return out;
+  }
+
+  function isRoutineCheckedOnDate(doc, ymd) {
+    if (!doc?.routine?.checkedDates || !ymd) return false;
+    return Boolean(doc.routine.checkedDates[ymd]);
+  }
+
+  function toggleRoutineCheckedOnDate(doc, ymd) {
+    const Store = global.BrainStore;
+    if (!doc || !doc.routine || !ymd) return false;
+    if (!doc.routine.checkedDates || typeof doc.routine.checkedDates !== 'object') {
+      doc.routine.checkedDates = {};
+    }
+    const nextVal = !doc.routine.checkedDates[ymd];
+    if (nextVal) {
+      doc.routine.checkedDates[ymd] = true;
+      doc.routine.lastCompletedDate = ymd;
+    } else {
+      delete doc.routine.checkedDates[ymd];
+    }
+    // 루틴은 하루 완료해도 사라지지 않도록 completed는 항상 false 유지
+    doc.completed = false;
+    doc.completedAt = 0;
+    Store?.touchNode?.(doc);
+    Store?.persistFS?.();
+    return nextVal;
+  }
+
+  function getRoutineWeekProgress(doc, weekDays = getCurrentWeekDays()) {
+    const schedDays = new Set(normalizeRoutineDays(doc?.routine?.days || []));
+    let scheduled = 0;
+    let done = 0;
+    weekDays.forEach((w) => {
+      if (schedDays.has(w.dayNum)) {
+        scheduled += 1;
+        if (isRoutineCheckedOnDate(doc, w.ymd)) done += 1;
+      }
+    });
+    return { done, scheduled };
+  }
+
+  function getRoutineDocs(allDocs) {
+    return (allDocs || [])
+      .filter((d) => d && isRoutineEnabled(d) && isInboxAllowedDoc(d))
+      .sort((a, b) => {
+        const ta = String(a.routine?.time || a.startTime || '99:99');
+        const tb = String(b.routine?.time || b.startTime || '99:99');
+        return ta.localeCompare(tb) || String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+      });
+  }
+
+  // 루틴 카드가 기존에 completed=true로 잘못 닫혀있던 경우 사라지지 않도록 보정
   function syncRoutinesForToday(allDocs, todayYmd = toLocalYmd()) {
     const Store = global.BrainStore;
     let changed = false;
     (allDocs || []).forEach((d) => {
-      if (!isRoutineActiveOnYmd(d, todayYmd)) return;
+      if (!isRoutineEnabled(d)) return;
       if (d.completed) {
-        const compYmd = d.completedAt ? toLocalYmd(d.completedAt) : (d.routine.lastCompletedDate || '');
-        if (compYmd && compYmd !== todayYmd) {
-          d.completed = false;
-          d.completedAt = 0;
-          changed = true;
-        }
+        if (!d.routine.checkedDates || typeof d.routine.checkedDates !== 'object') d.routine.checkedDates = {};
+        const compYmd = d.completedAt ? toLocalYmd(d.completedAt) : (d.routine.lastCompletedDate || todayYmd);
+        if (compYmd) d.routine.checkedDates[compYmd] = true;
+        d.completed = false;
+        d.completedAt = 0;
+        changed = true;
       }
     });
     if (changed && Store?.persistFS) Store.persistFS();
@@ -181,7 +254,8 @@
     syncRoutinesForToday(allDocs, todayYmd);
     const raw = (allDocs || []).filter((d) => {
       if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
-      if (isRoutineActiveOnYmd(d, todayYmd)) return true;
+      // 루틴은 오늘 할일에 넣지 않고 별도 [루틴함]에서 관리
+      if (isRoutineEnabled(d)) return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
@@ -207,6 +281,7 @@
 
     const overdueDocs = openDocs
       .filter((d) => {
+        if (isRoutineEnabled(d)) return false;
         const r = Store ? Store.getCardRole(d) : (d.cardRole || 'T');
         if (r === 'R' || r === 'S') return false;
         return Boolean(d.endDate && d.endDate < todayYmd);
@@ -214,7 +289,7 @@
       .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
 
     const todayDocs = openDocs.filter((d) => {
-      if (isRoutineActiveOnYmd(d, todayYmd)) return true;
+      if (isRoutineEnabled(d)) return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
@@ -222,7 +297,7 @@
     });
 
     const tomorrowDocs = openDocs.filter((d) => {
-      if (isRoutineActiveOnYmd(d, tomorrowYmd)) return true;
+      if (isRoutineEnabled(d)) return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return tomorrowYmd >= s && tomorrowYmd <= e;
@@ -230,7 +305,7 @@
     });
 
     const weekDocs = openDocs.filter((d) => {
-      if (isRoutineEnabled(d)) return true;
+      if (isRoutineEnabled(d)) return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return s <= weekEndYmd && e >= todayYmd;
@@ -319,6 +394,11 @@
     isRoutineEnabled,
     isRoutineActiveOnYmd,
     formatRoutineBadge,
+    getCurrentWeekDays,
+    isRoutineCheckedOnDate,
+    toggleRoutineCheckedOnDate,
+    getRoutineWeekProgress,
+    getRoutineDocs,
     syncRoutinesForToday,
     isInboxAllowedDoc,
     getPrimaryNextAction,

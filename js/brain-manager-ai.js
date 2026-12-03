@@ -40,6 +40,7 @@
   };
 
   const MANAGER_PREF_KEY = 'brainOS_ai_manager_pref_v2';
+  const SCHEDULED_TASKS_KEY = 'brainOS_ai_scheduled_tasks_v1';
   const INDEX_DOC_NAME = 'AI_매니저_DB_인덱스.md';
   const MEMORY_HEADING = '## 🧠 AI 매니저 학습 메모 (사용자 규칙 · 직접 편집 가능)';
   const EDIT_HISTORY_HEADING = '## ✏️ 사용자 분류 수정 이력 (최근 30건 · 타이틀/분류 스타일 학습용)';
@@ -114,6 +115,11 @@
       '## 📥 수신함 (id|제목|역할|요약)',
       ...(db.inbox.length
         ? db.inbox.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.nextAction || d.snippet || '-'}`)
+        : ['- 없음']),
+      '',
+      '## 📚 위키 미분류 자료 (프로젝트에 연결됐으나 자료(Resource) 미지정 — id|제목|연결프로젝트|요약)',
+      ...(db.wikiUncatResources && db.wikiUncatResources.length
+        ? db.wikiUncatResources.map((d) => `- ${d.id}|${d.title}|${d.projects || '-'}|${d.snippet || '-'}`)
         : ['- 없음']),
       '',
       extractMemorySection(existingText),
@@ -279,8 +285,10 @@
       .slice(0, 60)
       .map(packDoc);
 
-    const inbox = Store.getUnassignedNodes()
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
+    const inboxRaw = Store.getUnassignedNodes()
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+    const inboxIdSet = new Set(inboxRaw.map((n) => n.id));
+    const inbox = inboxRaw
       .slice(0, 80)
       .map((d) => ({
         id: d.id,
@@ -290,7 +298,30 @@
         snippet: String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 80)
       }));
 
-    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, activeTasks, inbox };
+    // 나무위키상 '미분류 자료'로 등재되는 S/R 카드 (프로젝트 등에 연결됐지만 자료(Resource) 미연결)
+    const wikiUncatResources = allDocs
+      .filter((d) => {
+        if (!d || d.name === INDEX_DOC_NAME || inboxIdSet.has(d.id)) return false;
+        const r = Store.getCardRole(d);
+        if (r !== 'S' && r !== 'R') return false;
+        const rels = Store.getRelationsForNode(d.id);
+        const hasRes = (rels.resources || []).some((x) => x.node?.type === 'para-entity');
+        return !hasRes;
+      })
+      .slice(0, 80)
+      .map((d) => {
+        const rels = Store.getRelationsForNode(d.id);
+        const projNames = (rels.projects || []).map((x) => x.node?.name).filter(Boolean).join(',');
+        return {
+          id: d.id,
+          title: String(d.name || '').replace(/\.md$/i, ''),
+          role: Store.getCardRole(d),
+          projects: projNames,
+          snippet: String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70)
+        };
+      });
+
+    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, activeTasks, inbox, wikiUncatResources };
   }
 
   function extractJsonBlock(text) {
@@ -375,8 +406,139 @@
   let thread = [];
   let apiHistory = [];
   let showSettingsBar = false;
+  let showScheduleBar = false;
   let isBusy = false;
   let busyStatusText = '';
+  let isScheduleRunning = false;
+
+  function loadScheduledTasks() {
+    try {
+      const raw = localStorage.getItem(SCHEDULED_TASKS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveScheduledTasks(list) {
+    try {
+      localStorage.setItem(SCHEDULED_TASKS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {}
+  }
+
+  function addScheduledTask({ runAtDate, runAtTime = '09:00', repeat = 'once', prompt = '' }) {
+    const cleanPrompt = String(prompt || '').trim();
+    const cleanDate = String(runAtDate || getTodayYMD(0)).trim();
+    const cleanTime = String(runAtTime || '09:00').trim() || '09:00';
+    if (!cleanPrompt || !cleanDate) return null;
+    const list = loadScheduledTasks();
+    const item = {
+      id: `aisch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      runAtDate: cleanDate,
+      runAtTime: cleanTime,
+      repeat: ['once', 'daily', 'weekly'].includes(repeat) ? repeat : 'once',
+      prompt: cleanPrompt,
+      autoConfirm: true,
+      status: 'pending',
+      lastRunAt: 0,
+      lastLog: ''
+    };
+    list.unshift(item);
+    saveScheduledTasks(list);
+    return item;
+  }
+
+  function advanceDateYmd(ymd, deltaDays) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return getTodayYMD(deltaDays);
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function isScheduleDueNow(item) {
+    if (!item || item.status !== 'pending' || !item.runAtDate) return false;
+    const [y, mo, da] = String(item.runAtDate).split('-').map(Number);
+    const [hh, mm] = String(item.runAtTime || '09:00').split(':').map(Number);
+    if (!y || !mo || !da) return false;
+    const targetMs = new Date(y, mo - 1, da, Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0).getTime();
+    return Date.now() >= targetMs;
+  }
+
+  async function executeScheduledTaskAuto(jobId, { manualTrigger = false } = {}) {
+    if (isScheduleRunning) return false;
+    const list = loadScheduledTasks();
+    const job = list.find((x) => x.id === jobId);
+    if (!job) return false;
+
+    const curPref = loadManagerPref();
+    const isLocal = curPref.provider === 'local';
+    const apiKey = isLocal ? '' : getApiKeyForProvider(curPref.provider);
+    if (!isLocal && !apiKey) {
+      job.lastLog = '⚠️ API 키가 설정되지 않아 자동 실행을 건너뛰었습니다.';
+      saveScheduledTasks(list);
+      if (modalEl && modalEl.style.display === 'flex') renderModalUi();
+      return false;
+    }
+
+    isScheduleRunning = true;
+    try {
+      const res = await requestProposals(job.prompt, { provider: curPref.provider, model: curPref.model, apiKey });
+      const prop = (res?.proposals || [])[0] || null;
+      let execLogs = [];
+      if (prop && Array.isArray(prop.actions) && prop.actions.length > 0) {
+        const execRes = executeActions(prop.actions);
+        execLogs = execRes.logs || [];
+      }
+      job.lastRunAt = Date.now();
+      job.lastLog = execLogs.length > 0
+        ? `✅ 무컨펌 자동 실행 완료 (${execLogs.length}건): ${execLogs.slice(0, 3).join(' · ')}`
+        : `✅ 자동 응답 완료: ${String(res?.reply || '').slice(0, 80)}`;
+
+      if (!manualTrigger) {
+        if (job.repeat === 'daily') {
+          job.runAtDate = advanceDateYmd(job.runAtDate, 1);
+          while (isScheduleDueNow(job)) job.runAtDate = advanceDateYmd(job.runAtDate, 1);
+          job.status = 'pending';
+        } else if (job.repeat === 'weekly') {
+          job.runAtDate = advanceDateYmd(job.runAtDate, 7);
+          while (isScheduleDueNow(job)) job.runAtDate = advanceDateYmd(job.runAtDate, 7);
+          job.status = 'pending';
+        } else {
+          job.status = 'done';
+        }
+      }
+      saveScheduledTasks(list);
+
+      thread.push({
+        id: `sch_run_${Date.now()}`,
+        role: 'ai',
+        model: `⏰ 예약 자동 실행 (${job.runAtDate} ${job.runAtTime})`,
+        text: `[예약 명령] ${job.prompt}\n\n${res?.reply || ''}`,
+        proposals: prop ? [{ ...prop, status: 'accepted', logs: execLogs }] : []
+      });
+      if (modalEl && modalEl.style.display === 'flex') renderModalUi();
+      return true;
+    } catch (err) {
+      job.lastRunAt = Date.now();
+      job.lastLog = `⚠️ 자동 실행 오류: ${err?.message || String(err)}`;
+      if (!manualTrigger && job.repeat === 'once') job.status = 'error';
+      saveScheduledTasks(list);
+      if (modalEl && modalEl.style.display === 'flex') renderModalUi();
+      return false;
+    } finally {
+      isScheduleRunning = false;
+    }
+  }
+
+  async function checkAndRunDueSchedules() {
+    if (isScheduleRunning || isBusy) return;
+    const list = loadScheduledTasks();
+    const due = list.find(isScheduleDueNow);
+    if (due) {
+      await executeScheduledTaskAuto(due.id, { manualTrigger: false });
+    }
+  }
 
   const CLASSIFY_OPS = new Set([
     'assign_para', 'assign_project', 'assign_area', 'assign_resource',
@@ -431,13 +593,29 @@
       copy._isDelete = isDel;
       if (!Array.isArray(copy._targets)) {
         const targets = [];
+        const addTarget = (pType, pId, pName) => {
+          const rawT = String(pType || '').trim().toLowerCase();
+          const normT = rawT.includes('영역') || rawT === 'area' ? 'area' : (rawT.includes('자료') || rawT === 'resource' || rawT === 'r' || rawT === 's' ? 'resource' : 'project');
+          const cleanName = String(pName || '').trim();
+          const cleanId = String(pId || '').trim();
+          if (!cleanName && !cleanId) return;
+          if (targets.some((x) => x.paraType === normT && x.paraName.toLowerCase() === cleanName.toLowerCase())) return;
+          targets.push({ paraType: normT, paraId: cleanId, paraName: cleanName });
+        };
         if (!isDel) {
-          // archive는 선택지에서 제외 (자료로 변환)
-          const cleanType = (cat === 'project' || cat === 'area' || cat === 'resource') ? cat : 'resource';
-          const tName = getActionTargetName(copy);
-          targets.push({ paraType: cleanType, paraId: String(copy.paraId || '').trim(), paraName: tName });
-          if (copy.areaName && cleanType !== 'area') targets.push({ paraType: 'area', paraId: String(copy.areaId || '').trim(), paraName: String(copy.areaName).trim() });
-          if (copy.resourceName && cleanType !== 'resource') targets.push({ paraType: 'resource', paraId: String(copy.resourceId || '').trim(), paraName: String(copy.resourceName).trim() });
+          if (Array.isArray(copy.targets) && copy.targets.length > 0) {
+            copy.targets.forEach((t) => {
+              if (t && typeof t === 'object') addTarget(t.paraType || t.type, t.paraId || t.id, t.paraName || t.name);
+            });
+          } else {
+            // archive는 선택지에서 제외 (자료로 변환)
+            const cleanType = (cat === 'project' || cat === 'area' || cat === 'resource') ? cat : 'resource';
+            const tName = getActionTargetName(copy);
+            addTarget(cleanType, copy.paraId, tName);
+            if (copy.projectName && cleanType !== 'project') addTarget('project', copy.projectId, copy.projectName);
+            if (copy.areaName && cleanType !== 'area') addTarget('area', copy.areaId, copy.areaName);
+            if (copy.resourceName && cleanType !== 'resource') addTarget('resource', copy.resourceId, copy.resourceName);
+          }
         }
         copy._targets = targets;
       }
@@ -462,15 +640,31 @@
     const t = String(promptText || '').trim();
     if (!t) return false;
     // 단순 개수 질문만 하는 경우는 제외하고, 실제 분류·정리·초안·삭제 요청일 때 병렬 배치 가동
-    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox)/i.test(t);
+    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox|위키|자료)/i.test(t);
     const hasActionWord = /(정리|분류|배정|초안|전수|일괄|삭제|처리)/i.test(t);
     return hasInboxWord && hasActionWord;
   }
 
   async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey }) {
     const Store = global.BrainStore;
-    const allInbox = Store.getUnassignedNodes()
+    const unassignedInbox = Store.getUnassignedNodes()
       .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+    const unassignedIdSet = new Set(unassignedInbox.map((n) => n.id));
+
+    // 프로젝트 아래 딸려있지만 자료(Resource)가 미연결되어 나무위키상 '미분류 자료'로 등재되는 S/R 카드도 함께 포함!
+    const allDocsList = Store.collectAllNodes(Store.state.fileSystem)
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+    const wikiUncatDocs = allDocsList.filter((d) => {
+      if (unassignedIdSet.has(d.id)) return false;
+      const r = Store.getCardRole(d);
+      if (r !== 'S' && r !== 'R') return false;
+      const rels = Store.getRelationsForNode(d.id);
+      const hasRes = (rels.resources || []).some((x) => x.node?.type === 'para-entity');
+      return !hasRes;
+    });
+    const wikiUncatIdSet = new Set(wikiUncatDocs.map((d) => d.id));
+
+    const allInbox = [...unassignedInbox, ...wikiUncatDocs];
     if (allInbox.length === 0) return null;
 
     const projects = Store.getParaEntities('project', { onlyActive: true }).map((p) => `${p.id}|${p.name}`);
@@ -487,7 +681,7 @@
     }
 
     let completedChunks = 0;
-    busyStatusText = `⏳ 병렬 배치로 수신함 전체 ${allInbox.length}건 분류 중 (0/${chunks.length} 배치)...`;
+    busyStatusText = `⏳ 병렬 배치로 미분류 전체 ${allInbox.length}건(수신함 ${unassignedInbox.length} + 위키 미분류 자료 ${wikiUncatDocs.length}) 분류 중 (0/${chunks.length} 배치)...`;
     renderModalUi();
 
     const runOneChunk = async (chunkDocs, chunkIdx) => {
@@ -495,17 +689,24 @@
         const title = String(d.name || '').replace(/\.md$/i, '').trim();
         const role = Store.getCardRole(d);
         const snip = String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+        if (wikiUncatIdSet.has(d.id)) {
+          const rels = Store.getRelationsForNode(d.id);
+          const pNames = (rels.projects || []).map((x) => x.node?.name).filter(Boolean).join(',');
+          return `- ${d.id}|${title}|${role}|[위키미분류자료·기존프로젝트:${pNames || '-'}·자료(Resource)배정필수]|${snip || '-'}`;
+        }
         return `- ${d.id}|${title}|${role}|${snip || '-'}`;
       }).join('\n');
 
       const batchSysPrompt = [
-        '당신은 Second Brain OS의 수신함 전수 분류 엔진입니다.',
-        `이번 배치(${chunkIdx + 1}/${chunks.length})에는 정확히 ${chunkDocs.length}개의 수신함 항목이 있습니다.`,
+        '당신은 Second Brain OS의 수신함·위키 미분류 자료 전수 분류 엔진입니다.',
+        `이번 배치(${chunkIdx + 1}/${chunks.length})에는 정확히 ${chunkDocs.length}개의 항목이 있습니다.`,
         `반드시 아래 ${chunkDocs.length}개 항목을 **단 1개도 빠뜨리지 말고 전부** actions 배열에 담아 응답하세요.`,
         '',
         '규칙:',
         '- 테스트 메모·빈 메모·불필요한 임시 스크린샷은 `delete_doc`으로 처리하세요.',
         '- 나머지 모든 항목은 성격에 맞게 `assign_para`로 `project`(프로젝트), `area`(영역), `resource`(자료) 중 하나로 분류하세요. (`archive`/보관함은 사용하지 마세요.)',
+        '- **중요(자료 동시 배정 원칙)**: 메모·참고문서·가이드·리포트·지식 정리 등 **자료 형태(`S`/`R` 성격)**의 카드를 프로젝트(`project`)로 분류할 때는, 나무위키에서 "미분류 자료"로 남지 않도록 **반드시 적절한 `resourceName`(자료 카테고리)도 함께 지정**하세요! (예: `paraType: "project", paraName: "세컨드 브레인", resourceName: "AI·개발 노트"` 또는 `targets` 배열에 프로젝트+자료 동시 지정)',
+        '- **[위키미분류자료]** 표시가 붙은 카드는 이미 프로젝트에는 연결돼 있지만 자료(Resource)가 비어 있는 카드입니다. 절대 삭제하지 말고(테스트가 아닌 한) 반드시 적절한 `paraType: "resource"` 자료 카테고리에 배정하세요.',
         '- 가능하면 아래 기존 프로젝트/영역/자료 목록의 정확한 이름과 `paraId`를 사용하세요. 마땅한 항목이 없으면 적절한 새 `paraName`을 지정하세요.',
         '- 아래 [사용자 분류 수정 이력]이 있다면 사용자가 카드 제목(네이밍) 패턴을 어떤 프로젝트·영역·자료로 분류하는지 경향을 파악해 동일한 스타일로 분류하세요.',
         '- 절대 `create_task`를 쓰지 마세요.',
@@ -520,7 +721,7 @@
         editHistSec ? `\n${editHistSec}` : '',
         '',
         '허용 스키마:',
-        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource", "paraId": "기존ID또는빈문자", "paraName": "대상명" }',
+        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource", "paraId": "기존ID또는빈문자", "paraName": "대상명", "resourceName": "자료형태일때추가할자료카테고리명(선택)", "areaName": "추가영역명(선택)" }',
         '- { "op": "delete_doc", "docId": "ID", "docTitle": "제목", "reason": "삭제사유" }',
         '',
         '반드시 순수 JSON으로만 응답: { "actions": [ ... ] }'
@@ -609,19 +810,24 @@
       }
     }
 
-    const cnt = { project: 0, area: 0, resource: 0, archive: 0, delete: 0 };
+    const cnt = { project: 0, area: 0, resource: 0, delete: 0 };
     merged.forEach((a) => {
-      const k = getActionCategoryKey(a);
-      if (cnt[k] !== undefined) cnt[k] += 1;
+      if (a._isDelete) {
+        cnt.delete += 1;
+      } else {
+        (Array.isArray(a._targets) ? a._targets : []).forEach((t) => {
+          if (t && cnt[t.paraType] !== undefined) cnt[t.paraType] += 1;
+        });
+      }
     });
 
-    const summaryLine = `총 ${allInbox.length}건 전수 분석 (${chunks.length}개 병렬 배치) — 프로젝트 ${cnt.project} · 영역 ${cnt.area} · 자료 ${cnt.resource} · 보관 ${cnt.archive} · 삭제 ${cnt.delete}${missedCount > 0 ? ` (미분류 보류 ${missedCount}건)` : ''}`;
+    const summaryLine = `총 ${allInbox.length}건 전수 분석 (수신함 ${unassignedInbox.length} + 위키 미분류 자료 ${wikiUncatDocs.length}, ${chunks.length}개 병렬 배치) — 프로젝트 ${cnt.project} · 영역 ${cnt.area} · 자료 ${cnt.resource} · 삭제 ${cnt.delete}${missedCount > 0 ? ` (보류 ${missedCount}건)` : ''}`;
     const prop = {
       id: `prop_${Date.now()}_batch`,
       badge: `분류 초안 (${allInbox.length}건)`,
-      title: `수신함 전체(${allInbox.length}건) 분류 초안 — 체크박스 확인·수정 후 실행`,
+      title: `미분류 전체(${allInbox.length}건) 분류 초안 — 수신함 + 위키 미분류 자료`,
       summary: summaryLine,
-      reason: '병렬 배치 처리로 수신함 전체 항목을 누락 없이 불러왔습니다. 체크박스·분류 유형·대상을 바꾼 뒤 바로 실행하거나 수정 내용으로 AI에게 재요청할 수 있습니다.',
+      reason: '수신함 항목과 프로젝트 아래 자료 미지정(위키 미분류) 카드를 함께 분석했습니다. 자료 형태 카드는 프로젝트와 자료 영역에 동시 배정되도록 구성했습니다.',
       actions: merged,
       status: 'pending',
       logs: []
@@ -632,7 +838,7 @@
     if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
 
     return {
-      reply: `수신함 전체 ${allInbox.length}건을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 체크박스나 프로젝트·영역·자료 분류를 수정한 뒤 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
+      reply: `총 ${allInbox.length}건(수신함 ${unassignedInbox.length}건 + 위키 미분류 자료 ${wikiUncatDocs.length}건)을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 확인·수정 후 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
       proposals: [prop]
     };
   }
@@ -674,7 +880,7 @@
       '실행 계획 작성 원칙:',
       '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시에는 절대 `create_task`로 새 할일을 중복 생성하지 말고**, 반드시 `## 📥 수신함` 목록의 기존 카드 `id`를 `docId`에 넣어 `assign_para`(연관 프로젝트·영역·자료·보관함 연결) 또는 `delete_doc`(쓸모없는 테스트·임시·빈 파일 삭제)로 처리하세요.',
       '- 하나의 실행 계획 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
-      '- 새로 할일을 만들어 달라는 요청(`create_task`)에는 결과(title)와 1:1 구체적 첫 행동(nextAction)을 반드시 포함하세요.',
+      '- **할일 제목(`title`) vs 다음 행동(`nextAction`) 중복 금지 원칙 (필수)**: 새로 할일(`create_task`)이나 루틴(`set_routine`)을 만들 때, `title`에는 달성해야 할 **최종 결과물·목표(명사/결과형, 예: "주간 실험 리포트 완성", "치과 정기검진 완료")**를 적고, `nextAction`에는 지금 5분 안에 바로 착수할 **구체적 첫 물리적 행동(동사형, 예: "실험 엑셀 열어 그래프 2개 캡처하기", "치과 전화번호 검색해 예약 전화 걸기")**을 적으세요. **절대 `title`과 `nextAction`에 같은 문장이나 중복 단어·표현을 반복 작성하지 마세요!**',
       '- **⏰ 지각 방지 역산 스케줄링 규칙 (사용자 습관 반영)**: 사용자가 특정 일정의 **시간·장소·출발지**를 알려주거나 외출·약속 일정을 잡아 달라고 하면, 지각을 막기 위해 반드시 아래 순서로 시간을 역산해 `isSchedule: true` 일정 세트를 `actions`에 함께 구성하세요:',
       '  1) 출발지→장소 예상 이동시간(`travelMins`) + 지각 방지 예비시간(`bufferMins`, 기본 15~20분)을 합산해 **출발 시각** 역산 → `create_task`로 "🚗 [장소] 출발 (예비시간 포함)" 등록',
       '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
@@ -699,6 +905,8 @@
       '12) { "op": "drive_import" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive에서 받아오기 진행',
       '13) { "op": "set_routine", "docId": "기존카드ID(신규면빈문자)", "title": "루틴 할일명", "days": ["월","수","금"], "time": "07:30", "nextAction": "첫 행동", "projectName": "", "areaName": "" } — 매주 지정 요일·시간에 반복되는 루틴 할일 생성 또는 기존 할일에 루틴 설정 (days는 ["월","화","수","목","금","토","일"] 또는 [1,2,3,4,5,6,0])',
       '14) { "op": "delete_routine", "docId": "대상카드ID", "docTitle": "대상카드제목", "deleteCard": false } — 해당 할일의 반복 루틴 해제 (사용자가 루틴 카드 자체를 삭제해달라고 하면 deleteCard: true)',
+      '15) { "op": "sync_google_calendar" } — Google Calendar 양방향 동기화(일정 가져오기·내보내기 + 루틴 1개월 반영) 실행',
+      '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" } — 지정한 일시에 사용자 컨펌 없이 AI가 자동 수행하도록 예약 등록',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
@@ -1106,8 +1314,12 @@
           enabled: true,
           days: normDays,
           time: rTime,
-          lastCompletedDate: doc.routine?.lastCompletedDate || ''
+          checkedDates: (doc.routine?.checkedDates && typeof doc.routine.checkedDates === 'object') ? doc.routine.checkedDates : {},
+          lastCompletedDate: doc.routine?.lastCompletedDate || '',
+          calendarSyncedUntil: doc.routine?.calendarSyncedUntil || '',
+          gcalSeriesIds: Array.isArray(doc.routine?.gcalSeriesIds) ? doc.routine.gcalSeriesIds : []
         };
+        doc.completed = false;
         if (rTime) {
           doc.startTime = rTime;
           doc.coreTime = rTime;
@@ -1120,8 +1332,9 @@
         }
         applyAnyParaFields(doc, act);
         Store.touchNode(doc);
+        global.BrainGoogleCalendar?.syncRoutinesToGoogleCalendar?.({ interactive: false, targetDoc: doc, showToast: false, force: true });
         const badge = global.BrainViewEngine?.formatRoutineBadge?.(doc) || '🔁 루틴';
-        logs.push(`${badge} 설정 완료: "${String(doc.name || '').replace(/\.md$/i, '')}"`);
+        logs.push(`${badge} 설정 완료 (루틴함 등록 + 캘린더 1개월 반영): "${String(doc.name || '').replace(/\.md$/i, '')}"`);
       } else if (op === 'delete_routine' || op === 'remove_routine') {
         const doc = resolveDoc(act);
         if (!doc) {
@@ -1129,6 +1342,9 @@
           return;
         }
         const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+        if (doc.routine?.gcalSeriesIds?.length) {
+          global.BrainGoogleCalendar?.removeRoutineFromGoogleCalendar?.(doc);
+        }
         if (act.deleteCard) {
           const found = Store.findNodeAndParent(doc.id);
           if (found?.parent && Array.isArray(found.parent.children)) {
@@ -1141,6 +1357,31 @@
           doc.routine = null;
           Store.touchNode(doc);
           logs.push(`🔕 반복 루틴 해제 완료: "${cleanTitle}"`);
+        }
+      } else if (op === 'sync_google_calendar' || op === 'sync_calendar' || op === 'sync_gcal') {
+        if (global.BrainGoogleCalendar?.syncTwoWayGoogleCalendar) {
+          global.BrainGoogleCalendar.syncTwoWayGoogleCalendar({
+            onDone: () => {
+              global.BrainParaDashboard?.renderAll?.();
+              if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+            }
+          });
+          logs.push('📅 Google Calendar 양방향 동기화(일정 + 루틴 1개월 반영) 실행');
+        } else {
+          logs.push('⚠️ Google Calendar 동기화 모듈을 찾을 수 없습니다.');
+        }
+      } else if (op === 'schedule_ai_task') {
+        const added = addScheduledTask({
+          runAtDate: act.runAtDate || act.date || getTodayYMD(1),
+          runAtTime: act.runAtTime || act.time || '09:00',
+          repeat: act.repeat || 'once',
+          prompt: act.prompt || act.command || ''
+        });
+        if (added) {
+          const repLbl = added.repeat === 'daily' ? '매일' : (added.repeat === 'weekly' ? '매주' : '1회');
+          logs.push(`⏰ AI 자동 예약 등록 완료 (${added.runAtDate} ${added.runAtTime} · ${repLbl} · 무컨펌 자동 실행): "${added.prompt}"`);
+        } else {
+          logs.push('⚠️ 예약 등록 실패 (날짜 또는 명령 내용이 비어 있습니다)');
         }
       } else if (op === 'export_backup_json') {
         if (global.BrainAppAuth?.exportBackupJson) {
@@ -1219,6 +1460,12 @@
     if (op === 'delete_routine' || op === 'remove_routine') {
       return `${a.deleteCard ? '🗑️ 루틴 카드 삭제' : '🔕 루틴 해제'}: ${a.docTitle || a.title || a.docId || '할일'}`;
     }
+    if (op === 'sync_google_calendar' || op === 'sync_calendar' || op === 'sync_gcal') {
+      return '📅 Google Calendar 양방향 동기화 (일정 + 루틴 1개월)';
+    }
+    if (op === 'schedule_ai_task') {
+      return `⏰ AI 예약 (${a.runAtDate || ''} ${a.runAtTime || '09:00'} · 무컨펌): ${a.prompt || a.command || ''}`;
+    }
     return a.op;
   }
 
@@ -1228,50 +1475,63 @@
     { key: 'resource', icon: '📚', label: '자료' }
   ];
 
-  // 진행 중(비-아카이브) 프로젝트를 1레벨 → 2레벨 → 3레벨 순으로 묶어 반환
+  // 진행 중(비-아카이브) 프로젝트를 L1 루트 하나 아래에 딸려있는 L2, L3 계층별 그룹으로 반환
   function buildLeveledProjectGroups(projects) {
     const list = (Array.isArray(projects) ? projects : []).filter((p) => p && !p.archived && p.status !== 'archived' && p.status !== 'completed');
-    const byId = new Map(list.map((p) => [p.id, p]));
-    const getLevel = (p) => {
-      let lv = 1;
-      let cur = p;
-      const seen = new Set();
-      while (cur && cur.parentProjectId && byId.has(cur.parentProjectId) && !seen.has(cur.id)) {
-        seen.add(cur.id);
-        cur = byId.get(cur.parentProjectId);
-        lv += 1;
+    const ordered = global.BrainViewEngine?.buildOrderedProjects
+      ? global.BrainViewEngine.buildOrderedProjects(list).out
+      : (() => {
+          const byId = new Map(list.map((p) => [p.id, p]));
+          const childrenMap = new Map();
+          list.forEach((p) => {
+            const pid = (p.parentProjectId && byId.has(p.parentProjectId)) ? p.parentProjectId : '__ROOT__';
+            if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+            childrenMap.get(pid).push(p);
+          });
+          const out = [];
+          const seen = new Set();
+          const walk = (pid, lv) => {
+            (childrenMap.get(pid) || [])
+              .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'))
+              .forEach((p) => {
+                if (seen.has(p.id)) return;
+                seen.add(p.id);
+                out.push({ proj: p, level: lv });
+                walk(p.id, lv + 1);
+              });
+          };
+          walk('__ROOT__', 1);
+          return out;
+        })();
+
+    const rootGroups = [];
+    let curGroup = null;
+    ordered.forEach(({ proj, level }) => {
+      if (level === 1 || !curGroup) {
+        curGroup = { rootName: proj.name, items: [{ ...proj, _level: 1 }] };
+        rootGroups.push(curGroup);
+      } else {
+        curGroup.items.push({ ...proj, _level: level });
       }
-      return lv;
-    };
-    const grouped = new Map();
-    list.forEach((p) => {
-      const lv = getLevel(p);
-      const parentName = p.parentProjectId && byId.has(p.parentProjectId) ? byId.get(p.parentProjectId).name : '';
-      if (!grouped.has(lv)) grouped.set(lv, []);
-      grouped.get(lv).push({ ...p, _level: lv, _parentName: parentName });
     });
-    return Array.from(grouped.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([level, items]) => ({
-        level,
-        items: items.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'))
-      }));
+    return rootGroups;
   }
 
-  function renderTargetSelectOptions(paraType, curTarget, entitiesByType, leveledProjGroups) {
+  function renderTargetSelectOptions(paraType, curTarget, entitiesByType, rootProjGroups) {
     const catLabelMap = { project: '프로젝트', area: '영역', resource: '자료' };
     const cleanTarget = String(curTarget || '').trim();
     if (paraType === 'project') {
-      const allProjs = leveledProjGroups.flatMap((g) => g.items);
+      const allProjs = rootProjGroups.flatMap((g) => g.items);
       const hasInList = cleanTarget && allProjs.some((e) => String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase());
       return `
         <option value="">-- 프로젝트 선택 --</option>
         ${cleanTarget && !hasInList ? `<option value="${esc(cleanTarget)}" selected>✨ ${esc(cleanTarget)} (신규 생성)</option>` : ''}
-        ${leveledProjGroups.map((g) => `
-          <optgroup label="── ${g.level}레벨 프로젝트 ──">
+        ${rootProjGroups.map((g) => `
+          <optgroup label="🚀 [L1] ${esc(g.rootName)}">
             ${g.items.map((e) => {
               const sel = cleanTarget && String(e.name || '').trim().toLowerCase() === cleanTarget.toLowerCase();
-              const label = e._parentName ? `[L${g.level}] ${e.name} (← ${e._parentName})` : `[L${g.level}] ${e.name}`;
+              const indent = e._level > 1 ? `${'\u00A0\u00A0'.repeat(Math.min(e._level - 1, 3))}${'↳'.repeat(Math.min(e._level - 1, 2))} ` : '';
+              const label = `${indent}[L${e._level}] ${e.name}`;
               return `<option value="${esc(e.name)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
             }).join('')}
           </optgroup>
@@ -1448,6 +1708,7 @@
             </div>
           </div>
           <div class="aim-header-acts">
+            <button type="button" class="aim-pill-btn${showScheduleBar ? ' active' : ''}" id="aim-toggle-sched" title="지정 일시에 컨펌 없이 자동 실행할 AI 작업 예약">⏰ 예약${(() => { const n = loadScheduledTasks().filter((x) => x.status === 'pending').length; return n > 0 ? ` (${n})` : ''; })()}</button>
             <button type="button" class="aim-pill-btn" id="aim-open-guard" title="AI 보안 게이트웨이 · 제공자 등급표 · 로컬 LLM · 전송 기록">🛡️ 보안</button>
             <button type="button" class="aim-pill-btn" id="aim-open-index" title="AI 참고 인덱스 문서 열기·편집">📄 인덱스</button>
             <button type="button" class="aim-pill-btn${showSettingsBar ? ' active' : ''}" id="aim-toggle-cfg">⚙️ 모델·키</button>
@@ -1455,6 +1716,52 @@
             <button type="button" class="aim-close-btn" id="aim-close">✕</button>
           </div>
         </header>
+
+        ${showScheduleBar ? (() => {
+          const schedList = loadScheduledTasks();
+          return `
+            <div class="aim-sched-panel" style="padding:10px 14px; border-bottom:1px solid var(--border, rgba(148,163,184,0.25)); background:rgba(59,130,246,0.06); display:flex; flex-direction:column; gap:8px; max-height:280px; overflow-y:auto;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <strong style="font-size:13px;">⏰ AI 예약 실행 (지정 일시에 컨펌 없이 자동 수행)</strong>
+                <button type="button" class="aim-pill-btn" id="aim-sched-close" style="font-size:11px; padding:2px 7px;">✕ 닫기</button>
+              </div>
+              <form id="aim-sched-form" style="display:flex; flex-direction:column; gap:6px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <input type="date" id="aim-sched-date" class="aim-select" value="${esc(getTodayYMD(1))}" style="width:138px;">
+                  <input type="time" id="aim-sched-time" class="aim-select" value="09:00" style="width:105px;">
+                  <select id="aim-sched-repeat" class="aim-select" style="width:92px;">
+                    <option value="once">1회 실행</option>
+                    <option value="daily">매일 반복</option>
+                    <option value="weekly">매주 반복</option>
+                  </select>
+                  <button type="submit" class="aim-save-key-btn" style="margin-left:auto;">⏰ 예약 등록</button>
+                </div>
+                <input type="text" id="aim-sched-prompt" class="aim-key-inp" style="width:100%;" placeholder="예: 구글 캘린더 동기화하고 수신함 테스트 파일 정리해줘">
+              </form>
+              ${schedList.length > 0 ? `
+                <div style="display:flex; flex-direction:column; gap:5px; margin-top:2px;">
+                  ${schedList.map((j) => {
+                    const repLbl = j.repeat === 'daily' ? '매일' : (j.repeat === 'weekly' ? '매주' : '1회');
+                    const stBadge = j.status === 'pending' ? '🟢 대기' : (j.status === 'done' ? '✅ 완료' : '⚠️ 오류');
+                    return `
+                      <div style="padding:6px 8px; border-radius:8px; border:1px solid var(--border, rgba(148,163,184,0.28)); background:var(--surface, #fff); font-size:12px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                          <span><b>${stBadge}</b> · 📅 ${esc(j.runAtDate)} ${esc(j.runAtTime)} (${repLbl})</span>
+                          <div style="display:flex; gap:4px;">
+                            <button type="button" class="aim-pill-btn" data-sched-run="${esc(j.id)}" style="font-size:11px; padding:2px 6px;" title="컨펌 없이 즉시 실행">▶ 지금 실행</button>
+                            <button type="button" class="aim-pill-btn" data-sched-del="${esc(j.id)}" style="font-size:11px; padding:2px 6px; color:#ef4444;">🗑️</button>
+                          </div>
+                        </div>
+                        <div style="margin-top:3px; font-weight:600; word-break:break-word;">${esc(j.prompt)}</div>
+                        ${j.lastLog ? `<div style="margin-top:2px; font-size:11px; opacity:0.78;">${esc(j.lastLog)}</div>` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `<div style="font-size:11.5px; opacity:0.75;">등록된 예약 작업이 없습니다. 앱이 열려 있을 때 예약 시각이 되면 컨펌 없이 자동 실행됩니다.</div>`}
+            </div>
+          `;
+        })() : ''}
 
         ${showSettingsBar ? `
           <div class="aim-cfg-bar">
@@ -1542,8 +1849,11 @@
         </div>
 
         <form class="aim-composer" id="aim-form">
-          <textarea id="aim-input" class="aim-input" rows="3" placeholder="${thread.length ? '다른 의견이나 수정 요청을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 오늘 할일로 경쟁사 분석 넣고 프로젝트 알아서 배정해줘 (없으면 새로 만들어줘)'}"></textarea>
-          <button type="submit" class="aim-send-btn" id="aim-send"${isBusy ? ' disabled' : ''}>전송 ↑</button>
+          <textarea id="aim-input" class="aim-input" rows="3" placeholder="${thread.length ? '다른 의견이나 수정 요청을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 구글 캘린더 동기화해줘 / 내일 오전 9시에 수신함 정리 예약해줘'}"></textarea>
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <button type="submit" class="aim-send-btn" id="aim-send"${isBusy ? ' disabled' : ''}>전송 ↑</button>
+            <button type="button" class="aim-pill-btn" id="aim-composer-sched" style="font-size:11.5px; padding:5px 8px; white-space:nowrap;" title="입력한 명령을 지정 일시에 무컨펌 자동 실행 예약">⏰ 예약</button>
+          </div>
         </form>
       </div>
     `;
@@ -1575,6 +1885,48 @@
       renderModalUi();
     });
     modalEl.querySelector('#aim-toggle-cfg')?.addEventListener('click', () => { showSettingsBar = !showSettingsBar; renderModalUi(); });
+    modalEl.querySelector('#aim-toggle-sched')?.addEventListener('click', () => { showScheduleBar = !showScheduleBar; renderModalUi(); });
+    modalEl.querySelector('#aim-sched-close')?.addEventListener('click', () => { showScheduleBar = false; renderModalUi(); });
+    modalEl.querySelector('#aim-composer-sched')?.addEventListener('click', () => {
+      const curTxt = String(modalEl.querySelector('#aim-input')?.value || '').trim();
+      showScheduleBar = true;
+      renderModalUi();
+      setTimeout(() => {
+        const sp = modalEl.querySelector('#aim-sched-prompt');
+        if (sp) {
+          if (curTxt) sp.value = curTxt;
+          sp.focus();
+        }
+      }, 30);
+    });
+    modalEl.querySelector('#aim-sched-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const d = modalEl.querySelector('#aim-sched-date')?.value || getTodayYMD(1);
+      const t = modalEl.querySelector('#aim-sched-time')?.value || '09:00';
+      const rep = modalEl.querySelector('#aim-sched-repeat')?.value || 'once';
+      const pr = modalEl.querySelector('#aim-sched-prompt')?.value || '';
+      const added = addScheduledTask({ runAtDate: d, runAtTime: t, repeat: rep, prompt: pr });
+      if (added) {
+        thread.push({
+          id: `sch_add_${Date.now()}`,
+          role: 'ai',
+          text: `⏰ 예약 완료 (${added.runAtDate} ${added.runAtTime} · 컨펌 없이 자동 실행): "${added.prompt}"`
+        });
+        renderModalUi();
+      }
+    });
+    modalEl.querySelectorAll('[data-sched-run]').forEach((b) => {
+      b.addEventListener('click', () => {
+        executeScheduledTaskAuto(b.dataset.schedRun, { manualTrigger: true });
+      });
+    });
+    modalEl.querySelectorAll('[data-sched-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.schedDel;
+        saveScheduledTasks(loadScheduledTasks().filter((x) => x.id !== id));
+        renderModalUi();
+      });
+    });
     modalEl.querySelector('#aim-reset-chat')?.addEventListener('click', () => { thread = []; apiHistory = []; renderModalUi(); });
 
     modalEl.querySelector('#aim-provider')?.addEventListener('change', (e) => {
@@ -1866,6 +2218,11 @@
     if (btn && !btn.dataset.bound) {
       btn.dataset.bound = '1';
       btn.addEventListener('click', openManagerModal);
+    }
+    if (!global.__brainAiSchedulePollerStarted) {
+      global.__brainAiSchedulePollerStarted = true;
+      setTimeout(() => { checkAndRunDueSchedules(); }, 3500);
+      setInterval(() => { checkAndRunDueSchedules(); }, 30000);
     }
   }
 
