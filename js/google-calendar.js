@@ -62,6 +62,44 @@
     let quickAddState = null; // { date, endDate, startTime, endTime }
     let dragDocId = null;
     const SIDEBAR_WIDTH_KEY = 'brainOS_gcal_sidebar_w_v1';
+    const GCAL_L1_FILTER_KEY = 'brainOS_gcal_l1_filter_v1';
+    let calL1FilterId = (() => {
+      try { return String(localStorage.getItem(GCAL_L1_FILTER_KEY) || ''); } catch (_) { return ''; }
+    })();
+    function saveCalL1FilterId(val) {
+      calL1FilterId = String(val || '');
+      try { localStorage.setItem(GCAL_L1_FILTER_KEY, calL1FilterId); } catch (_) {}
+    }
+    function getL1ProjectFilterOptions() {
+      const allProjs = Store.getParaEntities('project', { onlyActive: true }) || [];
+      const ordered = global.BrainViewEngine?.buildOrderedProjects
+        ? global.BrainViewEngine.buildOrderedProjects(allProjs)
+        : { map: new Map(allProjs.map((p) => [p.id, p])), childrenMap: new Map([['__ROOT__', allProjs]]) };
+      const roots = ordered.childrenMap.get('__ROOT__') || [];
+      return {
+        map: ordered.map,
+        roots: roots.map((r, idx) => ({
+          id: r.id,
+          name: r.name,
+          code: Store.getParaCode(r),
+          color: global.BrainViewEngine?.getL1ProjectColor?.(r, idx) || getProjectColor(r.id)
+        }))
+      };
+    }
+    function renderCalL1FilterSelectHtml(selectId) {
+      const { roots } = getL1ProjectFilterOptions();
+      const activeObj = roots.find((r) => r.id === calL1FilterId);
+      const borderStyle = activeObj
+        ? ` style="border-color:${esc(activeObj.color)}; color:${esc(activeObj.color)}; font-weight:700;"`
+        : (calL1FilterId === '__UNASSIGNED__' ? ' style="border-color:#64748b; font-weight:700;"' : '');
+      return `
+        <select id="${esc(selectId)}" class="gcal-l1-filter-sel"${borderStyle} title="1레벨(L1) 프로젝트 종류별 일정 필터">
+          <option value=""${!calL1FilterId ? ' selected' : ''}>🔎 전체 (모든 L1)</option>
+          ${roots.map((r) => `<option value="${esc(r.id)}"${calL1FilterId === r.id ? ' selected' : ''}>● ${esc(r.name)}</option>`).join('')}
+          <option value="__UNASSIGNED__"${calL1FilterId === '__UNASSIGNED__' ? ' selected' : ''}>📌 미지정·생활일정</option>
+        </select>
+      `;
+    }
     const GCAL_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
     let isGcalSyncing = false;
     let lastGcalSyncAt = 0;
@@ -676,8 +714,36 @@
       const todayYmd = hooks.getTodayYMD();
       const events = [];
       const docs = typeof hooks.getAllVisibleDocs === 'function' ? hooks.getAllVisibleDocs() : [];
+      const { map: activeProjMap, roots: l1Roots } = getL1ProjectFilterOptions();
+      const l1ColorById = new Map(l1Roots.map((r) => [r.id, r.color]));
+      const resolveDocL1 = (doc) => {
+        const rels = Store.getRelationsForNode(doc.id);
+        const linked = (rels.projects || []).map((x) => x?.node).filter((p) => p && p.type === 'para-entity');
+        if (linked.length === 0) return { primaryProj: null, l1Proj: null, l1Ids: new Set() };
+        const l1Ids = new Set();
+        let firstL1 = null;
+        linked.forEach((p) => {
+          const pInMap = activeProjMap.get(p.id) || p;
+          const l1 = global.BrainViewEngine?.getL1ProjectForProject
+            ? global.BrainViewEngine.getL1ProjectForProject(pInMap, activeProjMap)
+            : pInMap;
+          if (l1) {
+            l1Ids.add(l1.id);
+            if (!firstL1) firstL1 = l1;
+          }
+        });
+        return { primaryProj: linked[0], l1Proj: firstL1, l1Ids };
+      };
+      const matchesCalL1Filter = (l1Ids) => {
+        if (!calL1FilterId) return true;
+        if (calL1FilterId === '__UNASSIGNED__') return !l1Ids || l1Ids.size === 0;
+        return Boolean(l1Ids && l1Ids.has(calL1FilterId));
+      };
 
       docs.forEach((doc) => {
+        const { primaryProj, l1Proj, l1Ids } = resolveDocL1(doc);
+        if (!matchesCalL1Filter(l1Ids)) return;
+
         // 루틴 카드는 별도 1개월 반복 블록으로 캘린더에 표시
         if (global.BrainViewEngine?.isRoutineEnabled?.(doc)) {
           const days = global.BrainViewEngine.normalizeRoutineDays(doc.routine.days);
@@ -692,6 +758,7 @@
             const durMins = Math.max(15, Number(doc.estimatedMinutes || 30));
             const endMin = isTimed ? Math.min(24 * 60, startMin + durMins) : null;
             const cleanName = String(doc.name || '').replace(/\.md$/i, '');
+            const rColor = l1Proj ? (l1ColorById.get(l1Proj.id) || '#059669') : '#059669';
             for (let cur = new Date(sObj); cur <= eObj; cur = addDays(cur, 1)) {
               if (!days.includes(cur.getDay())) continue;
               const dYmd = ymdFromDate(cur);
@@ -706,10 +773,10 @@
                 isAllDay: !isTimed,
                 startMin,
                 endMin,
-                color: isDoneDay ? '#64748b' : '#059669',
+                color: isDoneDay ? '#64748b' : rColor,
                 isOverdue: false,
                 completed: isDoneDay,
-                projLabel: '🔁 루틴'
+                projLabel: l1Proj ? `🔁 ${l1Proj.name}` : '🔁 루틴'
               });
             }
           }
@@ -724,8 +791,6 @@
         if (endYmd < rangeStartYmd || startYmd > rangeEndYmd) return;
 
         const role = Store.getCardRole(doc);
-        const rels = Store.getRelationsForNode(doc.id);
-        const primaryProj = (rels.projects || [])[0]?.node || null;
         const isOverdue = !doc.completed && endYmd < todayYmd;
 
         const layerKey = isOverdue
@@ -740,6 +805,7 @@
         if (doc.completed) color = '#64748b';
         else if (isOverdue) color = '#d93025'; // Google Calendar Tomato Red
         else if (role === 'M') color = '#e37400'; // Milestone Amber
+        else if (l1Proj) color = l1ColorById.get(l1Proj.id) || getProjectColor(primaryProj.id);
         else if (primaryProj) color = getProjectColor(primaryProj.id);
 
         const startMin = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
@@ -767,7 +833,7 @@
       });
 
       // Also include life schedules (dfp.schedules)
-      if (!hiddenLayers.has('layer:life')) {
+      if (!hiddenLayers.has('layer:life') && (!calL1FilterId || calL1FilterId === '__UNASSIGNED__')) {
         const dfp = hooks.loadDfpState?.() || {};
         const schedules = Array.isArray(dfp.schedules) ? dfp.schedules : [];
         const startObj = parseYmd(rangeStartYmd);
@@ -1015,13 +1081,13 @@
         const widthPct = (ev.span / colCount) * 100;
         const topPx = 4 + ev.tIdx * 24;
         return `
-          <button type="button" class="gcal-ad-bar${ev.completed ? ' is-done' : ''}"
+          <div role="button" tabindex="0" class="gcal-ad-bar${ev.completed ? ' is-done' : ''}"
             ${ev.kind === 'doc' ? `draggable="true" data-gcal-drag-doc="${esc(ev.doc.id)}"` : ''}
             data-gcal-ev="${esc(ev.id)}"
             style="left:calc(${leftPct}% + 2px); width:calc(${widthPct}% - 5px); top:${topPx}px; background:${esc(ev.color)};"
-            title="${esc(ev.title)}${ev.projLabel ? ` (${ev.projLabel})` : ''} — 드래그하여 일정 이동">
-            ${esc(ev.title)}
-          </button>
+            title="${esc(ev.title)}${ev.projLabel ? ` (${ev.projLabel})` : ''} — 아래 시간표로 드래그하여 시간 배치">
+            ${ev.kind === 'doc' ? '<span class="gcal-ad-grip">⋮⋮</span>' : ''}<span class="gcal-ad-txt">${esc(ev.title)}</span>
+          </div>
         `;
       }).join('');
 
@@ -1228,6 +1294,7 @@
               <h2 class="gcal-date-title">${esc(getHeaderDateTitle())}</h2>
             </div>
             <div class="gcal-topbar-right">
+              ${renderCalL1FilterSelectHtml('gcal-l1-filter-full')}
               <button type="button" class="gcal-today-btn" id="gcal-btn-sync-2way" title="구글 캘린더와 내 일정 양방향 동기화 (받기 + 보내기)">🔄 구글 동기화</button>
               <div class="gcal-view-switch">
                 <button type="button" class="gcal-vbtn${viewMode === 'day' ? ' active' : ''}" data-gcal-mode="day">일</button>
@@ -1449,20 +1516,28 @@
         });
       });
 
+      const getFullDraggedDocId = (e) => (
+        dragDocId
+        || e.dataTransfer?.getData('application/x-brain-doc-id')
+        || e.dataTransfer?.getData('text/plain')
+        || ''
+      );
       canvas.querySelectorAll('[data-gcal-slot-date]').forEach((cell) => {
         cell.addEventListener('dragover', (e) => {
-          if (!dragDocId) return;
+          const types = Array.from(e.dataTransfer?.types || []);
+          if (!dragDocId && !types.includes('application/x-brain-doc-id') && !types.includes('text/plain')) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
           cell.classList.add('is-drop-over');
         });
         cell.addEventListener('dragleave', () => cell.classList.remove('is-drop-over'));
         cell.addEventListener('drop', (e) => {
-          if (!dragDocId) return;
+          const id = getFullDraggedDocId(e);
+          dragDocId = null;
+          if (!id) return;
           e.preventDefault();
           cell.classList.remove('is-drop-over');
-          const doc = Store.findNodeAndParent(dragDocId)?.node;
-          dragDocId = null;
+          const doc = Store.findNodeAndParent(id)?.node;
           if (!doc) return;
 
           const dropDate = cell.dataset.gcalSlotDate;
@@ -1473,11 +1548,15 @@
             const oldStartM = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
             const oldEndM = parseHHMMToMinutes(doc.endTime || '');
             const durMin = (oldStartM !== null && oldEndM !== null && oldEndM > oldStartM) ? (oldEndM - oldStartM) : 60;
-            const newStartM = parseHHMMToMinutes(dropTime) ?? 540;
+            const baseStartM = parseHHMMToMinutes(dropTime) ?? 540;
+            const rect = cell.getBoundingClientRect();
+            const halfSnap = (rect.height > 10 && (e.clientY - rect.top) >= rect.height / 2) ? 30 : 0;
+            const newStartM = Math.min(23 * 60 + 30, baseStartM + halfSnap);
             Store.updateCardSchedule(doc, { startDate: dropDate, endDate: dropDate });
             doc.startTime = minutesToHHMM(newStartM);
-            doc.endTime = minutesToHHMM(newStartM + durMin);
+            doc.endTime = minutesToHHMM(Math.min(23 * 60 + 55, newStartM + durMin));
             doc.coreTime = doc.startTime;
+            if (doc.routine?.enabled) doc.routine.time = doc.startTime;
           } else {
             const spanDays = (doc.startDate && doc.endDate && doc.endDate >= doc.startDate)
               ? diffDaysYmd(doc.startDate, doc.endDate)
@@ -1493,9 +1572,15 @@
           Store.touchNode(doc);
           hooks.syncDocAfterSave?.(doc);
           hooks.saveAndRender();
-          hooks.showToast?.(`📅 "${String(doc.name || '').replace(/\.md$/i, '')}" → ${dropDate}${dropTime ? ` ${dropTime}` : ''}로 일정 배치됨`);
+          hooks.showToast?.(`📅 "${String(doc.name || '').replace(/\.md$/i, '')}" → ${dropDate}${doc.startTime ? ` ${doc.startTime}–${doc.endTime}` : ''}로 일정 배치됨`);
           renderCalendarView(canvas);
         });
+      });
+
+      // L1 Project filter binding (Full Calendar)
+      canvas.querySelector('#gcal-l1-filter-full')?.addEventListener('change', (e) => {
+        saveCalL1FilterId(e.target.value || '');
+        renderCalendarView(canvas);
       });
 
       // Navigation bindings
@@ -1707,21 +1792,35 @@
 
       // Also gather today's unscheduled core/today task cards so user can drag them straight onto calendar hours!
       const allDocs = typeof hooks.getAllVisibleDocs === 'function' ? hooks.getAllVisibleDocs() : [];
+      const { map: wProjMap } = getL1ProjectFilterOptions();
+      const docMatchesL1 = (d) => {
+        if (!calL1FilterId) return true;
+        const rels = Store.getRelationsForNode(d.id);
+        const linked = (rels.projects || []).map((x) => x?.node).filter((p) => p && p.type === 'para-entity');
+        if (calL1FilterId === '__UNASSIGNED__') return linked.length === 0;
+        return linked.some((p) => {
+          const pInMap = wProjMap.get(p.id) || p;
+          const l1 = global.BrainViewEngine?.getL1ProjectForProject
+            ? global.BrainViewEngine.getL1ProjectForProject(pInMap, wProjMap)
+            : pInMap;
+          return l1 && l1.id === calL1FilterId;
+        });
+      };
       const topDraggableTasks = allDocs
-        .filter((d) => !d.completed && !parseHHMMToMinutes(d.startTime || d.coreTime || '') && (d.isTodayCore || d.startDate === todayYmd || d.endDate === todayYmd))
-        .slice(0, 8);
+        .filter((d) => !d.completed && !parseHHMMToMinutes(d.startTime || d.coreTime || '') && (d.isTodayCore || d.startDate === todayYmd || d.endDate === todayYmd) && docMatchesL1(d))
+        .slice(0, 15);
       const adDocIds = new Set(allDayEvs.map((e) => e.doc?.id).filter(Boolean));
       const extraTodayChips = topDraggableTasks.filter((d) => !adDocIds.has(d.id));
 
       const now = new Date();
       const nowMin = now.getHours() * 60 + now.getMinutes();
-      const hourW = 72; // horizontal 72px/hour for crisp time progression (left -> right)
+      const hourW = 88; // horizontal 88px/hour for crisp multi-line readability
       const startHour = 0;
       const endHour = 24;
       const totalHours = endHour - startHour;
       const totalWidth = totalHours * hourW;
       const nowLeft = ((nowMin - startHour * 60) / 60) * hourW;
-      const laneH = 44;
+      const laneH = 64; // roomy height so wrapped 2-line titles are clearly legible
 
       const dateTitle = isMonth
         ? `${widgetDate.getFullYear()}년 ${widgetDate.getMonth() + 1}월`
@@ -1785,19 +1884,19 @@
             <div class="gcal-w-allday">
               <span class="gcal-w-ad-lbl">오늘·종일</span>
               <div class="gcal-w-ad-chips">
-                ${allDayEvs.slice(0, 8).map((ev) => `
-                  <button type="button" class="gcal-w-ad-chip"
+                ${allDayEvs.slice(0, 40).map((ev) => `
+                  <div role="button" tabindex="0" class="gcal-w-ad-chip"
                     ${ev.kind === 'doc' ? `draggable="true" data-gw-drag-doc="${esc(ev.doc.id)}"` : ''}
                     data-gw-ev="${esc(ev.id)}"
                     style="background:${esc(ev.color)};"
-                    title="${esc(ev.title)} — 아래 타임라인으로 드래그하여 시간 배치">${esc(ev.title)}</button>
+                    title="${esc(ev.title)} — 아래 가로 타임라인으로 드래그하여 시간 배치">${ev.kind === 'doc' ? '<span class="gcal-ad-grip">⋮⋮</span>' : ''}${esc(ev.title)}</div>
                 `).join('')}
                 ${extraTodayChips.map((d) => `
-                  <button type="button" class="gcal-w-ad-chip is-today-task"
+                  <div role="button" tabindex="0" class="gcal-w-ad-chip is-today-task"
                     draggable="true"
                     data-gw-drag-doc="${esc(d.id)}"
                     data-gw-ev="doc:${esc(d.id)}"
-                    title="${esc(d.name.replace(/\.md$/i, ''))} — 아래 타임라인으로 드래그하여 시간 배치">📌 ${esc(d.name.replace(/\.md$/i, ''))}</button>
+                    title="${esc(d.name.replace(/\.md$/i, ''))} — 아래 가로 타임라인으로 드래그하여 시간 배치"><span class="gcal-ad-grip">⋮⋮</span>📌 ${esc(d.name.replace(/\.md$/i, ''))}</div>
                 `).join('')}
               </div>
             </div>
@@ -1876,6 +1975,7 @@
               <strong class="gcal-w-title">${esc(dateTitle)}</strong>
             </div>
             <div class="gcal-w-right">
+              ${renderCalL1FilterSelectHtml('gcal-l1-filter-widget')}
               <button type="button" class="sb-mini-ghost" data-gw-act="sync-gcal" title="구글 캘린더 양방향 동기화 (받기 + 보내기)">🔄 동기화</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '1' ? ' is-active' : ''}" data-gw-view="1">일간</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '3' ? ' is-active' : ''}" data-gw-view="3">3일</button>
@@ -1930,6 +2030,10 @@
       });
       container.querySelector('[data-gw-act="full"]')?.addEventListener('click', () => {
         if (typeof onOpenFullCalendar === 'function') onOpenFullCalendar();
+      });
+      container.querySelector('#gcal-l1-filter-widget')?.addEventListener('change', (e) => {
+        saveCalL1FilterId(e.target.value || '');
+        renderDashboardCalendarWidget(container, { onOpenFullCalendar });
       });
       container.querySelectorAll('[data-gw-view]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -1995,6 +2099,7 @@
           doc.startTime = minutesToHHMM(newStartMin);
           doc.endTime = minutesToHHMM(Math.min(23 * 60 + 55, newStartMin + durMin));
           doc.coreTime = doc.startTime;
+          if (doc.routine?.enabled) doc.routine.time = doc.startTime;
           Store.touchNode(doc);
           hooks.syncDocAfterSave?.(doc);
           hooks.saveAndRender();

@@ -763,13 +763,110 @@
   function isInboxClassifyRequest(promptText) {
     const t = String(promptText || '').trim();
     if (!t) return false;
-    // 역할 전환(자료→할일), 다음행동 작성, 제목 변경, 오늘 추가 항목 변환 요청은 배치 분류기가 아니라 일반 AI 엔진으로 처리
-    const isTransformOrEditReq = /(할일로|자료로|바꿔|전환|변경|다음\s*행동|다음행동|제목\s*(수정|변경|다듬)|오늘\s*추가)/i.test(t);
+    // 역할 전환(자료→할일), 다음행동 작성, 제목 변경, 날짜·시간 입력, 내용 읽기, 오늘 등록/추가 항목 변환 요청은 일반 AI 엔진으로 처리
+    const isTransformOrEditReq = /(할일로|자료로|바꿔|전환|변경|다음\s*행동|다음행동|제목\s*(수정|변경|다듬)|이름\s*바꿔|오늘\s*(추가|등록|만든|올린)|내용\s*읽|날짜|시간\s*입력)/i.test(t);
     if (isTransformOrEditReq) return false;
     // 수신함·미분류·위키 미분류 전수 분류 요청일 때만 병렬 배치 가동
     const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox|위키\s*미분류)/i.test(t);
     const hasActionWord = /(정리|분류|배정|초안|전수|일괄|삭제|처리)/i.test(t);
     return hasInboxWord && hasActionWord;
+  }
+
+  // 사용자 질문에서 특정 접두어/키워드(예: "(결과)", "오늘 등록된", 프로젝트명 등)와 일치하는 카드를 찾아
+  // 카드 본문(summary)까지 AI가 직접 읽을 수 있도록 상세 컨텍스트 블록을 생성합니다.
+  function buildMatchedCardsDetailBlock(userPrompt, allDocs = []) {
+    const Store = global.BrainStore;
+    if (!Store || !Array.isArray(allDocs) || allDocs.length === 0) return '';
+    const promptStr = String(userPrompt || '').trim();
+    if (!promptStr) return '';
+
+    const todayStr = getTodayYMD(0);
+    const toYmdLocal = (ts) => {
+      if (!ts) return '';
+      if (global.BrainViewEngine?.toLocalYmd) return global.BrainViewEngine.toLocalYmd(ts);
+      const dt = new Date(Number(ts));
+      if (Number.isNaN(dt.getTime())) return '';
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+
+    const mentionsToday = /(오늘|금일|당일)/.test(promptStr);
+    const mentionsResource = /(자료|결과|산출물|메모|노트|숙제)/.test(promptStr);
+
+    // 괄호·따옴표 안 핵심 키워드 추출 (예: "(결과)", "(12/3 숙제)", "받아쓰기")
+    const exactPhrases = [];
+    const parenRe = /\(([^()]{1,24})\)|"([^"]{1,30})"|'([^']{1,30})'|\[([^\[\]]{1,24})\]/g;
+    let m;
+    while ((m = parenRe.exec(promptStr)) !== null) {
+      const inner = String(m[1] || m[2] || m[3] || m[4] || '').trim();
+      if (inner) {
+        exactPhrases.push(inner.toLowerCase());
+        if (m[0].startsWith('(')) exactPhrases.push(`(${inner})`.toLowerCase());
+      }
+    }
+
+    // 일반 키워드 토큰 추출 (한국어 조사 제거)
+    const stopWords = new Set(['오늘', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로']);
+    const rawTokens = promptStr
+      .split(/[\s,./?!:;()\[\]{}"'`~@#$%^&*+=<>|\\]+/)
+      .map((w) => w.trim().replace(/(으로|에서|에게|까지|부터|이랑|랑|하고|들을|들이|들의|들|은|는|이|가|을|를|의|로|와|과|도|만)$/, ''))
+      .filter((w) => w.length >= 2 && !stopWords.has(w));
+    const kwList = Array.from(new Set([...exactPhrases, ...rawTokens.map((w) => w.toLowerCase())]));
+
+    const scored = [];
+    allDocs.forEach((d) => {
+      if (!d || d.name === INDEX_DOC_NAME) return;
+      const vis = getDocAiVis(d);
+      if (vis === 'hidden') return;
+      const cleanTitle = String(d.name || '').replace(/\.md$/i, '').trim();
+      const titleL = cleanTitle.toLowerCase();
+      const role = Store.getCardRole(d);
+      const isCreatedToday = (d.createdAt && toYmdLocal(d.createdAt) === todayStr) || d.dailyDate === todayStr;
+      const isUpdatedToday = d.updatedAt && toYmdLocal(d.updatedAt) === todayStr;
+
+      let score = 0;
+      for (const ph of exactPhrases) {
+        if (ph && titleL.includes(ph)) score += 30;
+      }
+      for (const kw of kwList) {
+        if (kw && titleL.includes(kw)) score += 10;
+      }
+      if (mentionsToday && isCreatedToday) {
+        score += (mentionsResource && (role === 'S' || role === 'R')) ? 24 : 16;
+      } else if (mentionsToday && isUpdatedToday) {
+        score += (mentionsResource && (role === 'S' || role === 'R')) ? 14 : 8;
+      }
+      // 만약 제목이 '(결과)' 등으로 시작하고 사용자가 '결과'를 언급한 경우 최우선 보장
+      if (promptStr.includes('결과') && titleL.includes('결과')) score += 40;
+
+      if (score > 0) {
+        scored.push({ doc: d, score, cleanTitle, role, vis, isCreatedToday });
+      }
+    });
+
+    if (scored.length === 0) return '';
+    scored.sort((a, b) => (b.score - a.score) || (Number(b.doc.createdAt || b.doc.updatedAt || 0) - Number(a.doc.createdAt || a.doc.updatedAt || 0)));
+
+    const picked = scored.slice(0, 35);
+    const lines = [
+      `=== 요청과 직접 일치하는 대상 카드 상세 전문 (${picked.length}건 · 본문 포함) ===`,
+      '(참고: UI의 "자료" 카드는 역할 S 또는 R이며, 할일로 바꾸려면 update_task에 "cardRole": "T"를 지정하세요)'
+    ];
+    picked.forEach(({ doc, cleanTitle, role, vis, isCreatedToday }) => {
+      const rels = Store.getRelationsForNode(doc.id);
+      const paraParts = [];
+      (rels.projects || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') paraParts.push(`프로젝트:${x.node.name}(${x.node.id})`); });
+      (rels.areas || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') paraParts.push(`영역:${x.node.name}`); });
+      (rels.resources || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') paraParts.push(`자료:${x.node.name}(${x.node.id})`); });
+      const rawBody = vis === 'title-only'
+        ? '[제목만 공개 설정 — 본문 비공개]'
+        : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').trim().slice(0, 800);
+      const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && a.text)?.text || '';
+      lines.push(
+        `--- [카드ID: ${doc.id}] 제목: "${cleanTitle}" | 현재역할: ${role} | 오늘등록: ${isCreatedToday ? 'Y' : 'N'} | 소속: ${paraParts.join(', ') || '미지정'}${openNa ? ` | 다음행동: ${openNa}` : ''} ---`,
+        rawBody || '(본문 없음)'
+      );
+    });
+    return lines.join('\n');
   }
 
   async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey }) {
@@ -993,6 +1090,8 @@
       ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden')
       : [];
 
+    const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs) : '';
+
     const contextBlock = isStrict
       ? [
           '=== 활성 프로젝트·영역 ===',
@@ -1001,7 +1100,8 @@
         ].join('\n')
       : [
           '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
-          getOrUpdateIndexDoc({ force: false }).content
+          getOrUpdateIndexDoc({ force: false }).content,
+          matchedCardsDetail ? `\n${matchedCardsDetail}` : ''
         ].join('\n');
 
     const systemPrompt = [
@@ -1020,7 +1120,7 @@
       '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
       '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
       '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
-      '- **🔄 자료(R/S) → 할일(T) 전환 및 다음행동 작성 요청 시**: [오늘 추가된 카드] 또는 [최근 자료(R/S) 카드] 목록에서 역할이 `R` 또는 `S`인 카드를 찾아, 새 카드를 중복 `create_task` 하지 말고 기존 카드에 `update_task`로 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "할일 결과 제목(필요 시)"`, `"nextAction": "구체적 첫 물리적 행동"`, `"isToday": true(오늘 할일이면)`을 지정하세요.',
+      '- **🔄 자료(S/R) → 할일(T) 전환 및 본문 기반 제목·다음행동·일정 작성 요청 시**: 앱 UI에서 "자료"로 표시되는 카드는 `cardRole: "S"`(자료/소스) 또는 `"R"`(산출물)입니다. [요청과 직접 일치하는 대상 카드 상세 전문] 또는 [오늘 추가된 카드]에서 해당 카드를 모두 찾아, 새 카드를 중복 `create_task` 하지 말고 **각 기존 카드마다 `update_task`** 액션에 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "사용자 규칙을 반영한 새 제목"`, `"nextAction": "본문 기반 구체적 첫 행동"`, `"startDate": "YYYY-MM-DD"`, `"endDate": "YYYY-MM-DD"`, `"startTime": "HH:MM"`을 빠짐없이 지정하세요. (소속 프로젝트가 있으면 `"projectId"`/`"projectName"`도 함께 유지·연결 가능)',
       '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
       '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
@@ -1146,9 +1246,17 @@
         if (exactInbox) return exactInbox;
         const partialInbox = inboxDocs.find((d) => cleanName(d).includes(titleCand) || titleCand.includes(cleanName(d)));
         if (partialInbox) return partialInbox;
-        // 2) 전체 문서 중 정확 일치
+        // 2) 전체 문서 중 정확 일치 -> 공백/기호 정규화 일치 -> 부분 일치
         const exactAll = allDocs.find((d) => cleanName(d) === titleCand);
         if (exactAll) return exactAll;
+        const normKey = (s) => String(s || '').replace(/[\s:：·\-()\[\]]+/g, '').toLowerCase();
+        const normCand = normKey(titleCand);
+        if (normCand) {
+          const normHit = allDocs.find((d) => normKey(cleanName(d)) === normCand);
+          if (normHit) return normHit;
+        }
+        const partialAll = allDocs.find((d) => cleanName(d).includes(titleCand) || (cleanName(d).length >= 3 && titleCand.includes(cleanName(d))));
+        if (partialAll) return partialAll;
       }
       return null;
     };
@@ -1881,6 +1989,11 @@
                       <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">▶ 다음행동:</span>
                       <input type="text" class="aim-key-inp" data-draft-na-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" value="${esc(act.nextAction || '')}" placeholder="첫 행동(선택 · 직접 수정 가능)" style="flex:1; font-size:12px; padding:4px 8px;">
                     </div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                      <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">📅 일시:</span>
+                      <input type="date" class="aim-select" data-draft-date-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" value="${esc(act.startDate || '')}" style="font-size:11.5px; padding:3px 6px; width:132px;">
+                      <input type="time" class="aim-select" data-draft-time-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" value="${esc(act.startTime || '')}" style="font-size:11.5px; padding:3px 6px; width:104px;">
+                    </div>
                   ` : ''}
                   ${metaTags.length > 0 ? `<div style="display:flex; flex-wrap:wrap; gap:5px; font-size:11px; color:var(--text-muted); margin-top:2px;">${metaTags.map((t) => `<span>${esc(t)}</span>`).join('<span>·</span>')}</div>` : ''}
                 </div>
@@ -2353,6 +2466,29 @@
         const act = prop?.actions?.[Number(idxStr)];
         if (!act) return;
         act.nextAction = inp.value;
+        act._checked = true;
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-date-inp]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const [mid, pid, idxStr] = String(inp.dataset.draftDateInp || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act.startDate = inp.value;
+        if (!act.endDate || act.endDate < inp.value) act.endDate = inp.value;
+        act._checked = true;
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-time-inp]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const [mid, pid, idxStr] = String(inp.dataset.draftTimeInp || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act.startTime = inp.value;
         act._checked = true;
       });
     });

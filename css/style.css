@@ -24020,14 +24020,73 @@ body.is-mobile-view .aim-pill-btn {
 .gcal-wh-block {
   position: absolute !important;
   right: auto !important;
-  padding: 3px 10px 3px 7px !important;
+  padding: 4px 10px 4px 7px !important;
   border-radius: 7px !important;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 1px;
+  justify-content: flex-start;
+  gap: 2px;
   box-sizing: border-box;
   z-index: 3;
+}
+.gcal-wh-block .gcal-w-btime {
+  font-size: 0.63rem;
+  line-height: 1.15;
+  flex-shrink: 0;
+}
+.gcal-wh-block .gcal-w-btitle {
+  white-space: normal !important;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  font-size: 0.72rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.gcal-w-allday {
+  align-items: flex-start;
+}
+.gcal-w-ad-chips {
+  max-height: 62px;
+  overflow-y: auto;
+  flex: 1;
+}
+.gcal-w-ad-chip,
+.gcal-ad-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+  cursor: grab;
+}
+.gcal-w-ad-chip:active,
+.gcal-ad-bar:active {
+  cursor: grabbing;
+}
+.gcal-ad-bar .gcal-ad-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gcal-ad-grip {
+  font-size: 0.68rem;
+  opacity: 0.75;
+  letter-spacing: -1px;
+  flex-shrink: 0;
+}
+.gcal-l1-filter-sel {
+  height: 28px;
+  max-width: 170px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default, rgba(148, 163, 184, 0.4));
+  background: var(--bg-surface, var(--surface, #fff));
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 .gcal-wh-resize-handle {
   position: absolute !important;
