@@ -123,10 +123,34 @@
     return (allDocs || [])
       .filter((d) => d && isRoutineEnabled(d) && isInboxAllowedDoc(d))
       .sort((a, b) => {
+        const oa = Number.isFinite(Number(a.routine?.order)) ? Number(a.routine.order) : Number.MAX_SAFE_INTEGER;
+        const ob = Number.isFinite(Number(b.routine?.order)) ? Number(b.routine.order) : Number.MAX_SAFE_INTEGER;
+        if (oa !== ob) return oa - ob;
         const ta = String(a.routine?.time || a.startTime || '99:99');
         const tb = String(b.routine?.time || b.startTime || '99:99');
         return ta.localeCompare(tb) || String(a.name || '').localeCompare(String(b.name || ''), 'ko');
       });
+  }
+
+  function reorderRoutineDocs(allDocs, fromDocId, toDocId, insertAfter = false) {
+    const Store = global.BrainStore;
+    if (!fromDocId || !toDocId || fromDocId === toDocId) return false;
+    const list = getRoutineDocs(allDocs);
+    const fromIdx = list.findIndex((d) => d.id === fromDocId);
+    const toIdx = list.findIndex((d) => d.id === toDocId);
+    if (fromIdx < 0 || toIdx < 0) return false;
+    const [moved] = list.splice(fromIdx, 1);
+    let targetIdx = list.findIndex((d) => d.id === toDocId);
+    if (targetIdx < 0) return false;
+    if (insertAfter) targetIdx += 1;
+    list.splice(targetIdx, 0, moved);
+    list.forEach((doc, idx) => {
+      if (!doc.routine || typeof doc.routine !== 'object') return;
+      doc.routine.order = idx;
+      Store?.touchNode?.(doc);
+    });
+    Store?.persistFS?.();
+    return true;
   }
 
   // 루틴 카드가 기존에 completed=true로 잘못 닫혀있던 경우 사라지지 않도록 보정
@@ -501,6 +525,92 @@
     };
   }
 
+  // 오늘 할일을 L1 -> L2 -> L3 프로젝트 계층 트리로 묶어 반환 (할일이 있는 프로젝트 분기만 포함)
+  function buildTodayTasksProjectTree(docs = [], activeProjects = []) {
+    const Store = global.BrainStore;
+    const list = Array.isArray(docs) ? docs.filter(Boolean) : [];
+    const projs = Array.isArray(activeProjects)
+      ? activeProjects
+      : (Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : []);
+    const { out, map, childrenMap } = buildOrderedProjects(projs);
+    const rootProjs = childrenMap.get('__ROOT__') || [];
+    const l1ColorMap = new Map();
+    const levelMap = new Map();
+    rootProjs.forEach((r, idx) => l1ColorMap.set(r.id, getL1ProjectColor(r, idx)));
+    out.forEach(({ proj, level }) => levelMap.set(proj.id, level));
+
+    const directDocsByProjId = new Map();
+    const unassignedDocs = [];
+    const l1MetaByDocId = new Map();
+
+    const sortDirect = (arr) => arr.sort((a, b) => {
+      const ta = String(a.coreTime || a.startTime || '').trim();
+      const tb = String(b.coreTime || b.startTime || '').trim();
+      if (ta && tb && ta !== tb) return ta.localeCompare(tb);
+      if (ta && !tb) return -1;
+      if (!ta && tb) return 1;
+      if (Boolean(a.isTodayCore) !== Boolean(b.isTodayCore)) return a.isTodayCore ? -1 : 1;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+    });
+
+    list.forEach((doc) => {
+      let chosenProj = null;
+      if (Store?.getRelationsForNode && doc.id) {
+        const rels = Store.getRelationsForNode(doc.id);
+        const linked = (rels.projects || [])
+          .map((x) => x?.node)
+          .filter((p) => p && p.type === 'para-entity' && map.has(p.id));
+        if (linked.length > 0) {
+          // 가장 구체적인(깊은 레벨 L3 > L2 > L1) 연결 프로젝트 우선 배치
+          linked.sort((a, b) => (levelMap.get(b.id) || 1) - (levelMap.get(a.id) || 1));
+          chosenProj = map.get(linked[0].id);
+        }
+      }
+      if (!chosenProj) {
+        unassignedDocs.push(doc);
+        return;
+      }
+      const l1 = getL1ProjectForProject(chosenProj, map) || chosenProj;
+      const l1Color = l1ColorMap.get(l1.id) || getL1ProjectColor(l1);
+      l1MetaByDocId.set(doc.id, {
+        l1Id: l1.id,
+        l1Name: l1.name,
+        l1Color,
+        projId: chosenProj.id,
+        projName: chosenProj.name
+      });
+      if (!directDocsByProjId.has(chosenProj.id)) directDocsByProjId.set(chosenProj.id, []);
+      directDocsByProjId.get(chosenProj.id).push(doc);
+    });
+
+    const buildNode = (proj, level, l1Root, l1Color) => {
+      const kids = (childrenMap.get(proj.id) || [])
+        .map((k) => buildNode(k, level + 1, l1Root, l1Color))
+        .filter(Boolean);
+      const directDocs = sortDirect([...(directDocsByProjId.get(proj.id) || [])]);
+      const totalCount = directDocs.length + kids.reduce((sum, c) => sum + c.totalCount, 0);
+      if (totalCount === 0) return null;
+      return {
+        id: proj.id,
+        proj,
+        level,
+        l1Id: l1Root.id,
+        l1Name: l1Root.name,
+        l1Color,
+        directDocs,
+        children: kids,
+        totalCount
+      };
+    };
+
+    const roots = rootProjs
+      .map((r, idx) => buildNode(r, 1, r, l1ColorMap.get(r.id) || getL1ProjectColor(r, idx)))
+      .filter(Boolean);
+
+    sortDirect(unassignedDocs);
+    return { roots, unassignedDocs, l1MetaByDocId };
+  }
+
   global.BrainViewEngine = {
     INDEX_DOC_NAME,
     WEEKDAY_LABELS,
@@ -517,6 +627,7 @@
     toggleRoutineCheckedOnDate,
     getRoutineWeekProgress,
     getRoutineDocs,
+    reorderRoutineDocs,
     syncRoutinesForToday,
     isInboxAllowedDoc,
     getPrimaryNextAction,
@@ -529,6 +640,7 @@
     buildOrderedProjects,
     getL1ProjectForProject,
     getL1ProjectColor,
-    sortTodayDocsByL1
+    sortTodayDocsByL1,
+    buildTodayTasksProjectTree
   };
 })(window);

@@ -1814,13 +1814,13 @@
 
       const now = new Date();
       const nowMin = now.getHours() * 60 + now.getMinutes();
-      const hourW = 88; // horizontal 88px/hour for crisp multi-line readability
+      const hourW = 116; // wide horizontal 116px/hour so wrapped titles read effortlessly
       const startHour = 0;
       const endHour = 24;
       const totalHours = endHour - startHour;
       const totalWidth = totalHours * hourW;
       const nowLeft = ((nowMin - startHour * 60) / 60) * hourW;
-      const laneH = 64; // roomy height so wrapped 2-line titles are clearly legible
+      const laneH = 82; // roomy 82px lane height for time + 3~4 wrapped lines of title
 
       const dateTitle = isMonth
         ? `${widgetDate.getFullYear()}년 ${widgetDate.getMonth() + 1}월`
@@ -1860,17 +1860,19 @@
         `;
       } else {
         // Pack overlapping timed events into non-overlapping horizontal sub-lanes per day
+        // Ensure short events (<45m) reserve enough visual horizontal space so wrapped titles never collide
         const packDayLanes = (list) => {
           const laneEnds = [];
           const placed = list.map((ev) => {
             const s = Math.max(startHour * 60, ev.startMin);
             const e = Math.min(endHour * 60, Math.max(s + 15, ev.endMin));
+            const visualEnd = Math.min(endHour * 60, Math.max(e, s + 42));
             let lane = laneEnds.findIndex((endM) => endM <= s);
             if (lane < 0) {
               lane = laneEnds.length;
-              laneEnds.push(e);
+              laneEnds.push(visualEnd);
             } else {
-              laneEnds[lane] = e;
+              laneEnds[lane] = visualEnd;
             }
             return { ev, lane, clampedStart: s, clampedEnd: e };
           });
@@ -1936,7 +1938,7 @@
                         </div>
                         ${placed.map(({ ev, lane, clampedStart, clampedEnd }) => {
                           const leftPx = ((clampedStart - startHour * 60) / 60) * hourW;
-                          const wPx = Math.max(32, ((clampedEnd - clampedStart) / 60) * hourW - 2);
+                          const wPx = Math.max(78, ((clampedEnd - clampedStart) / 60) * hourW - 3);
                           const topPx = 6 + lane * laneH;
                           const sH = minutesToHHMM(ev.startMin);
                           const eH = minutesToHHMM(ev.endMin);

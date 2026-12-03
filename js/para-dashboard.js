@@ -328,6 +328,29 @@
     const todayProjFilterCollapsed = new Set();
     let todayProjFilterTopOnly = false;
 
+    // Persisted Today Tasks L1->L2->L3 project grouping mode & collapsed group IDs (shared with mobile)
+    const TODAY_GROUP_MODE_KEY = 'brainOS_today_proj_group_mode_v1';
+    const TODAY_GROUP_COLLAPSED_KEY = 'brainOS_today_proj_group_collapsed_v1';
+    let todayProjGroupMode = (() => {
+      try {
+        const raw = localStorage.getItem(TODAY_GROUP_MODE_KEY);
+        return raw === null ? true : raw === '1';
+      } catch (_) { return true; }
+    })();
+    function saveTodayProjGroupMode() {
+      try { localStorage.setItem(TODAY_GROUP_MODE_KEY, todayProjGroupMode ? '1' : '0'); } catch (_) {}
+    }
+    const todayProjGroupCollapsed = new Set((() => {
+      try {
+        const raw = localStorage.getItem(TODAY_GROUP_COLLAPSED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : [];
+      } catch (_) { return []; }
+    })());
+    function saveTodayProjGroupCollapsed() {
+      try { localStorage.setItem(TODAY_GROUP_COLLAPSED_KEY, JSON.stringify(Array.from(todayProjGroupCollapsed))); } catch (_) {}
+    }
+
     function buildTodayProjTreeData(todayDocs = []) {
       const allProjs = getActiveProjects();
       const ordered = (global.BrainViewEngine && typeof global.BrainViewEngine.buildOrderedProjects === 'function')
@@ -1970,6 +1993,7 @@
                 <div class="sb-today-sub-head">
                   <span>📌 오늘 할일</span>
                   <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="sb-link-btn sb-tpf-trigger${todayProjGroupMode ? ' is-active' : ''}" id="sb-today-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
                     ${renderTodayProjFilterPopoverHtml(periodBuckets.todayDocs)}
                     ${renderTodayTaskOptsPopoverHtml()}
                     <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(periodBuckets.todayDocs).length} / ${periodBuckets.todayDocs.length}건` : `${periodBuckets.todayDocs.length}건`}</span>
@@ -2463,6 +2487,14 @@
       $('sb-today-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTodayTaskOptsPop = !showTodayTaskOptsPop; showTop3OptsPop = false; showTodayProjFilterPop = false; renderAll(); });
       canvas.querySelectorAll('[data-today-opt]').forEach((chk) => {
         chk.addEventListener('change', () => { todayTaskMetaOpts[chk.dataset.todayOpt] = chk.checked; saveTodayTaskMetaOpts(); renderAll(); });
+      });
+
+      // Bind Today Tasks hierarchical project grouping toggle
+      $('sb-today-group-toggle-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        todayProjGroupMode = !todayProjGroupMode;
+        saveTodayProjGroupMode();
+        renderAll();
       });
 
       // Bind Today Tasks hierarchical project filter popover & chips
@@ -4006,21 +4038,14 @@
         }
         return;
       }
-      const sortedPack = global.BrainViewEngine?.sortTodayDocsByL1
-        ? global.BrainViewEngine.sortTodayDocsByL1(dedupedTodayDocs, getActiveProjects())
-        : { sortedDocs: dedupedTodayDocs, l1MetaByDocId: new Map() };
-      const sortedTodayDocs = sortedPack.sortedDocs || dedupedTodayDocs;
-      const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
-
-      const maxShown = todayProjFilterIds.size > 0 ? 50 : 20;
-      container.innerHTML = sortedTodayDocs.slice(0, maxShown).map((doc) => {
+      const activeProjs = getActiveProjects();
+      const renderOneTodayRow = (doc, l1Meta, { grouped = false } = {}) => {
         const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, todayTaskMetaOpts);
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
         const isCompact = !metaHtml && !hierHtml;
-        const l1Meta = l1MetaByDocId.get(doc.id) || null;
         const rowStyle = l1Meta?.l1Color
-          ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:4px solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} 7%, var(--bg-surface, transparent));"`
+          ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
           : '';
         return `
           <div class="sb-today-sub-row${isCompact ? ' is-compact-row' : ''}${hierHtml ? ' has-hier' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-tdoc="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭하여 카드 속성 보기 · 드래그하여 구글 캘린더 배치">
@@ -4028,7 +4053,7 @@
               <button type="button" class="sb-checkbox-box sb-checkbox-xs${doc.completed ? ' is-checked' : ''}" data-tact="complete" title="완료 처리">${doc.completed ? svg('check', 10) : ''}</button>
               <div class="sb-today-sub-main" data-tact="open">
                 <div class="sb-today-sub-top">
-                  ${l1Meta?.l1Color ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
+                  ${(!grouped && l1Meta?.l1Color) ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
                   <span class="sb-today-sub-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                   ${todayTaskMetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
@@ -4040,7 +4065,75 @@
             ${hierHtml}
           </div>
         `;
-      }).join('');
+      };
+
+      if (todayProjGroupMode && global.BrainViewEngine?.buildTodayTasksProjectTree) {
+        const tree = global.BrainViewEngine.buildTodayTasksProjectTree(dedupedTodayDocs, activeProjs);
+        const renderGroupNode = (node) => {
+          const isCollapsed = todayProjGroupCollapsed.has(node.id);
+          const lv = Math.min(node.level, 3);
+          const l1Color = node.l1Color || '#4f46e5';
+          const headStyle = lv === 1
+            ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 11%, var(--bg-surface, transparent));"`
+            : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
+          const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
+          return `
+            <div class="sb-tg-node sb-tg-lv${lv}${isCollapsed ? ' is-collapsed' : ''}">
+              <div class="sb-tg-head"${headStyle} data-tg-toggle="${esc(node.id)}" title="${isCollapsed ? '클릭하여 펼치기' : '클릭하여 접기'}">
+                <button type="button" class="sb-tg-exp-btn" data-tg-toggle="${esc(node.id)}" aria-label="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
+                <span class="sb-tg-lv-pill" style="background:${esc(l1Color)}22; color:${esc(l1Color)};">L${node.level}</span>
+                <span class="sb-tg-name">${esc(node.proj.name)}</span>
+                <span class="sb-tg-cnt">${node.totalCount}건</span>
+              </div>
+              ${!isCollapsed ? `
+                <div class="sb-tg-body"${bodyStyle}>
+                  ${node.directDocs.map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('')}
+                  ${node.children.map((ch) => renderGroupNode(ch)).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        };
+
+        const unassCollapsed = todayProjGroupCollapsed.has('__UNASSIGNED__');
+        const unassHtml = tree.unassignedDocs.length > 0 ? `
+          <div class="sb-tg-node sb-tg-lv1 sb-tg-unassigned${unassCollapsed ? ' is-collapsed' : ''}">
+            <div class="sb-tg-head" data-tg-toggle="__UNASSIGNED__">
+              <button type="button" class="sb-tg-exp-btn" data-tg-toggle="__UNASSIGNED__">${unassCollapsed ? '+' : '−'}</button>
+              <span class="sb-tg-name">📥 프로젝트 미지정</span>
+              <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
+            </div>
+            ${!unassCollapsed ? `
+              <div class="sb-tg-body">
+                ${tree.unassignedDocs.map((d) => renderOneTodayRow(d, null, { grouped: true })).join('')}
+              </div>
+            ` : ''}
+          </div>
+        ` : '';
+
+        container.innerHTML = tree.roots.map(renderGroupNode).join('') + unassHtml;
+
+        container.querySelectorAll('[data-tg-toggle]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const gid = el.dataset.tgToggle;
+            if (!gid) return;
+            if (todayProjGroupCollapsed.has(gid)) todayProjGroupCollapsed.delete(gid);
+            else todayProjGroupCollapsed.add(gid);
+            saveTodayProjGroupCollapsed();
+            renderHomeTodayTasksInto(container, todayDocs);
+          });
+        });
+      } else {
+        const sortedPack = global.BrainViewEngine?.sortTodayDocsByL1
+          ? global.BrainViewEngine.sortTodayDocsByL1(dedupedTodayDocs, activeProjs)
+          : { sortedDocs: dedupedTodayDocs, l1MetaByDocId: new Map() };
+        const sortedTodayDocs = sortedPack.sortedDocs || dedupedTodayDocs;
+        const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
+
+        const maxShown = todayProjFilterIds.size > 0 ? 50 : 20;
+        container.innerHTML = sortedTodayDocs.slice(0, maxShown).map((doc) => renderOneTodayRow(doc, l1MetaByDocId.get(doc.id) || null, { grouped: false })).join('');
+      }
 
       container.querySelectorAll('.sb-today-sub-row[data-tdoc]').forEach((row) => {
         const doc = Store.findNodeAndParent(row.dataset.tdoc)?.node;
@@ -5654,9 +5747,10 @@
               const prog = Engine.getRoutineWeekProgress(doc, weekDays);
               const untilTxt = doc.routine?.calendarSyncedUntil ? `📅 ~${doc.routine.calendarSyncedUntil.slice(5)}` : '📅 미반영';
               return `
-                <div class="sb-routine-row" data-rdoc="${esc(doc.id)}">
-                  <div class="sb-routine-col-name" data-ract="open" title="클릭하여 루틴 요일·시간·다음행동 편집">
+                <div class="sb-routine-row" draggable="true" data-rdoc="${esc(doc.id)}">
+                  <div class="sb-routine-col-name" data-ract="open" title="클릭하여 루틴 요일·시간·다음행동 편집 · 좌측 손잡이 드래그로 순서 변경">
                     <div class="sb-routine-name-line">
+                      <span class="sb-routine-grip" title="드래그하여 루틴 순서 변경">⋮⋮</span>
                       <strong>${esc(cleanTitle)}</strong>
                       ${rTime ? `<span class="sb-routine-time-tag">⏰ ${esc(rTime)}</span>` : ''}
                       <span class="sb-muted-sm" style="font-size:11px;">${esc(untilTxt)}</span>
@@ -5719,9 +5813,53 @@
         }
       });
 
+      let dragRoutineId = null;
+      const clearRoutineDragClasses = () => {
+        container.querySelectorAll('.sb-routine-row.is-dragging, .sb-routine-row.is-drop-before, .sb-routine-row.is-drop-after')
+          .forEach((el) => el.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after'));
+      };
       container.querySelectorAll('.sb-routine-row[data-rdoc]').forEach((row) => {
         const doc = Store.findNodeAndParent(row.dataset.rdoc)?.node;
         if (!doc) return;
+        row.addEventListener('dragstart', (e) => {
+          e.stopPropagation();
+          dragRoutineId = doc.id;
+          row.classList.add('is-dragging');
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('application/x-brain-routine-id', doc.id); } catch (_) {}
+          try { e.dataTransfer.setData('text/plain', doc.id); } catch (_) {}
+        });
+        row.addEventListener('dragover', (e) => {
+          if (!dragRoutineId || dragRoutineId === doc.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = row.getBoundingClientRect();
+          const isAfter = (e.clientY - rect.top) >= rect.height / 2;
+          row.classList.toggle('is-drop-before', !isAfter);
+          row.classList.toggle('is-drop-after', isAfter);
+        });
+        row.addEventListener('dragleave', () => {
+          row.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        row.addEventListener('drop', (e) => {
+          const fromId = dragRoutineId || e.dataTransfer?.getData('application/x-brain-routine-id') || '';
+          if (!fromId || fromId === doc.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = row.getBoundingClientRect();
+          const isAfter = (e.clientY - rect.top) >= rect.height / 2;
+          clearRoutineDragClasses();
+          dragRoutineId = null;
+          if (Engine?.reorderRoutineDocs?.(getAllVisibleDocs(), fromId, doc.id, isAfter)) {
+            hooks.saveAndRender();
+            renderRoutineBoxInto(container, { compact });
+          }
+        });
+        row.addEventListener('dragend', () => {
+          dragRoutineId = null;
+          clearRoutineDragClasses();
+        });
         row.querySelector('[data-ract="open"]')?.addEventListener('click', () => openCardProps(doc));
         row.querySelectorAll('[data-ract="toggle-day"]').forEach((btn) => {
           btn.addEventListener('click', (e) => {

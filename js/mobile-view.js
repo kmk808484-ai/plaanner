@@ -11,6 +11,8 @@
   const PROJ_OPTS_KEY = 'brainOS_proj_view_opts_v1';
   const COLLAPSED_PROJ_KEY = 'brainOS_collapsed_proj_ids_v1';
   const TODAY_PROJ_FILTER_KEY = 'brainOS_today_proj_filter_v1';
+  const TODAY_GROUP_MODE_KEY = 'brainOS_today_proj_group_mode_v1';
+  const TODAY_GROUP_COLLAPSED_KEY = 'brainOS_today_proj_group_collapsed_v1';
 
   const DEFAULT_TOP3_OPTS = { parentCard: true, subCards: true, project: true, taskTitle: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
   const DEFAULT_TODAY_TASK_OPTS = { parentCard: false, subCards: false, project: true, taskTitle: true, nextAction: true, energy: true, urgent: true, time: true, period: false };
@@ -289,6 +291,25 @@
   }
   function saveTodayProjFilterSet(set) {
     try { localStorage.setItem(TODAY_PROJ_FILTER_KEY, JSON.stringify(Array.from(set))); } catch (_) {}
+  }
+  function loadTodayProjGroupMode() {
+    try {
+      const raw = localStorage.getItem(TODAY_GROUP_MODE_KEY);
+      return raw === null ? true : raw === '1';
+    } catch (_) { return true; }
+  }
+  function saveTodayProjGroupMode(val) {
+    try { localStorage.setItem(TODAY_GROUP_MODE_KEY, val ? '1' : '0'); } catch (_) {}
+  }
+  function loadTodayProjGroupCollapsedSet() {
+    try {
+      const raw = localStorage.getItem(TODAY_GROUP_COLLAPSED_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : []);
+    } catch (_) { return new Set(); }
+  }
+  function saveTodayProjGroupCollapsedSet(set) {
+    try { localStorage.setItem(TODAY_GROUP_COLLAPSED_KEY, JSON.stringify(Array.from(set))); } catch (_) {}
   }
 
   function buildMobileTodayProjTree(activeProjects, todayDocs) {
@@ -1088,17 +1109,73 @@
       if (mod.id === 'today') {
         const todayProjFilterSet = loadTodayProjFilterSet();
         const filteredTodayDocs = filterMobileTodayDocs(todayDocs, todayProjFilterSet);
+        const isGroupMode = loadTodayProjGroupMode();
+        const collapsedGroups = loadTodayProjGroupCollapsedSet();
         const sortedPack = Engine?.sortTodayDocsByL1
           ? Engine.sortTodayDocsByL1(filteredTodayDocs, activeProjects)
           : { sortedDocs: filteredTodayDocs, l1MetaByDocId: new Map() };
         const sortedTodayDocs = sortedPack.sortedDocs || filteredTodayDocs;
         const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
+
+        let todayBodyHtml = '';
+        if (filteredTodayDocs.length === 0) {
+          todayBodyHtml = (todayProjFilterSet.size > 0 && todayDocs.length > 0)
+            ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
+            : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`;
+        } else if (isGroupMode && Engine?.buildTodayTasksProjectTree) {
+          const tree = Engine.buildTodayTasksProjectTree(filteredTodayDocs, activeProjects);
+          const renderMobGroupNode = (node) => {
+            const isCol = collapsedGroups.has(node.id);
+            const lv = Math.min(node.level, 3);
+            const l1Color = node.l1Color || '#4f46e5';
+            const headStyle = lv === 1
+              ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 11%, var(--bg-surface, transparent));"`
+              : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
+            const bodyStyle = ` style="border-left:2px solid ${esc(l1Color)}33;"`;
+            return `
+              <div class="sb-tg-node sb-tg-lv${lv}${isCol ? ' is-collapsed' : ''}">
+                <div class="sb-tg-head"${headStyle} data-m-tg-toggle="${esc(node.id)}">
+                  <button type="button" class="sb-tg-exp-btn" data-m-tg-toggle="${esc(node.id)}">${isCol ? '+' : '−'}</button>
+                  <span class="sb-tg-lv-pill" style="background:${esc(l1Color)}22; color:${esc(l1Color)};">L${node.level}</span>
+                  <span class="sb-tg-name">${esc(node.proj.name)}</span>
+                  <span class="sb-tg-cnt">${node.totalCount}건</span>
+                </div>
+                ${!isCol ? `
+                  <div class="sb-tg-body"${bodyStyle}>
+                    ${node.directDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: tree.l1MetaByDocId.get(d.id) || null })).join('')}
+                    ${node.children.map((ch) => renderMobGroupNode(ch)).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          };
+          const unCol = collapsedGroups.has('__UNASSIGNED__');
+          const unHtml = tree.unassignedDocs.length > 0 ? `
+            <div class="sb-tg-node sb-tg-lv1 sb-tg-unassigned${unCol ? ' is-collapsed' : ''}">
+              <div class="sb-tg-head" data-m-tg-toggle="__UNASSIGNED__">
+                <button type="button" class="sb-tg-exp-btn" data-m-tg-toggle="__UNASSIGNED__">${unCol ? '+' : '−'}</button>
+                <span class="sb-tg-name">📥 프로젝트 미지정</span>
+                <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
+              </div>
+              ${!unCol ? `
+                <div class="sb-tg-body">
+                  ${tree.unassignedDocs.map((d) => renderCardListItem(d, todayOpts, todayStr)).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : '';
+          todayBodyHtml = tree.roots.map(renderMobGroupNode).join('') + unHtml;
+        } else {
+          todayBodyHtml = sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null })).join('');
+        }
+
         return `
           <section class="sbm-card" data-m-mod="today">
             <div class="sbm-card-head">
               <span>📌 오늘 할일</span>
               <div class="sbm-head-right">
                 <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${todayDocs.length}건` : `${todayDocs.length}건`}</span>
+                <button type="button" class="sbm-mini-btn${isGroupMode ? ' active' : ''}" id="sbm-today-group-toggle" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 접기·펼치기">📂 묶음</button>
                 <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링 · L1 컬러 설정">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
                 <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
@@ -1113,11 +1190,7 @@
             ])}
             ${renderMobileTodayProjActiveChipsHtml(activeProjects, todayProjFilterSet)}
             <div class="sbm-list">
-              ${sortedTodayDocs.length
-                ? sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null })).join('')
-                : (todayProjFilterSet.size > 0 && todayDocs.length > 0
-                  ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
-                  : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`)}
+              ${todayBodyHtml}
             </div>
             <form class="sbm-add-row" id="sbm-today-add-form">
               <input type="text" id="sbm-today-add-inp" placeholder="오늘 할일 바로 추가...">
@@ -1140,20 +1213,27 @@
               <div class="sbm-empty">등록된 루틴이 없습니다. 아래에서 추가하거나 AI비서에게 루틴 등록을 요청해 보세요.</div>
             ` : `
               <div style="display:flex; flex-direction:column; gap:8px;">
-                ${routineDocs.map((doc) => {
+                ${routineDocs.map((doc, rIdx) => {
                   const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
                   const primaryNa = getPrimaryNextAction(doc);
                   const rTime = String(doc.routine?.time || doc.startTime || '').trim();
                   const schedSet = new Set(Engine.normalizeRoutineDays(doc.routine?.days || []));
                   const prog = Engine.getRoutineWeekProgress(doc, weekDays);
                   return `
-                    <div class="sbm-routine-card" data-m-rdoc="${esc(doc.id)}" style="padding:8px 10px; border-radius:10px; border:1px solid var(--border, rgba(148,163,184,0.28)); background:rgba(16,185,129,0.05);">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;" data-m-open="${esc(doc.id)}">
-                        <div style="min-width:0;">
-                          <div style="font-size:13px; font-weight:700;">${esc(cleanTitle)}${rTime ? ` <span style="font-size:11px; opacity:0.78;">⏰ ${esc(rTime)}</span>` : ''}</div>
-                          ${primaryNa ? `<div style="font-size:11.5px; color:#2563eb; font-weight:600; margin-top:2px;">▶ ${esc(primaryNa)}</div>` : ''}
+                    <div class="sbm-routine-card" draggable="true" data-m-rdoc="${esc(doc.id)}" style="padding:8px 10px; border-radius:10px; border:1px solid var(--border, rgba(148,163,184,0.28)); background:rgba(16,185,129,0.05);">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;" data-m-open="${esc(doc.id)}">
+                          <span class="sb-routine-grip" title="드래그하여 순서 변경">⋮⋮</span>
+                          <div style="min-width:0;">
+                            <div style="font-size:13px; font-weight:700;">${esc(cleanTitle)}${rTime ? ` <span style="font-size:11px; opacity:0.78;">⏰ ${esc(rTime)}</span>` : ''}</div>
+                            ${primaryNa ? `<div style="font-size:11.5px; color:#2563eb; font-weight:600; margin-top:2px;">▶ ${esc(primaryNa)}</div>` : ''}
+                          </div>
                         </div>
-                        <span class="sbm-cnt">${prog.done}/${prog.scheduled}</span>
+                        <div style="display:flex; align-items:center; gap:3px; flex-shrink:0;">
+                          ${rIdx > 0 ? `<button type="button" class="sbm-mini-btn" data-m-rmove="${esc(doc.id)}::up" title="위로 이동" style="padding:2px 5px; font-size:10px;">▲</button>` : ''}
+                          ${rIdx < routineDocs.length - 1 ? `<button type="button" class="sbm-mini-btn" data-m-rmove="${esc(doc.id)}::down" title="아래로 이동" style="padding:2px 5px; font-size:10px;">▼</button>` : ''}
+                          <span class="sbm-cnt">${prog.done}/${prog.scheduled}</span>
+                        </div>
                       </div>
                       <div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px; margin-top:8px;">
                         ${weekDays.map((w) => {
@@ -1651,6 +1731,75 @@
         await global.BrainGoogleCalendar.syncRoutinesToGoogleCalendar({ interactive: true, showToast: true, force: false });
         renderMobileShell();
       }
+    });
+    shell.querySelectorAll('[data-m-rmove]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const [docId, dir] = String(btn.dataset.mRmove || '').split('::');
+        const idx = routineDocs.findIndex((d) => d.id === docId);
+        if (idx < 0) return;
+        const target = dir === 'up' ? routineDocs[idx - 1] : routineDocs[idx + 1];
+        if (!target) return;
+        if (Engine?.reorderRoutineDocs?.(allDocs, docId, target.id, dir === 'down')) {
+          renderMobileShell();
+          global.BrainParaDashboard?.renderAll?.();
+        }
+      });
+    });
+    let mobDragRoutineId = null;
+    shell.querySelectorAll('.sbm-routine-card[data-m-rdoc]').forEach((card) => {
+      const rId = card.dataset.mRdoc;
+      card.addEventListener('dragstart', (e) => {
+        mobDragRoutineId = rId;
+        card.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', rId); } catch (_) {}
+      });
+      card.addEventListener('dragover', (e) => {
+        if (!mobDragRoutineId || mobDragRoutineId === rId) return;
+        e.preventDefault();
+        const rect = card.getBoundingClientRect();
+        const isAfter = (e.clientY - rect.top) >= rect.height / 2;
+        card.classList.toggle('is-drop-before', !isAfter);
+        card.classList.toggle('is-drop-after', isAfter);
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('is-drop-before', 'is-drop-after'));
+      card.addEventListener('drop', (e) => {
+        if (!mobDragRoutineId || mobDragRoutineId === rId) return;
+        e.preventDefault();
+        const rect = card.getBoundingClientRect();
+        const isAfter = (e.clientY - rect.top) >= rect.height / 2;
+        const fromId = mobDragRoutineId;
+        mobDragRoutineId = null;
+        if (Engine?.reorderRoutineDocs?.(allDocs, fromId, rId, isAfter)) {
+          renderMobileShell();
+          global.BrainParaDashboard?.renderAll?.();
+        }
+      });
+      card.addEventListener('dragend', () => {
+        mobDragRoutineId = null;
+        shell.querySelectorAll('.sbm-routine-card.is-dragging, .sbm-routine-card.is-drop-before, .sbm-routine-card.is-drop-after')
+          .forEach((el) => el.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after'));
+      });
+    });
+
+    // ---- Mobile Today Tasks L1->L2->L3 grouping handlers ----
+    shell.querySelector('#sbm-today-group-toggle')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      saveTodayProjGroupMode(!loadTodayProjGroupMode());
+      renderMobileShell();
+    });
+    shell.querySelectorAll('[data-m-tg-toggle]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const gid = el.dataset.mTgToggle;
+        if (!gid) return;
+        const set = loadTodayProjGroupCollapsedSet();
+        if (set.has(gid)) set.delete(gid);
+        else set.add(gid);
+        saveTodayProjGroupCollapsedSet(set);
+        renderMobileShell();
+      });
     });
     shell.querySelectorAll('[data-m-rday]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
