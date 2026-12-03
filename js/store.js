@@ -269,7 +269,9 @@
     dueDate = '',
     progress = 0,
     lifeGoalId = '',
-    parentProjectId = ''
+    parentProjectId = '',
+    aiVisibility = 'open',
+    color = ''
   }) {
     const isArchiveCall = paraType === 'archive';
     const cleanType = ['project', 'area', 'resource'].includes(paraType) ? paraType : 'project';
@@ -321,6 +323,8 @@
       icon: iconMap[cleanType],
       tag: tagMap[cleanType],
       summary: String(summary || '').trim(),
+      aiVisibility: ['open', 'title-only', 'hidden'].includes(aiVisibility) ? aiVisibility : 'open',
+      color: /^#[0-9a-f]{3,8}$/i.test(String(color || '').trim()) ? String(color).trim() : '',
       createdAt: now,
       updatedAt: now
     });
@@ -345,6 +349,13 @@
     }
     if (patch.paraType && ['project', 'area', 'resource'].includes(patch.paraType)) {
       ent.paraType = patch.paraType;
+    }
+    if (patch.aiVisibility && ['open', 'title-only', 'hidden'].includes(patch.aiVisibility)) {
+      ent.aiVisibility = patch.aiVisibility;
+    }
+    if (patch.color !== undefined) {
+      const c = String(patch.color || '').trim();
+      ent.color = /^#[0-9a-f]{3,8}$/i.test(c) ? c : '';
     }
     if (ent.paraType === 'project') {
       if (patch.status && ['active', 'hold', 'completed'].includes(patch.status)) {
@@ -380,6 +391,68 @@
     normalizeParaEntityFields(ent);
     persistParaEntities();
     return ent;
+  }
+
+  const AI_VIS_RANK = { open: 0, 'title-only': 1, hidden: 2 };
+
+  function getParaAiVisibility(entityOrId) {
+    const ent = typeof entityOrId === 'string' ? findParaEntity(entityOrId) : entityOrId;
+    if (!ent) return 'open';
+    return ['open', 'title-only', 'hidden'].includes(ent.aiVisibility) ? ent.aiVisibility : 'open';
+  }
+
+  // 프로젝트 계층(상위 L1→L2→L3)을 포함해 엔티티의 실효 AI 노출 범위 반환 (가장 엄격한 설정 우선)
+  function getEffectiveParaAiVisibility(entityOrId) {
+    const ent = typeof entityOrId === 'string' ? findParaEntity(entityOrId) : entityOrId;
+    if (!ent) return { visibility: 'open', inheritedFrom: null };
+    let best = getParaAiVisibility(ent);
+    let inheritedFrom = null;
+    if (ent.paraType === 'project') {
+      const seen = new Set([ent.id]);
+      let curPid = ent.parentProjectId || '';
+      while (curPid && !seen.has(curPid)) {
+        seen.add(curPid);
+        const parent = findParaEntity(curPid);
+        if (!parent) break;
+        const pVis = getParaAiVisibility(parent);
+        if ((AI_VIS_RANK[pVis] || 0) > (AI_VIS_RANK[best] || 0)) {
+          best = pVis;
+          inheritedFrom = parent;
+        }
+        curPid = parent.parentProjectId || '';
+      }
+    }
+    return { visibility: best, inheritedFrom };
+  }
+
+  // 카드 자체 설정 + 연결된 프로젝트(및 상위)·영역·자료 중 가장 엄격한 AI 공개 범위 계산
+  function getEffectiveDocAiVisibility(doc) {
+    if (!doc) return { visibility: 'hidden', reason: '유효하지 않은 카드' };
+    if (doc.isLocalOnly) return { visibility: 'hidden', reason: '로컬 전용 카드' };
+    let best = ['open', 'title-only', 'hidden'].includes(doc.aiVisibility) ? doc.aiVisibility : 'open';
+    let reason = best === 'hidden' ? '카드 비공개' : (best === 'title-only' ? '카드 제목만 공개' : '');
+    if (best === 'hidden') return { visibility: 'hidden', reason };
+
+    if (doc.id) {
+      const rels = getRelationsForNode(doc.id);
+      const linked = [
+        ...(rels.projects || []).map((x) => ({ node: x?.node, label: '프로젝트' })),
+        ...(rels.areas || []).map((x) => ({ node: x?.node, label: '영역' })),
+        ...(rels.resources || []).map((x) => ({ node: x?.node, label: '자료' }))
+      ];
+      for (const item of linked) {
+        const ent = item.node;
+        if (!ent || ent.type !== 'para-entity') continue;
+        const eff = getEffectiveParaAiVisibility(ent);
+        if ((AI_VIS_RANK[eff.visibility] || 0) > (AI_VIS_RANK[best] || 0)) {
+          best = eff.visibility;
+          const srcName = eff.inheritedFrom ? `${eff.inheritedFrom.name}(상위)` : ent.name;
+          reason = `${item.label} "${srcName}" ${best === 'hidden' ? 'AI 비공개' : '제목만 공개'}`;
+          if (best === 'hidden') break;
+        }
+      }
+    }
+    return { visibility: best, reason };
   }
 
   function completeAndArchiveProject(entityId) {
@@ -5328,6 +5401,9 @@
     updateCardSchedule,
     syncParentTaskPeriod,
     getProjectLinkedDocs,
+    getParaAiVisibility,
+    getEffectiveParaAiVisibility,
+    getEffectiveDocAiVisibility,
     touchNode,
     searchAll,
     genId,

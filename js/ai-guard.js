@@ -158,10 +158,14 @@
     if (!card) return { visibility: 'hidden', reason: '유효하지 않은 카드' };
     if (card.isLocalOnly) return { visibility: 'hidden', reason: '🔒 로컬 전용 카드 차단' };
 
-    const rawVis = ['open', 'title-only', 'hidden'].includes(card.aiVisibility) ? card.aiVisibility : 'open';
-    if (rawVis === 'hidden') return { visibility: 'hidden', reason: '카드 AI 차단(hidden)' };
-
     const Store = global.BrainStore;
+    const paraEff = Store?.getEffectiveDocAiVisibility
+      ? Store.getEffectiveDocAiVisibility(card)
+      : { visibility: (['open', 'title-only', 'hidden'].includes(card.aiVisibility) ? card.aiVisibility : 'open'), reason: '' };
+    if (paraEff.visibility === 'hidden') {
+      return { visibility: 'hidden', reason: paraEff.reason || 'AI 비공개(hidden)' };
+    }
+
     const tags = Store?.getCardTags ? Store.getCardTags(card) : [];
     const lowerTags = tags.map((t) => String(t || '').toLowerCase());
     const sensitiveSet = new Set((cfg.sensitiveTags || []).map((t) => String(t || '').toLowerCase().replace(/^#+/, '')));
@@ -170,8 +174,8 @@
       return { visibility: 'hidden', reason: `민감 태그(#${matchedSens}) 자동 차단` };
     }
 
-    let eff = rawVis;
-    let reason = '';
+    let eff = paraEff.visibility;
+    let reason = paraEff.reason || '';
     if (eff === 'open' && Store?.getRelationsForNode && card.id) {
       const rels = Store.getRelationsForNode(card.id);
       const areas = (rels?.areas || []).map((a) => String(a?.node?.name || '').toLowerCase());
@@ -188,6 +192,7 @@
   function filterCards(cards, { provider = 'gemini' } = {}) {
     const cfg = loadConfig();
     const tier = getProviderTier(provider);
+    const Store = global.BrainStore;
     const list = Array.isArray(cards) ? cards : [];
     const out = [];
 
@@ -195,8 +200,13 @@
       if (!card) continue;
       if (card.isLocalOnly || card.aiVisibility === 'hidden') continue;
 
-      let effVis = ['open', 'title-only', 'hidden'].includes(card.aiVisibility) ? card.aiVisibility : 'open';
-      let downgradeReason = '';
+      const paraEff = Store?.getEffectiveDocAiVisibility
+        ? Store.getEffectiveDocAiVisibility(card)
+        : { visibility: (['open', 'title-only', 'hidden'].includes(card.aiVisibility) ? card.aiVisibility : 'open'), reason: '' };
+      if (paraEff.visibility === 'hidden') continue;
+
+      let effVis = paraEff.visibility;
+      let downgradeReason = paraEff.reason || '';
 
       if (cfg.strictMode) {
         const base = resolveCardVisibility(card, cfg);
@@ -369,6 +379,8 @@
         modal.className = 'modal-overlay aig-overlay';
         document.body.appendChild(modal);
       }
+      modal.style.zIndex = '30060';
+      if (modal.parentNode === document.body) document.body.appendChild(modal);
 
       const provider = payload.provider || 'gemini';
       const model = payload.model || '';
@@ -805,7 +817,7 @@
   }
 
   // ==================== Security Settings & Egress Log Modal ====================
-  function openSettingsModal() {
+  function openSettingsModal({ onClose } = {}) {
     let modal = document.getElementById('sb-ai-guard-settings-modal');
     if (!modal) {
       modal = document.createElement('div');
@@ -813,6 +825,9 @@
       modal.className = 'modal-overlay aig-overlay';
       document.body.appendChild(modal);
     }
+    modal.style.zIndex = '30050';
+    // Ensure modal sits at top of document.body stacking order
+    if (modal.parentNode === document.body) document.body.appendChild(modal);
 
     const render = () => {
       const cfg = loadConfig();
@@ -948,9 +963,15 @@
           customOrgNames: splitCsv(modal.querySelector('#aigs-orgs')?.value)
         });
         modal.style.display = 'none';
+        if (typeof onClose === 'function') onClose();
       };
 
-      modal.querySelector('#aigs-close')?.addEventListener('click', () => { modal.style.display = 'none'; });
+      const closeOnly = () => {
+        modal.style.display = 'none';
+        if (typeof onClose === 'function') onClose();
+      };
+      modal.onclick = (e) => { if (e.target === modal) closeOnly(); };
+      modal.querySelector('#aigs-close')?.addEventListener('click', closeOnly);
       modal.querySelector('#aigs-save')?.addEventListener('click', saveAndClose);
       modal.querySelector('#aigs-clear-logs')?.addEventListener('click', () => {
         clearEgressLogs();

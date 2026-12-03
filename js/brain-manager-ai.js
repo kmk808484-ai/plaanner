@@ -46,6 +46,21 @@
   const EDIT_HISTORY_HEADING = '## ✏️ 사용자 분류 수정 이력 (최근 30건 · 타이틀/분류 스타일 학습용)';
   const MAX_EDIT_HISTORY_LINES = 30;
 
+  function getEntityAiVis(ent) {
+    const Store = global.BrainStore;
+    if (!ent) return 'open';
+    if (Store?.getEffectiveParaAiVisibility) return Store.getEffectiveParaAiVisibility(ent).visibility;
+    return ['open', 'title-only', 'hidden'].includes(ent.aiVisibility) ? ent.aiVisibility : 'open';
+  }
+
+  function getDocAiVis(doc) {
+    const Store = global.BrainStore;
+    if (!doc) return 'hidden';
+    if (Store?.getEffectiveDocAiVisibility) return Store.getEffectiveDocAiVisibility(doc).visibility;
+    if (doc.isLocalOnly || doc.aiVisibility === 'hidden') return 'hidden';
+    return doc.aiVisibility === 'title-only' ? 'title-only' : 'open';
+  }
+
   function computeDbSignature() {
     const Store = global.BrainStore;
     if (!Store) return '';
@@ -56,7 +71,8 @@
     const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
     const maxDocTs = allDocs.reduce((m, d) => Math.max(m, Number(d.updatedAt || d.createdAt || 0)), 0);
     const maxProjTs = projs.reduce((m, p) => Math.max(m, Number(p.updatedAt || p.createdAt || 0)), 0);
-    return `${projs.length}:${areas.length}:${ress.length}:${relLen}:${allDocs.length}:${maxDocTs}:${maxProjTs}`;
+    const visSig = [...projs, ...areas, ...ress].map((e) => `${e.id}:${e.aiVisibility || 'open'}`).join(',');
+    return `${projs.length}:${areas.length}:${ress.length}:${relLen}:${allDocs.length}:${maxDocTs}:${maxProjTs}:${visSig.length}:${visSig}`;
   }
 
   function findIndexDoc() {
@@ -248,19 +264,28 @@
     const todayStr = getTodayYMD(0);
     const weekday = ['일', '월', '화', '수', '목', '금', '토'][new Date().getDay()];
 
-    const projects = Store.getParaEntities('project', { onlyActive: true }).map((p) => ({
-      id: p.id,
-      code: Store.getParaCode(p),
-      name: p.name,
-      parentId: p.parentProjectId || '',
-      due: p.dueDate || p.endDate || '',
-      progress: Number(p.progress || 0)
-    }));
-    const areas = Store.getParaEntities('area', { onlyActive: true }).map((a) => ({ id: a.id, name: a.name }));
-    const resources = Store.getParaEntities('resource', { onlyActive: true }).map((r) => ({ id: r.id, name: r.name }));
+    const projects = Store.getParaEntities('project', { onlyActive: true })
+      .filter((p) => getEntityAiVis(p) !== 'hidden')
+      .map((p) => ({
+        id: p.id,
+        code: Store.getParaCode(p),
+        name: p.name,
+        parentId: p.parentProjectId || '',
+        due: p.dueDate || p.endDate || '',
+        progress: Number(p.progress || 0),
+        aiVisibility: getEntityAiVis(p)
+      }));
+    const areas = Store.getParaEntities('area', { onlyActive: true })
+      .filter((a) => getEntityAiVis(a) !== 'hidden')
+      .map((a) => ({ id: a.id, name: a.name, aiVisibility: getEntityAiVis(a) }));
+    const resources = Store.getParaEntities('resource', { onlyActive: true })
+      .filter((r) => getEntityAiVis(r) !== 'hidden')
+      .map((r) => ({ id: r.id, name: r.name, aiVisibility: getEntityAiVis(r) }));
 
-    const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+    const allDocs = Store.collectAllNodes(Store.state.fileSystem)
+      .filter((n) => n && n.type === 'doc' && getDocAiVis(n) !== 'hidden');
     const getNa = (d) => {
+      if (getDocAiVis(d) === 'title-only') return '';
       const open = (Array.isArray(d.nextActions) ? d.nextActions : []).find((a) => a && !a.done && String(a.text || '').trim());
       return open ? String(open.text).trim() : '';
     };
@@ -276,7 +301,7 @@
         time: d.startTime || d.coreTime || '',
         routineBadge: global.BrainViewEngine?.formatRoutineBadge?.(d) || '',
         isCore: Boolean(d.isTodayCore),
-        projects: (rels.projects || []).map((x) => x.node?.id).filter(Boolean)
+        projects: (rels.projects || []).map((x) => x.node).filter((p) => p && getEntityAiVis(p) !== 'hidden').map((p) => p.id)
       };
     };
 
@@ -286,17 +311,20 @@
       .map(packDoc);
 
     const inboxRaw = Store.getUnassignedNodes()
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
     const inboxIdSet = new Set(inboxRaw.map((n) => n.id));
     const inbox = inboxRaw
       .slice(0, 80)
-      .map((d) => ({
-        id: d.id,
-        title: String(d.name || '').replace(/\.md$/i, ''),
-        role: Store.getCardRole(d),
-        nextAction: getNa(d),
-        snippet: String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 80)
-      }));
+      .map((d) => {
+        const vis = getDocAiVis(d);
+        return {
+          id: d.id,
+          title: String(d.name || '').replace(/\.md$/i, ''),
+          role: Store.getCardRole(d),
+          nextAction: getNa(d),
+          snippet: vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        };
+      });
 
     // 나무위키상 '미분류 자료'로 등재되는 S/R 카드 (프로젝트 등에 연결됐지만 자료(Resource) 미연결)
     const wikiUncatResources = allDocs
@@ -311,13 +339,14 @@
       .slice(0, 80)
       .map((d) => {
         const rels = Store.getRelationsForNode(d.id);
-        const projNames = (rels.projects || []).map((x) => x.node?.name).filter(Boolean).join(',');
+        const projNames = (rels.projects || []).map((x) => x.node).filter((p) => p && getEntityAiVis(p) !== 'hidden').map((p) => p.name).join(',');
+        const vis = getDocAiVis(d);
         return {
           id: d.id,
           title: String(d.name || '').replace(/\.md$/i, ''),
           role: Store.getCardRole(d),
           projects: projNames,
-          snippet: String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70)
+          snippet: vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70)
         };
       });
 
@@ -545,15 +574,22 @@
     'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'
   ]);
   const DELETE_OPS = new Set(['delete_doc', 'delete_task', 'remove_doc', 'remove_task', 'delete']);
+  const RENAME_OPS = new Set(['rename_doc', 'rename_task', 'rename_card', 'update_title']);
+  const EDITABLE_CARD_OPS = new Set(['rename_doc', 'rename_task', 'rename_card', 'update_title', 'update_task', 'update_doc', 'create_task', 'create_resource_doc']);
 
   function isClassificationAction(act) {
     const op = String(act?.op || '').trim().toLowerCase();
     return CLASSIFY_OPS.has(op) || DELETE_OPS.has(op);
   }
 
+  function isEditableCardAction(act) {
+    const op = String(act?.op || '').trim().toLowerCase();
+    return EDITABLE_CARD_OPS.has(op);
+  }
+
   function isClassificationProposal(prop) {
     if (!prop || !Array.isArray(prop.actions) || prop.actions.length === 0) return false;
-    return prop.actions.some(isClassificationAction);
+    return prop.actions.some((a) => isClassificationAction(a) || isEditableCardAction(a));
   }
 
   function getActionCategoryKey(act) {
@@ -631,6 +667,28 @@
       if (!copy._origCaptured) {
         copy._origCaptured = true;
         copy._origSummary = formatTargetsSummary(copy);
+        copy._origNewTitle = String(copy.newTitle || '').trim();
+      }
+      if (copy.newTitle && String(copy.newTitle).trim()) {
+        copy._showTitleEdit = true;
+      }
+    } else if (isEditableCardAction(copy)) {
+      const op = String(copy.op || '').trim().toLowerCase();
+      if (RENAME_OPS.has(op)) {
+        copy.op = 'rename_doc';
+        copy.newTitle = String(copy.newTitle || copy.title || '').trim();
+      } else if (op === 'update_task' || op === 'update_doc') {
+        if (!copy.newTitle && copy.title && copy.docTitle && copy.title !== copy.docTitle) {
+          copy.newTitle = String(copy.title).trim();
+        } else if (!copy.newTitle && copy.title && !copy.docTitle) {
+          copy.newTitle = String(copy.title).trim();
+        }
+      }
+      if (!copy._origCaptured) {
+        copy._origCaptured = true;
+        copy._origTitle = String(copy.docTitle || copy.title || '').replace(/\.md$/i, '').trim();
+        copy._origNewTitle = String(copy.newTitle || copy.title || '').replace(/\.md$/i, '').trim();
+        copy._origNextAction = String(copy.nextAction || '').trim();
       }
     }
     return copy;
@@ -648,12 +706,12 @@
   async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey }) {
     const Store = global.BrainStore;
     const unassignedInbox = Store.getUnassignedNodes()
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
     const unassignedIdSet = new Set(unassignedInbox.map((n) => n.id));
 
     // 프로젝트 아래 딸려있지만 자료(Resource)가 미연결되어 나무위키상 '미분류 자료'로 등재되는 S/R 카드도 함께 포함!
     const allDocsList = Store.collectAllNodes(Store.state.fileSystem)
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME);
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
     const wikiUncatDocs = allDocsList.filter((d) => {
       if (unassignedIdSet.has(d.id)) return false;
       const r = Store.getCardRole(d);
@@ -667,9 +725,15 @@
     const allInbox = [...unassignedInbox, ...wikiUncatDocs];
     if (allInbox.length === 0) return null;
 
-    const projects = Store.getParaEntities('project', { onlyActive: true }).map((p) => `${p.id}|${p.name}`);
-    const areas = Store.getParaEntities('area', { onlyActive: true }).map((a) => `${a.id}|${a.name}`);
-    const resources = Store.getParaEntities('resource', { onlyActive: true }).map((r) => `${r.id}|${r.name}`);
+    const projects = Store.getParaEntities('project', { onlyActive: true })
+      .filter((p) => getEntityAiVis(p) !== 'hidden')
+      .map((p) => `${p.id}|${p.name}`);
+    const areas = Store.getParaEntities('area', { onlyActive: true })
+      .filter((a) => getEntityAiVis(a) !== 'hidden')
+      .map((a) => `${a.id}|${a.name}`);
+    const resources = Store.getParaEntities('resource', { onlyActive: true })
+      .filter((r) => getEntityAiVis(r) !== 'hidden')
+      .map((r) => `${r.id}|${r.name}`);
     const indexDoc = findIndexDoc();
     const memorySec = indexDoc ? extractMemorySection(indexDoc.summary || '') : '';
     const editHistSec = indexDoc ? extractEditHistorySection(indexDoc.summary || '') : '';
@@ -688,10 +752,11 @@
       const itemsText = chunkDocs.map((d) => {
         const title = String(d.name || '').replace(/\.md$/i, '').trim();
         const role = Store.getCardRole(d);
-        const snip = String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+        const vis = getDocAiVis(d);
+        const snip = vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70);
         if (wikiUncatIdSet.has(d.id)) {
           const rels = Store.getRelationsForNode(d.id);
-          const pNames = (rels.projects || []).map((x) => x.node?.name).filter(Boolean).join(',');
+          const pNames = (rels.projects || []).map((x) => x.node).filter((p) => p && getEntityAiVis(p) !== 'hidden').map((p) => p.name).join(',');
           return `- ${d.id}|${title}|${role}|[위키미분류자료·기존프로젝트:${pNames || '-'}·자료(Resource)배정필수]|${snip || '-'}`;
         }
         return `- ${d.id}|${title}|${role}|${snip || '-'}`;
@@ -853,10 +918,10 @@
       if (batchRes) return batchRes;
     }
 
-    const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : [];
-    const activeAreas = Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }) : [];
+    const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }).filter((p) => getEntityAiVis(p) !== 'hidden') : [];
+    const activeAreas = Store?.getParaEntities ? Store.getParaEntities('area', { onlyActive: true }).filter((a) => getEntityAiVis(a) !== 'hidden') : [];
     const allDocs = Store?.collectAllNodes
-      ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
+      ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden')
       : [];
 
     const contextBlock = isStrict
@@ -894,8 +959,8 @@
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
       '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "title": "", "nextAction": "", "isCore": true, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
-      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "paraType": "project|area|resource|archive", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "nextAction": "", "isCore": true, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
+      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
       '8) { "op": "export_backup_json" } — 전체 DB를 로컬 JSON 백업 파일로 다운로드',
@@ -907,6 +972,7 @@
       '14) { "op": "delete_routine", "docId": "대상카드ID", "docTitle": "대상카드제목", "deleteCard": false } — 해당 할일의 반복 루틴 해제 (사용자가 루틴 카드 자체를 삭제해달라고 하면 deleteCard: true)',
       '15) { "op": "sync_google_calendar" } — Google Calendar 양방향 동기화(일정 가져오기·내보내기 + 루틴 1개월 반영) 실행',
       '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" } — 지정한 일시에 사용자 컨펌 없이 AI가 자동 수행하도록 예약 등록',
+      '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" } — 기존 카드/할일/메모/자료의 제목을 변경하는 초안 제시 (사용자가 초안에서 제목을 직접 수정한 뒤 컨펌 가능)',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
@@ -1186,13 +1252,43 @@
 
         logs.push(`☑️ 할일 생성: ${title}${naText ? ` (▶ ${naText})` : ''}`);
         applyAnyParaFields(doc, act);
+      } else if (op === 'rename_doc' || op === 'rename_task' || op === 'rename_card' || op === 'update_title') {
+        const doc = resolveDoc(act);
+        if (!doc) {
+          logs.push(`⚠️ 제목 변경 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || 'ID 없음'})`);
+          return;
+        }
+        const oldTitle = String(doc.name || '').replace(/\.md$/i, '').trim();
+        const nextTitle = String(act.newTitle || (act.title && act.title !== oldTitle ? act.title : '') || '').replace(/\.md$/i, '').trim();
+        if (!nextTitle || nextTitle === oldTitle) {
+          logs.push(`ℹ️ 제목 변경 생략 (변경 없음: "${oldTitle}")`);
+          return;
+        }
+        const hadMd = /\.md$/i.test(String(doc.name || ''));
+        const hasExt = /\.[a-z0-9]{1,6}$/i.test(nextTitle);
+        doc.name = (hadMd || !hasExt) ? `${nextTitle}.md` : nextTitle;
+        if (typeof doc.summary === 'string' && doc.summary.startsWith(`# ${oldTitle}`)) {
+          doc.summary = `# ${nextTitle}${doc.summary.slice(`# ${oldTitle}`.length)}`;
+        }
+        Store.touchNode(doc);
+        logs.push(`✏️ 제목 변경: "${oldTitle}" → "${nextTitle}"`);
       } else if (op === 'update_task' || op === 'update_doc') {
         const doc = resolveDoc(act);
         if (!doc) {
           logs.push(`⚠️ 수정 대상 문서를 찾지 못했습니다 (${act.docId || act.docTitle || act.title || 'ID 없음'})`);
           return;
         }
-        if (act.title && !act.docTitle) doc.name = act.title.endsWith('.md') ? act.title : `${act.title}.md`;
+        const oldTitle = String(doc.name || '').replace(/\.md$/i, '').trim();
+        const requestedTitle = String(act.newTitle || (act.title && (!act.docTitle || act.title !== act.docTitle) ? act.title : '') || '').replace(/\.md$/i, '').trim();
+        if (requestedTitle && requestedTitle !== oldTitle) {
+          const hadMd = /\.md$/i.test(String(doc.name || ''));
+          const hasExt = /\.[a-z0-9]{1,6}$/i.test(requestedTitle);
+          doc.name = (hadMd || !hasExt) ? `${requestedTitle}.md` : requestedTitle;
+          if (typeof doc.summary === 'string' && doc.summary.startsWith(`# ${oldTitle}`)) {
+            doc.summary = `# ${requestedTitle}${doc.summary.slice(`# ${oldTitle}`.length)}`;
+          }
+          logs.push(`✏️ 제목 변경: "${oldTitle}" → "${requestedTitle}"`);
+        }
         if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) Store.setCardRole?.(doc, act.cardRole);
         if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
         if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
@@ -1224,8 +1320,21 @@
           logs.push(`⚠️ 분류 실패 (문서를 찾지 못함: ${act.docId || act.docTitle || act.title || '미지정'})`);
           return;
         }
+        const oldTitle = String(doc.name || '').replace(/\.md$/i, '').trim();
+        const reqNewTitle = String(act.newTitle || '').replace(/\.md$/i, '').trim();
+        let renamed = false;
+        if (reqNewTitle && reqNewTitle !== oldTitle) {
+          const hadMd = /\.md$/i.test(String(doc.name || ''));
+          const hasExt = /\.[a-z0-9]{1,6}$/i.test(reqNewTitle);
+          doc.name = (hadMd || !hasExt) ? `${reqNewTitle}.md` : reqNewTitle;
+          if (typeof doc.summary === 'string' && doc.summary.startsWith(`# ${oldTitle}`)) {
+            doc.summary = `# ${reqNewTitle}${doc.summary.slice(`# ${oldTitle}`.length)}`;
+          }
+          renamed = true;
+          logs.push(`✏️ 제목 변경: "${oldTitle}" → "${reqNewTitle}"`);
+        }
         const didLink = applyAnyParaFields(doc, act);
-        if (!didLink) {
+        if (!didLink && !renamed) {
           logs.push(`⚠️ 분류 실패 (대상 프로젝트/영역/자료 미지정: "${String(doc.name || '').replace(/\.md$/i, '')}")`);
           return;
         }
@@ -1438,9 +1547,13 @@
     if (op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
     if (op === 'update_project') return `🛠️ 프로젝트 수정`;
     if (op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    if (op === 'rename_doc' || op === 'rename_task' || op === 'rename_card' || op === 'update_title') {
+      return `✏️ 제목 변경: "${a.docTitle || a.docId || '카드'}" → "${a.newTitle || a.title || ''}"`;
+    }
     if (op === 'update_task' || op === 'update_doc') {
       const target = a.projectName || a.areaName || a.resourceName || a.paraName;
-      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${target ? ` → ${target}` : ''}`;
+      const ren = a.newTitle ? ` → "${a.newTitle}"` : '';
+      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${target ? ` → ${target}` : ''}`;
     }
     if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
       return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.targetName || a.paraType || 'PARA'}`;
@@ -1563,6 +1676,7 @@
     };
 
     const cardItems = [];
+    const editItems = [];
     const otherActions = [];
     let checkedTotal = 0;
     let delCount = 0;
@@ -1573,16 +1687,23 @@
         if (act._checked !== false) checkedTotal += 1;
         if (act._isDelete) delCount += 1;
         cardItems.push({ act, idx });
+      } else if (isEditableCardAction(act)) {
+        if (act._checked !== false) checkedTotal += 1;
+        editItems.push({ act, idx });
       } else {
         if (act._checked !== false) checkedTotal += 1;
         otherActions.push({ act, idx });
       }
     });
 
+    const draftHeaderLabel = cardItems.length > 0
+      ? `카드별 분류·제목 초안 · 선택 ${checkedTotal} / ${prop.actions.length}건`
+      : `AI 수정·제목 변경 초안 · 선택 ${checkedTotal} / ${prop.actions.length}건`;
+
     return `
       <div class="aim-draft-wrap" style="margin-top:8px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:6px 8px; border-radius:8px; background:rgba(59,130,246,0.08); font-size:12px;">
-          <div><b>카드별 분류 초안 · 선택 ${checkedTotal} / ${prop.actions.length}건</b> (삭제 예정 ${delCount}건)</div>
+          <div><b>${draftHeaderLabel}</b>${delCount > 0 ? ` (삭제 예정 ${delCount}건)` : ''}</div>
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
             <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::all" style="font-size:11px; padding:3px 7px;">☑️ 전체선택</button>
             <button type="button" class="aim-pill-btn" data-draft-bulk="${esc(msg.id)}::${esc(prop.id)}::none" style="font-size:11px; padding:3px 7px;">☐ 전체해제</button>
@@ -1596,7 +1717,9 @@
             const title = String(act.docTitle || act.title || act.docId || '제목 없음').replace(/\.md$/i, '');
             const targets = Array.isArray(act._targets) ? act._targets : [];
             const curSum = formatTargetsSummary(act);
-            const isModified = act._origCaptured && act._origSummary !== curSum;
+            const curNewTitle = String(act.newTitle || '').trim();
+            const isModified = act._origCaptured && (act._origSummary !== curSum || (curNewTitle && curNewTitle !== title));
+            const showRenameInp = !isDel && (Boolean(act._showTitleEdit) || Boolean(curNewTitle && curNewTitle !== title));
             return `
               <div class="aim-draft-card" style="border:1px solid ${isDel ? 'rgba(239,68,68,0.45)' : (isModified ? 'rgba(59,130,246,0.5)' : 'var(--border, rgba(148,163,184,0.28))')}; border-radius:9px; padding:8px 10px; opacity:${checked ? '1' : '0.48'}; background:${isDel ? 'rgba(239,68,68,0.05)' : (isModified ? 'rgba(59,130,246,0.05)' : 'transparent')};">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
@@ -1604,11 +1727,18 @@
                     <input type="checkbox" data-draft-chk="${esc(msg.id)}::${esc(prop.id)}::${idx}"${checked ? ' checked' : ''}>
                     <span style="font-size:12.5px; font-weight:700; word-break:break-word;">${esc(title)}${act._fallback ? ' <small style="color:#f59e0b;">(직접 선택)</small>' : ''}${isModified ? ' <small style="color:#3b82f6;">(수정됨)</small>' : ''}</span>
                   </label>
-                  <div style="display:flex; align-items:center; gap:4px;">
+                  <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                    ${!isDel ? `<button type="button" class="aim-pill-btn${showRenameInp ? ' active' : ''}" data-draft-toggle-rename="${esc(msg.id)}::${esc(prop.id)}::${idx}" title="카드 제목도 함께 변경" style="font-size:11px; padding:2px 7px;">✏️ 제목</button>` : ''}
                     ${!isDel ? `<button type="button" class="aim-pill-btn" data-draft-add-target="${esc(msg.id)}::${esc(prop.id)}::${idx}" title="이 카드에 영역·자료·프로젝트 분류 추가" style="font-size:11px; padding:2px 7px;">＋ 분류 추가</button>` : ''}
                     <button type="button" class="aim-pill-btn" data-draft-toggle-del="${esc(msg.id)}::${esc(prop.id)}::${idx}" style="font-size:11px; padding:2px 7px;${isDel ? ' background:#ef4444; color:#fff; border-color:#ef4444;' : ''}">${isDel ? '↩️ 삭제 취소' : '🗑️ 삭제'}</button>
                   </div>
                 </div>
+                ${showRenameInp ? `
+                  <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+                    <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">새 제목:</span>
+                    <input type="text" class="aim-key-inp" data-draft-title-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" data-draft-title-field="newTitle" value="${esc(curNewTitle || title)}" placeholder="변경할 새 제목을 직접 수정하세요..." style="flex:1; font-size:12px; padding:4px 8px;">
+                  </div>
+                ` : ''}
                 ${isDel ? `
                   <div style="margin-top:5px; font-size:11.5px; color:#ef4444;">🗑️ 삭제 예정${act.reason ? ` (${esc(act.reason)})` : ''} — [삭제 취소]를 누르면 프로젝트/영역/자료로 분류할 수 있습니다.</div>
                 ` : `
@@ -1629,6 +1759,49 @@
               </div>
             `;
           }).join('')}
+          ${editItems.map(({ act, idx }) => {
+            const checked = act._checked !== false;
+            const op = String(act.op || '').trim().toLowerCase();
+            const isCreate = op === 'create_task' || op === 'create_resource_doc';
+            const isRename = op === 'rename_doc' || RENAME_OPS.has(op);
+            const badgeTxt = isRename ? '✏️ 제목 변경' : (op === 'create_task' ? '☑️ 새 할일' : (op === 'create_resource_doc' ? '📚 새 자료' : '✏️ 카드 수정'));
+            const origTitle = String(act.docTitle || act._origTitle || '').replace(/\.md$/i, '').trim();
+            const titleField = isCreate ? 'title' : 'newTitle';
+            const curDraftTitle = isCreate
+              ? String(act.title || '').replace(/\.md$/i, '')
+              : String(act.newTitle || (isRename ? '' : origTitle) || '').replace(/\.md$/i, '');
+            const showNaInp = op === 'create_task' || op === 'update_task' || op === 'update_doc';
+            const metaTags = [];
+            if (act.projectName) metaTags.push(`🚀 ${act.projectName}`);
+            if (act.startDate || act.endDate) metaTags.push(`📅 ${act.startDate || ''}${act.endDate && act.endDate !== act.startDate ? `~${act.endDate}` : ''}`);
+            if (act.startTime) metaTags.push(`⏰ ${act.startTime}`);
+            if (act.isCore) metaTags.push('⭐ 핵심');
+            if (act.reason) metaTags.push(`💡 ${act.reason}`);
+            return `
+              <div class="aim-draft-card" style="border:1px solid rgba(99,102,241,0.38); border-radius:9px; padding:8px 10px; opacity:${checked ? '1' : '0.48'}; background:rgba(99,102,241,0.04);">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
+                    <input type="checkbox" data-draft-chk="${esc(msg.id)}::${esc(prop.id)}::${idx}"${checked ? ' checked' : ''}>
+                    <span class="aim-prop-badge" style="font-size:11px; padding:2px 7px;">${badgeTxt}</span>
+                    ${!isCreate && origTitle ? `<span style="font-size:11.5px; color:var(--text-muted); text-decoration:${isRename ? 'line-through' : 'none'};">기존: ${esc(origTitle)}</span>` : ''}
+                  </label>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:5px; margin-top:6px;">
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:11px; font-weight:700; color:var(--text-secondary); white-space:nowrap;">${isCreate ? '제목:' : '새 제목:'}</span>
+                    <input type="text" class="aim-key-inp" data-draft-title-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" data-draft-title-field="${titleField}" value="${esc(curDraftTitle)}" placeholder="${isCreate ? '할일/자료 제목 입력...' : '변경할 새 제목을 직접 수정하세요...'}" style="flex:1; font-size:12.5px; font-weight:600; padding:5px 8px;">
+                  </div>
+                  ${showNaInp ? `
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">▶ 다음행동:</span>
+                      <input type="text" class="aim-key-inp" data-draft-na-inp="${esc(msg.id)}::${esc(prop.id)}::${idx}" value="${esc(act.nextAction || '')}" placeholder="첫 행동(선택 · 직접 수정 가능)" style="flex:1; font-size:12px; padding:4px 8px;">
+                    </div>
+                  ` : ''}
+                  ${metaTags.length > 0 ? `<div style="display:flex; flex-wrap:wrap; gap:5px; font-size:11px; color:var(--text-muted); margin-top:2px;">${metaTags.map((t) => `<span>${esc(t)}</span>`).join('<span>·</span>')}</div>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
           ${otherActions.length > 0 ? `
             <div class="aim-prop-actions-list" style="margin-top:6px;">
               ${otherActions.map(({ act }) => `<span class="aim-act-pill">${esc(formatActionPill(act))}</span>`).join('')}
@@ -1643,13 +1816,23 @@
     const todayStr = getTodayYMD(0);
     const entries = [];
     (prop?.actions || []).forEach((act) => {
-      if (!act || !isClassificationAction(act) || !act._origCaptured) return;
+      if (!act || !act._origCaptured || act._checked === false) return;
       const title = String(act.docTitle || act.title || act.docId || '').replace(/\.md$/i, '').trim();
       if (!title) return;
-      if (act._checked === false) return;
-      const curSum = formatTargetsSummary(act);
-      if (act._origSummary !== curSum) {
-        entries.push(`[${todayStr}] "${title}": [AI초안: ${act._origSummary}] → [사용자수정: ${curSum}]`);
+      if (isClassificationAction(act)) {
+        const curSum = formatTargetsSummary(act);
+        if (act._origSummary !== curSum) {
+          entries.push(`[${todayStr}] "${title}": [AI초안: ${act._origSummary}] → [사용자수정: ${curSum}]`);
+        }
+        const curNew = String(act.newTitle || '').trim();
+        if (curNew && curNew !== title && curNew !== act._origNewTitle) {
+          entries.push(`[${todayStr}] 제목수정 "${title}" → "${curNew}"`);
+        }
+      } else if (isEditableCardAction(act)) {
+        const curNew = String(act.newTitle || act.title || '').replace(/\.md$/i, '').trim();
+        if (curNew && act._origNewTitle && curNew !== act._origNewTitle) {
+          entries.push(`[${todayStr}] 제목 스타일 수정 "${act._origTitle || title}": [AI초안: ${act._origNewTitle}] → [사용자수정: ${curNew}]`);
+        }
       }
     });
     return entries;
@@ -1657,26 +1840,43 @@
 
   function buildReRequestPromptFromDraft(prop) {
     const changes = [];
+    const titleChanges = [];
     const unchecked = [];
     (prop.actions || []).forEach((act) => {
-      if (!act || !isClassificationAction(act)) return;
+      if (!act) return;
       const title = String(act.docTitle || act.title || act.docId || '').replace(/\.md$/i, '');
-      const curSum = formatTargetsSummary(act);
       if (act._checked === false) {
         unchecked.push(`"${title}"`);
-      } else if (act._origCaptured && act._origSummary !== curSum) {
-        changes.push(`- "${title}": ${act._origSummary} → ${curSum}`);
+        return;
+      }
+      if (isClassificationAction(act)) {
+        const curSum = formatTargetsSummary(act);
+        if (act._origCaptured && act._origSummary !== curSum) {
+          changes.push(`- "${title}": ${act._origSummary} → ${curSum}`);
+        }
+        const curNew = String(act.newTitle || '').trim();
+        if (curNew && curNew !== title) {
+          titleChanges.push(`- "${title}" → "${curNew}"`);
+        }
+      } else if (isEditableCardAction(act)) {
+        const curNew = String(act.newTitle || act.title || '').replace(/\.md$/i, '').trim();
+        if (curNew && act._origNewTitle && curNew !== act._origNewTitle) {
+          titleChanges.push(`- "${act._origTitle || title}": AI제안("${act._origNewTitle}") → 사용자수정("${curNew}")`);
+        }
       }
     });
-    const parts = ['방금 제시한 수신함 분류 초안을 아래와 같이 수정했습니다. 내 타이틀 네이밍과 분류 경향을 학습 메모 및 수정 이력에 반영하고, 수정된 기준으로 분류 초안을 다시 작성해줘:'];
+    const parts = ['방금 제시한 초안을 아래와 같이 수정했습니다. 내 네이밍·분류 스타일을 학습 메모 및 수정 이력에 반영하고, 수정된 기준으로 초안을 다시 작성해줘:'];
+    if (titleChanges.length > 0) {
+      parts.push('\n[제목 수정 항목]', ...titleChanges.slice(0, 30));
+    }
     if (changes.length > 0) {
       parts.push('\n[분류 변경 항목]', ...changes.slice(0, 30));
     }
     if (unchecked.length > 0) {
       parts.push(`\n[체크 해제(보류/제외) 항목 ${unchecked.length}건]: ${unchecked.slice(0, 20).join(', ')}${unchecked.length > 20 ? ' 외' : ''}`);
     }
-    if (changes.length === 0 && unchecked.length === 0) {
-      parts.push('\n(아직 수정한 항목은 없으며, 더 정교한 프로젝트·영역·자료 분류 초안으로 다시 정리해줘.)');
+    if (changes.length === 0 && titleChanges.length === 0 && unchecked.length === 0) {
+      parts.push('\n(아직 수정한 항목은 없으며, 더 정교한 제목·분류 초안으로 다시 정리해줘.)');
     }
     return parts.join('\n');
   }
@@ -1850,9 +2050,9 @@
 
         <form class="aim-composer" id="aim-form">
           <textarea id="aim-input" class="aim-input" rows="3" placeholder="${thread.length ? '다른 의견이나 수정 요청을 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)' : '예: 구글 캘린더 동기화해줘 / 내일 오전 9시에 수신함 정리 예약해줘'}"></textarea>
-          <div style="display:flex; flex-direction:column; gap:5px;">
+          <div class="aim-composer-acts">
             <button type="submit" class="aim-send-btn" id="aim-send"${isBusy ? ' disabled' : ''}>전송 ↑</button>
-            <button type="button" class="aim-pill-btn" id="aim-composer-sched" style="font-size:11.5px; padding:5px 8px; white-space:nowrap;" title="입력한 명령을 지정 일시에 무컨펌 자동 실행 예약">⏰ 예약</button>
+            <button type="button" class="aim-pill-btn aim-composer-sched-btn" id="aim-composer-sched" title="입력한 명령을 지정 일시에 무컨펌 자동 실행 예약">⏰ 예약</button>
           </div>
         </form>
       </div>
@@ -1867,7 +2067,11 @@
 
     modalEl.querySelector('#aim-close')?.addEventListener('click', () => { modalEl.style.display = 'none'; });
     modalEl.querySelector('#aim-open-guard')?.addEventListener('click', () => {
-      global.AIGuard?.openSettingsModal?.();
+      global.AIGuard?.openSettingsModal?.({
+        onClose: () => {
+          if (modalEl && modalEl.style.display === 'flex') renderModalUi({ preserveScroll: true });
+        }
+      });
     });
     modalEl.querySelector('#aim-open-index')?.addEventListener('click', () => {
       const { doc } = getOrUpdateIndexDoc({ force: false });
@@ -2024,6 +2228,47 @@
         if (!act) return;
         act._checked = Boolean(chk.checked);
         renderModalUi({ preserveScroll: true });
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-toggle-rename]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = String(btn.dataset.draftToggleRename || '');
+        const [mid, pid, idxStr] = key.split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act._showTitleEdit = !act._showTitleEdit;
+        if (!act._showTitleEdit) act.newTitle = '';
+        renderModalUi({ preserveScroll: true });
+        if (act._showTitleEdit) {
+          setTimeout(() => {
+            modalEl.querySelector(`[data-draft-title-inp="${CSS.escape(key)}"]`)?.focus();
+          }, 20);
+        }
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-title-inp]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const [mid, pid, idxStr] = String(inp.dataset.draftTitleInp || '').split('::');
+        const field = inp.dataset.draftTitleField || 'newTitle';
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act[field] = inp.value;
+        act._checked = true;
+      });
+    });
+
+    modalEl.querySelectorAll('[data-draft-na-inp]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const [mid, pid, idxStr] = String(inp.dataset.draftNaInp || '').split('::');
+        const prop = findProp(mid, pid);
+        const act = prop?.actions?.[Number(idxStr)];
+        if (!act) return;
+        act.nextAction = inp.value;
+        act._checked = true;
       });
     });
 
@@ -2230,7 +2475,8 @@
     open: openManagerModal,
     requestProposals,
     executeActions,
-    buildRichDbSnapshot
+    buildRichDbSnapshot,
+    syncIndexDoc: () => getOrUpdateIndexDoc({ force: true })
   };
 
   if (document.readyState === 'loading') {

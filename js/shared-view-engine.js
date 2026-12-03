@@ -384,10 +384,128 @@
     return { out, map, childrenMap };
   }
 
+  const DEFAULT_L1_PALETTE = [
+    '#4f46e5', // Indigo
+    '#0284c7', // Sky Blue
+    '#059669', // Emerald
+    '#d97706', // Amber
+    '#e11d48', // Rose
+    '#7c3aed', // Violet
+    '#0891b2', // Cyan
+    '#ea580c', // Orange
+    '#0d9488', // Teal
+    '#db2777'  // Pink
+  ];
+
+  function hashString(str) {
+    let h = 0;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h);
+  }
+
+  function getL1ProjectForProject(projOrId, projMap) {
+    if (!projOrId) return null;
+    const map = projMap instanceof Map ? projMap : new Map();
+    let cur = typeof projOrId === 'string' ? map.get(projOrId) : projOrId;
+    if (!cur) return null;
+    const seen = new Set();
+    while (cur && cur.parentProjectId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const parent = map.get(cur.parentProjectId);
+      if (!parent) break;
+      cur = parent;
+    }
+    return cur;
+  }
+
+  function getL1ProjectColor(l1Proj, l1Index = -1) {
+    if (!l1Proj) return '';
+    const custom = String(l1Proj.color || '').trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(custom)) return custom;
+    const idx = l1Index >= 0 ? l1Index : hashString(l1Proj.id || l1Proj.name);
+    return DEFAULT_L1_PALETTE[idx % DEFAULT_L1_PALETTE.length];
+  }
+
+  // 오늘 할일을 같은 L1 프로젝트끼리 연속 배치되도록 정렬하고, 각 카드의 L1 컬러 메타 반환
+  function sortTodayDocsByL1(docs = [], activeProjects = []) {
+    const Store = global.BrainStore;
+    const list = Array.isArray(docs) ? docs.filter(Boolean) : [];
+    const projs = Array.isArray(activeProjects)
+      ? activeProjects
+      : (Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }) : []);
+    const { out, map, childrenMap } = buildOrderedProjects(projs);
+    const roots = childrenMap.get('__ROOT__') || [];
+    const l1OrderMap = new Map();
+    const l1ColorMap = new Map();
+    roots.forEach((r, idx) => {
+      l1OrderMap.set(r.id, idx);
+      l1ColorMap.set(r.id, getL1ProjectColor(r, idx));
+    });
+    const projOrderMap = new Map();
+    out.forEach(({ proj }, idx) => projOrderMap.set(proj.id, idx));
+
+    const l1MetaByDocId = new Map();
+    const decorated = list.map((doc, origIdx) => {
+      let bestProj = null;
+      let bestProjOrder = Number.MAX_SAFE_INTEGER;
+      let bestL1 = null;
+      let bestL1Order = Number.MAX_SAFE_INTEGER;
+      if (Store?.getRelationsForNode && doc.id) {
+        const rels = Store.getRelationsForNode(doc.id);
+        const linkedProjs = (rels.projects || []).map((x) => x?.node).filter((p) => p && p.type === 'para-entity');
+        for (const p of linkedProjs) {
+          const pInMap = map.get(p.id) || p;
+          const l1 = getL1ProjectForProject(pInMap, map) || pInMap;
+          const l1Ord = l1OrderMap.has(l1.id) ? l1OrderMap.get(l1.id) : (roots.length + 1000);
+          const pOrd = projOrderMap.has(pInMap.id) ? projOrderMap.get(pInMap.id) : Number.MAX_SAFE_INTEGER;
+          if (l1Ord < bestL1Order || (l1Ord === bestL1Order && pOrd < bestProjOrder)) {
+            bestL1Order = l1Ord;
+            bestProjOrder = pOrd;
+            bestProj = pInMap;
+            bestL1 = l1;
+          }
+        }
+      }
+      const l1Color = bestL1 ? (l1ColorMap.get(bestL1.id) || getL1ProjectColor(bestL1)) : '';
+      if (bestL1) {
+        l1MetaByDocId.set(doc.id, {
+          l1Id: bestL1.id,
+          l1Name: bestL1.name,
+          l1Color,
+          projId: bestProj?.id || bestL1.id,
+          projName: bestProj?.name || bestL1.name
+        });
+      }
+      const timeStr = String(doc.coreTime || doc.startTime || '').trim();
+      return { doc, origIdx, bestL1Order, bestProjOrder, timeStr };
+    });
+
+    decorated.sort((a, b) => {
+      if (a.bestL1Order !== b.bestL1Order) return a.bestL1Order - b.bestL1Order;
+      if (a.bestProjOrder !== b.bestProjOrder) return a.bestProjOrder - b.bestProjOrder;
+      // 같은 프로젝트 안에서는 시간 지정 일정 우선 -> 핵심(★) 우선 -> 원래 순서
+      if (a.timeStr && b.timeStr && a.timeStr !== b.timeStr) return a.timeStr.localeCompare(b.timeStr);
+      if (a.timeStr && !b.timeStr) return -1;
+      if (!a.timeStr && b.timeStr) return 1;
+      if (Boolean(a.doc.isTodayCore) !== Boolean(b.doc.isTodayCore)) return a.doc.isTodayCore ? -1 : 1;
+      return a.origIdx - b.origIdx;
+    });
+
+    return {
+      sortedDocs: decorated.map((x) => x.doc),
+      l1MetaByDocId,
+      l1ColorMap
+    };
+  }
+
   global.BrainViewEngine = {
     INDEX_DOC_NAME,
     WEEKDAY_LABELS,
     WEEKDAY_ORDER,
+    DEFAULT_L1_PALETTE,
     toLocalYmd,
     getWeekdayFromYmd,
     normalizeRoutineDays,
@@ -408,6 +526,9 @@
     getCoreDocs,
     getTodayDocs,
     getInboxPeriodBuckets,
-    buildOrderedProjects
+    buildOrderedProjects,
+    getL1ProjectForProject,
+    getL1ProjectColor,
+    sortTodayDocsByL1
   };
 })(window);

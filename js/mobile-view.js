@@ -341,6 +341,7 @@
   function renderMobileTodayProjFilterHtml(activeProjects, todayDocs, filterSet) {
     if (openOptsPanel !== 'today-proj-filter') return '';
     const tree = buildMobileTodayProjTree(activeProjects, todayDocs);
+    const rootIdxMap = new Map(tree.roots.map((r, i) => [r.id, i]));
     const renderBranch = (proj, level) => {
       const kids = tree.childrenMap.get(proj.id) || [];
       const hasKids = kids.length > 0;
@@ -350,6 +351,9 @@
       const someDescChecked = !isChecked && descIds.some((id) => filterSet.has(id));
       const cnt = hasKids ? (tree.subtreeCountMap.get(proj.id) || 0) : (tree.directCountMap.get(proj.id) || 0);
       const padLeft = Math.max(0, (level - 1) * 14);
+      const l1Color = level === 1
+        ? (global.BrainViewEngine?.getL1ProjectColor?.(proj, rootIdxMap.get(proj.id) ?? -1) || '#4f46e5')
+        : '';
       const rowHtml = `
         <div class="sb-tpf-row sb-tpf-lv${Math.min(level, 3)}${isChecked ? ' is-selected' : ''}" style="padding-left:${padLeft}px;">
           ${hasKids
@@ -357,10 +361,11 @@
             : `<span class="sb-tpf-exp-spacer">${level > 1 ? '↳' : ''}</span>`}
           <label class="sb-tpf-lbl">
             <input type="checkbox" data-m-tpf-chk="${esc(proj.id)}" data-m-tpf-level="${level}"${isChecked ? ' checked' : ''}${someDescChecked ? ' data-m-tpf-indet="1"' : ''}>
-            <span class="sb-tpf-lv-tag">L${level}</span>
+            <span class="sb-tpf-lv-tag"${level === 1 ? ` style="background:${esc(l1Color)}22; color:${esc(l1Color)};"` : ''}>L${level}</span>
             <span class="sb-tpf-name">${esc(proj.name)}</span>
             ${cnt > 0 ? `<span class="sb-tpf-cnt">${cnt}</span>` : ''}
           </label>
+          ${level === 1 ? `<input type="color" class="sb-tpf-color-inp" data-m-tpf-color="${esc(proj.id)}" value="${esc(l1Color)}" title="L1 오늘 할일 컬러 변경">` : ''}
         </div>
       `;
       if (!hasKids || isCollapsed) return rowHtml;
@@ -632,7 +637,7 @@
     return rows.length ? `<div class="sbm-hier-wrap">${rows.join('')}</div>` : '';
   }
 
-  function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false } = {}) {
+  function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false, l1Meta = null } = {}) {
     const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
     const primaryNa = getPrimaryNextAction(doc);
     const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc) || null;
@@ -650,11 +655,14 @@
       const plain = String(doc.summary).replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (plain) snippetHtml = `<div class="sbm-item-snip">${esc(plain)}</div>`;
     }
+    const l1Style = l1Meta?.l1Color
+      ? ` style="border-left:4px solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} 7%, var(--bg-surface, transparent));"`
+      : '';
     return `
-      <div class="sbm-item" data-m-doc="${esc(doc.id)}">
+      <div class="sbm-item${l1Meta ? ' has-l1-color' : ''}"${l1Style} data-m-doc="${esc(doc.id)}">
         <button type="button" class="sbm-chk${doc.completed ? ' is-done' : ''}" data-m-done="${esc(doc.id)}" title="완료">${doc.completed ? '✓' : ''}</button>
         <div class="sbm-item-body" data-m-open="${esc(doc.id)}">
-          <div class="sbm-item-head${isNaHead ? ' is-na' : ''}">${esc(headline)}</div>
+          <div class="sbm-item-head${isNaHead ? ' is-na' : ''}">${l1Meta?.l1Color ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)}; margin-right:5px;" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}${esc(headline)}</div>
           ${nextStepHtml}
           ${metaHtml ? `<div class="sbm-item-sub">${metaHtml}</div>` : ''}
           ${snippetHtml}
@@ -1080,13 +1088,18 @@
       if (mod.id === 'today') {
         const todayProjFilterSet = loadTodayProjFilterSet();
         const filteredTodayDocs = filterMobileTodayDocs(todayDocs, todayProjFilterSet);
+        const sortedPack = Engine?.sortTodayDocsByL1
+          ? Engine.sortTodayDocsByL1(filteredTodayDocs, activeProjects)
+          : { sortedDocs: filteredTodayDocs, l1MetaByDocId: new Map() };
+        const sortedTodayDocs = sortedPack.sortedDocs || filteredTodayDocs;
+        const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
         return `
           <section class="sbm-card" data-m-mod="today">
             <div class="sbm-card-head">
               <span>📌 오늘 할일</span>
               <div class="sbm-head-right">
-                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${filteredTodayDocs.length}/${todayDocs.length}건` : `${todayDocs.length}건`}</span>
-                <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
+                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${todayDocs.length}건` : `${todayDocs.length}건`}</span>
+                <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링 · L1 컬러 설정">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
                 <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
               </div>
@@ -1100,8 +1113,8 @@
             ])}
             ${renderMobileTodayProjActiveChipsHtml(activeProjects, todayProjFilterSet)}
             <div class="sbm-list">
-              ${filteredTodayDocs.length
-                ? filteredTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr)).join('')
+              ${sortedTodayDocs.length
+                ? sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null })).join('')
                 : (todayProjFilterSet.size > 0 && todayDocs.length > 0
                   ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
                   : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`)}
@@ -1782,6 +1795,18 @@
         if (pid) set.delete(pid);
         saveTodayProjFilterSet(set);
         renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-m-tpf-color]').forEach((inp) => {
+      inp.addEventListener('click', (e) => e.stopPropagation());
+      inp.addEventListener('change', (e) => {
+        e.stopPropagation();
+        const pid = inp.dataset.mTpfColor;
+        const color = inp.value;
+        if (!pid || !color) return;
+        Store.updateParaEntity(pid, { color });
+        renderMobileShell();
+        global.BrainParaDashboard?.renderAll?.();
       });
     });
     shell.querySelectorAll('[data-m-tpf-chk]').forEach((chk) => {

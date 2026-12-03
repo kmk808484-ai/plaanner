@@ -1715,11 +1715,13 @@
 
       const now = new Date();
       const nowMin = now.getHours() * 60 + now.getMinutes();
-      const hourH = 34; // compact 34px/hour for dashboard widget
+      const hourW = 72; // horizontal 72px/hour for crisp time progression (left -> right)
       const startHour = 0;
       const endHour = 24;
       const totalHours = endHour - startHour;
-      const nowTop = ((nowMin - startHour * 60) / 60) * hourH;
+      const totalWidth = totalHours * hourW;
+      const nowLeft = ((nowMin - startHour * 60) / 60) * hourW;
+      const laneH = 44;
 
       const dateTitle = isMonth
         ? `${widgetDate.getFullYear()}년 ${widgetDate.getMonth() + 1}월`
@@ -1758,6 +1760,26 @@
           </div>
         `;
       } else {
+        // Pack overlapping timed events into non-overlapping horizontal sub-lanes per day
+        const packDayLanes = (list) => {
+          const laneEnds = [];
+          const placed = list.map((ev) => {
+            const s = Math.max(startHour * 60, ev.startMin);
+            const e = Math.min(endHour * 60, Math.max(s + 15, ev.endMin));
+            let lane = laneEnds.findIndex((endM) => endM <= s);
+            if (lane < 0) {
+              lane = laneEnds.length;
+              laneEnds.push(e);
+            } else {
+              laneEnds[lane] = e;
+            }
+            return { ev, lane, clampedStart: s, clampedEnd: e };
+          });
+          return { placed, laneCount: Math.max(1, laneEnds.length) };
+        };
+
+        const hasTodayInView = days.some((d) => ymdFromDate(d) === todayYmd);
+
         bodyHtml = `
           ${(allDayEvs.length > 0 || extraTodayChips.length > 0) ? `
             <div class="gcal-w-allday">
@@ -1768,69 +1790,73 @@
                     ${ev.kind === 'doc' ? `draggable="true" data-gw-drag-doc="${esc(ev.doc.id)}"` : ''}
                     data-gw-ev="${esc(ev.id)}"
                     style="background:${esc(ev.color)};"
-                    title="${esc(ev.title)} — 아래 시간표로 드래그하여 시간 배치">${esc(ev.title)}</button>
+                    title="${esc(ev.title)} — 아래 타임라인으로 드래그하여 시간 배치">${esc(ev.title)}</button>
                 `).join('')}
                 ${extraTodayChips.map((d) => `
                   <button type="button" class="gcal-w-ad-chip is-today-task"
                     draggable="true"
                     data-gw-drag-doc="${esc(d.id)}"
                     data-gw-ev="doc:${esc(d.id)}"
-                    title="${esc(d.name.replace(/\.md$/i, ''))} — 아래 시간표로 드래그하여 시간 배치">📌 ${esc(d.name.replace(/\.md$/i, ''))}</button>
+                    title="${esc(d.name.replace(/\.md$/i, ''))} — 아래 타임라인으로 드래그하여 시간 배치">📌 ${esc(d.name.replace(/\.md$/i, ''))}</button>
                 `).join('')}
               </div>
             </div>
           ` : ''}
 
-          ${numDays > 1 ? `
-            <div class="gcal-w-colheads-bar">
-              <div class="gcal-w-gutter"></div>
-              <div class="gcal-w-cols" style="grid-template-columns:repeat(${days.length}, minmax(0, 1fr));">
-                ${days.map((d) => {
-                  const isToday = ymdFromDate(d) === todayYmd;
-                  return `<div class="gcal-w-colhead${isToday ? ' is-today' : ''}">${d.getDate()} (${DAY_KO[d.getDay()]})</div>`;
-                }).join('')}
+          <div class="gcal-wh-scroll" id="gcal-w-scroll">
+            <div class="gcal-wh-canvas" style="width:${totalWidth + 74}px;">
+              <div class="gcal-wh-axis-row">
+                <div class="gcal-wh-corner">날짜 \ 시간</div>
+                <div class="gcal-wh-hours" style="width:${totalWidth}px;">
+                  ${Array.from({ length: totalHours }, (_, i) => {
+                    const h = startHour + i;
+                    const isCurH = hasTodayInView && now.getHours() === h;
+                    return `<div class="gcal-wh-hlabel${isCurH ? ' is-now-hour' : ''}" style="width:${hourW}px;">${String(h).padStart(2, '0')}:00</div>`;
+                  }).join('')}
+                  ${hasTodayInView && nowLeft >= 0 && nowLeft <= totalWidth ? `<div class="gcal-wh-axis-now" style="left:${nowLeft}px;" title="현재 시각 ${minutesToHHMM(nowMin)}"><span>${minutesToHHMM(nowMin)}</span></div>` : ''}
+                </div>
               </div>
-            </div>
-          ` : ''}
 
-          <div class="gcal-w-timeline-scroll" id="gcal-w-scroll">
-            <div class="gcal-w-timeline" style="height:${totalHours * hourH}px;">
-              <div class="gcal-w-gutter">
-                ${Array.from({ length: totalHours }, (_, i) => {
-                  const h = startHour + i;
-                  return `<div class="gcal-w-hlabel" style="height:${hourH}px;">${String(h).padStart(2, '0')}:00</div>`;
-                }).join('')}
-              </div>
-              <div class="gcal-w-cols" style="grid-template-columns:repeat(${days.length}, minmax(0, 1fr));">
+              <div class="gcal-wh-rows">
                 ${days.map((d) => {
                   const dYmd = ymdFromDate(d);
                   const isToday = dYmd === todayYmd;
                   const dTimed = timedEvs.filter((ev) => ev.startYmd === dYmd).sort((a, b) => a.startMin - b.startMin);
+                  const { placed, laneCount } = packDayLanes(dTimed);
+                  const minLanes = numDays === 1 ? Math.max(2, laneCount) : laneCount;
+                  const rowH = minLanes * laneH + 12;
                   return `
-                    <div class="gcal-w-col${isToday ? ' is-today' : ''}">
-                      ${Array.from({ length: totalHours }, (_, i) => `<div class="gcal-w-hcell" style="height:${hourH}px;" data-gw-add-date="${dYmd}" data-gw-add-hour="${startHour + i}"></div>`).join('')}
-                      ${dTimed.map((ev) => {
-                        const clampedStart = Math.max(startHour * 60, ev.startMin);
-                        const clampedEnd = Math.min(endHour * 60, Math.max(clampedStart + 15, ev.endMin));
-                        const top = ((clampedStart - startHour * 60) / 60) * hourH;
-                        const hPx = Math.max(20, ((clampedEnd - clampedStart) / 60) * hourH - 2);
-                        const sH = minutesToHHMM(ev.startMin);
-                        const eH = minutesToHHMM(ev.endMin);
-                        return `
-                          <div class="gcal-w-block${ev.completed ? ' is-done' : ''}"
-                            ${ev.kind === 'doc' ? `draggable="true" data-gw-drag-doc="${esc(ev.doc.id)}"` : ''}
-                            data-gw-ev="${esc(ev.id)}"
-                            data-start-min="${ev.startMin}"
-                            data-end-min="${ev.endMin}"
-                            style="top:${top}px; height:${hPx}px; background:${esc(ev.color)};"
-                            title="${esc(ev.title)} (${sH}–${eH}) — 드래그 이동 · 하단 경계 드래그로 시간 길이 조절">
-                            <span class="gcal-w-btime">${sH}–${eH}</span>
-                            <span class="gcal-w-btitle">${esc(ev.title)}</span>
-                            ${ev.kind === 'doc' ? `<div class="gcal-w-resize-handle" data-gw-resize-doc="${esc(ev.doc.id)}" title="아래·위로 드래그해 시간 블록 길이 조절"></div>` : ''}
-                          </div>
-                        `;
-                      }).join('')}
-                      ${isToday && nowTop >= 0 && nowTop <= totalHours * hourH ? `<div class="gcal-now-line" style="top:${nowTop}px;"><span class="gcal-now-dot"></span></div>` : ''}
+                    <div class="gcal-wh-day-row${isToday ? ' is-today' : ''}" style="height:${rowH}px;">
+                      <div class="gcal-wh-day-lbl${isToday ? ' is-today' : ''}">
+                        <span class="gcal-wh-day-num">${d.getMonth() + 1}/${d.getDate()}</span>
+                        <span class="gcal-wh-day-dow">${DAY_KO[d.getDay()]}${isToday ? ' · 오늘' : ''}</span>
+                      </div>
+                      <div class="gcal-wh-track" style="width:${totalWidth}px; height:${rowH}px;">
+                        <div class="gcal-wh-cells">
+                          ${Array.from({ length: totalHours }, (_, i) => `<div class="gcal-wh-hcell gcal-w-hcell" style="width:${hourW}px;" data-gw-add-date="${dYmd}" data-gw-add-hour="${startHour + i}"></div>`).join('')}
+                        </div>
+                        ${placed.map(({ ev, lane, clampedStart, clampedEnd }) => {
+                          const leftPx = ((clampedStart - startHour * 60) / 60) * hourW;
+                          const wPx = Math.max(32, ((clampedEnd - clampedStart) / 60) * hourW - 2);
+                          const topPx = 6 + lane * laneH;
+                          const sH = minutesToHHMM(ev.startMin);
+                          const eH = minutesToHHMM(ev.endMin);
+                          return `
+                            <div class="gcal-w-block gcal-wh-block${ev.completed ? ' is-done' : ''}"
+                              ${ev.kind === 'doc' ? `draggable="true" data-gw-drag-doc="${esc(ev.doc.id)}"` : ''}
+                              data-gw-ev="${esc(ev.id)}"
+                              data-start-min="${ev.startMin}"
+                              data-end-min="${ev.endMin}"
+                              style="left:${leftPx}px; width:${wPx}px; top:${topPx}px; height:${laneH - 6}px; background:${esc(ev.color)};"
+                              title="${esc(ev.title)} (${sH}–${eH}) — 드래그 이동 · 오른쪽 경계 드래그로 시간 길이 조절">
+                              <span class="gcal-w-btime">${sH}–${eH}</span>
+                              <span class="gcal-w-btitle">${esc(ev.title)}</span>
+                              ${ev.kind === 'doc' ? `<div class="gcal-w-resize-handle gcal-wh-resize-handle" data-gw-resize-doc="${esc(ev.doc.id)}" title="좌우로 드래그해 시간 블록 길이 조절"></div>` : ''}
+                            </div>
+                          `;
+                        }).join('')}
+                        ${isToday && nowLeft >= 0 && nowLeft <= totalWidth ? `<div class="gcal-wh-now-line" style="left:${nowLeft}px;"><span class="gcal-wh-now-dot"></span></div>` : ''}
+                      </div>
                     </div>
                   `;
                 }).join('')}
@@ -1863,15 +1889,22 @@
 
           <div class="gcal-w-foot">
             <span>오늘 시간 일정 <b>${timedEvs.filter((e) => e.startYmd === todayYmd).length}건</b> · 종일 <b>${allDayEvs.length}건</b></span>
-            <span class="sb-muted-sm">할일 드래그 → 시간 배치 · 블록 하단 드래그 → 길이 조절</span>
+            <span class="sb-muted-sm">← 가로 스크롤 · 할일 드래그 → 시간 배치 · 우측 경계 드래그 → 길이 조절</span>
           </div>
         </div>
       `;
 
       const sc = container.querySelector('#gcal-w-scroll');
       if (sc) {
-        const focusHour = Math.max(0, Math.min(totalHours - 5, now.getHours() - 1));
-        sc.scrollTop = focusHour * hourH;
+        const focusPx = Math.max(0, nowLeft - hourW * 1.5);
+        sc.scrollLeft = focusPx;
+        // Allow smooth vertical mouse wheel to pan horizontally when there is no vertical overflow
+        sc.addEventListener('wheel', (e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && sc.scrollHeight <= sc.clientHeight + 2) {
+            e.preventDefault();
+            sc.scrollLeft += e.deltaY;
+          }
+        }, { passive: false });
       }
 
       let suppressWidgetClick = false;
@@ -1952,7 +1985,7 @@
           const dropDate = cell.dataset.gwAddDate;
           const dropHour = Number(cell.dataset.gwAddHour || 9);
           const rect = cell.getBoundingClientRect();
-          const halfSnap = (e.clientY - rect.top) >= rect.height / 2 ? 30 : 0;
+          const halfSnap = (e.clientX - rect.left) >= rect.width / 2 ? 30 : 0;
           const newStartMin = Math.min(23 * 60 + 30, dropHour * 60 + halfSnap);
           const oldStartM = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
           const oldEndM = parseHHMMToMinutes(doc.endTime || '');
@@ -1994,7 +2027,7 @@
         });
       });
 
-      // Bottom-edge drag resize on widget time blocks (15-min snap)
+      // Right-edge horizontal drag resize on widget time blocks (15-min snap)
       container.querySelectorAll('[data-gw-resize-doc]').forEach((handle) => {
         handle.addEventListener('mousedown', (e) => {
           e.preventDefault();
@@ -2006,7 +2039,7 @@
 
           const startMin = Number(blockEl.dataset.startMin || 0);
           const origEndMin = Number(blockEl.dataset.endMin || (startMin + 60));
-          const startY = e.clientY;
+          const startX = e.clientX;
           let latestEndMin = origEndMin;
           const timeLbl = blockEl.querySelector('.gcal-w-btime');
           const prevDrag = blockEl.getAttribute('draggable');
@@ -2014,11 +2047,11 @@
           blockEl.classList.add('is-resizing');
 
           const onMove = (mv) => {
-            const deltaPx = mv.clientY - startY;
-            const deltaQuarters = Math.round((deltaPx / hourH) * 4);
+            const deltaPx = mv.clientX - startX;
+            const deltaQuarters = Math.round((deltaPx / hourW) * 4);
             latestEndMin = Math.max(startMin + 15, Math.min(24 * 60, origEndMin + deltaQuarters * 15));
-            const newH = Math.max(18, ((latestEndMin - startMin) / 60) * hourH - 2);
-            blockEl.style.height = `${newH}px`;
+            const newW = Math.max(28, ((latestEndMin - startMin) / 60) * hourW - 2);
+            blockEl.style.width = `${newW}px`;
             if (timeLbl) {
               const eH = latestEndMin >= 24 * 60 ? '24:00' : minutesToHHMM(latestEndMin);
               timeLbl.textContent = `${minutesToHHMM(startMin)}–${eH}`;

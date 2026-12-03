@@ -554,6 +554,7 @@
       let popBodyHtml = '';
       if (showTodayProjFilterPop) {
         const tree = buildTodayProjTreeData(todayDocs);
+        const rootIdxMap = new Map(tree.roots.map((r, i) => [r.id, i]));
         const renderBranch = (proj, level) => {
           const kids = tree.childrenMap.get(proj.id) || [];
           const hasKids = kids.length > 0;
@@ -564,6 +565,9 @@
           const code = Store.getParaCode(proj);
           const cnt = hasKids ? (tree.subtreeCountMap.get(proj.id) || 0) : (tree.directCountMap.get(proj.id) || 0);
           const padLeft = Math.max(0, (level - 1) * 14);
+          const l1Color = level === 1
+            ? (global.BrainViewEngine?.getL1ProjectColor?.(proj, rootIdxMap.get(proj.id) ?? -1) || '#4f46e5')
+            : '';
           const rowHtml = `
             <div class="sb-tpf-row sb-tpf-lv${Math.min(level, 3)}${isChecked ? ' is-selected' : ''}" style="padding-left:${padLeft}px;">
               ${hasKids
@@ -571,10 +575,11 @@
                 : `<span class="sb-tpf-exp-spacer">${level > 1 ? '↳' : ''}</span>`}
               <label class="sb-tpf-lbl">
                 <input type="checkbox" data-tpf-chk="${esc(proj.id)}" data-tpf-level="${level}"${isChecked ? ' checked' : ''}${someDescChecked ? ' data-tpf-indet="1"' : ''}>
-                <span class="sb-tpf-lv-tag">L${level}</span>
+                <span class="sb-tpf-lv-tag"${level === 1 ? ` style="background:${esc(l1Color)}22; color:${esc(l1Color)};"` : ''}>L${level}</span>
                 <span class="sb-tpf-name" title="${esc(code ? `${code} ${proj.name}` : proj.name)}">${esc(proj.name)}</span>
                 ${cnt > 0 ? `<span class="sb-tpf-cnt">${cnt}</span>` : ''}
               </label>
+              ${level === 1 ? `<input type="color" class="sb-tpf-color-inp" data-tpf-color="${esc(proj.id)}" value="${esc(l1Color)}" title="이 L1 프로젝트 오늘 할일 컬러 변경">` : ''}
             </div>
           `;
           if (!hasKids || isCollapsed) return rowHtml;
@@ -904,6 +909,10 @@
       $('pem-type').value = pType;
       $('pem-name').value = entity?.name || '';
       $('pem-summary').value = entity?.summary || '';
+      const aiVisSel = $('pem-ai-visibility');
+      if (aiVisSel) {
+        aiVisSel.value = Store.getParaAiVisibility ? Store.getParaAiVisibility(entity) : (entity?.aiVisibility || 'open');
+      }
 
       const projFields = $('pem-project-fields');
       if (projFields) projFields.style.display = pType === 'project' ? 'grid' : 'none';
@@ -948,6 +957,11 @@
           ppSel.innerHTML = `<option value="">최상위 프로젝트 (Lv.1)</option>` +
             projs.map((p) => `<option value="${esc(p.id)}"${entity?.parentProjectId === p.id ? ' selected' : ''}>Lv.${Store.getProjectLevel(p.id)} · ${esc(Store.getParaCode(p))} ${esc(p.name)}</option>`).join('');
         }
+        const colorInp = $('pem-color');
+        if (colorInp) {
+          const defColor = global.BrainViewEngine?.getL1ProjectColor?.(entity || { id: 'new' }) || '#4f46e5';
+          colorInp.value = (entity?.color && /^#[0-9a-f]{6}$/i.test(entity.color)) ? entity.color : defColor;
+        }
       }
 
       const reqBtn = $('pem-open-req-btn');
@@ -977,6 +991,12 @@
 
       $('pem-progress')?.addEventListener('input', (e) => {
         if ($('pem-progress-val')) $('pem-progress-val').textContent = `${e.target.value}%`;
+      });
+      modal.querySelectorAll('[data-pem-swatch]').forEach((sw) => {
+        sw.addEventListener('click', () => {
+          const c = sw.dataset.pemSwatch;
+          if (c && $('pem-color')) $('pem-color').value = c;
+        });
       });
       $('pem-sameday')?.addEventListener('change', (e) => {
         if (e.target.checked && $('pem-due')) {
@@ -1028,19 +1048,21 @@
         const pType = $('pem-type').value || 'project';
         const name = $('pem-name').value.trim();
         const summary = $('pem-summary').value.trim();
+        const aiVisibility = $('pem-ai-visibility')?.value || 'open';
         if (!name) {
           $('pem-name').focus();
           return;
         }
         Store.saveStateForUndo();
         if (id) {
-          const patch = { name, summary };
+          const patch = { name, summary, aiVisibility };
           if (pType === 'project') {
             patch.dueDate = $('pem-due').value.trim();
             patch.status = $('pem-status').value || 'active';
             patch.progress = Number($('pem-progress').value || 0);
             patch.lifeGoalId = $('pem-life-goal')?.value || '';
             patch.projectCategory = $('pem-category')?.value || '';
+            patch.color = $('pem-color')?.value || '';
             if (patch.status === 'completed') {
               patch.archived = true;
               patch.progress = 100;
@@ -1050,18 +1072,21 @@
           if (pType === 'project') {
             Store.setProjectParent(id, $('pem-parent-proj')?.value || '');
           }
+          global.BrainManagerAI?.syncIndexDoc?.();
           hooks.showToast(`"${name}" 수정되었습니다.`);
         } else {
           const created = Store.declareParaEntity({
             paraType: pType,
             name,
             summary,
+            aiVisibility,
             archived: pType === 'archive',
             dueDate: pType === 'project' ? $('pem-due').value.trim() : '',
             status: pType === 'project' ? ($('pem-status').value || 'active') : '',
             progress: pType === 'project' ? Number($('pem-progress').value || 0) : 0,
             lifeGoalId: pType === 'project' ? ($('pem-life-goal')?.value || '') : '',
-            parentProjectId: pType === 'project' ? ($('pem-parent-proj')?.value || '') : ''
+            parentProjectId: pType === 'project' ? ($('pem-parent-proj')?.value || '') : '',
+            color: pType === 'project' ? ($('pem-color')?.value || '') : ''
           });
           if (created && pType === 'project') {
             const catVal = $('pem-category')?.value || '';
@@ -1375,6 +1400,18 @@
         `<button type="button" class="sb-nav-item${activeView === 'stats' ? ' active' : ''}" data-pnav="stats">` +
         `  <span class="sb-nav-ico">${svg('chart', 16)}</span>` +
         `  <span class="sb-nav-lbl">관심도 통계</span>` +
+        `</button>` +
+        `<button type="button" class="sb-nav-item${activeView === 'security' ? ' active' : ''}" data-pnav="security">` +
+        `  <span class="sb-nav-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>` +
+        `  <span class="sb-nav-lbl">보안</span>` +
+        (() => {
+          const restrictedCnt = [
+            ...Store.getParaEntities('project', { onlyActive: true }),
+            ...Store.getParaEntities('area', { onlyActive: true }),
+            ...Store.getParaEntities('resource', { onlyActive: true })
+          ].filter((e) => (Store.getParaAiVisibility ? Store.getParaAiVisibility(e) : (e.aiVisibility || 'open')) !== 'open').length;
+          return restrictedCnt > 0 ? `<span class="sb-nav-badge subtle" title="AI 노출 제한(제목만/비공개) 항목 수">${restrictedCnt}</span>` : '';
+        })() +
         `</button>` +
         `<button type="button" class="sb-nav-item${activeView === 'history' ? ' active' : ''}" data-pnav="history">` +
         `  <span class="sb-nav-ico">${svg('clock', 16)}</span>` +
@@ -2477,6 +2514,18 @@
           const pid = btn.dataset.tpfRemoveChip;
           if (pid) todayProjFilterIds.delete(pid);
           saveTodayProjFilterIds();
+          renderAll();
+        });
+      });
+      canvas.querySelectorAll('[data-tpf-color]').forEach((inp) => {
+        inp.addEventListener('click', (e) => e.stopPropagation());
+        inp.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const pid = inp.dataset.tpfColor;
+          const color = inp.value;
+          if (!pid || !color) return;
+          Store.updateParaEntity(pid, { color });
+          hooks.saveAndRender();
           renderAll();
         });
       });
@@ -3957,18 +4006,29 @@
         }
         return;
       }
-      const maxShown = todayProjFilterIds.size > 0 ? 50 : 12;
-      container.innerHTML = dedupedTodayDocs.slice(0, maxShown).map((doc) => {
+      const sortedPack = global.BrainViewEngine?.sortTodayDocsByL1
+        ? global.BrainViewEngine.sortTodayDocsByL1(dedupedTodayDocs, getActiveProjects())
+        : { sortedDocs: dedupedTodayDocs, l1MetaByDocId: new Map() };
+      const sortedTodayDocs = sortedPack.sortedDocs || dedupedTodayDocs;
+      const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
+
+      const maxShown = todayProjFilterIds.size > 0 ? 50 : 20;
+      container.innerHTML = sortedTodayDocs.slice(0, maxShown).map((doc) => {
         const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, todayTaskMetaOpts);
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
         const isCompact = !metaHtml && !hierHtml;
+        const l1Meta = l1MetaByDocId.get(doc.id) || null;
+        const rowStyle = l1Meta?.l1Color
+          ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:4px solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} 7%, var(--bg-surface, transparent));"`
+          : '';
         return `
-          <div class="sb-today-sub-row${isCompact ? ' is-compact-row' : ''}${hierHtml ? ' has-hier' : ''}" draggable="true" data-tdoc="${esc(doc.id)}" title="클릭하여 카드 속성 보기 · 드래그하여 구글 캘린더 배치">
+          <div class="sb-today-sub-row${isCompact ? ' is-compact-row' : ''}${hierHtml ? ' has-hier' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-tdoc="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭하여 카드 속성 보기 · 드래그하여 구글 캘린더 배치">
             <div class="sb-today-sub-headrow">
               <button type="button" class="sb-checkbox-box sb-checkbox-xs${doc.completed ? ' is-checked' : ''}" data-tact="complete" title="완료 처리">${doc.completed ? svg('check', 10) : ''}</button>
               <div class="sb-today-sub-main" data-tact="open">
                 <div class="sb-today-sub-top">
+                  ${l1Meta?.l1Color ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
                   <span class="sb-today-sub-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
                   ${todayTaskMetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
@@ -5933,6 +5993,280 @@
       });
     }
 
+    let securityFilterTab = 'all'; // 'all' | 'project' | 'area' | 'resource'
+    let securitySearchQuery = '';
+
+    function renderSecurityView(canvas) {
+      const cfg = global.AIGuard?.loadConfig ? global.AIGuard.loadConfig() : { egressEnabled: true, strictMode: false, localOnlyMode: false };
+      const allProjects = Store.getParaEntities('project', { onlyActive: true });
+      const allAreas = Store.getParaEntities('area', { onlyActive: true });
+      const allResources = Store.getParaEntities('resource', { onlyActive: true });
+
+      const orderedProjs = global.BrainViewEngine?.buildOrderedProjects
+        ? global.BrainViewEngine.buildOrderedProjects(allProjects)
+        : { out: allProjects.map((proj) => ({ proj, level: 1 })), childrenMap: new Map() };
+      const projChildrenMap = orderedProjs.childrenMap || new Map();
+      const collectProjDesc = (pid, acc = []) => {
+        (projChildrenMap.get(pid) || []).forEach((k) => {
+          if (acc.includes(k.id)) return;
+          acc.push(k.id);
+          collectProjDesc(k.id, acc);
+        });
+        return acc;
+      };
+
+      const allEntities = [
+        ...orderedProjs.out.map(({ proj, level }) => ({ ent: proj, kind: 'project', level, descIds: collectProjDesc(proj.id, []) })),
+        ...allAreas.map((ent) => ({ ent, kind: 'area', level: 1, descIds: [] })),
+        ...allResources.map((ent) => ({ ent, kind: 'resource', level: 1, descIds: [] }))
+      ];
+
+      const getOwnVis = (ent) => (Store.getParaAiVisibility ? Store.getParaAiVisibility(ent) : (ent?.aiVisibility || 'open'));
+      const getEffVis = (ent) => (Store.getEffectiveParaAiVisibility ? Store.getEffectiveParaAiVisibility(ent) : { visibility: getOwnVis(ent), inheritedFrom: null });
+
+      let cntOpen = 0;
+      let cntTitle = 0;
+      let cntHidden = 0;
+      allEntities.forEach(({ ent }) => {
+        const v = getEffVis(ent).visibility;
+        if (v === 'hidden') cntHidden += 1;
+        else if (v === 'title-only') cntTitle += 1;
+        else cntOpen += 1;
+      });
+
+      const q = securitySearchQuery.trim().toLowerCase();
+      const matchesFilter = (item) => {
+        if (securityFilterTab !== 'all' && item.kind !== securityFilterTab) return false;
+        if (!q) return true;
+        return String(item.ent?.name || '').toLowerCase().includes(q)
+          || String(Store.getParaCode(item.ent) || '').toLowerCase().includes(q);
+      };
+
+      const filteredProjects = allEntities.filter((x) => x.kind === 'project' && matchesFilter(x));
+      const filteredAreas = allEntities.filter((x) => x.kind === 'area' && matchesFilter(x));
+      const filteredResources = allEntities.filter((x) => x.kind === 'resource' && matchesFilter(x));
+      const filteredAll = [...filteredProjects, ...filteredAreas, ...filteredResources];
+
+      const renderRow = (item) => {
+        const { ent, kind, level, descIds } = item;
+        const ownVis = getOwnVis(ent);
+        const eff = getEffVis(ent);
+        const rels = Store.getRelationsForNode(ent.id);
+        const linkedCnt = (rels.docs || []).length;
+        const code = Store.getParaCode(ent);
+        const padLeft = kind === 'project' ? Math.max(0, (level - 1) * 18) : 0;
+        const kindBadge = kind === 'project'
+          ? `<span class="sb-sec-lv-badge is-lv${Math.min(level, 3)}">L${level}</span>`
+          : (kind === 'area' ? `<span class="sb-sec-kind-badge is-area">영역</span>` : `<span class="sb-sec-kind-badge is-res">자료</span>`);
+        const inheritNote = (eff.inheritedFrom && eff.visibility !== ownVis)
+          ? `<span class="sb-sec-inherit-pill" title="상위 프로젝트의 더 엄격한 설정이 자동 상속됩니다">↳ 상위 "${esc(eff.inheritedFrom.name)}" ${eff.visibility === 'hidden' ? '비공개' : '제목만'} 상속</span>`
+          : '';
+        return `
+          <div class="sb-sec-row is-vis-${esc(eff.visibility)}" data-sec-row="${esc(ent.id)}">
+            <div class="sb-sec-row-info" style="padding-left:${padLeft}px;">
+              ${kind === 'project' && level > 1 ? `<span class="sb-sec-branch">↳</span>` : ''}
+              ${kindBadge}
+              <div class="sb-sec-name-wrap">
+                <div class="sb-sec-name-line">
+                  <strong class="sb-sec-name">${esc(ent.name)}</strong>
+                  ${code ? `<span class="sb-sec-code">${esc(code)}</span>` : ''}
+                  <span class="sb-sec-card-cnt">카드 ${linkedCnt}개</span>
+                </div>
+                ${inheritNote}
+              </div>
+            </div>
+            <div class="sb-sec-row-acts">
+              <div class="sb-sec-seg" role="group" aria-label="AI 공개 범위">
+                <button type="button" class="sb-sec-seg-btn is-open${ownVis === 'open' ? ' active' : ''}" data-sec-set="${esc(ent.id)}::open" title="제목 + 본문 + 다음행동 모두 AI에 공개">🟢 전체 공개</button>
+                <button type="button" class="sb-sec-seg-btn is-title${ownVis === 'title-only' ? ' active' : ''}" data-sec-set="${esc(ent.id)}::title-only" title="본문은 숨기고 제목·일정·상태만 공개">🟡 제목만</button>
+                <button type="button" class="sb-sec-seg-btn is-hidden${ownVis === 'hidden' ? ' active' : ''}" data-sec-set="${esc(ent.id)}::hidden" title="AI비서 인덱스·컨텍스트·전송에서 완전 차단">🔒 비공개</button>
+              </div>
+              ${descIds.length > 0 ? `<button type="button" class="sb-sec-mini-btn" data-sec-cascade="${esc(ent.id)}" title="현재 설정(${ownVis === 'open' ? '전체 공개' : (ownVis === 'title-only' ? '제목만' : '비공개')})을 하위 프로젝트 ${descIds.length}개에 일괄 적용">하위 일괄(${descIds.length})</button>` : ''}
+              <button type="button" class="sb-sec-mini-btn" data-sec-edit="${esc(ent.id)}" title="상세 속성 편집">⚙️ 속성</button>
+            </div>
+          </div>
+        `;
+      };
+
+      const renderSection = (title, icon, list) => {
+        if (list.length === 0) return '';
+        return `
+          <div class="sb-card sb-sec-group-card">
+            <div class="sb-sec-group-head">
+              <h3>${icon} ${title} <span class="sb-muted-sm">(${list.length}개)</span></h3>
+            </div>
+            <div class="sb-sec-list">
+              ${list.map(renderRow).join('')}
+            </div>
+          </div>
+        `;
+      };
+
+      canvas.innerHTML = `
+        <div class="sb-page-head">
+          <div>
+            <div class="sb-eyebrow">AI SECURITY & EXPOSURE</div>
+            <h1 class="sb-page-title">🛡️ 보안 · AI 노출 범위 관리</h1>
+            <p class="sb-page-sub">프로젝트 · 영역 · 자료별로 AI비서에게 공개할 정보 범위(전체 공개 / 제목만 / 완전 비공개)를 한눈에 설정합니다.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="sb-btn-subtle" id="sb-sec-open-advanced">⚙️ 고급 보안 설정 (가명화·전송기록)</button>
+          </div>
+        </div>
+
+        <div class="sb-sec-kpi-grid">
+          <div class="sb-sec-kpi">
+            <span class="sb-sec-kpi-lbl">전체 PARA 항목</span>
+            <strong class="sb-sec-kpi-val">${allEntities.length}</strong>
+          </div>
+          <div class="sb-sec-kpi is-open">
+            <span class="sb-sec-kpi-lbl">🟢 전체 공개 (제목+본문)</span>
+            <strong class="sb-sec-kpi-val">${cntOpen}</strong>
+          </div>
+          <div class="sb-sec-kpi is-title">
+            <span class="sb-sec-kpi-lbl">🟡 제목·메타만 공개</span>
+            <strong class="sb-sec-kpi-val">${cntTitle}</strong>
+          </div>
+          <div class="sb-sec-kpi is-hidden">
+            <span class="sb-sec-kpi-lbl">🔒 AI 완전 비공개</span>
+            <strong class="sb-sec-kpi-val">${cntHidden}</strong>
+          </div>
+        </div>
+
+        <div class="sb-card sb-sec-global-card">
+          <div class="sb-sec-global-grid">
+            <label class="sb-sec-switch-box">
+              <input type="checkbox" id="sb-sec-egress-on"${cfg.egressEnabled !== false ? ' checked' : ''}>
+              <div>
+                <strong>🤖 AI 전송 허용</strong>
+                <div class="sb-muted-sm">끄면 AI비서 호출이 즉시 차단됩니다.</div>
+              </div>
+            </label>
+            <label class="sb-sec-switch-box">
+              <input type="checkbox" id="sb-sec-strict-mode"${cfg.strictMode ? ' checked' : ''}>
+              <div>
+                <strong>🛡️ 엄격 보안 모드</strong>
+                <div class="sb-muted-sm">켜면 매 전송 전 확인창·가명 치환·미확인 제공자 제목만 제한이 작동합니다.</div>
+              </div>
+            </label>
+            <label class="sb-sec-switch-box">
+              <input type="checkbox" id="sb-sec-local-only"${cfg.localOnlyMode ? ' checked' : ''}>
+              <div>
+                <strong>🔒 로컬 전용 모드</strong>
+                <div class="sb-muted-sm">켜면 클라우드 AI·Drive·캘린더 외부 전송을 모두 차단합니다.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="sb-sec-toolbar">
+          <div class="sb-home-inbox-tabs" style="margin:0;">
+            <button type="button" class="sb-hi-tab${securityFilterTab === 'all' ? ' active' : ''}" data-sec-tab="all">전체 <span>${allEntities.length}</span></button>
+            <button type="button" class="sb-hi-tab${securityFilterTab === 'project' ? ' active' : ''}" data-sec-tab="project">🚀 프로젝트 <span>${allProjects.length}</span></button>
+            <button type="button" class="sb-hi-tab${securityFilterTab === 'area' ? ' active' : ''}" data-sec-tab="area">🧭 영역 <span>${allAreas.length}</span></button>
+            <button type="button" class="sb-hi-tab${securityFilterTab === 'resource' ? ' active' : ''}" data-sec-tab="resource">📚 자료 <span>${allResources.length}</span></button>
+          </div>
+          <div class="sb-sec-toolbar-right">
+            <input type="search" id="sb-sec-search" class="sb-inline-input" style="max-width:210px;" value="${esc(securitySearchQuery)}" placeholder="이름·코드 검색...">
+            <button type="button" class="sb-sec-mini-btn" data-sec-bulk="open" title="현재 필터 목록 전체 공개로 변경">🟢 일괄 공개</button>
+            <button type="button" class="sb-sec-mini-btn" data-sec-bulk="title-only" title="현재 필터 목록 제목만으로 변경">🟡 일괄 제목만</button>
+            <button type="button" class="sb-sec-mini-btn" data-sec-bulk="hidden" title="현재 필터 목록 비공개로 변경">🔒 일괄 비공개</button>
+          </div>
+        </div>
+
+        ${filteredAll.length === 0 ? `
+          <div class="sb-card"><div class="sb-today-sub-empty" style="padding:16px; text-align:center;">표시할 프로젝트·영역·자료 항목이 없습니다.</div></div>
+        ` : `
+          ${renderSection('프로젝트 (L1 → 하위 계층)', '🚀', filteredProjects)}
+          ${renderSection('영역 (Areas)', '🧭', filteredAreas)}
+          ${renderSection('자료 (Resources)', '📚', filteredResources)}
+        `}
+      `;
+
+      $('sb-sec-open-advanced')?.addEventListener('click', () => {
+        global.AIGuard?.openSettingsModal?.({ onClose: () => renderAll() });
+      });
+      $('sb-sec-egress-on')?.addEventListener('change', (e) => {
+        global.AIGuard?.saveConfig?.({ egressEnabled: Boolean(e.target.checked) });
+        hooks.showToast(e.target.checked ? '🤖 AI 전송이 허용되었습니다.' : '⛔ AI 전송이 차단되었습니다.');
+      });
+      $('sb-sec-strict-mode')?.addEventListener('change', (e) => {
+        global.AIGuard?.saveConfig?.({ strictMode: Boolean(e.target.checked) });
+        hooks.showToast(e.target.checked ? '🛡️ 엄격 보안 모드가 켜졌습니다.' : '⚡ 엄격 보안 모드가 해제되었습니다.');
+      });
+      $('sb-sec-local-only')?.addEventListener('change', (e) => {
+        global.AIGuard?.saveConfig?.({ localOnlyMode: Boolean(e.target.checked) });
+        hooks.showToast(e.target.checked ? '🔒 로컬 전용 모드가 켜졌습니다.' : '🌐 로컬 전용 모드가 해제되었습니다.');
+      });
+      canvas.querySelectorAll('[data-sec-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          securityFilterTab = btn.dataset.secTab || 'all';
+          renderSecurityView(canvas);
+        });
+      });
+      $('sb-sec-search')?.addEventListener('input', (e) => {
+        securitySearchQuery = e.target.value || '';
+        renderSecurityView(canvas);
+        const inp = $('sb-sec-search');
+        if (inp) {
+          inp.focus();
+          const len = inp.value.length;
+          inp.setSelectionRange(len, len);
+        }
+      });
+
+      const visLabelMap = { open: '🟢 전체 공개', 'title-only': '🟡 제목만 공개', hidden: '🔒 완전 비공개' };
+      canvas.querySelectorAll('[data-sec-set]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [entId, nextVis] = String(btn.dataset.secSet || '').split('::');
+          if (!entId || !nextVis) return;
+          Store.updateParaEntity(entId, { aiVisibility: nextVis });
+          global.BrainManagerAI?.syncIndexDoc?.();
+          hooks.saveAndRender();
+          renderSidebar();
+          renderSecurityView(canvas);
+          const ent = Store.findParaEntity(entId);
+          hooks.showToast(`"${ent?.name || '항목'}" → ${visLabelMap[nextVis] || nextVis}`);
+        });
+      });
+
+      canvas.querySelectorAll('[data-sec-cascade]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pid = btn.dataset.secCascade;
+          const item = allEntities.find((x) => x.ent.id === pid);
+          if (!item) return;
+          const ownVis = getOwnVis(item.ent);
+          item.descIds.forEach((cid) => Store.updateParaEntity(cid, { aiVisibility: ownVis }));
+          global.BrainManagerAI?.syncIndexDoc?.();
+          hooks.saveAndRender();
+          renderSidebar();
+          renderSecurityView(canvas);
+          hooks.showToast(`"${item.ent.name}" 하위 ${item.descIds.length}개 프로젝트에 ${visLabelMap[ownVis]} 일괄 적용됨`);
+        });
+      });
+
+      canvas.querySelectorAll('[data-sec-bulk]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextVis = btn.dataset.secBulk;
+          if (!nextVis || filteredAll.length === 0) return;
+          if (!confirm(`현재 표시된 ${filteredAll.length}개 항목을 모두 [${visLabelMap[nextVis]}]로 변경할까요?`)) return;
+          filteredAll.forEach(({ ent }) => Store.updateParaEntity(ent.id, { aiVisibility: nextVis }));
+          global.BrainManagerAI?.syncIndexDoc?.();
+          hooks.saveAndRender();
+          renderSidebar();
+          renderSecurityView(canvas);
+          hooks.showToast(`${filteredAll.length}개 항목 → ${visLabelMap[nextVis]} 일괄 적용됨`);
+        });
+      });
+
+      canvas.querySelectorAll('[data-sec-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ent = Store.findParaEntity(btn.dataset.secEdit);
+          if (ent) openProjectModal(ent, ent.paraType);
+        });
+      });
+    }
+
     function renderAll() {
       if (typeof window !== 'undefined' && !window.__brainTaskPromoteBound) {
         window.__brainTaskPromoteBound = true;
@@ -5994,6 +6328,7 @@
         renderUnifiedGantt($('sb-master-gantt-unified-host'), { mode: 'master' });
       }
       else if (activeView === 'stats') renderParaStatsView(canvas);
+      else if (activeView === 'security') renderSecurityView(canvas);
       else if (activeView === 'history' && gtd) gtd.renderChangeHistoryView(canvas);
       else if (activeView === 'review') renderWeeklyReviewView(canvas);
       else if (activeView === 'resource-detail' && activeResourceId) {

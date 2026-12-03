@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=91">
+  <link rel="stylesheet" href="css/style.css?v=95">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 -->
@@ -1072,6 +1072,22 @@
                 <option value="기타">기타</option>
               </select>
             </div>
+            <div class="api-field" id="pem-color-field" style="grid-column: 1 / -1;">
+              <label for="pem-color"><span>🎨 L1 구분 컬러 (오늘 할일 색상 · 하위 프로젝트에 자동 적용)</span></label>
+              <div class="sb-pem-color-row">
+                <input type="color" id="pem-color" class="sb-pem-color-inp" value="#4f46e5">
+                <div class="sb-pem-swatches">
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#4f46e5" style="background:#4f46e5;" title="인디고"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#0284c7" style="background:#0284c7;" title="스카이블루"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#059669" style="background:#059669;" title="에메랄드"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#d97706" style="background:#d97706;" title="앰버"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#e11d48" style="background:#e11d48;" title="로즈"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#7c3aed" style="background:#7c3aed;" title="바이올렛"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#0891b2" style="background:#0891b2;" title="시안"></button>
+                  <button type="button" class="sb-pem-swatch" data-pem-swatch="#ea580c" style="background:#ea580c;" title="오렌지"></button>
+                </div>
+              </div>
+            </div>
             <div class="api-field" id="pem-template-field" style="grid-column: 1 / -1;">
               <label for="pem-template-source"><span>🔀 절차 템플릿 / 유사 프로젝트 흐름도 불러오기</span></label>
               <select id="pem-template-source" class="select-input">
@@ -1079,6 +1095,16 @@
               </select>
               <small style="color:var(--text-muted); font-size:0.72rem; margin-top:3px; display:block;">산출물(R)·요구사항은 제외하고 업무 흐름도만 복사하며, 맨 앞에 [1. 요구사항 재정의 → 2. 이전과 차이점 식별]이 자동 추가됩니다.</small>
             </div>
+          </div>
+
+          <div class="api-field" id="pem-ai-vis-field">
+            <label for="pem-ai-visibility"><span>🛡️ AI 공개 범위 (AI비서 노출 설정)</span></label>
+            <select id="pem-ai-visibility" class="select-input">
+              <option value="open">🟢 전체 공개 (제목 + 본문 + 다음행동 모두 노출)</option>
+              <option value="title-only">🟡 제목·메타만 공개 (본문 숨김 · 제목/일정/상태만)</option>
+              <option value="hidden">🔒 완전 비공개 (AI에게 노출·전송 차단)</option>
+            </select>
+            <small style="color:var(--text-muted); font-size:0.72rem; margin-top:3px; display:block;">이 프로젝트·영역·자료와 연결된 모든 카드에 적용됩니다. (여러 곳에 연결된 경우 더 엄격한 설정이 우선합니다)</small>
           </div>
 
           <div class="api-field">
@@ -1434,9 +1460,9 @@
   <!-- 스크립트 (file:// 및 GitHub Pages 모두 호환) -->
   <script src="js/markdown.js?v=51"></script>
   <script src="js/security-backup.js?v=41"></script>
-  <script src="js/store.js?v=110"></script>
-  <script src="js/shared-view-engine.js?v=3"></script>
-  <script src="js/ai-guard.js?v=3"></script>
+  <script src="js/store.js?v=112"></script>
+  <script src="js/shared-view-engine.js?v=4"></script>
+  <script src="js/ai-guard.js?v=5"></script>
   <script src="js/ai-client.js?v=42"></script>
   <script src="js/auth.js?v=43"></script>
   <script src="js/drive-sync.js?v=44"></script>
@@ -1454,11 +1480,11 @@
   <script src="js/zed-markdown-editor.js?v=74"></script>
   <script src="js/qr-sync.js?v=69"></script>
   <script src="js/gtd-secondbrain.js?v=83"></script>
-  <script src="js/google-calendar.js?v=61"></script>
+  <script src="js/google-calendar.js?v=62"></script>
   <script src="js/project-workspace.js?v=62"></script>
-  <script src="js/para-dashboard.js?v=95"></script>
-  <script src="js/mobile-view.js?v=21"></script>
-  <script src="js/brain-manager-ai.js?v=22"></script>
+  <script src="js/para-dashboard.js?v=97"></script>
+  <script src="js/mobile-view.js?v=22"></script>
+  <script src="js/brain-manager-ai.js?v=24"></script>
   <script src="js/app.js?v=82"></script>
 </body>
 </html>
