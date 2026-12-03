@@ -1545,7 +1545,10 @@
   function setCardRole(doc, role, resultSubtype) {
     if (!doc || !['T', 'S', 'R', 'M'].includes(role)) return false;
     doc.cardRole = role;
-    if (role === 'T' && (!doc.cardKind || doc.cardKind === 'note')) doc.cardKind = 'task';
+    if (role === 'T') {
+      doc.cardKind = 'task';
+      if (doc.icon === '📚') doc.icon = '☑️';
+    }
     if (role === 'M') doc.cardKind = 'milestone';
     if (role === 'R') {
       doc.cardKind = 'deliverable';

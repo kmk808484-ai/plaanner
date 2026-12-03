@@ -72,7 +72,7 @@
     const maxDocTs = allDocs.reduce((m, d) => Math.max(m, Number(d.updatedAt || d.createdAt || 0)), 0);
     const maxProjTs = projs.reduce((m, p) => Math.max(m, Number(p.updatedAt || p.createdAt || 0)), 0);
     const visSig = [...projs, ...areas, ...ress].map((e) => `${e.id}:${e.aiVisibility || 'open'}`).join(',');
-    return `${projs.length}:${areas.length}:${ress.length}:${relLen}:${allDocs.length}:${maxDocTs}:${maxProjTs}:${visSig.length}:${visSig}`;
+    return `v2:${getTodayYMD(0)}:${projs.length}:${areas.length}:${ress.length}:${relLen}:${allDocs.length}:${maxDocTs}:${maxProjTs}:${visSig.length}:${visSig}`;
   }
 
   function findIndexDoc() {
@@ -123,9 +123,19 @@
       '## 📚 자료 (id|이름)',
       ...(db.resources.length ? db.resources.map((r) => `- ${r.id}|${r.name}`) : ['- 없음']),
       '',
+      '## 📝 오늘 추가된 카드 (전체 역할 T/M/R/S 포함 — id|제목|현재역할|소속PARA|다음행동|요약)',
+      ...(db.todayAddedDocs && db.todayAddedDocs.length
+        ? db.todayAddedDocs.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.para || '미지정'}|${d.nextAction || '-'}|${d.snippet || '-'}`)
+        : ['- 없음']),
+      '',
       '## ☑️ 활성 할일 (id|제목|다음행동|기간/루틴|핵심|프로젝트ID)',
       ...(db.activeTasks.length
         ? db.activeTasks.map((t) => `- ${t.id}|${t.title}|${t.nextAction || '-'}|${t.routineBadge ? t.routineBadge : `${t.start || '-'}${t.end && t.end !== t.start ? `~${t.end}` : ''}${t.time ? ` ${t.time}` : ''}`}|${t.isCore ? '★' : '-'}|${(t.projects || []).join(',') || '-'}`)
+        : ['- 없음']),
+      '',
+      '## 🗂️ 최근 자료(R/S) 카드 (id|제목|역할|소속PARA|요약)',
+      ...(db.recentResources && db.recentResources.length
+        ? db.recentResources.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.para || '미지정'}|${d.snippet || '-'}`)
         : ['- 없음']),
       '',
       '## 📥 수신함 (id|제목|역할|요약)',
@@ -350,7 +360,63 @@
         };
       });
 
-    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, activeTasks, inbox, wikiUncatResources };
+    const toYmdLocal = (ts) => {
+      if (!ts) return '';
+      if (global.BrainViewEngine?.toLocalYmd) return global.BrainViewEngine.toLocalYmd(ts);
+      const dt = new Date(Number(ts));
+      if (Number.isNaN(dt.getTime())) return '';
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+    const describePara = (d) => {
+      const rels = Store.getRelationsForNode(d.id);
+      const parts = [];
+      (rels.projects || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`P:${x.node.name}`); });
+      (rels.areas || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`A:${x.node.name}`); });
+      (rels.resources || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`R:${x.node.name}`); });
+      return parts.join(',');
+    };
+
+    const todayAddedDocs = allDocs
+      .filter((d) => {
+        if (!d || d.name === INDEX_DOC_NAME) return false;
+        if (d.createdAt && toYmdLocal(d.createdAt) === todayStr) return true;
+        return d.dailyDate === todayStr;
+      })
+      .sort((a, b) => Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0))
+      .slice(0, 60)
+      .map((d) => {
+        const vis = getDocAiVis(d);
+        return {
+          id: d.id,
+          title: String(d.name || '').replace(/\.md$/i, ''),
+          role: Store.getCardRole(d),
+          para: describePara(d),
+          nextAction: getNa(d),
+          snippet: vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        };
+      });
+    const todayAddedIdSet = new Set(todayAddedDocs.map((d) => d.id));
+
+    const recentResources = allDocs
+      .filter((d) => {
+        if (!d || d.name === INDEX_DOC_NAME || todayAddedIdSet.has(d.id) || inboxIdSet.has(d.id)) return false;
+        const r = Store.getCardRole(d);
+        return r === 'R' || r === 'S';
+      })
+      .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))
+      .slice(0, 45)
+      .map((d) => {
+        const vis = getDocAiVis(d);
+        return {
+          id: d.id,
+          title: String(d.name || '').replace(/\.md$/i, ''),
+          role: Store.getCardRole(d),
+          para: describePara(d),
+          snippet: vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70)
+        };
+      });
+
+    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, todayAddedDocs, activeTasks, recentResources, inbox, wikiUncatResources };
   }
 
   function extractJsonBlock(text) {
@@ -697,8 +763,11 @@
   function isInboxClassifyRequest(promptText) {
     const t = String(promptText || '').trim();
     if (!t) return false;
-    // 단순 개수 질문만 하는 경우는 제외하고, 실제 분류·정리·초안·삭제 요청일 때 병렬 배치 가동
-    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox|위키|자료)/i.test(t);
+    // 역할 전환(자료→할일), 다음행동 작성, 제목 변경, 오늘 추가 항목 변환 요청은 배치 분류기가 아니라 일반 AI 엔진으로 처리
+    const isTransformOrEditReq = /(할일로|자료로|바꿔|전환|변경|다음\s*행동|다음행동|제목\s*(수정|변경|다듬)|오늘\s*추가)/i.test(t);
+    if (isTransformOrEditReq) return false;
+    // 수신함·미분류·위키 미분류 전수 분류 요청일 때만 병렬 배치 가동
+    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox|위키\s*미분류)/i.test(t);
     const hasActionWord = /(정리|분류|배정|초안|전수|일괄|삭제|처리)/i.test(t);
     return hasInboxWord && hasActionWord;
   }
@@ -951,6 +1020,7 @@
       '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
       '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
       '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
+      '- **🔄 자료(R/S) → 할일(T) 전환 및 다음행동 작성 요청 시**: [오늘 추가된 카드] 또는 [최근 자료(R/S) 카드] 목록에서 역할이 `R` 또는 `S`인 카드를 찾아, 새 카드를 중복 `create_task` 하지 말고 기존 카드에 `update_task`로 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "할일 결과 제목(필요 시)"`, `"nextAction": "구체적 첫 물리적 행동"`, `"isToday": true(오늘 할일이면)`을 지정하세요.',
       '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
       '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
@@ -959,7 +1029,7 @@
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
       '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "nextAction": "", "isCore": true, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택·자료→할일 전환 시 T)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
       '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
@@ -1289,7 +1359,18 @@
           }
           logs.push(`✏️ 제목 변경: "${oldTitle}" → "${requestedTitle}"`);
         }
-        if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) Store.setCardRole?.(doc, act.cardRole);
+        if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) {
+          const prevRole = Store.getCardRole(doc);
+          Store.setCardRole?.(doc, act.cardRole);
+          if (prevRole !== act.cardRole) {
+            const rLbl = { T: '할일(T)', M: '마일스톤(M)', R: '자료(R)', S: '소스(S)' };
+            logs.push(`🔄 역할 전환: "${String(doc.name || '').replace(/\.md$/i, '')}" (${rLbl[prevRole] || prevRole} → ${rLbl[act.cardRole] || act.cardRole})`);
+          }
+        }
+        if (act.isToday === true && !act.startDate && !doc.startDate) {
+          doc.startDate = todayStr;
+          if (!act.endDate && !doc.endDate) doc.endDate = todayStr;
+        }
         if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
         if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
         if (typeof act.completed === 'boolean') {
@@ -1772,6 +1853,10 @@
               : String(act.newTitle || (isRename ? '' : origTitle) || '').replace(/\.md$/i, '');
             const showNaInp = op === 'create_task' || op === 'update_task' || op === 'update_doc';
             const metaTags = [];
+            if (act.cardRole && ['T', 'M', 'S', 'R'].includes(act.cardRole)) {
+              const rLbl = { T: '할일(T)', M: '마일스톤(M)', R: '자료(R)', S: '소스(S)' };
+              metaTags.push(`🔄 → ${rLbl[act.cardRole]}`);
+            }
             if (act.projectName) metaTags.push(`🚀 ${act.projectName}`);
             if (act.startDate || act.endDate) metaTags.push(`📅 ${act.startDate || ''}${act.endDate && act.endDate !== act.startDate ? `~${act.endDate}` : ''}`);
             if (act.startTime) metaTags.push(`⏰ ${act.startTime}`);
@@ -2406,6 +2491,19 @@
         const execRes = executeActions(selectedActions);
         if (histEntries.length > 0) {
           execRes.logs.push(`🧠 사용자 분류 수정 이력 ${histEntries.length}건 학습 메모에 자동 기록됨`);
+        }
+        // AI 작업 수행 후 Google Drive 동기화 확인(비교 미리보기)창 자동 연계 → 사용자가 컨펌하면 드라이브 반영
+        const driveOps = new Set(['drive_export', 'drive_import', 'drive_daily_backup', 'drive_weekly_backup', 'export_backup_json']);
+        const hasNonDriveChange = selectedActions.some((a) => a && !driveOps.has(String(a.op || '').trim().toLowerCase()));
+        if (hasNonDriveChange && global.BrainAppAuth?.exportDrive) {
+          if (global.BrainAppAuth.isDriveConnected?.()) {
+            execRes.logs.push('☁️ Google Drive 동기화(내보내기) 비교·컨펌 창을 열었습니다. 확인 후 컨펌하시면 드라이브에 반영됩니다.');
+            setTimeout(() => {
+              global.BrainAppAuth.exportDrive();
+            }, 220);
+          } else {
+            execRes.logs.push('ℹ️ Google Drive 로그인 시 AI 작업 후 드라이브 동기화 컨펌 창이 자동으로 열립니다.');
+          }
         }
         prop.status = 'accepted';
         prop.logs = execRes.logs;

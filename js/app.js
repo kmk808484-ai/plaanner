@@ -3763,13 +3763,14 @@
     $('auth-fb-apikey').value = fb.apiKey || '';
     $('auth-fb-authdomain').value = fb.authDomain || '';
     $('auth-fb-projectid').value = fb.projectId || '';
-    elAuthModal.style.zIndex = '26000';
+    elAuthModal.style.zIndex = '27500';
     elAuthModal.style.display = 'flex';
     renderAuthModalContent();
   }
 
   window.BrainAppAuth = {
     openAuthModal,
+    isDriveConnected: () => Boolean(BrainAuth.isConfigComplete(state.settings.firebaseConfig) && isOwnerAuthenticated()),
     login: () => performGoogleLoginFlow(false),
     logout: () => logoutAndLockOS(),
     syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
