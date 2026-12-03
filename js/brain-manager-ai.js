@@ -143,6 +143,11 @@
         ? db.inbox.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.nextAction || d.snippet || '-'}`)
         : ['- 없음']),
       '',
+      '## 🚀 프로젝트 미지정 활성 할일 (영역·자료만 있거나 프로젝트 미연결 — id|제목|역할|현재소속|다음행동|요약)',
+      ...(db.projectUnassignedTasks && db.projectUnassignedTasks.length
+        ? db.projectUnassignedTasks.map((d) => `- ${d.id}|${d.title}|${d.role}|${d.para || '미지정'}|${d.nextAction || '-'}|${d.snippet || '-'}`)
+        : ['- 없음']),
+      '',
       '## 📚 위키 미분류 자료 (프로젝트에 연결됐으나 자료(Resource) 미지정 — id|제목|연결프로젝트|요약)',
       ...(db.wikiUncatResources && db.wikiUncatResources.length
         ? db.wikiUncatResources.map((d) => `- ${d.id}|${d.title}|${d.projects || '-'}|${d.snippet || '-'}`)
@@ -336,6 +341,39 @@
         };
       });
 
+    const activeProjIdSet = new Set(projects.map((p) => p.id));
+    const describePara = (d) => {
+      const rels = Store.getRelationsForNode(d.id);
+      const parts = [];
+      (rels.projects || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`P:${x.node.name}`); });
+      (rels.areas || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`A:${x.node.name}`); });
+      (rels.resources || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`R:${x.node.name}`); });
+      return parts.join(',');
+    };
+
+    // 활성 프로젝트에 연결되지 않은 미완료 할일(T/M) — 영역·자료만 연결됐거나 비활성 프로젝트에만 연결된 카드 포함
+    const projectUnassignedTasks = allDocs
+      .filter((d) => {
+        if (!d || d.name === INDEX_DOC_NAME || inboxIdSet.has(d.id) || d.completed) return false;
+        const r = Store.getCardRole(d);
+        if (r !== 'T' && r !== 'M') return false;
+        const rels = Store.getRelationsForNode(d.id);
+        const hasActiveProj = (rels.projects || []).some((x) => x.node?.type === 'para-entity' && activeProjIdSet.has(x.node.id));
+        return !hasActiveProj;
+      })
+      .slice(0, 80)
+      .map((d) => {
+        const vis = getDocAiVis(d);
+        return {
+          id: d.id,
+          title: String(d.name || '').replace(/\.md$/i, ''),
+          role: Store.getCardRole(d),
+          para: describePara(d),
+          nextAction: getNa(d),
+          snippet: vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70)
+        };
+      });
+
     // 나무위키상 '미분류 자료'로 등재되는 S/R 카드 (프로젝트 등에 연결됐지만 자료(Resource) 미연결)
     const wikiUncatResources = allDocs
       .filter((d) => {
@@ -366,14 +404,6 @@
       const dt = new Date(Number(ts));
       if (Number.isNaN(dt.getTime())) return '';
       return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    };
-    const describePara = (d) => {
-      const rels = Store.getRelationsForNode(d.id);
-      const parts = [];
-      (rels.projects || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`P:${x.node.name}`); });
-      (rels.areas || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`A:${x.node.name}`); });
-      (rels.resources || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') parts.push(`R:${x.node.name}`); });
-      return parts.join(',');
     };
 
     const todayAddedDocs = allDocs
@@ -416,7 +446,44 @@
         };
       });
 
-    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, todayAddedDocs, activeTasks, recentResources, inbox, wikiUncatResources };
+    return { now: `${todayStr} (${weekday})`, tomorrow: getTodayYMD(1), projects, areas, resources, todayAddedDocs, activeTasks, recentResources, inbox, projectUnassignedTasks, wikiUncatResources };
+  }
+
+  function collectUnclassifiedBuckets() {
+    const Store = global.BrainStore;
+    if (!Store || !Store.state?.fileSystem) {
+      return { unassignedInbox: [], projectUnassignedTasks: [], wikiUncatDocs: [] };
+    }
+    const unassignedInbox = Store.getUnassignedNodes()
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
+    const unassignedIdSet = new Set(unassignedInbox.map((n) => n.id));
+    const activeProjIdSet = new Set(
+      (Store.getParaEntities('project', { onlyActive: true }) || [])
+        .filter((p) => getEntityAiVis(p) !== 'hidden')
+        .map((p) => p.id)
+    );
+    const allDocsList = Store.collectAllNodes(Store.state.fileSystem)
+      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
+
+    const projectUnassignedTasks = allDocsList.filter((d) => {
+      if (unassignedIdSet.has(d.id) || d.completed) return false;
+      const r = Store.getCardRole(d);
+      if (r !== 'T' && r !== 'M') return false;
+      const rels = Store.getRelationsForNode(d.id);
+      const hasActiveProj = (rels.projects || []).some((x) => x.node?.type === 'para-entity' && activeProjIdSet.has(x.node.id));
+      return !hasActiveProj;
+    });
+
+    const wikiUncatDocs = allDocsList.filter((d) => {
+      if (unassignedIdSet.has(d.id)) return false;
+      const r = Store.getCardRole(d);
+      if (r !== 'S' && r !== 'R') return false;
+      const rels = Store.getRelationsForNode(d.id);
+      const hasRes = (rels.resources || []).some((x) => x.node?.type === 'para-entity');
+      return !hasRes;
+    });
+
+    return { unassignedInbox, projectUnassignedTasks, wikiUncatDocs };
   }
 
   function extractJsonBlock(text) {
@@ -502,9 +569,44 @@
   let apiHistory = [];
   let showSettingsBar = false;
   let showScheduleBar = false;
+  let showInboxCleanBar = false;
+  let inboxCleanOpts = {
+    includeInbox: true,
+    includeProjectUnassigned: true,
+    includeWikiUncat: false,
+    allowDelete: true,
+    preferProjectForTasks: true,
+    dualAssignResource: true,
+    suggestRename: false,
+    extraNote: ''
+  };
   let isBusy = false;
   let busyStatusText = '';
   let isScheduleRunning = false;
+
+  function buildInboxCleanPrompt(opts = inboxCleanOpts, buckets = null) {
+    const b = buckets || collectUnclassifiedBuckets();
+    const targetParts = [];
+    if (opts.includeInbox) targetParts.push(`수신함 미분류(${b.unassignedInbox.length}건)`);
+    if (opts.includeProjectUnassigned) targetParts.push(`프로젝트 미지정 할일(${b.projectUnassignedTasks.length}건)`);
+    if (opts.includeWikiUncat) targetParts.push(`위키 미분류 자료(${b.wikiUncatDocs.length}건)`);
+
+    const ruleParts = [];
+    if (opts.allowDelete) ruleParts.push('쓸데없는 테스트·임시·빈 메모는 삭제(delete_doc) 제안');
+    else ruleParts.push('삭제(delete_doc) 금지 — 모든 항목 분류만 진행');
+    if (opts.preferProjectForTasks) ruleParts.push('할일(T/M) 카드는 반드시 활성 프로젝트(project)에 우선 배정');
+    if (opts.dualAssignResource) ruleParts.push('자료(S/R) 카드는 프로젝트와 자료(Resource)에 동시 배정');
+    if (opts.suggestRename) ruleParts.push('모호한 카드 제목은 더 명확한 새 제목(newTitle)도 함께 제안');
+
+    const lines = [
+      `[수신함·미분류 맞춤 정리 요청]`,
+      `- 정리 대상: ${targetParts.join(', ') || '미선택'}`,
+      `- 처리 기준: ${ruleParts.join(' / ')} (새 할일 중복 생성 금지)`
+    ];
+    const extra = String(opts.extraNote || '').trim();
+    if (extra) lines.push(`- 추가 요청: ${extra}`);
+    return lines.join('\n');
+  }
 
   function loadScheduledTasks() {
     try {
@@ -766,8 +868,8 @@
     // 역할 전환(자료→할일), 다음행동 작성, 제목 변경, 날짜·시간 입력, 내용 읽기, 오늘 등록/추가 항목 변환 요청은 일반 AI 엔진으로 처리
     const isTransformOrEditReq = /(할일로|자료로|바꿔|전환|변경|다음\s*행동|다음행동|제목\s*(수정|변경|다듬)|이름\s*바꿔|오늘\s*(추가|등록|만든|올린)|내용\s*읽|날짜|시간\s*입력)/i.test(t);
     if (isTransformOrEditReq) return false;
-    // 수신함·미분류·위키 미분류 전수 분류 요청일 때만 병렬 배치 가동
-    const hasInboxWord = /(수신함|미분류|미지정|인박스|inbox|위키\s*미분류)/i.test(t);
+    // 수신함·미분류·프로젝트 미지정·지정안된·위키 미분류 전수 분류 요청일 때 병렬 배치 가동
+    const hasInboxWord = /(수신함|미분류|미지정|지정\s*안\s*된|지정안된|프로젝트\s*(없|미지정|안\s*된|안된|비어)|안\s*묶인|인박스|inbox|위키\s*미분류)/i.test(t);
     const hasActionWord = /(정리|분류|배정|초안|전수|일괄|삭제|처리)/i.test(t);
     return hasInboxWord && hasActionWord;
   }
@@ -869,27 +971,51 @@
     return lines.join('\n');
   }
 
-  async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey }) {
+  async function requestInboxBatchClassification(userPrompt, { provider, model, apiKey, scope = null }) {
     const Store = global.BrainStore;
-    const unassignedInbox = Store.getUnassignedNodes()
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
-    const unassignedIdSet = new Set(unassignedInbox.map((n) => n.id));
+    const buckets = collectUnclassifiedBuckets();
 
-    // 프로젝트 아래 딸려있지만 자료(Resource)가 미연결되어 나무위키상 '미분류 자료'로 등재되는 S/R 카드도 함께 포함!
-    const allDocsList = Store.collectAllNodes(Store.state.fileSystem)
-      .filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden');
-    const wikiUncatDocs = allDocsList.filter((d) => {
-      if (unassignedIdSet.has(d.id)) return false;
-      const r = Store.getCardRole(d);
-      if (r !== 'S' && r !== 'R') return false;
-      const rels = Store.getRelationsForNode(d.id);
-      const hasRes = (rels.resources || []).some((x) => x.node?.type === 'para-entity');
-      return !hasRes;
+    const mentionsProjFocus = /프로젝트/.test(userPrompt) && !/(위키|자료\s*미분류)/.test(userPrompt);
+    const effScope = scope ? {
+      includeInbox: Boolean(scope.includeInbox),
+      includeProjectUnassigned: Boolean(scope.includeProjectUnassigned),
+      includeWikiUncat: Boolean(scope.includeWikiUncat),
+      allowDelete: Boolean(scope.allowDelete),
+      preferProjectForTasks: Boolean(scope.preferProjectForTasks),
+      dualAssignResource: Boolean(scope.dualAssignResource),
+      suggestRename: Boolean(scope.suggestRename)
+    } : {
+      includeInbox: true,
+      includeProjectUnassigned: true,
+      includeWikiUncat: !mentionsProjFocus,
+      allowDelete: !/삭제\s*(금지|하지\s*마|제외)/.test(userPrompt),
+      preferProjectForTasks: true,
+      dualAssignResource: true,
+      suggestRename: /(제목\s*(다듬|수정|추천|제안))/.test(userPrompt)
+    };
+
+    const pickedInbox = effScope.includeInbox ? buckets.unassignedInbox : [];
+    const pickedProjUnassigned = effScope.includeProjectUnassigned ? buckets.projectUnassignedTasks : [];
+    const pickedWikiUncat = effScope.includeWikiUncat ? buckets.wikiUncatDocs : [];
+
+    const projUnassignedIdSet = new Set(pickedProjUnassigned.map((d) => d.id));
+    const wikiUncatIdSet = new Set(pickedWikiUncat.map((d) => d.id));
+
+    const allInbox = [];
+    const dedupIds = new Set();
+    [...pickedInbox, ...pickedProjUnassigned, ...pickedWikiUncat].forEach((d) => {
+      if (d && !dedupIds.has(d.id)) {
+        dedupIds.add(d.id);
+        allInbox.push(d);
+      }
     });
-    const wikiUncatIdSet = new Set(wikiUncatDocs.map((d) => d.id));
-
-    const allInbox = [...unassignedInbox, ...wikiUncatDocs];
     if (allInbox.length === 0) return null;
+
+    const scopeParts = [];
+    if (pickedInbox.length > 0) scopeParts.push(`수신함 ${pickedInbox.length}`);
+    if (pickedProjUnassigned.length > 0) scopeParts.push(`프로젝트 미지정 할일 ${pickedProjUnassigned.length}`);
+    if (pickedWikiUncat.length > 0) scopeParts.push(`위키 미분류 자료 ${pickedWikiUncat.length}`);
+    const scopeSummaryLabel = scopeParts.join(' + ');
 
     const projects = Store.getParaEntities('project', { onlyActive: true })
       .filter((p) => getEntityAiVis(p) !== 'hidden')
@@ -911,7 +1037,7 @@
     }
 
     let completedChunks = 0;
-    busyStatusText = `⏳ 병렬 배치로 미분류 전체 ${allInbox.length}건(수신함 ${unassignedInbox.length} + 위키 미분류 자료 ${wikiUncatDocs.length}) 분류 중 (0/${chunks.length} 배치)...`;
+    busyStatusText = `⏳ 병렬 배치로 총 ${allInbox.length}건(${scopeSummaryLabel}) 분류 중 (0/${chunks.length} 배치)...`;
     renderModalUi();
 
     const runOneChunk = async (chunkDocs, chunkIdx) => {
@@ -920,6 +1046,14 @@
         const role = Store.getCardRole(d);
         const vis = getDocAiVis(d);
         const snip = vis === 'title-only' ? '[제목만 공개]' : String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+        if (projUnassignedIdSet.has(d.id)) {
+          const rels = Store.getRelationsForNode(d.id);
+          const curPara = [
+            ...(rels.areas || []).map((x) => x.node?.name).filter(Boolean).map((n) => `영역:${n}`),
+            ...(rels.resources || []).map((x) => x.node?.name).filter(Boolean).map((n) => `자료:${n}`)
+          ].join(',');
+          return `- ${d.id}|${title}|${role}|[프로젝트미지정할일·기존:${curPara || '없음'}·활성프로젝트(project)배정필수]|${snip || '-'}`;
+        }
         if (wikiUncatIdSet.has(d.id)) {
           const rels = Store.getRelationsForNode(d.id);
           const pNames = (rels.projects || []).map((x) => x.node).filter((p) => p && getEntityAiVis(p) !== 'hidden').map((p) => p.name).join(',');
@@ -929,14 +1063,24 @@
       }).join('\n');
 
       const batchSysPrompt = [
-        '당신은 Second Brain OS의 수신함·위키 미분류 자료 전수 분류 엔진입니다.',
+        '당신은 Second Brain OS의 수신함·프로젝트 미지정·위키 미분류 전수 분류 엔진입니다.',
         `이번 배치(${chunkIdx + 1}/${chunks.length})에는 정확히 ${chunkDocs.length}개의 항목이 있습니다.`,
         `반드시 아래 ${chunkDocs.length}개 항목을 **단 1개도 빠뜨리지 말고 전부** actions 배열에 담아 응답하세요.`,
         '',
         '규칙:',
-        '- 테스트 메모·빈 메모·불필요한 임시 스크린샷은 `delete_doc`으로 처리하세요.',
+        effScope.allowDelete
+          ? '- 테스트 메모·빈 메모·불필요한 임시 스크린샷은 `delete_doc`으로 처리하세요.'
+          : '- **삭제 금지**: 사용자가 삭제를 비활성화했습니다. 절대 `delete_doc`을 사용하지 말고 모든 항목을 `assign_para`로 분류하세요.',
         '- 나머지 모든 항목은 성격에 맞게 `assign_para`로 `project`(프로젝트), `area`(영역), `resource`(자료) 중 하나로 분류하세요. (`archive`/보관함은 사용하지 마세요.)',
-        '- **중요(자료 동시 배정 원칙)**: 메모·참고문서·가이드·리포트·지식 정리 등 **자료 형태(`S`/`R` 성격)**의 카드를 프로젝트(`project`)로 분류할 때는, 나무위키에서 "미분류 자료"로 남지 않도록 **반드시 적절한 `resourceName`(자료 카테고리)도 함께 지정**하세요! (예: `paraType: "project", paraName: "세컨드 브레인", resourceName: "AI·개발 노트"` 또는 `targets` 배열에 프로젝트+자료 동시 지정)',
+        effScope.preferProjectForTasks
+          ? '- **중요(할일 프로젝트 우선 배정)**: 역할이 `T` 또는 `M`인 할일 카드와 `[프로젝트미지정할일]` 표시가 붙은 카드는 오늘 할일의 `프로젝트 미지정`에 남지 않도록 **반드시 가장 적합한 활성 프로젝트(`paraType: "project"`)에 배정**하세요! (영역/자료만 배정하지 마세요.)'
+          : '- `[프로젝트미지정할일]` 표시가 붙은 카드는 가능한 한 활성 프로젝트(`paraType: "project"`)에 배정하세요.',
+        effScope.dualAssignResource
+          ? '- **중요(자료 동시 배정 원칙)**: 메모·참고문서·가이드·리포트·지식 정리 등 **자료 형태(`S`/`R` 성격)**의 카드를 프로젝트(`project`)로 분류할 때는, 나무위키에서 "미분류 자료"로 남지 않도록 **반드시 적절한 `resourceName`(자료 카테고리)도 함께 지정**하세요!'
+          : '- 자료 형태(`S`/`R`) 카드는 성격에 맞는 프로젝트 또는 자료 카테고리로 배정하세요.',
+        effScope.suggestRename
+          ? '- **제목 다듬기 활성화**: 제목이 지나치게 모호하거나 임시 메모처럼 적힌 경우, `assign_para`에 `"newTitle": "명확하게 다듬은 제목"`을 함께 제안하세요. (이미 명확한 제목은 생략)'
+          : '- 기존 카드 제목은 불필요하게 변경하지 마세요.',
         '- **[위키미분류자료]** 표시가 붙은 카드는 이미 프로젝트에는 연결돼 있지만 자료(Resource)가 비어 있는 카드입니다. 절대 삭제하지 말고(테스트가 아닌 한) 반드시 적절한 `paraType: "resource"` 자료 카테고리에 배정하세요.',
         '- 가능하면 아래 기존 프로젝트/영역/자료 목록의 정확한 이름과 `paraId`를 사용하세요. 마땅한 항목이 없으면 적절한 새 `paraName`을 지정하세요.',
         '- 아래 [사용자 분류 수정 이력]이 있다면 사용자가 카드 제목(네이밍) 패턴을 어떤 프로젝트·영역·자료로 분류하는지 경향을 파악해 동일한 스타일로 분류하세요.',
@@ -952,8 +1096,8 @@
         editHistSec ? `\n${editHistSec}` : '',
         '',
         '허용 스키마:',
-        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource", "paraId": "기존ID또는빈문자", "paraName": "대상명", "resourceName": "자료형태일때추가할자료카테고리명(선택)", "areaName": "추가영역명(선택)" }',
-        '- { "op": "delete_doc", "docId": "ID", "docTitle": "제목", "reason": "삭제사유" }',
+        '- { "op": "assign_para", "docId": "ID", "docTitle": "제목", "paraType": "project|area|resource", "paraId": "기존ID또는빈문자", "paraName": "대상명", "resourceName": "자료형태일때추가할자료카테고리명(선택)", "areaName": "추가영역명(선택)", "newTitle": "제목다듬기제안(선택)" }',
+        ...(effScope.allowDelete ? ['- { "op": "delete_doc", "docId": "ID", "docTitle": "제목", "reason": "삭제사유" }'] : []),
         '',
         '반드시 순수 JSON으로만 응답: { "actions": [ ... ] }'
       ].join('\n');
@@ -961,7 +1105,7 @@
       const batchUserMsg = [
         `사용자 요청: ${userPrompt}`,
         '',
-        `=== 분류 대상 수신함 항목 (${chunkDocs.length}건, 전부 빠짐없이 처리 필수) ===`,
+        `=== 분류 대상 항목 (${chunkDocs.length}건, 전부 빠짐없이 처리 필수) ===`,
         itemsText
       ].join('\n');
 
@@ -982,7 +1126,7 @@
         : await callSmartLLM({ provider, model, apiKey, systemPrompt: batchSysPrompt, messages: msgs });
 
       completedChunks += 1;
-      busyStatusText = `⏳ 병렬 배치로 수신함 전체 ${allInbox.length}건 분류 중 (${completedChunks}/${chunks.length} 배치 완료)...`;
+      busyStatusText = `⏳ 병렬 배치로 총 ${allInbox.length}건 분류 중 (${completedChunks}/${chunks.length} 배치 완료)...`;
       renderModalUi();
 
       const parsed = extractJsonBlock(raw);
@@ -1014,6 +1158,14 @@
       for (const rawAct of (arr || [])) {
         if (!rawAct || !rawAct.op) continue;
         const norm = normalizeActionForDraft(rawAct);
+        if (!effScope.allowDelete && norm._isDelete) {
+          norm._isDelete = false;
+          norm.op = 'assign_para';
+          norm._targets = [{ paraType: 'project', paraId: '', paraName: '' }];
+          norm.paraType = 'project';
+          norm.paraName = '';
+          norm._checked = false;
+        }
         const did = String(norm.docId || '').trim();
         if (did && seenDocIds.has(did)) continue;
         if (did && inboxById.has(did)) {
@@ -1028,11 +1180,12 @@
     for (const d of allInbox) {
       if (!seenDocIds.has(d.id)) {
         missedCount += 1;
+        const role = Store.getCardRole(d);
         merged.push(normalizeActionForDraft({
           op: 'assign_para',
           docId: d.id,
           docTitle: String(d.name || '').replace(/\.md$/i, ''),
-          paraType: 'resource',
+          paraType: (role === 'T' || role === 'M') ? 'project' : 'resource',
           paraId: '',
           paraName: '',
           _checked: false,
@@ -1052,13 +1205,13 @@
       }
     });
 
-    const summaryLine = `총 ${allInbox.length}건 전수 분석 (수신함 ${unassignedInbox.length} + 위키 미분류 자료 ${wikiUncatDocs.length}, ${chunks.length}개 병렬 배치) — 프로젝트 ${cnt.project} · 영역 ${cnt.area} · 자료 ${cnt.resource} · 삭제 ${cnt.delete}${missedCount > 0 ? ` (보류 ${missedCount}건)` : ''}`;
+    const summaryLine = `총 ${allInbox.length}건 전수 분석 (${scopeSummaryLabel}, ${chunks.length}개 병렬 배치) — 프로젝트 ${cnt.project} · 영역 ${cnt.area} · 자료 ${cnt.resource} · 삭제 ${cnt.delete}${missedCount > 0 ? ` (보류 ${missedCount}건)` : ''}`;
     const prop = {
       id: `prop_${Date.now()}_batch`,
       badge: `분류 초안 (${allInbox.length}건)`,
-      title: `미분류 전체(${allInbox.length}건) 분류 초안 — 수신함 + 위키 미분류 자료`,
+      title: `미분류(${allInbox.length}건) 분류 초안 — ${scopeSummaryLabel}`,
       summary: summaryLine,
-      reason: '수신함 항목과 프로젝트 아래 자료 미지정(위키 미분류) 카드를 함께 분석했습니다. 자료 형태 카드는 프로젝트와 자료 영역에 동시 배정되도록 구성했습니다.',
+      reason: `선택하신 범위(${scopeSummaryLabel})를 기준으로 누락 없이 전수 분석했습니다.`,
       actions: merged,
       status: 'pending',
       logs: []
@@ -1069,19 +1222,22 @@
     if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
 
     return {
-      reply: `총 ${allInbox.length}건(수신함 ${unassignedInbox.length}건 + 위키 미분류 자료 ${wikiUncatDocs.length}건)을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 확인·수정 후 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
+      reply: `총 ${allInbox.length}건(${scopeSummaryLabel})을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 확인·수정 후 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
       proposals: [prop]
     };
   }
 
-  async function requestProposals(userPrompt, { provider, model, apiKey }) {
+  async function requestProposals(userPrompt, { provider, model, apiKey, classifyScope = null }) {
     const Store = global.BrainStore;
     const isStrict = Boolean(global.AIGuard?.loadConfig?.()?.strictMode);
 
-    // 수신함 전수 분류/정리 요청 시 병렬 배치 엔진으로 누락 없이 전체 처리
-    if (!isStrict && Store && isInboxClassifyRequest(userPrompt)) {
-      const batchRes = await requestInboxBatchClassification(userPrompt, { provider, model, apiKey });
+    // 체크박스 가이드에서 직접 요청하거나 수신함/프로젝트 미지정 전수 분류 요청 시 병렬 배치 엔진 가동
+    if (!isStrict && Store && (classifyScope || isInboxClassifyRequest(userPrompt))) {
+      const batchRes = await requestInboxBatchClassification(userPrompt, { provider, model, apiKey, scope: classifyScope });
       if (batchRes) return batchRes;
+      if (classifyScope) {
+        return { reply: '선택하신 정리 대상에 해당하는 미분류 카드가 현재 없습니다. 다른 대상을 체크하거나 새 카드를 확인해 주세요.', proposals: [] };
+      }
     }
 
     const activeProjs = Store?.getParaEntities ? Store.getParaEntities('project', { onlyActive: true }).filter((p) => getEntityAiVis(p) !== 'hidden') : [];
@@ -2106,6 +2262,7 @@
             </div>
           </div>
           <div class="aim-header-acts">
+            <button type="button" class="aim-pill-btn${showInboxCleanBar ? ' active' : ''}" id="aim-toggle-clean" title="체크박스로 정리 대상과 방식을 선택해 수신함·미분류 정리 요청">🧹 수신함 정리</button>
             <button type="button" class="aim-pill-btn${showScheduleBar ? ' active' : ''}" id="aim-toggle-sched" title="지정 일시에 컨펌 없이 자동 실행할 AI 작업 예약">⏰ 예약${(() => { const n = loadScheduledTasks().filter((x) => x.status === 'pending').length; return n > 0 ? ` (${n})` : ''; })()}</button>
             <button type="button" class="aim-pill-btn" id="aim-open-guard" title="AI 보안 게이트웨이 · 제공자 등급표 · 로컬 LLM · 전송 기록">🛡️ 보안</button>
             <button type="button" class="aim-pill-btn" id="aim-open-index" title="AI 참고 인덱스 문서 열기·편집">📄 인덱스</button>
@@ -2114,6 +2271,83 @@
             <button type="button" class="aim-close-btn" id="aim-close">✕</button>
           </div>
         </header>
+
+        ${showInboxCleanBar ? (() => {
+          const buckets = collectUnclassifiedBuckets();
+          const selectedTotal =
+            (inboxCleanOpts.includeInbox ? buckets.unassignedInbox.length : 0) +
+            (inboxCleanOpts.includeProjectUnassigned ? buckets.projectUnassignedTasks.length : 0) +
+            (inboxCleanOpts.includeWikiUncat ? buckets.wikiUncatDocs.length : 0);
+          return `
+            <div class="aim-clean-panel" id="aim-clean-panel">
+              <div class="aim-clean-head">
+                <div>
+                  <strong>🧹 수신함 · 미분류 정리 가이드</strong>
+                  <span class="aim-clean-sub">원하는 정리 대상과 방식을 체크한 뒤 요청하세요</span>
+                </div>
+                <button type="button" class="aim-pill-btn" id="aim-clean-close" style="font-size:11px; padding:2px 7px;">✕ 닫기</button>
+              </div>
+
+              <div class="aim-clean-sec">
+                <div class="aim-clean-sec-title">1. 정리 대상 선택</div>
+                <div class="aim-clean-grid">
+                  <label class="aim-clean-chk${inboxCleanOpts.includeInbox ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="includeInbox"${inboxCleanOpts.includeInbox ? ' checked' : ''}>
+                    <span class="aim-clean-chk-body">
+                      <span class="aim-clean-chk-top"><b>📥 수신함 미분류</b> <span class="aim-clean-cnt">${buckets.unassignedInbox.length}건</span></span>
+                      <span class="aim-clean-chk-desc">프로젝트·영역·자료가 모두 비어 있는 카드</span>
+                    </span>
+                  </label>
+                  <label class="aim-clean-chk${inboxCleanOpts.includeProjectUnassigned ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="includeProjectUnassigned"${inboxCleanOpts.includeProjectUnassigned ? ' checked' : ''}>
+                    <span class="aim-clean-chk-body">
+                      <span class="aim-clean-chk-top"><b>🚀 프로젝트 미지정 할일</b> <span class="aim-clean-cnt">${buckets.projectUnassignedTasks.length}건</span></span>
+                      <span class="aim-clean-chk-desc">활성 프로젝트가 없는 미완료 할일(T/M)</span>
+                    </span>
+                  </label>
+                  <label class="aim-clean-chk${inboxCleanOpts.includeWikiUncat ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="includeWikiUncat"${inboxCleanOpts.includeWikiUncat ? ' checked' : ''}>
+                    <span class="aim-clean-chk-body">
+                      <span class="aim-clean-chk-top"><b>📚 위키 미분류 자료</b> <span class="aim-clean-cnt">${buckets.wikiUncatDocs.length}건</span></span>
+                      <span class="aim-clean-chk-desc">자료(Resource) 카테고리가 비어 있는 S/R 문서</span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="aim-clean-sec">
+                <div class="aim-clean-sec-title">2. 처리 방식 선택</div>
+                <div class="aim-clean-opts-row">
+                  <label class="aim-clean-pill${inboxCleanOpts.allowDelete ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="allowDelete"${inboxCleanOpts.allowDelete ? ' checked' : ''}>
+                    <span>🗑️ 테스트·임시 메모 삭제 제안</span>
+                  </label>
+                  <label class="aim-clean-pill${inboxCleanOpts.preferProjectForTasks ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="preferProjectForTasks"${inboxCleanOpts.preferProjectForTasks ? ' checked' : ''}>
+                    <span>🎯 할일(T/M)은 활성 프로젝트 우선 배정</span>
+                  </label>
+                  <label class="aim-clean-pill${inboxCleanOpts.dualAssignResource ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="dualAssignResource"${inboxCleanOpts.dualAssignResource ? ' checked' : ''}>
+                    <span>📚 자료(S/R)는 프로젝트+자료 동시 배정</span>
+                  </label>
+                  <label class="aim-clean-pill${inboxCleanOpts.suggestRename ? ' is-on' : ''}">
+                    <input type="checkbox" data-clean-opt="suggestRename"${inboxCleanOpts.suggestRename ? ' checked' : ''}>
+                    <span>✏️ 모호한 제목 다듬기 제안</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="aim-clean-sec">
+                <input type="text" id="aim-clean-extra" class="aim-key-inp" style="width:100%;" value="${esc(inboxCleanOpts.extraNote || '')}" placeholder="추가 분류 기준 (선택) 예: [12_3 숙제] 카드는 영어·투자·눈힘재활 프로젝트로 나눠줘">
+              </div>
+
+              <div class="aim-clean-foot">
+                <button type="button" class="aim-pill-btn" id="aim-clean-fill-btn">📝 입력창에만 채우기</button>
+                <button type="button" class="aim-save-key-btn" id="aim-clean-run-btn"${selectedTotal === 0 || isBusy ? ' disabled style="opacity:0.45;"' : ''}>🚀 선택한 대상 정리 요청 (${selectedTotal}건)</button>
+              </div>
+            </div>
+          `;
+        })() : ''}
 
         ${showScheduleBar ? (() => {
           const schedList = loadScheduledTasks();
@@ -2181,8 +2415,8 @@
               <h4>무엇을 처리해 드릴까요?</h4>
               <p>명령하시면 현재 DB를 분석해 <b>실행 계획 1건</b>을 제시합니다.<br>확인 후 <b>실행 컨펌</b> 또는 <b>취소</b>만 선택하시면 바로 반영됩니다.</p>
               <div class="aim-preset-grid">
-                <button type="button" class="aim-preset-card" data-aim-preset="수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)할 실행 계획을 짜줘. (새 할일 중복 생성 금지)">
-                  <span>🧹</span><b>수신함 정리 (테스트 삭제 + 분류)</b>
+                <button type="button" class="aim-preset-card" id="aim-open-clean-guide">
+                  <span>🧹</span><b>수신함 정리 (체크 선택)</b>
                 </button>
                 <button type="button" class="aim-preset-card" data-aim-preset="현재 진행 중인 할일과 마감일을 보고 오늘의 핵심 3가지를 선정해줘.">
                   <span>⭐</span><b>오늘 핵심 3가지 선정</b>
@@ -2286,8 +2520,38 @@
       thread.push({ id: `idx_${Date.now()}`, role: 'ai', text: `🔄 AI_매니저_DB_인덱스.md가 최신 DB 상태로 동기화되었습니다. (약 ${res.estTokens}토큰)` });
       renderModalUi();
     });
+    modalEl.querySelector('#aim-toggle-clean')?.addEventListener('click', () => {
+      showInboxCleanBar = !showInboxCleanBar;
+      if (showInboxCleanBar) { showScheduleBar = false; }
+      renderModalUi({ preserveScroll: true });
+    });
+    modalEl.querySelector('#aim-open-clean-guide')?.addEventListener('click', () => {
+      showInboxCleanBar = true;
+      showScheduleBar = false;
+      renderModalUi({ preserveScroll: true });
+    });
+    modalEl.querySelector('#aim-clean-close')?.addEventListener('click', () => {
+      showInboxCleanBar = false;
+      renderModalUi({ preserveScroll: true });
+    });
+    modalEl.querySelectorAll('[data-clean-opt]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const key = chk.dataset.cleanOpt;
+        if (key && Object.prototype.hasOwnProperty.call(inboxCleanOpts, key)) {
+          inboxCleanOpts[key] = Boolean(chk.checked);
+          renderModalUi({ preserveScroll: true });
+        }
+      });
+    });
+    modalEl.querySelector('#aim-clean-extra')?.addEventListener('input', (e) => {
+      inboxCleanOpts.extraNote = e.target.value;
+    });
     modalEl.querySelector('#aim-toggle-cfg')?.addEventListener('click', () => { showSettingsBar = !showSettingsBar; renderModalUi(); });
-    modalEl.querySelector('#aim-toggle-sched')?.addEventListener('click', () => { showScheduleBar = !showScheduleBar; renderModalUi(); });
+    modalEl.querySelector('#aim-toggle-sched')?.addEventListener('click', () => {
+      showScheduleBar = !showScheduleBar;
+      if (showScheduleBar) showInboxCleanBar = false;
+      renderModalUi();
+    });
     modalEl.querySelector('#aim-sched-close')?.addEventListener('click', () => { showScheduleBar = false; renderModalUi(); });
     modalEl.querySelector('#aim-composer-sched')?.addEventListener('click', () => {
       const curTxt = String(modalEl.querySelector('#aim-input')?.value || '').trim();
@@ -2351,7 +2615,7 @@
       renderModalUi();
     });
 
-    const handleSend = async (promptText) => {
+    const handleSend = async (promptText, { classifyScope = null } = {}) => {
       const text = String(promptText || '').trim();
       if (!text || isBusy) return;
       const curPref = loadManagerPref();
@@ -2372,7 +2636,7 @@
       renderModalUi();
 
       try {
-        const res = await requestProposals(text, { provider: curPref.provider, model: curPref.model, apiKey });
+        const res = await requestProposals(text, { provider: curPref.provider, model: curPref.model, apiKey, classifyScope });
         const modelLabel = SMART_PROVIDERS[curPref.provider]?.models.find((m) => m.id === curPref.model)?.label || curPref.model;
         thread.push({ id: `a_${Date.now()}`, role: 'ai', model: modelLabel, text: res.reply, proposals: res.proposals });
       } catch (err) {
@@ -2383,6 +2647,28 @@
         renderModalUi();
       }
     };
+
+    modalEl.querySelector('#aim-clean-fill-btn')?.addEventListener('click', () => {
+      const extraEl = modalEl.querySelector('#aim-clean-extra');
+      if (extraEl) inboxCleanOpts.extraNote = extraEl.value;
+      const generated = buildInboxCleanPrompt(inboxCleanOpts);
+      showInboxCleanBar = false;
+      renderModalUi({ preserveScroll: true });
+      const inp = modalEl.querySelector('#aim-input');
+      if (inp) {
+        inp.value = generated;
+        inp.focus();
+        inp.dispatchEvent(new Event('input'));
+      }
+    });
+    modalEl.querySelector('#aim-clean-run-btn')?.addEventListener('click', () => {
+      const extraEl = modalEl.querySelector('#aim-clean-extra');
+      if (extraEl) inboxCleanOpts.extraNote = extraEl.value;
+      const scopeSnapshot = { ...inboxCleanOpts };
+      const generated = buildInboxCleanPrompt(scopeSnapshot);
+      showInboxCleanBar = false;
+      handleSend(generated, { classifyScope: scopeSnapshot });
+    });
 
     modalEl.querySelectorAll('[data-aim-preset]').forEach((b) => {
       b.addEventListener('click', () => handleSend(b.dataset.aimPreset));
@@ -2678,6 +2964,10 @@
       modalEl.addEventListener('click', (e) => { if (e.target === modalEl) modalEl.style.display = 'none'; });
       document.body.appendChild(modalEl);
     }
+    if (opts && opts.openInboxClean) {
+      showInboxCleanBar = true;
+      showScheduleBar = false;
+    }
     renderModalUi();
     modalEl.style.display = 'flex';
     setTimeout(() => {
@@ -2687,7 +2977,7 @@
           inp.value = opts.prefill;
           inp.dispatchEvent(new Event('input'));
         }
-        inp.focus();
+        if (!opts?.openInboxClean) inp.focus();
       }
     }, 50);
   }

@@ -1707,9 +1707,7 @@
       });
     });
     shell.querySelector('#sbm-ai-inbox-clean-btn')?.addEventListener('click', () => {
-      global.BrainManagerAI?.open?.({
-        prefill: '수신함에 있는 항목들을 전수 분석해서 쓸데없는 테스트·임시 파일은 삭제(delete_doc)하고, 나머지 카드는 연관된 프로젝트·영역·자료로 분류(assign_para)하는 안을 제안해줘. (새 할일 중복 생성 금지)'
-      });
+      global.BrainManagerAI?.open?.({ openInboxClean: true });
     });
     shell.querySelector('#sbm-switch-desktop')?.addEventListener('click', () => setMobileMode(false));
     shell.querySelectorAll('[data-m-inbox-tab]').forEach((b) => {
