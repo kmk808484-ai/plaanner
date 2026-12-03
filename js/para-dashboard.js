@@ -6619,7 +6619,21 @@
       const resources = Store.getParaEntities('resource', { onlyActive: true });
       const cleanName = String(doc.name || '').replace(/\.md$/i, '');
 
+      const roleDefs = [
+        { k: 'T', lbl: '할일' },
+        { k: 'S', lbl: '소스' },
+        { k: 'R', lbl: '자료' },
+        { k: 'M', lbl: '마일' }
+      ];
+
       cardCtxMenuEl.innerHTML = `
+        <div class="sb-ctx-role-bar" role="group" aria-label="카드 역할 빠른 변경">
+          ${roleDefs.map((rd) => `
+            <button type="button" class="sb-ctx-role-btn is-role-${rd.k}${role === rd.k ? ' is-active' : ''}" data-ctx-role="${rd.k}" title="${rd.k} (${rd.lbl})로 변경">
+              <b>${rd.k}</b><span>${rd.lbl}</span>
+            </button>
+          `).join('')}
+        </div>
         <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
@@ -6643,11 +6657,40 @@
         ` : ''}
       `;
 
-      const x = Math.min(window.innerWidth - 250, Math.max(8, e.clientX));
-      const y = Math.min(window.innerHeight - 360, Math.max(8, e.clientY));
+      cardCtxMenuEl.style.display = 'block';
+      const menuW = cardCtxMenuEl.offsetWidth || 244;
+      const menuH = cardCtxMenuEl.offsetHeight || 400;
+      const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX));
+      const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY));
       cardCtxMenuEl.style.left = `${x}px`;
       cardCtxMenuEl.style.top = `${y}px`;
-      cardCtxMenuEl.style.display = 'block';
+
+      cardCtxMenuEl.querySelectorAll('[data-ctx-role]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextRole = b.dataset.ctxRole;
+          closeCardCtxMenu();
+          if (!nextRole || !['T', 'S', 'R', 'M'].includes(nextRole)) return;
+          Store.saveStateForUndo?.();
+          let changedCnt = 0;
+          targetIds.forEach((did) => {
+            const d = Store.findNodeAndParent(did)?.node;
+            if (!d || d.type !== 'doc') return;
+            if (Store.setCardRole?.(d, nextRole)) changedCnt += 1;
+          });
+          if (changedCnt > 0) {
+            hooks.saveAndRender();
+            renderAll();
+            const rLabel = { T: 'T (할일)', S: 'S (소스)', R: 'R (자료)', M: 'M (마일스톤)' }[nextRole] || nextRole;
+            hooks.showToast(targetIds.length > 1
+              ? `🔄 선택한 ${changedCnt}개 카드를 ${rLabel}로 변경했습니다.`
+              : `🔄 카드 속성을 ${rLabel}로 변경했습니다.`);
+            if (targetIds.length > 1) {
+              selectedCardIds.clear();
+              syncSelectedCardVisuals();
+            }
+          }
+        });
+      });
 
       cardCtxMenuEl.querySelector('[data-ctx-act="toggle-done"]')?.addEventListener('click', () => {
         closeCardCtxMenu();
