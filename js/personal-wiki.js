@@ -34,7 +34,16 @@
     const Store = global.BrainStore;
     if (!Store) return [];
     const docs = Store.collectAllNodes(Store.state.fileSystem)
-      .filter((n) => n && n.type === 'doc' && Store.getCardRole(n) === 'S');
+      .filter((n) => {
+        if (!n || n.type !== 'doc') return false;
+        const r = Store.getCardRole(n);
+        if (r === 'S') return true;
+        if (r === 'N') {
+          const rels = Store.getRelationsForNode(n.id);
+          return (rels.resources || []).some((x) => x.node?.type === 'para-entity');
+        }
+        return false;
+      });
     return docs.map((doc) => {
       const rels = Store.getRelationsForNode(doc.id);
       const resEnt = (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node || null;

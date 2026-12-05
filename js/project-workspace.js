@@ -40,14 +40,16 @@
   }
 
   function getRoleMeta(role) {
-    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (Todo) — 클릭하여 유형 변경 (T → S → R → M)' };
-    if (role === 'R') return { code: 'R', label: '산출물', cls: 'is-role-r', title: '산출물 (Result) — 클릭하여 유형 변경 (R → M → T → S)' };
-    if (role === 'M') return { code: 'M', label: '마일스톤', cls: 'is-role-m', title: '마일스톤 (Milestone) — 클릭하여 유형 변경 (M → T → S → R)' };
-    return { code: 'S', label: '자료', cls: 'is-role-s', title: '자료 (Source) — 클릭하여 유형 변경 (S → R → M → T)' };
+    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (Todo) — 클릭하여 유형 변경 (T → N → S → R → M)' };
+    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (Memo) — 클릭하여 유형 변경 (N → S → R → M → T)' };
+    if (role === 'R') return { code: 'R', label: '산출물', cls: 'is-role-r', title: '산출물 (Result) — 클릭하여 유형 변경 (R → M → T → N → S)' };
+    if (role === 'M') return { code: 'M', label: '마일스톤', cls: 'is-role-m', title: '마일스톤 (Milestone) — 클릭하여 유형 변경 (M → T → N → S → R)' };
+    return { code: 'S', label: '자료', cls: 'is-role-s', title: '자료 (Source) — 클릭하여 유형 변경 (S → R → M → T → N)' };
   }
 
   function nextRoleCode(role) {
-    if (role === 'T') return 'S';
+    if (role === 'T') return 'N';
+    if (role === 'N') return 'S';
     if (role === 'S') return 'R';
     if (role === 'R') return 'M';
     return 'T';
@@ -1200,6 +1202,7 @@
         if (hideCompletedCards && cardRoleFilter !== 'done' && doc.completed) return false;
         const role = Store.getCardRole(doc);
         if (cardRoleFilter === 'T' && role !== 'T') return false;
+        if (cardRoleFilter === 'N' && role !== 'N') return false;
         if (cardRoleFilter === 'S' && role !== 'S') return false;
         if (cardRoleFilter === 'R' && role !== 'R') return false;
         if (cardRoleFilter === 'M' && role !== 'M') return false;
@@ -1606,6 +1609,7 @@
             ${[
               { k: 'all', lbl: '전체' },
               { k: 'T', lbl: '할일' },
+              { k: 'N', lbl: '메모' },
               { k: 'S', lbl: '자료' },
               { k: 'R', lbl: '산출물' },
               { k: 'M', lbl: '마일스톤' },
@@ -1666,6 +1670,7 @@
             if (cardSortMode === 'type') {
               const buckets = [
                 { k: 'T', cls: 'is-active', lbl: '할일', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'T') },
+                { k: 'N', cls: 'is-pending', lbl: '메모', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'N') },
                 { k: 'M', cls: 'is-important', lbl: '마일스톤', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'M') },
                 { k: 'R', cls: 'is-done', lbl: '산출물', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'R') },
                 { k: 'S', cls: 'is-pending', lbl: '자료', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'S') }

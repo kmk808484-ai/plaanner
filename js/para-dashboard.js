@@ -2147,6 +2147,7 @@
       addToTodo = false,
       isTodayCore = false,
       cardRole = '',
+      isQuickMemo = false,
       coreTime = '',
       customTags = [],
       paraType = '',
@@ -2180,22 +2181,24 @@
         coreFlag = false;
         hooks.showToast('오늘의 핵심은 최대 3개까지만 등록할 수 있습니다. (수신함에 일반 카드로 저장됨)');
       }
-      const roleVal = ['T', 'S', 'R', 'M'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'S');
+      const roleVal = ['T', 'N', 'S', 'R', 'M'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'N');
       const cleanTags = Array.isArray(customTags)
         ? customTags.map((t) => String(t).trim().replace(/^#+/, '')).filter(Boolean)
         : String(customTags || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
+      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || startDate || endDate || coreFlag || parentDoc);
 
       const newDoc = {
         id: Store.genId(),
         type: 'doc',
         name: fileName,
-        icon: roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : '📝'),
+        icon: roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : (roleVal === 'S' ? '📚' : '📝')),
         tag: cleanTags.length
           ? cleanTags.map((t) => `#${t}`).join(' ')
-          : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : `#수신함 #${todayStr}`),
+          : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : (isQuickMemo ? '#빠른메모' : `#수신함 #${todayStr}`)),
         customTags: cleanTags,
         cardRole: roleVal,
-        cardKind: roleVal === 'T' ? 'task' : (roleVal === 'R' ? 'deliverable' : 'note'),
+        cardKind: roleVal === 'T' ? 'task' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : 'note')),
+        isQuickMemo: Boolean(isQuickMemo) && !hasAnyMeta,
         isTodayCore: coreFlag,
         coreAssignedDate: coreFlag ? todayStr : '',
         coreTime: String(coreTime || '').trim(),
@@ -2459,11 +2462,29 @@
       if (shell) shell.classList.toggle('is-sidebar-hidden', Boolean(hidden));
       try { localStorage.setItem(SIDEBAR_HIDDEN_KEY, hidden ? '1' : '0'); } catch (_) {}
     }
+    const isMobileViewport = () => window.innerWidth <= 768;
     try {
-      if (localStorage.getItem(SIDEBAR_HIDDEN_KEY) === '1') applySidebarCollapsed(true);
+      if (isMobileViewport() || localStorage.getItem(SIDEBAR_HIDDEN_KEY) === '1') {
+        const shell = $('home-screen');
+        if (shell) shell.classList.add('is-sidebar-hidden');
+      }
     } catch (_) {}
     $('btn-collapse-home-sidebar')?.addEventListener('click', () => applySidebarCollapsed(true));
     $('btn-expand-home-sidebar')?.addEventListener('click', () => applySidebarCollapsed(false));
+    $('para-home-sidebar')?.addEventListener('click', (e) => {
+      if (!isMobileViewport()) return;
+      if (e.target.closest('.sb-nav-item, .sb-nav-subitem, .sb-tree-row, .sb-sidebar-status-btn')) {
+        const shell = $('home-screen');
+        if (shell) shell.classList.add('is-sidebar-hidden');
+      }
+    });
+    document.querySelector('#home-screen .sb-home-main')?.addEventListener('click', () => {
+      if (!isMobileViewport()) return;
+      const shell = $('home-screen');
+      if (shell && !shell.classList.contains('is-sidebar-hidden')) {
+        shell.classList.add('is-sidebar-hidden');
+      }
+    });
 
     // ---- Customizable Drag-and-Drop & Asymmetric (RowSpan + ColSpan) Dashboard Layout ----
     const DASH_LAYOUT_KEY = 'brainOS_dash_layout_v4';
@@ -2550,11 +2571,13 @@
           return {
             nameW: Math.max(120, Math.min(420, Number(p.nameW) || 210)),
             naW: Math.max(110, Math.min(380, Number(p.naW) || 190)),
-            dayPx: Math.max(14, Math.min(54, Number(p.dayPx) || 24))
+            dayPx: Math.max(14, Math.min(54, Number(p.dayPx) || 24)),
+            rowH: Math.max(38, Math.min(96, Number(p.rowH) || 56)),
+            bodyH: Math.max(240, Math.min(1600, Number(p.bodyH) || 640))
           };
         }
       } catch (_) {}
-      return { nameW: 210, naW: 190, dayPx: 24 };
+      return { nameW: 210, naW: 190, dayPx: 24, rowH: 56, bodyH: 640 };
     })();
     function saveGanttColCfg() { try { localStorage.setItem(GANTT_COLS_KEY, JSON.stringify(ganttColCfg)); } catch (_) {} }
 
@@ -2563,7 +2586,7 @@
         ? Math.max(4, Math.min(12, Math.round(Number(x.cols))))
         : (Number(x?.span || 1) >= 2 ? 12 : 6);
       const heightPx = Number.isFinite(Number(x?.heightPx)) && Number(x.heightPx) >= 160
-        ? Math.min(920, Math.round(Number(x.heightPx)))
+        ? Math.min(1600, Math.round(Number(x.heightPx)))
         : 0;
       const rows = Number(x?.rows || 1) >= 2 ? 2 : 1;
       return { id: String(x?.id || ''), cols, rows, heightPx };
@@ -2874,6 +2897,19 @@
                   <button type="submit" class="sb-btn-subtle">추가</button>
                 </form>
               </div>
+              <div class="sb-today-memo-sec" id="sb-today-memo-sec">
+                <div class="sb-today-sub-head">
+                  <span>📝 오늘 메모</span>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="sb-muted-sm">${(periodBuckets.todayMemoDocs || []).length}건</span>
+                  </div>
+                </div>
+                <div class="sb-today-memo-list" id="sb-home-today-memos-list"></div>
+                <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-memo-quick-form">
+                  <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="오늘 메모 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
+                  <button type="submit" class="sb-btn-subtle">추가</button>
+                </form>
+              </div>
               <div class="sb-card-foot-right">
                 <button type="button" class="sb-link-btn" data-jump-inbox-tab="today">오늘 할일 전체 보기 ${svg('arrowRight', 13)}</button>
               </div>
@@ -2882,6 +2918,9 @@
         }
         if (w.id === 'inbox') {
           const lastSavedDoc = lastSavedQuickDocId ? Store.findNodeAndParent(lastSavedQuickDocId)?.node : null;
+          const allCount = (periodBuckets.allDocsList || []).length;
+          const unclassCount = (periodBuckets.unclassifiedDocs || []).length;
+          const noDateOverdueCount = (periodBuckets.noDateOrOverdueDocs || []).length;
           return wrap('inbox', `
             <div class="sb-card sb-inbox-card">
               <div class="sb-card-head">
@@ -2896,10 +2935,10 @@
                 </div>
               </div>
               <div class="sb-home-inbox-tabs" id="sb-home-inbox-tabs">
-                <button type="button" class="sb-hi-tab${homeInboxTab === 'all' ? ' active' : ''}" data-hitab="all">전체 <span>${inbox.totalCount}</span></button>
+                <button type="button" class="sb-hi-tab${homeInboxTab === 'all' ? ' active' : ''}" data-hitab="all" title="모든 미완료 카드 전체 보기">전체 <span>${allCount}</span></button>
+                <button type="button" class="sb-hi-tab${homeInboxTab === 'unclassified' ? ' active' : ''}${unclassCount > 0 ? ' is-accent' : ''}" data-hitab="unclassified" title="빠른 메모로 입력된 미분류 카드 (오늘 할일·오늘 메모로 드래그 가능)">📥 미분류함 <span>${unclassCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'todayAdded' ? ' active' : ''}" data-hitab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 메모">📝 오늘 추가 <span>${periodBuckets.todayAddedDocs.length}</span></button>
-                <button type="button" class="sb-hi-tab${homeInboxTab === 'missingPlan' ? ' active' : ''}" data-hitab="missingPlan" title="진행 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목">⚡ 계획미지정 <span>${periodBuckets.missingPlanDocs.length}</span></button>
-                <button type="button" class="sb-hi-tab${homeInboxTab === 'overdue' ? ' active' : ''}${periodBuckets.overdueDocs.length > 0 ? ' is-danger' : ''}" data-hitab="overdue">기간지남 <span>${periodBuckets.overdueDocs.length}</span></button>
+                <button type="button" class="sb-hi-tab${(homeInboxTab === 'noDateOrOverdue' || homeInboxTab === 'overdue' || homeInboxTab === 'missingPlan') ? ' active' : ''}${periodBuckets.overdueDocs.length > 0 ? ' is-danger' : ''}" data-hitab="noDateOrOverdue" title="기간이 지난 할일과 기간이 미지정인 할일을 한곳에서 관리">⏰ 기간미지정/기간지남 <span>${noDateOverdueCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'today' ? ' active' : ''}" data-hitab="today">오늘 할일 <span>${periodBuckets.todayDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'tomorrow' ? ' active' : ''}" data-hitab="tomorrow">내일 할일 <span>${periodBuckets.tomorrowDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'week' ? ' active' : ''}" data-hitab="week">이번 주 <span>${periodBuckets.weekDocs.length}</span></button>
@@ -3184,9 +3223,10 @@
             const dy = mv.clientY - startY;
             const targetW = Math.max(colUnit * 4, Math.min(gridRect.width, origW + dx));
             latestCols = Math.max(4, Math.min(12, Math.round(targetW / colUnit)));
-            latestH = Math.max(180, Math.min(900, Math.round(origH + dy)));
+            latestH = Math.max(180, Math.min(1600, Math.round(origH + dy)));
             wEl.style.gridColumn = `span ${latestCols}`;
             wEl.style.height = `${latestH}px`;
+            wEl.classList.add('has-custom-h');
             wEl.dataset.cols = String(latestCols);
             wEl.querySelector('.sb-top3-card')?.classList.toggle('is-wide-top3', latestCols >= 10);
             updatePill();
@@ -3204,6 +3244,10 @@
               item.cols = latestCols;
               item.heightPx = latestH;
               saveDashLayout(cur);
+            }
+            if (wid === 'gantt-widget') {
+              const gHost = $('sb-home-gantt-widget-host');
+              if (gHost) renderUnifiedGantt(gHost, { mode: 'dashboard' });
             }
             hooks.showToast(`📐 위젯 크기 저장 (${latestCols}/12폭 · ${latestH}px)`);
           };
@@ -3473,6 +3517,7 @@
       $('sb-today-mail-btn')?.addEventListener('click', () => openTodayBriefingMailModal());
       attachProjectMentionAutocomplete($('sb-top3-quick-input'));
       attachProjectMentionAutocomplete($('sb-today-task-quick-input'));
+      attachProjectMentionAutocomplete($('sb-today-memo-quick-input'));
       attachProjectMentionAutocomplete($('sb-qm-body'));
 
       $('sb-top3-quick-form')?.addEventListener('submit', (e) => {
@@ -3518,6 +3563,23 @@
         });
       });
 
+      $('sb-today-memo-quick-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = $('sb-today-memo-quick-input');
+        const title = String(inp?.value || '').trim();
+        if (!title) return;
+        if (inp) inp.value = '';
+        const todayYmd = hooks.getTodayYMD();
+        captureQuickMemo({
+          title,
+          body: `# ${title}\n\n`,
+          cardRole: 'N',
+          isTodayCore: false,
+          startDate: todayYmd,
+          endDate: todayYmd
+        });
+      });
+
       // Fill Quick Memo Composer
       $('sb-toggle-quick-memo')?.addEventListener('click', () => {
         showInlineComposer = !showInlineComposer;
@@ -3557,7 +3619,8 @@
         const created = captureQuickMemo({
           title: '',
           body,
-          cardRole: 'S',
+          cardRole: 'N',
+          isQuickMemo: true,
           isTodayCore: false
         });
         if (created) {
@@ -3626,8 +3689,8 @@
         });
       }
 
-      // Bind Inbox Card -> Today's Core & Today's Tasks Drag-Drop Auto-Convert
-      const bindCardDropZone = (zoneEl, promoteCore) => {
+      // Bind Inbox Card -> Today's Core, Today's Tasks, & Today's Memos Drag-Drop Auto-Convert
+      const bindCardDropZone = (zoneEl, targetMode) => {
         if (!zoneEl) return;
         zoneEl.addEventListener('dragover', (e) => {
           if (dragDashWidgetId) return;
@@ -3652,9 +3715,22 @@
           if (!doc) return;
           const todayYmd = hooks.getTodayYMD();
           const title = String(doc.name || '').replace(/\.md$/i, '');
+          doc.isQuickMemo = false;
+
+          if (targetMode === 'memo') {
+            Store.setCardRole(doc, 'N');
+            Store.setCardTodayCore(doc, false);
+            Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
+            Store.touchNode(doc);
+            hooks.saveAndRender();
+            renderAll();
+            hooks.showToast(`📝 "${title}" → 오늘 메모(N)로 전환 + 오늘 날짜 지정되었습니다!`);
+            return;
+          }
+
           Store.setCardRole(doc, 'T');
           Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
-          if (promoteCore) {
+          if (targetMode === 'core') {
             if (!doc.isTodayCore && getTodayCoreCards().length >= 3) {
               Store.touchNode(doc);
               hooks.saveAndRender();
@@ -3675,8 +3751,63 @@
           }
         });
       };
-      bindCardDropZone($('sb-home-top3-list'), true);
-      bindCardDropZone(canvas.querySelector('.sb-today-sub-sec'), false);
+      bindCardDropZone($('sb-home-top3-list'), 'core');
+      bindCardDropZone(canvas.querySelector('.sb-today-sub-sec'), 'task');
+      bindCardDropZone(canvas.querySelector('.sb-today-memo-sec'), 'memo');
+
+      // Fill Today Memos List (오늘 메모)
+      const todayMemoListEl = $('sb-home-today-memos-list');
+      if (todayMemoListEl) {
+        const memos = periodBuckets.todayMemoDocs || [];
+        if (memos.length === 0) {
+          todayMemoListEl.innerHTML = `<div class="sb-empty-line sb-today-memo-empty"><span>오늘 메모가 없습니다 · 미분류함에서 카드를 드래그하거나 아래에서 바로 입력하세요</span></div>`;
+        } else {
+          todayMemoListEl.innerHTML = memos.map((doc) => {
+            const title = String(doc.name || '').replace(/\.md$/i, '');
+            const rels = Store.getRelationsForNode(doc.id);
+            const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
+            const res = (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node || null;
+            const badgeHtml = proj
+              ? `<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`
+              : (res ? `<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>` : '');
+            const snippet = String(doc.summary || '').replace(/^#[^\n]*\n?/, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+            return `
+              <div class="sb-today-memo-row" draggable="true" data-memo-doc-id="${esc(doc.id)}" title="클릭하여 카드 속성 편집 · 더블클릭하여 문서 열기">
+                <span class="sb-role-pill-xs is-role-n">메모</span>
+                <div class="sb-today-memo-body">
+                  <div class="sb-today-memo-title">${esc(title)}</div>
+                  ${(badgeHtml || snippet) ? `<div class="sb-today-memo-meta">${badgeHtml}${snippet ? `<span class="sb-today-memo-snip">${esc(snippet)}</span>` : ''}</div>` : ''}
+                </div>
+                <button type="button" class="sb-mini-icon-act" data-memo-open-doc="1" title="문서 바로 열기">↗</button>
+              </div>
+            `;
+          }).join('');
+          todayMemoListEl.querySelectorAll('.sb-today-memo-row[data-memo-doc-id]').forEach((row) => {
+            const doc = Store.findNodeAndParent(row.dataset.memoDocId)?.node;
+            if (!doc) return;
+            row.addEventListener('dragstart', (e) => {
+              e.stopPropagation();
+              dragInboxDocId = doc.id;
+              row.classList.add('is-dragging');
+              e.dataTransfer.effectAllowed = 'move';
+              try {
+                e.dataTransfer.setData('application/x-brain-doc-id', doc.id);
+                e.dataTransfer.setData('text/plain', doc.id);
+              } catch (_) {}
+            });
+            row.addEventListener('dragend', () => {
+              row.classList.remove('is-dragging');
+              setTimeout(() => { dragInboxDocId = null; }, 50);
+            });
+            row.querySelector('[data-memo-open-doc]')?.addEventListener('click', (e) => {
+              e.stopPropagation();
+              hooks.openNode(doc);
+            });
+            row.addEventListener('click', () => openCardProps(doc));
+            row.addEventListener('dblclick', () => hooks.openNode(doc));
+          });
+        }
+      }
 
       // Fill Inbox Preview List (filtered by active Home Inbox Tab)
       renderInboxPreviewInto($('sb-home-inbox-list'), inbox, periodBuckets);
@@ -3895,13 +4026,19 @@
 
       const walkDoc = (doc, level) => {
         if (level > maxLevel || seenDocIds.has(doc.id)) return;
+        const sMs = parseYmd(doc.startDate || doc.endDate || '');
+        const eMs = parseYmd(doc.endDate || doc.startDate || '');
+        // 일정이 지난(종료일 < 오늘) 할일·마일스톤은 간트차트에서 제외
+        if (eMs && eMs < todayMs) return;
         seenDocIds.add(doc.id);
         const role = Store.getCardRole(doc);
         const isMilestone = role === 'M';
-        const sMs = parseYmd(doc.startDate || doc.endDate || '');
-        const eMs = parseYmd(doc.endDate || doc.startDate || '');
         const subs = level < maxLevel
-          ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => ['T', 'M'].includes(Store.getCardRole(c)))
+          ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => {
+              if (!['T', 'M'].includes(Store.getCardRole(c))) return false;
+              const ce = parseYmd(c.endDate || c.startDate || '');
+              return !(ce && ce < todayMs);
+            })
           : [];
         const hasChildren = subs.length > 0;
         const isCollapsed = hasChildren && ganttCollapsedIds.has(doc.id);
@@ -3931,7 +4068,10 @@
       const walkProj = (proj, level, visitedP = new Set()) => {
         if (!proj || level > maxLevel || visitedP.has(proj.id)) return;
         visitedP.add(proj.id);
-        const pDocs = getProjectOpenDocs(proj.id);
+        const pDocs = getProjectOpenDocs(proj.id).filter((d) => {
+          const de = parseYmd(d.endDate || d.startDate || '');
+          return !(de && de < todayMs);
+        });
         const activeSegments = pDocs
           .filter((d) => Store.getCardRole(d) === 'T' && (d.startDate || d.endDate))
           .map((d) => {
@@ -3948,6 +4088,7 @@
               completed: Boolean(d.completed)
             };
           })
+          .filter((seg) => seg.endMs >= todayMs)
           .sort((a, b) => a.startMs - b.startMs);
 
         const pDocIdSet = new Set(pDocs.map((d) => d.id));
@@ -3958,8 +4099,11 @@
         const isCollapsed = hasChildren && ganttCollapsedIds.has(proj.id);
         if (hasChildren) allCollapsibleIds.push(proj.id);
 
-        const sMs = parseYmd(proj.startDate || '') || (activeSegments[0]?.startMs) || (proj.createdAt ? Math.min(todayMs, proj.createdAt) : todayMs);
-        const eMs = parseYmd(proj.dueDate || '') || (activeSegments.length ? Math.max(...activeSegments.map((x) => x.endMs)) : (sMs + 14 * DAY_MS));
+        const rawProjS = parseYmd(proj.startDate || '') || (activeSegments[0]?.startMs) || todayMs;
+        const rawProjE = parseYmd(proj.dueDate || '') || (activeSegments.length ? Math.max(...activeSegments.map((x) => x.endMs)) : (todayMs + 14 * DAY_MS));
+        const hasFutureProjSpan = rawProjE >= todayMs;
+        const sMs = hasFutureProjSpan ? rawProjS : null;
+        const eMs = hasFutureProjSpan ? Math.max(rawProjS, rawProjE) : null;
         rows.push({
           kind: 'project',
           id: proj.id,
@@ -3968,7 +4112,7 @@
           title: proj.name,
           nextAction: getProjectNextAction(proj.id),
           startMs: sMs,
-          endMs: Math.max(sMs, eMs),
+          endMs: eMs,
           startStr: proj.startDate || '',
           endStr: proj.dueDate || '',
           progress: Number(proj.progress || 0),
@@ -4010,35 +4154,42 @@
         rootProjs.forEach((p) => walkProj(p, 1));
       }
 
-      // L1 / L2 계층 색상 자동 배정 (최하위 열림 레벨이 Lv.2면 L1별 색상 통일, Lv.3+면 L1 계열 내 L2별 색상 변주)
+      // L1 / L2 계층 색상 및 L1 그룹 테두리 경계 계산
       const Engine = global.BrainViewEngine;
       const maxVisibleLevel = rows.reduce((m, r) => Math.max(m, r.level || 1), 1);
       let l1Counter = -1;
       let curL1Color = '#4f46e5';
       let curL2Counter = -1;
-      rows.forEach((r) => {
+      rows.forEach((r, idx) => {
         if ((r.level || 1) === 1) {
           l1Counter += 1;
-          curL1Color = Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(r.proj || { id: r.id }, l1Counter) : '#4f46e5';
+          curL1Color = (r.proj && r.proj.borderColor)
+            || (Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(r.proj || { id: r.id }, l1Counter) : '#4f46e5');
           curL2Counter = -1;
           r.branchColor = curL1Color;
+          r.l1Color = curL1Color;
+          r.isL1Start = true;
         } else {
           if (r.level === 2) curL2Counter += 1;
           r.branchColor = (maxVisibleLevel >= 3 && curL2Counter >= 0 && Engine?.getHierarchyBranchColor)
             ? Engine.getHierarchyBranchColor(curL1Color, curL2Counter)
             : curL1Color;
+          r.l1Color = curL1Color;
+          r.isL1Start = false;
         }
+        const nextRow = rows[idx + 1];
+        r.isL1End = !nextRow || (nextRow.level || 1) === 1;
       });
 
-      // 현재 화면 단위 맞춤 기간 범위 (3일 / 1주일 / 2주 / 4주 / 3달)
+      // 현재 화면 단위 맞춤 기간 범위 (3일 / 1주일 / 2주 / 4주 / 3달) — 오늘부터 시작 (지난 일정 제거)
       const validRanges = [3, 7, 14, 28, 90];
       const totalDays = validRanges.includes(ganttRangeMonths) ? ganttRangeMonths : 28;
-      const leadDays = totalDays <= 3 ? 0 : (totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : 3));
-      const minMs = todayMs - leadDays * DAY_MS;
+      const minMs = todayMs;
 
       const nameW = ganttColCfg.nameW;
       const naW = ganttColCfg.naW;
       const rowH = Math.max(38, Math.min(96, Number(ganttColCfg.rowH || 56)));
+      const bodyH = Math.max(240, Math.min(1600, Number(ganttColCfg.bodyH || 640)));
       const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - 28);
       const minDayPx = totalDays >= 90 ? 4.5 : (totalDays >= 28 ? 14 : (totalDays >= 14 ? 28 : 48));
       const dayPx = Math.max(minDayPx, availTimelineW / totalDays);
@@ -4092,97 +4243,116 @@
       };
       const rowLayouts = rows.map(computeRowLayout);
 
+      const outerWidget = container.closest('.sb-dash-widget');
+      const useOuterHeight = Boolean(container._ganttFullscreen || (outerWidget && outerWidget.classList.contains('has-custom-h')));
+      const splitHeightStyle = useOuterHeight ? '' : `height:${bodyH}px;`;
+
+      const rowCls = (r) =>
+        `sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}${r.isL1Start ? ' is-l1-group-start' : ''}${r.isL1End ? ' is-l1-group-end' : ''}`;
+
       container.innerHTML = `
         ${toolbarHtml}
-        <div class="sb-gantt-split sb-gantt-clean" style="--gantt-row-h:${rowH}px;">
-          <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤 + (+)/(-) 개별 접기/펼치기) -->
-          <div class="sb-gantt-pane sb-gantt-pane-name" style="width:${nameW}px;">
-            <div class="sb-gantt-pane-head">계층 항목 (상위 → 하위)</div>
-            <div class="sb-gantt-pane-rows">
-              ${rows.map((r, idx) => {
-                const lay = rowLayouts[idx];
-                const indent = Math.max(0, r.level - 1) * 16;
-                const toggleBtnHtml = r.hasChildren
-                  ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
-                  : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
-                return `
-                  <div class="sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
-                    ${toggleBtnHtml}
-                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `L${r.level}`}</span>
-                    <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
-                    ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
-
-          <!-- Pane 2: 당장 다음 행동 (리사이즈 + 가로 스크롤) -->
-          <div class="sb-gantt-pane sb-gantt-pane-na" style="width:${naW}px;">
-            <div class="sb-gantt-pane-head">⚡ 당장 다음 행동</div>
-            <div class="sb-gantt-pane-rows">
-              ${rows.map((r, idx) => {
-                const lay = rowLayouts[idx];
-                return `
-                  <div class="sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="height:${lay.actualH}px; min-height:${lay.actualH}px;">
-                    ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
-
-          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 상단 기간 고정 + 테두리 기반 깔끔한 막대) -->
-          <div class="sb-gantt-pane sb-gantt-pane-timeline">
-            <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
-              <div class="sb-gantt-pane-head sb-gantt-ticks-head">
+        <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
+          <!-- 상단 고정 헤더 (세로 스크롤 시 항상 상단 고정, 가로 스크롤 동기화) -->
+          <div class="sb-gantt-sticky-top">
+            <div class="sb-gantt-head-cell sb-gantt-col-name" style="width:${nameW}px;">계층 항목 (상위 → 하위)</div>
+            <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
+            <div class="sb-gantt-head-cell sb-gantt-col-na" style="width:${naW}px;">⚡ 당장 다음 행동</div>
+            <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+            <div class="sb-gantt-head-timeline-vp">
+              <div class="sb-gantt-pane-head sb-gantt-ticks-head" style="width:${timelinePx}px;">
                 ${ticks.map((tk) => `<span class="sb-gantt-tick-lbl" style="left:${tk.left}px;">${tk.lbl}</span>`).join('')}
               </div>
+            </div>
+          </div>
+
+          <!-- 본문 세로 스크롤 영역 -->
+          <div class="sb-gantt-scroll-body">
+            <!-- Pane 1: 계층 항목 -->
+            <div class="sb-gantt-pane sb-gantt-pane-name sb-gantt-col-name" style="width:${nameW}px;">
               <div class="sb-gantt-pane-rows">
                 ${rows.map((r, idx) => {
                   const lay = rowLayouts[idx];
-                  let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
-                  if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
-                    const pos = toPx(r.endMs || r.startMs);
-                    barHtml =
-                      `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
-                      `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
-                  } else if (r.kind === 'project' && lay.segLayouts.length > 0) {
-                    const bgL = toPx(r.startMs);
-                    const bgW = Math.max(24, toPx(r.endMs + DAY_MS) - bgL);
-                    const isMultiLane = lay.laneCount > 1;
-                    const laneH = isMultiLane
-                      ? Math.max(22, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 3) / lay.laneCount))
-                      : Math.max(24, lay.actualH - 14);
-                    const segsHtml = lay.segLayouts.map((it) => {
-                      const seg = it.seg;
-                      const segCls = seg.completed ? 'is-done' : 'is-clean-seg';
-                      const topPx = isMultiLane ? (5 + it.lane * (laneH + 3)) : Math.max(4, Math.floor((lay.actualH - laneH) / 2));
-                      return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
-                    }).join('');
-                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
-                  } else if (r.startMs && r.endMs) {
-                    const left = toPx(r.startMs);
-                    const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
-                    const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
-                    const barLbl = r.nextAction || r.title;
-                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
-                  }
+                  const indent = Math.max(0, r.level - 1) * 16;
+                  const toggleBtnHtml = r.hasChildren
+                    ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
+                    : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
                   return `
-                    <div class="sb-gantt-cell-row sb-gantt-bar-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="height:${lay.actualH}px; min-height:${lay.actualH}px;">
-                      <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
-                      ${barHtml}
+                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                      ${toggleBtnHtml}
+                      <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `L${r.level}`}</span>
+                      <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
+                      ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
                     </div>
                   `;
                 }).join('')}
               </div>
             </div>
+
+            <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
+
+            <!-- Pane 2: 당장 다음 행동 -->
+            <div class="sb-gantt-pane sb-gantt-pane-na sb-gantt-col-na" style="width:${naW}px;">
+              <div class="sb-gantt-pane-rows">
+                ${rows.map((r, idx) => {
+                  const lay = rowLayouts[idx];
+                  return `
+                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                      ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+
+            <!-- Pane 3: 기간 타임라인 (가로 스크롤) -->
+            <div class="sb-gantt-pane sb-gantt-pane-timeline">
+              <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
+                <div class="sb-gantt-pane-rows">
+                  ${rows.map((r, idx) => {
+                    const lay = rowLayouts[idx];
+                    let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
+                    if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
+                      const pos = toPx(r.endMs || r.startMs);
+                      barHtml =
+                        `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
+                        `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
+                    } else if (r.kind === 'project' && lay.segLayouts.length > 0) {
+                      const bgL = toPx(r.startMs || todayMs);
+                      const bgW = Math.max(24, toPx((r.endMs || todayMs) + DAY_MS) - bgL);
+                      const isMultiLane = lay.laneCount > 1;
+                      const laneH = isMultiLane
+                        ? Math.max(22, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 3) / lay.laneCount))
+                        : Math.max(24, lay.actualH - 14);
+                      const segsHtml = lay.segLayouts.map((it) => {
+                        const seg = it.seg;
+                        const segCls = seg.completed ? 'is-done' : 'is-clean-seg';
+                        const topPx = isMultiLane ? (5 + it.lane * (laneH + 3)) : Math.max(4, Math.floor((lay.actualH - laneH) / 2));
+                        return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                      }).join('');
+                      barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
+                    } else if (r.startMs && r.endMs) {
+                      const left = toPx(r.startMs);
+                      const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
+                      const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
+                      const barLbl = r.nextAction || r.title;
+                      barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                    }
+                    return `
+                      <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                        <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
+                        ${barHtml}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+        ${container._ganttFullscreen ? '' : `<div class="sb-gantt-v-resizer" data-gantt-vresize title="드래그하여 간트차트 내부 세로 높이 늘리기/줄이기"><span>⋯</span></div>`}
       `;
 
       const rerenderSelf = () => renderUnifiedGantt(container, opts);
@@ -4338,22 +4508,30 @@
         rerenderSelf();
       });
 
-      // Bind column width drag-resizers
+      // Sync horizontal scroll between pinned date header and timeline body
+      const timelineBodyPane = container.querySelector('.sb-gantt-pane-timeline');
+      const timelineHeadVp = container.querySelector('.sb-gantt-head-timeline-vp');
+      if (timelineBodyPane && timelineHeadVp) {
+        timelineBodyPane.addEventListener('scroll', () => {
+          timelineHeadVp.scrollLeft = timelineBodyPane.scrollLeft;
+        }, { passive: true });
+      }
+
+      // Bind column width drag-resizers (updates both pinned header and body columns together)
       container.querySelectorAll('[data-gantt-resize]').forEach((resizer) => {
         resizer.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
           const key = resizer.dataset.ganttResize;
-          const targetPane = key === 'nameW'
-            ? container.querySelector('.sb-gantt-pane-name')
-            : container.querySelector('.sb-gantt-pane-na');
-          if (!targetPane) return;
+          const colSelector = key === 'nameW' ? '.sb-gantt-col-name' : '.sb-gantt-col-na';
+          const targets = Array.from(container.querySelectorAll(colSelector));
+          if (targets.length === 0) return;
           const startX = e.clientX;
-          const startW = targetPane.getBoundingClientRect().width;
+          const startW = targets[0].getBoundingClientRect().width;
           resizer.classList.add('is-dragging');
           const onMove = (mv) => {
             const nextW = Math.max(110, Math.min(420, Math.round(startW + (mv.clientX - startX))));
-            targetPane.style.width = `${nextW}px`;
+            targets.forEach((el) => { el.style.width = `${nextW}px`; });
             ganttColCfg[key] = nextW;
           };
           const onUp = () => {
@@ -4366,6 +4544,49 @@
           document.addEventListener('mouseup', onUp);
         });
       });
+
+      // Bind inner vertical height drag-resizer (also expands outer widget if inside dashboard widget)
+      const vResizer = container.querySelector('[data-gantt-vresize]');
+      const splitElForV = container.querySelector('.sb-gantt-split');
+      if (vResizer && splitElForV) {
+        vResizer.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const startY = e.clientY;
+          const startH = splitElForV.getBoundingClientRect().height;
+          const outerW = container.closest('.sb-dash-widget');
+          const outerStartH = outerW ? outerW.getBoundingClientRect().height : 0;
+          vResizer.classList.add('is-dragging');
+          const onMove = (mv) => {
+            const dy = mv.clientY - startY;
+            const nextH = Math.max(240, Math.min(1600, Math.round(startH + dy)));
+            ganttColCfg.bodyH = nextH;
+            if (outerW && outerW.classList.contains('has-custom-h')) {
+              const nextOuterH = Math.max(300, Math.min(1600, Math.round(outerStartH + dy)));
+              outerW.style.height = `${nextOuterH}px`;
+            } else {
+              splitElForV.style.height = `${nextH}px`;
+            }
+          };
+          const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            vResizer.classList.remove('is-dragging');
+            saveGanttColCfg();
+            if (outerW && outerW.classList.contains('has-custom-h')) {
+              const wid = outerW.dataset.wid;
+              const cur = loadDashLayout();
+              const item = cur.find((x) => x.id === wid);
+              if (item) {
+                item.heightPx = Math.max(300, Math.min(1600, Math.round(outerW.getBoundingClientRect().height)));
+                saveDashLayout(cur);
+              }
+            }
+          };
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        });
+      }
 
       // Click bar segment -> open that specific task card!
       container.querySelectorAll('[data-seg-doc]').forEach((seg) => {
@@ -5534,13 +5755,17 @@
     function renderInboxPreviewInto(container, inbox, buckets = null) {
       if (!container) return;
       const b = buckets || computeInboxPeriodBuckets();
-      let listSource = inbox.unassignedDocs;
-      if (homeInboxTab === 'todayAdded') listSource = b.todayAddedDocs || [];
-      else if (homeInboxTab === 'missingPlan') listSource = b.missingPlanDocs || [];
-      else if (homeInboxTab === 'overdue') listSource = b.overdueDocs;
-      else if (homeInboxTab === 'today') listSource = b.todayDocs;
-      else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs;
-      else if (homeInboxTab === 'week') listSource = b.weekDocs;
+      let listSource = b.allDocsList || inbox.unassignedDocs || [];
+      if (homeInboxTab === 'unclassified') listSource = b.unclassifiedDocs || [];
+      else if (homeInboxTab === 'todayAdded') listSource = b.todayAddedDocs || [];
+      else if (homeInboxTab === 'noDateOrOverdue' || homeInboxTab === 'overdue' || homeInboxTab === 'missingPlan') listSource = b.noDateOrOverdueDocs || [];
+      else if (homeInboxTab === 'today') listSource = b.todayDocs || [];
+      else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs || [];
+      else if (homeInboxTab === 'week') listSource = b.weekDocs || [];
+
+      const unclassHintHtml = homeInboxTab === 'unclassified'
+        ? `<div class="sb-unclass-hint">💡 빠른 메모로 입력된 미분류 카드입니다. 카드를 왼쪽 <b>오늘 할일</b> 또는 <b>오늘 메모</b>로 드래그하면 오늘 날짜의 할일/메모로 바로 전환됩니다.</div>`
+        : '';
 
       // 수신함 특정 #태그 필터링 바 계산
       const tagCountMap = new Map();
@@ -5555,14 +5780,14 @@
       if (homeInboxTagFilter && !tagCountMap.has(homeInboxTagFilter)) {
         homeInboxTagFilter = '';
       }
-      const tagBarHtml = sortedTags.length > 0 ? `
+      const tagBarHtml = unclassHintHtml + (sortedTags.length > 0 ? `
         <div class="sb-inbox-tag-bar" id="sb-inbox-tag-bar">
           <button type="button" class="sb-itag-chip${!homeInboxTagFilter ? ' is-active' : ''}" data-itag-filter="">전체 태그</button>
           ${sortedTags.map(([tg, cnt]) => `
             <button type="button" class="sb-itag-chip${homeInboxTagFilter === tg ? ' is-active' : ''}" data-itag-filter="${esc(tg)}">#${esc(tg)} <span>${cnt}</span></button>
           `).join('')}
         </div>
-      ` : '';
+      ` : '');
 
       const filteredSource = homeInboxTagFilter
         ? listSource.filter((d) => getDocTagList(d).includes(homeInboxTagFilter))
@@ -5572,13 +5797,15 @@
       const rootDocs = (homeInboxTab === 'all'
         ? filteredSource.filter((d) => !d.parentCardId || !sourceIdSet.has(d.parentCardId))
         : filteredSource
-      ).slice(0, (homeInboxTagFilter || homeInboxTab === 'todayAdded' || homeInboxTab === 'missingPlan') ? 30 : 14);
+      ).slice(0, homeInboxTab === 'all' ? 200 : 120);
 
       if (rootDocs.length === 0 && (homeInboxTab !== 'all' || homeInboxTagFilter || inbox.backlogTasks.length === 0)) {
         const emptyMsgs = {
-          all: '수신함이 비어 있어요',
+          all: '표시할 카드가 없습니다',
+          unclassified: '미분류함이 깨끗하게 비어 있어요 👍',
           todayAdded: '오늘 새로 추가된 메모가 아직 없어요',
-          missingPlan: '프로젝트 내 다음행동·기간 미지정 항목이 없어요 👍',
+          noDateOrOverdue: '기간 미지정 · 기간 지난 할일이 없어요 👍',
+          missingPlan: '기간 미지정 · 기간 지난 할일이 없어요 👍',
           overdue: '기간이 지난 미완료 할일이 없어요 👍',
           today: '오늘 예정된 할일이 없어요',
           tomorrow: '내일 예정된 할일이 없어요',

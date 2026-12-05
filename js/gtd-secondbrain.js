@@ -1347,6 +1347,7 @@
             <div class="sb-cpm-role-pills">
               ${[
                 { code: 'T', lbl: '할일' },
+                { code: 'N', lbl: '메모' },
                 { code: 'S', lbl: '자료' },
                 { code: 'R', lbl: '산출물' },
                 { code: 'M', lbl: '마일스톤' }
@@ -2573,6 +2574,9 @@
         areaIds: Array.from(cpmSelectedAreas),
         resourceIds: Array.from(cpmSelectedResources)
       });
+      if (cpmSelectedProjects.size > 0 || cpmSelectedAreas.size > 0 || cpmSelectedResources.size > 0 || doc.startDate || doc.endDate || (cpmSelectedRole && cpmSelectedRole !== 'N')) {
+        doc.isQuickMemo = false;
+      }
       Store.touchNode(doc);
       Store.persistFS();
       hooks.syncDocAfterSave?.(doc);

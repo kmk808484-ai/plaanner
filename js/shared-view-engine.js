@@ -276,16 +276,53 @@
 
   function getTodayDocs(allDocs, todayYmd = toLocalYmd()) {
     syncRoutinesForToday(allDocs, todayYmd);
+    const Store = global.BrainStore;
     const raw = (allDocs || []).filter((d) => {
       if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
       // 루틴은 오늘 할일에 넣지 않고 별도 [루틴함]에서 관리
       if (isRoutineEnabled(d)) return false;
+      // 메모(N)는 별도 [오늘 메모] 섹션에서 관리
+      const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+      if (r === 'N') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
       return s === todayYmd || e === todayYmd;
     });
     return filterOutParentsWithActiveChild(raw);
+  }
+
+  function getTodayMemoDocs(allDocs, todayYmd = toLocalYmd()) {
+    const Store = global.BrainStore;
+    return (allDocs || [])
+      .filter((d) => {
+        if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
+        const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+        if (r !== 'N') return false;
+        const s = d.startDate || '';
+        const e = d.endDate || '';
+        if (s && e) return todayYmd >= s && todayYmd <= e;
+        return s === todayYmd || e === todayYmd;
+      })
+      .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+  }
+
+  function isUnclassifiedQuickMemo(d, Store) {
+    if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
+    if (isRoutineEnabled(d) || d.isTodayCore) return false;
+    if (d.startDate || d.endDate) return false;
+    const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+    if (r === 'R' || r === 'M') return false;
+    if (Store?.getRelationsForNode) {
+      const rels = Store.getRelationsForNode(d.id);
+      const hasPara = (rels.projects?.length || 0) > 0
+        || (rels.areas?.length || 0) > 0
+        || (rels.resources?.length || 0) > 0
+        || (rels.archives?.length || 0) > 0;
+      if (hasPara) return false;
+    }
+    const isQmTag = /#빠른메모\b/.test(String(d.tag || '')) || (Array.isArray(d.customTags) && d.customTags.includes('빠른메모'));
+    return Boolean(d.isQuickMemo || r === 'N' || isQmTag);
   }
 
   function getInboxPeriodBuckets(allDocs, todayYmd = toLocalYmd()) {
@@ -303,25 +340,41 @@
     const visibleDocs = Array.isArray(allDocs) ? allDocs : [];
     const openDocs = visibleDocs.filter((d) => d && !d.completed && isInboxAllowedDoc(d));
 
+    // 전체 카드 (미완료·허용 문서 전체, 최근 수정/생성순)
+    const allDocsList = [...openDocs].sort(
+      (a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))
+    );
+
+    // 미분류함: 빠른메모로 입력되어 아무 속성(소속·기간 등)도 설정되지 않은 카드
+    const unclassifiedDocs = openDocs
+      .filter((d) => isUnclassifiedQuickMemo(d, Store))
+      .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+
     const overdueDocs = openDocs
       .filter((d) => {
         if (isRoutineEnabled(d)) return false;
         const r = Store ? Store.getCardRole(d) : (d.cardRole || 'T');
-        if (r === 'R' || r === 'S') return false;
+        if (r === 'R' || r === 'S' || r === 'N') return false;
         return Boolean(d.endDate && d.endDate < todayYmd);
       })
       .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
 
     const todayDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
+      const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+      if (r === 'N') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
       return s === todayYmd || e === todayYmd;
     });
 
+    const todayMemoDocs = getTodayMemoDocs(visibleDocs, todayYmd);
+
     const tomorrowDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
+      const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+      if (r === 'N') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return tomorrowYmd >= s && tomorrowYmd <= e;
@@ -330,6 +383,8 @@
 
     const weekDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
+      const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+      if (r === 'N') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return s <= weekEndYmd && e >= todayYmd;
@@ -355,6 +410,7 @@
       .filter((d) => {
         if (!Store) return false;
         const r = Store.getCardRole(d);
+        if (r === 'N') return false;
         const rels = Store.getRelationsForNode(d.id);
         const inActiveProj = (rels.projects || []).some((x) => x.node && activeProjIdSet.has(x.node.id));
         const inActiveRes = (rels.resources || []).some((x) => x.node && activeResIdSet.has(x.node.id));
@@ -369,12 +425,37 @@
       })
       .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
 
+    // 기간미지정 할일/마일스톤 (루틴 제외, startDate/endDate 모두 없음)
+    const noDateDocs = openDocs
+      .filter((d) => {
+        if (isRoutineEnabled(d)) return false;
+        const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
+        if (r !== 'T' && r !== 'M') return false;
+        const hasPeriod = Boolean((d.startDate && String(d.startDate).trim()) || (d.endDate && String(d.endDate).trim()));
+        return !hasPeriod;
+      })
+      .sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+
+    // 기간미지정 / 기간지남 통합 버킷 (기간지남 우선, 중복 제거)
+    const seenNoDateOverdue = new Set();
+    const noDateOrOverdueDocs = [];
+    [...overdueDocs, ...noDateDocs].forEach((d) => {
+      if (!d || seenNoDateOverdue.has(d.id)) return;
+      seenNoDateOverdue.add(d.id);
+      noDateOrOverdueDocs.push(d);
+    });
+
     return {
       todayYmd,
       tomorrowYmd,
       weekEndYmd,
+      allDocsList,
+      unclassifiedDocs,
       overdueDocs,
+      noDateDocs,
+      noDateOrOverdueDocs,
       todayDocs,
+      todayMemoDocs,
       tomorrowDocs,
       weekDocs,
       todayAddedDocs,
@@ -699,6 +780,8 @@
     filterOutParentsWithActiveChild,
     getCoreDocs,
     getTodayDocs,
+    getTodayMemoDocs,
+    isUnclassifiedQuickMemo,
     getInboxPeriodBuckets,
     buildOrderedProjects,
     getL1ProjectForProject,

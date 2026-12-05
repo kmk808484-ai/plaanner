@@ -1803,10 +1803,11 @@
     return lines.join('\n');
   }
 
-  // ---- Unified Card Helpers (Role T/S/R/M, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
+  // ---- Unified Card Helpers (Role T/N/S/R/M, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
   function getCardRole(doc) {
     if (!doc) return 'S';
-    if (['T', 'S', 'R', 'M'].includes(doc.cardRole)) return doc.cardRole;
+    if (['T', 'N', 'S', 'R', 'M'].includes(doc.cardRole)) return doc.cardRole;
+    if (doc.cardKind === 'memo') return 'N';
     if (doc.cardKind === 'milestone') return 'M';
     if (doc.cardKind === 'deliverable') return 'R';
     if (doc.cardKind === 'task' || doc.cardKind === 'event' || doc.isTodayCore || /#할일|#todo\b/i.test(String(doc.tag || ''))) return 'T';
@@ -1816,11 +1817,15 @@
   }
 
   function setCardRole(doc, role, resultSubtype) {
-    if (!doc || !['T', 'S', 'R', 'M'].includes(role)) return false;
+    if (!doc || !['T', 'N', 'S', 'R', 'M'].includes(role)) return false;
     doc.cardRole = role;
     if (role === 'T') {
       doc.cardKind = 'task';
-      if (doc.icon === '📚') doc.icon = '☑️';
+      if (doc.icon === '📚' || doc.icon === '📝') doc.icon = '☑️';
+    }
+    if (role === 'N') {
+      doc.cardKind = 'memo';
+      if (!doc.icon || doc.icon === '📚' || doc.icon === '☑️') doc.icon = '📝';
     }
     if (role === 'M') doc.cardKind = 'milestone';
     if (role === 'R') {
@@ -1831,7 +1836,9 @@
         doc.resultSubtype = 'output';
       }
     }
-    if (role === 'S' && (doc.cardKind === 'deliverable' || doc.cardKind === 'milestone')) doc.cardKind = 'note';
+    if (role === 'S') {
+      if (doc.cardKind === 'deliverable' || doc.cardKind === 'milestone' || doc.cardKind === 'memo' || doc.cardKind === 'task') doc.cardKind = 'note';
+    }
     touchNode(doc);
     persistFS();
     return true;

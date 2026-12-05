@@ -3896,8 +3896,9 @@
           icon: '📝',
           tag: '#빠른메모',
           customTags: ['빠른메모'],
-          cardRole: 'S',
-          cardKind: 'note',
+          cardRole: 'N',
+          cardKind: 'memo',
+          isQuickMemo: true,
           summary: txt,
           link: ''
         }, { isNew: true });
@@ -3907,7 +3908,7 @@
         lastSavedDoc = doc;
         saveAndRender();
         if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
-        showToast(`⚡ 빠른 메모 저장됨: "${firstLine}"`);
+        showToast(`⚡ 미분류함(빠른 메모)에 저장됨: "${firstLine}"`);
         renderGqm();
         host.querySelector('#gqm-textarea')?.focus();
       };
@@ -3917,13 +3918,13 @@
       });
       if (lastSavedDoc) {
         host.querySelector('#gqm-set-task')?.addEventListener('click', () => {
-          lastSavedDoc.cardRole = 'T'; lastSavedDoc.cardKind = 'task';
+          lastSavedDoc.cardRole = 'T'; lastSavedDoc.cardKind = 'task'; lastSavedDoc.isQuickMemo = false;
           BS.touchNode(lastSavedDoc); BS.persistFS(); saveAndRender();
           if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
           showToast('☑️ 할일(T)로 지정했습니다.');
         });
         host.querySelector('#gqm-set-note')?.addEventListener('click', () => {
-          lastSavedDoc.cardRole = 'S'; lastSavedDoc.cardKind = 'note';
+          lastSavedDoc.cardRole = 'S'; lastSavedDoc.cardKind = 'note'; lastSavedDoc.isQuickMemo = false;
           BS.touchNode(lastSavedDoc); BS.persistFS(); saveAndRender();
           if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
           showToast('📄 자료(S)로 지정했습니다.');
@@ -3931,6 +3932,7 @@
         host.querySelector('#gqm-set-proj')?.addEventListener('change', (e) => {
           const pid = e.target.value;
           if (!pid) return;
+          lastSavedDoc.isQuickMemo = false;
           BS.addRelation({ sourceId: lastSavedDoc.id, targetId: pid, type: 'project', label: '빠른메모 연결' });
           saveAndRender();
           if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();

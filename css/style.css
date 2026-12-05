@@ -26579,8 +26579,460 @@ body.is-mobile-view .aim-pill-btn {
   color: var(--text-muted);
 }
 
+/* ============================================================
+   Memo Role (N), Today Memos, Inbox Unclassified,
+   Pinned-Header & L1-Bordered Resizable Gantt,
+   and iPhone 14 Responsive Main Screen Optimization
+   ============================================================ */
 
+/* --- 1. Memo Role Pill (N) --- */
+.is-role-n {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.36);
+}
+[data-theme="dark"] .is-role-n {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+}
 
+/* --- 2. Today Memos Section (Left Column, Below Today Tasks) --- */
+.sb-today-memo-sec {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-default, rgba(148, 163, 184, 0.35));
+  border-radius: 10px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.sb-today-memo-sec.is-card-drop-over {
+  background: rgba(245, 158, 11, 0.10);
+  box-shadow: inset 0 0 0 2px #f59e0b;
+  padding: 10px 8px 8px;
+}
+.sb-today-memo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.sb-today-memo-empty {
+  padding: 8px 10px !important;
+  font-size: 0.76rem;
+}
+.sb-today-memo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.24));
+  background: var(--bg-surface, #ffffff);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+}
+.sb-today-memo-row:hover {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: var(--bg-subtle, rgba(245, 158, 11, 0.04));
+}
+.sb-today-memo-row.is-dragging {
+  opacity: 0.45;
+}
+.sb-today-memo-body {
+  flex: 1;
+  min-width: 0;
+}
+.sb-today-memo-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+.sb-today-memo-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.sb-today-memo-snip {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
 
+/* --- 3. Inbox Unclassified Hint & Scrollable Full List --- */
+.sb-unclass-hint {
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: rgba(79, 70, 229, 0.07);
+  border: 1px dashed rgba(79, 70, 229, 0.35);
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+[data-theme="dark"] .sb-unclass-hint {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(129, 140, 248, 0.4);
+}
+.sb-hi-tab.is-accent:not(.active) {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #b45309;
+}
+[data-theme="dark"] .sb-hi-tab.is-accent:not(.active) {
+  color: #fcd34d;
+}
+.sb-inbox-card .sb-inbox-preview-list {
+  max-height: 620px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.sb-dash-widget.has-custom-h .sb-inbox-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sb-dash-widget.has-custom-h .sb-inbox-card .sb-inbox-preview-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
 
+/* --- 4. Pinned-Header Gantt + L1 Border Separation + Inner/Outer Height Expansion --- */
+.sb-dash-widget[data-wid="gantt-widget"] .sb-gantt-widget-card,
+.sb-dash-widget.has-custom-h .sb-gantt-widget-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.sb-dash-widget[data-wid="gantt-widget"] .sb-gantt-widget-host,
+.sb-dash-widget.has-custom-h .sb-gantt-widget-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sb-gantt-split.sb-gantt-pinned-layout {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  max-height: none !important;
+  overflow: hidden !important;
+  min-height: 240px;
+}
+.sb-dash-widget.has-custom-h .sb-gantt-split.sb-gantt-pinned-layout,
+.sb-gantt-widget-card.is-gantt-fullscreen .sb-gantt-split.sb-gantt-pinned-layout,
+.sb-gantt-widget-host.is-gantt-fullscreen .sb-gantt-split.sb-gantt-pinned-layout {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+.sb-gantt-sticky-top {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 32px;
+  height: 32px;
+  background: var(--bg-surface, #ffffff);
+  border-bottom: 1.5px solid var(--border-default, rgba(148, 163, 184, 0.36));
+  z-index: 15;
+  overflow: hidden;
+}
+[data-theme="dark"] .sb-gantt-sticky-top {
+  background: rgba(15, 23, 42, 0.92);
+}
+.sb-gantt-head-cell {
+  flex: 0 0 auto;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted, #64748b);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(148, 163, 184, 0.10);
+  box-sizing: border-box;
+}
+.sb-gantt-head-timeline-vp {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+.sb-gantt-head-timeline-vp .sb-gantt-ticks-head {
+  position: relative !important;
+  top: auto !important;
+  height: 32px;
+  border-bottom: none;
+  box-shadow: none;
+}
+.sb-gantt-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  align-items: flex-start;
+}
+.sb-gantt-scroll-body .sb-gantt-pane {
+  overflow-y: visible !important;
+}
+.sb-gantt-scroll-body .sb-gantt-pane-name,
+.sb-gantt-scroll-body .sb-gantt-pane-na {
+  flex: 0 0 auto;
+  overflow-x: hidden;
+}
+.sb-gantt-scroll-body .sb-gantt-pane-timeline {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+}
 
+/* L1 Border Separation across all 3 Gantt panes */
+.sb-gantt-clean .sb-gantt-cell-row.is-l1-group-start {
+  border-top: 2px solid var(--gantt-l1-color, var(--border-strong, #475569)) !important;
+}
+.sb-gantt-clean .sb-gantt-cell-row.is-l1-group-end {
+  border-bottom: 2px solid var(--gantt-l1-color, var(--border-strong, #475569)) !important;
+  margin-bottom: 6px;
+}
+.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row {
+  border-left: 3px solid var(--gantt-l1-color, var(--border-strong, #475569)) !important;
+}
+.sb-gantt-clean .sb-gantt-cell-row.is-l1-group-end:last-child {
+  margin-bottom: 0;
+}
+
+/* Inner Vertical Resize Handle for Gantt Chart */
+.sb-gantt-v-resizer {
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  color: var(--text-muted, #94a3b8);
+  font-size: 0.85rem;
+  line-height: 1;
+  user-select: none;
+  border-radius: 0 0 8px 8px;
+  transition: background 0.15s, color 0.15s;
+}
+.sb-gantt-v-resizer:hover,
+.sb-gantt-v-resizer.is-dragging {
+  background: rgba(79, 70, 229, 0.12);
+  color: var(--accent, #4f46e5);
+}
+
+/* --- 5. iPhone 14 & Mobile Main Screen Responsive Optimization (No Separate Mobile App) --- */
+@media (max-width: 768px) {
+  html, body {
+    overscroll-behavior-y: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Safe-area-aware compact titlebar for iPhone 14 (390px) */
+  #os-window {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .os-titlebar {
+    height: auto !important;
+    min-height: 48px;
+    padding: 6px 10px !important;
+    flex-wrap: wrap;
+    gap: 6px !important;
+  }
+  .os-titlebar-left {
+    gap: 6px !important;
+    min-width: 0;
+  }
+  .os-titlebar-center {
+    order: 3;
+    width: 100% !important;
+    max-width: none !important;
+    flex: 1 0 100% !important;
+    margin: 0 !important;
+  }
+  .os-titlebar-right {
+    margin-left: auto;
+    gap: 5px !important;
+    flex-wrap: nowrap;
+  }
+  .sb-top-qmemo-btn {
+    padding: 5px 8px !important;
+    font-size: 0.76rem !important;
+    min-height: 34px;
+  }
+  .sb-sync-chip,
+  .sb-sync-status-pill,
+  .os-traffic-lights {
+    display: none !important;
+  }
+
+  /* Home shell: full-width main + slide-over drawer sidebar */
+  #home-screen.sb-home-shell {
+    position: relative;
+    overflow-x: hidden;
+  }
+  #home-screen .sb-home-sidebar {
+    position: fixed !important;
+    top: calc(env(safe-area-inset-top, 0px) + 52px);
+    left: 0;
+    bottom: env(safe-area-inset-bottom, 0px);
+    width: min(286px, 82vw) !important;
+    z-index: 9200 !important;
+    box-shadow: 8px 0 30px rgba(15, 23, 42, 0.28);
+    transition: transform 0.22s ease;
+    transform: translateX(0);
+  }
+  #home-screen.is-sidebar-hidden .sb-home-sidebar {
+    transform: translateX(-105%) !important;
+    pointer-events: none;
+  }
+  #home-screen .sb-sidebar-float-open {
+    position: fixed !important;
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    left: 10px;
+    z-index: 9100 !important;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    font-size: 1.05rem;
+    box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
+  }
+  #home-screen .sb-home-main {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 8px 8px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  #home-screen .sb-home-container {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  /* Single-column stacked dashboard widgets on iPhone 14 */
+  .sb-dash-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+  .sb-dash-widget {
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  .sb-dash-resize-handle,
+  .sb-dash-drag-grip {
+    display: none !important;
+  }
+  .sb-card {
+    padding: 12px 11px !important;
+    border-radius: 14px !important;
+  }
+  .sb-card-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sb-card-title {
+    font-size: 0.95rem !important;
+  }
+
+  /* Horizontal scrollable Inbox tabs for 390px screen */
+  .sb-home-inbox-tabs {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    gap: 5px !important;
+  }
+  .sb-home-inbox-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .sb-hi-tab {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    padding: 6px 10px !important;
+    font-size: 0.76rem !important;
+    min-height: 32px;
+  }
+
+  /* Prevent iOS Safari auto-zoom on input focus (>= 16px) */
+  input[type="text"],
+  input[type="search"],
+  input[type="date"],
+  input[type="time"],
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  .sb-top3-quick-form {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sb-top3-quick-form .sb-inline-input {
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+  .sb-top3-quick-form .sb-time-mini-input {
+    width: 108px;
+  }
+
+  /* Compact Gantt chart columns on 390px iPhone 14 */
+  .sb-gantt-col-name {
+    width: 128px !important;
+    min-width: 112px !important;
+  }
+  .sb-gantt-col-na {
+    display: none !important;
+  }
+  .sb-gantt-resizer {
+    display: none !important;
+  }
+  .sb-gantt-split.sb-gantt-pinned-layout {
+    height: 440px !important;
+  }
+  .sb-gantt-zoom-ctrl {
+    display: none !important;
+  }
+
+  /* Modals fit cleanly inside iPhone 14 viewport */
+  .modal-overlay .modal-card {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    max-height: calc(92dvh - env(safe-area-inset-top, 0px)) !important;
+    margin: 0 auto !important;
+    border-radius: 16px !important;
+  }
+  .sb-cpm-row-2,
+  .cpm-grid-2,
+  .sb-pem-project-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+@media (max-width: 430px) {
+  .os-titlebar-brand-name {
+    font-size: 0.86rem !important;
+  }
+  .sb-top-qmemo-btn span:last-child {
+    font-size: 0.72rem;
+  }
+  .sb-dash-top-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sb-inbox-item,
+  .sb-today-memo-row {
+    padding: 8px 8px !important;
+  }
+}
