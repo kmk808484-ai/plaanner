@@ -650,9 +650,8 @@
         <header class="sb-pd-header${missedTasks.length > 0 ? ' is-overdue-proj' : ''}">
           <div class="sb-pd-header-left">
             <div class="sb-flex-gap-xs">
-              <button type="button" class="sb-btn-subtle" id="sb-pd-back-btn">← 목록으로</button>
+              <button type="button" class="sb-btn-subtle" id="sb-pd-back-btn" title="${parentProj ? `한 단계 상위(${esc(parentProj.name)})로 이동` : '상위 목록으로 이동'}">← 상위로</button>
               <span class="sb-lv-badge">L${lv}</span>
-              ${parentProj ? `<button type="button" class="sb-btn-subtle" id="sb-pd-go-parent-btn" title="상위(${esc(parentProj.name)})로 이동">⤴ 상위로: ${esc(parentProj.name)}</button>` : ''}
               ${lifeGoal ? `<span class="sb-goal-chip" style="--gcol:${esc(lifeGoal.color || '#4f46e5')}">🎯 ${esc(lifeGoal.title)}</span>` : ''}
             </div>
             <div class="sb-pd-title-row">
@@ -699,7 +698,17 @@
       `;
 
       const rerender = () => renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal, onOpenTaskDetail });
-      $('sb-pd-back-btn')?.addEventListener('click', () => onBack?.());
+      $('sb-pd-back-btn')?.addEventListener('click', () => {
+        if (parentProj) {
+          if (global.BrainParaDashboard?.openProjectDetail) {
+            global.BrainParaDashboard.openProjectDetail(parentProj.id, 'cards');
+          } else {
+            renderProjectDetailView(canvas, parentProj.id, { onBack, onOpenProjectModal, onOpenTaskDetail });
+          }
+        } else {
+          onBack?.();
+        }
+      });
       $('sb-pd-breakdown-btn')?.addEventListener('click', () => {
         if (global.BrainManagerAI?.openTaskBreakdown) {
           global.BrainManagerAI.openTaskBreakdown({ projectId: proj.id, onDone: rerender });
@@ -713,14 +722,6 @@
         if (pkg) global.BrainQrSync.openQrExportModal(pkg, hooks);
       });
       $('sb-pd-edit-btn')?.addEventListener('click', () => onOpenProjectModal?.(proj));
-      $('sb-pd-go-parent-btn')?.addEventListener('click', () => {
-        if (!parentProj) return;
-        if (global.BrainParaDashboard?.openProjectDetail) {
-          global.BrainParaDashboard.openProjectDetail(parentProj.id, 'cards');
-        } else {
-          renderProjectDetailView(canvas, parentProj.id, { onBack, onOpenProjectModal, onOpenTaskDetail });
-        }
-      });
       $('sb-pd-archive-btn')?.addEventListener('click', () => {
         openProjectCompleteModal(proj, () => onBack?.());
       });
@@ -1379,9 +1380,15 @@
         const taskTypeObj = (role === 'T' && doc.taskKind && doc.taskKind !== 'general' && Store.getTaskTypeById)
           ? Store.getTaskTypeById(doc.taskKind)
           : null;
+        const resolvedTagColor = depth === 0
+          ? (doc.tagColor || tags.map((t) => Store.getTagColor?.(t)).find(Boolean) || '')
+          : '';
+        const l1BorderStyle = (depth === 0 && resolvedTagColor)
+          ? ` style="border-color:${esc(resolvedTagColor)} !important;"`
+          : '';
         let html = `
           <div class="sb-tree-card-block ${lvClass}${depth > 0 ? ' is-sub-block' : ''}" style="margin-left:${Math.min(depth, 4) * 20}px">
-            <div class="sb-tree-card-row ${lvClass}${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}">
+            <div class="sb-tree-card-row ${lvClass}${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}"${l1BorderStyle}>
               <div class="sb-tc-main">
                 ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                 ${hasKids
@@ -1398,7 +1405,11 @@
                 ${taskTypeObj ? `<span class="sb-task-kind-pill" title="할일 종류: ${esc(taskTypeObj.name)}">${esc(taskTypeObj.icon || '🏷️')} ${esc(taskTypeObj.name)}</span>` : ''}
               </div>
               <div class="sb-tc-right">
-                ${visibleTags.map((t) => `<span class="sb-tag-chip sb-tag-chip-inline">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('')}
+                ${visibleTags.map((t) => {
+                  const tc = Store.getTagColor?.(t) || (depth === 0 ? doc.tagColor : '') || '';
+                  const tStyle = tc ? ` style="border:1px solid ${esc(tc)}; color:${esc(tc)}; background:color-mix(in srgb, ${esc(tc)} 10%, var(--bg-surface));"` : '';
+                  return `<span class="sb-tag-chip sb-tag-chip-inline"${tStyle}>#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`;
+                }).join('')}
                 ${nextProcHtml}
                 ${isRunning ? `<span class="sb-running-pill">수행중</span>` : ''}
                 ${compBadge}
@@ -1497,24 +1508,31 @@
         const nextSubProj = cp.nextProjectId ? Store.findParaEntity?.(cp.nextProjectId) : null;
         const cpDocsVisible = hideCompletedCards ? cpDocs.filter((d) => !d.completed) : cpDocs;
         const subLvClass = `is-lv-${Math.min(4, subDepth + 1)}`;
+        const cpTagColor = subDepth === 0 ? (cp.color || Store.getTagColor?.(cp.tagLabel) || '') : '';
+        const cpBorderStyle = (subDepth === 0 && cpTagColor) ? ` style="border-color:${esc(cpTagColor)} !important;"` : '';
+        const cpTagStyle = cpTagColor ? ` style="border:1px solid ${esc(cpTagColor)}; color:${esc(cpTagColor)}; background:color-mix(in srgb, ${esc(cpTagColor)} 10%, var(--bg-surface));"` : '';
 
         let out = `
-          <div class="sb-pd-node-row sb-pd-subproj-row ${subLvClass} is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="margin-left:${marginLeftPx}px;">
-            <div class="sb-pd-subproj-left">
-              ${subDepth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
-              ${hasExpandable
-                ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 할일 접기' : '하위 할일 펼치기'}">${isSubExp ? '−' : '+'}</button>`
-                : `<span class="sb-tree-toggle-spacer"></span>`}
-              <span class="sb-role-pill is-role-t">할일</span>
-              <strong class="sb-pd-subproj-title">${esc(cp.name)}</strong>
-              <span class="sb-tc-code-quiet">${esc(Store.getParaCode(cp))}</span>
-              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 할일: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 12))}</span>` : ''}
-            </div>
-            <div class="sb-pd-subproj-right">
-              <span class="sb-pd-subproj-stat">하위 ${cpDone}/${cpTasks.length} · 총 ${cpDocs.length}</span>
-              <div class="sb-prog-track sb-pd-subproj-track"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
-              <span class="sb-prog-pct">${cpProg}%</span>
-              <button type="button" class="sb-icon-btn-xs sb-proj-hover-act" data-unnest-subproj="${esc(cp.id)}" title="상위에서 분리(최상위 독립)">✕</button>
+          <div class="sb-tree-card-block ${subLvClass}${subDepth > 0 ? ' is-sub-block' : ''}" style="margin-left:${marginLeftPx}px;">
+            <div class="sb-pd-node-row sb-pd-subproj-row sb-tree-card-row ${subLvClass}${subDepth > 0 ? ' is-subcard' : ''} is-subproj-role-row" data-open-subproj="${esc(cp.id)}"${cpBorderStyle}>
+              <div class="sb-tc-main">
+                ${subDepth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                ${hasExpandable
+                  ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 할일 접기' : '하위 할일 펼치기'}">${isSubExp ? '−' : '+'}</button>`
+                  : `<span class="sb-tree-toggle-spacer"></span>`}
+                <span class="sb-tree-chk-spacer" aria-hidden="true"></span>
+                <span class="sb-role-pill is-role-t">할일</span>
+                <strong class="sb-tc-title sb-pd-subproj-title">${esc(cp.name)}</strong>
+              </div>
+              <div class="sb-tc-right">
+                ${cp.tagLabel ? `<span class="sb-tag-chip sb-tag-chip-inline"${cpTagStyle}>#${esc(cp.tagLabel)}</span>` : ''}
+                ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 할일: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 12))}</span>` : ''}
+                <span class="sb-pd-subproj-stat">하위 ${cpDone}/${cpTasks.length} · 총 ${cpDocs.length}</span>
+                <div class="sb-prog-track sb-pd-subproj-track"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
+                <span class="sb-prog-pct">${cpProg}%</span>
+                <span class="sb-tc-code-quiet">${esc(Store.getParaCode(cp))}</span>
+                <button type="button" class="sb-icon-btn-xs sb-proj-hover-act" data-unnest-subproj="${esc(cp.id)}" title="상위에서 분리(최상위 독립)">✕</button>
+              </div>
             </div>
           </div>
         `;
@@ -1527,11 +1545,13 @@
               const sRole = Store.getCardRole(sd);
               const sTitle = String(sd.name || '').replace(/\.md$/i, '');
               return `
-                <div class="sb-subproj-inline-card ${childLvClass}${sd.completed ? ' is-done' : ''}" data-open-subdoc="${esc(sd.id)}" style="margin-left:${subCardIndent}px;">
-                  <span class="sb-sub-arrow">↳</span>
-                  <span class="sb-role-pill-xs is-role-${sRole.toLowerCase()}">${sRole}</span>
-                  <span class="sb-subproj-inline-title">${esc(sTitle)}</span>
-                  ${sd.endDate ? `<span class="sb-period-pill">${esc(formatShortDate(sd.endDate))}</span>` : ''}
+                <div class="sb-tree-card-block ${childLvClass} is-sub-block" style="margin-left:${subCardIndent}px;">
+                  <div class="sb-subproj-inline-card ${childLvClass}${sd.completed ? ' is-done' : ''}" data-open-subdoc="${esc(sd.id)}">
+                    <span class="sb-sub-arrow">↳</span>
+                    <span class="sb-role-pill-xs is-role-${sRole.toLowerCase()}">${sRole}</span>
+                    <span class="sb-subproj-inline-title">${esc(sTitle)}</span>
+                    ${sd.endDate ? `<span class="sb-period-pill">${esc(formatShortDate(sd.endDate))}</span>` : ''}
+                  </div>
                 </div>
               `;
             }).join('');
@@ -3158,9 +3178,7 @@
         <header class="sb-pd-header">
           <div class="sb-pd-header-left">
             <div class="sb-flex-gap-xs">
-              <button type="button" class="sb-btn-subtle" id="sb-td-back-btn">← 목록으로</button>
-              ${parentCard ? `<button type="button" class="sb-btn-subtle" id="sb-td-parent-card-btn">⤴ 상위 할일: ${esc(String(parentCard.name || '').replace(/\.md$/i, ''))}</button>` : ''}
-              ${(!parentCard && linkedProj) ? `<button type="button" class="sb-btn-subtle" id="sb-td-parent-proj-btn">⤴ 상위: ${esc(linkedProj.name)}</button>` : ''}
+              <button type="button" class="sb-btn-subtle" id="sb-td-back-btn" title="한 단계 상위로 이동">← 상위로</button>
               ${effGoal.goal ? `<span class="sb-goal-chip" style="--gcol:${esc(effGoal.goal.color || '#4f46e5')}">🎯 ${esc(effGoal.goal.title)}${effGoal.inherited ? ' (상속)' : ''}</span>` : ''}
             </div>
             <div class="sb-pd-title-row">
@@ -3222,9 +3240,11 @@
         </section>
       `;
 
-      $('sb-td-back-btn')?.addEventListener('click', () => onBack?.());
-      $('sb-td-parent-card-btn')?.addEventListener('click', () => parentCard && onOpenTaskDetail?.(parentCard.id, 'cards'));
-      $('sb-td-parent-proj-btn')?.addEventListener('click', () => linkedProj && onOpenProjectDetail?.(linkedProj.id, 'cards'));
+      $('sb-td-back-btn')?.addEventListener('click', () => {
+        if (parentCard) onOpenTaskDetail?.(parentCard.id, 'cards');
+        else if (linkedProj) onOpenProjectDetail?.(linkedProj.id, 'cards');
+        else onBack?.();
+      });
       $('sb-td-life-goal')?.addEventListener('change', (e) => {
         doc.lifeGoalId = String(e.target.value || '').trim();
         Store.touchNode(doc);

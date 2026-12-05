@@ -4663,16 +4663,19 @@
         const nextProj = p.nextProjectId ? Store.findParaEntity?.(p.nextProjectId) : null;
         const lifeGoal = p.lifeGoalId ? Store.getLifeGoalById?.(p.lifeGoalId) : null;
         const subIndentPx = isCardHead ? 0 : (lv <= 2 ? 0 : (lv - 2) * 20);
+        const tagCol = isCardHead ? (p.color || Store.getTagColor?.(p.tagLabel) || '') : '';
+        const tagChipStyle = tagCol ? ` style="border:1px solid ${esc(tagCol)}; color:${esc(tagCol)}; background:color-mix(in srgb, ${esc(tagCol)} 10%, var(--bg-surface));"` : '';
         return `
           <div class="sb-proj-row ${isCardHead ? 'sb-proj-card-head-row' : 'sb-proj-sub-row'} is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${subIndentPx > 0 ? `margin-left:${subIndentPx}px;` : ''}">
             <div class="sb-proj-name-wrap">
               ${hasKids
                 ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 할일 펼치기' : '하위 할일 접기'}">${isFolded ? '▸' : '▾'}</button>`
                 : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
-              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 통합 할일 워크스페이스 열기 · 드래그하여 상하관계 이동">
+              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 열기 · 우클릭하여 구분 태그·테두리 색 지정 · 드래그하여 상하관계 이동">
                 ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
                 <span class="sb-proj-meta-inline">
+                  ${p.tagLabel ? `<span class="sb-tag-chip sb-tag-chip-inline"${tagChipStyle}>#${esc(p.tagLabel)}</span>` : ''}
                   ${projViewOpts.code ? `<span class="sb-proj-code-quiet">${esc(code)}</span>` : ''}
                   ${projViewOpts.level ? `<span class="sb-proj-lv-quiet is-lv-${Math.min(4, lv)}">L${lv}</span>` : ''}
                   ${isCardHead && lifeGoal ? `<span class="sb-proj-goal-quiet" title="인생 주요목표: ${esc(lifeGoal.title)}">🎯 ${esc(lifeGoal.title.slice(0, 10))}</span>` : ''}
@@ -4707,8 +4710,10 @@
         const head = subtree[0];
         const children = subtree.slice(1);
         const missedCnt = Store.getProjectOverdueMissedTasks(root.id, hooks.isItemVisible).length;
+        const rootColor = root.color || Store.getTagColor?.(root.tagLabel) || '';
+        const cardStyle = rootColor ? ` style="border-color:${esc(rootColor)} !important;"` : '';
         return `
-          <div class="sb-proj-group-card${missedCnt > 0 ? ' is-overdue-card' : ''}${root.isImportant ? ' is-important-card' : ''}">
+          <div class="sb-proj-group-card${missedCnt > 0 ? ' is-overdue-card' : ''}${root.isImportant ? ' is-important-card' : ''}"${cardStyle}>
             <div class="sb-proj-group-head${children.length > 0 ? ' has-children' : ''}">
               ${renderOneProjRow(head, true)}
             </div>
@@ -7715,6 +7720,11 @@
         { k: 'M', lbl: '마일' }
       ];
 
+      const tagSwatches = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#64748b'];
+      const curDocTags = Store.getCardTags ? Store.getCardTags(doc) : [];
+      const curPrimaryTag = curDocTags[0] || '';
+      const curTagCol = doc.tagColor || (curPrimaryTag ? Store.getTagColor?.(curPrimaryTag) : '') || '';
+
       cardCtxMenuEl.innerHTML = `
         <div class="sb-ctx-role-bar" role="group" aria-label="카드 역할 빠른 변경">
           ${roleDefs.map((rd) => `
@@ -7724,15 +7734,26 @@
           `).join('')}
         </div>
         <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
+        <div class="sb-ctx-color-box">
+          <div class="sb-ctx-sec" style="padding:0 0 4px;">🎨 구분 태그 · 테두리 색</div>
+          <div class="sb-ctx-tag-row">
+            <input type="text" id="sb-ctx-tag-inp" class="sb-ctx-tag-inp" value="${esc(curPrimaryTag)}" placeholder="구분 태그 (예: 업무, 핵심)">
+            <button type="button" class="sb-ctx-tag-save" data-ctx-save-tag="1">적용</button>
+          </div>
+          <div class="sb-ctx-swatches">
+            ${tagSwatches.map((col) => `<button type="button" class="sb-ctx-swatch${curTagCol === col ? ' is-active' : ''}" data-ctx-color="${col}" style="background:${col};" title="태그·테두리 색 ${col}"></button>`).join('')}
+            <button type="button" class="sb-ctx-swatch is-clear" data-ctx-color="" title="색상 초기화">✕</button>
+          </div>
+        </div>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="workspace" style="font-weight:700; color:#0284c7;">📊 할일 워크스페이스 · 간트</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
         <div class="sb-ctx-sep"></div>
-        <div class="sb-ctx-sec">🚀 프로젝트 바로 지정</div>
+        <div class="sb-ctx-sec">🚀 상위 항목 바로 지정</div>
         <div class="sb-ctx-scroll">
-          ${projs.length ? projs.map((p) => `<button type="button" class="sb-ctx-item" data-ctx-para="project" data-ctx-pid="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('') : `<div class="sb-ctx-empty">진행 중 프로젝트 없음</div>`}
+          ${projs.length ? projs.map((p) => `<button type="button" class="sb-ctx-item" data-ctx-para="project" data-ctx-pid="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('') : `<div class="sb-ctx-empty">진행 중 항목 없음</div>`}
         </div>
         <div class="sb-ctx-sep"></div>
         <div class="sb-ctx-sec">🧭 영역 바로 지정</div>
@@ -7749,12 +7770,58 @@
       `;
 
       cardCtxMenuEl.style.display = 'block';
-      const menuW = cardCtxMenuEl.offsetWidth || 244;
-      const menuH = cardCtxMenuEl.offsetHeight || 400;
+      const menuW = cardCtxMenuEl.offsetWidth || 248;
+      const menuH = cardCtxMenuEl.offsetHeight || 440;
       const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX));
       const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY));
       cardCtxMenuEl.style.left = `${x}px`;
       cardCtxMenuEl.style.top = `${y}px`;
+
+      const applyTagAndColorToTargets = (tagVal, colorVal, applyColor = false) => {
+        const cleanTag = String(tagVal || '').trim().replace(/^#+/, '');
+        targetIds.forEach((did) => {
+          const d = Store.findNodeAndParent(did)?.node;
+          if (!d || d.type !== 'doc') return;
+          if (cleanTag) {
+            const existing = Store.getCardTags ? Store.getCardTags(d) : [];
+            const nextTags = [cleanTag, ...existing.filter((t) => t !== cleanTag)];
+            Store.setCardTags?.(d, nextTags);
+          }
+          if (applyColor) {
+            d.tagColor = colorVal || '';
+            if (cleanTag) Store.setTagColor?.(cleanTag, colorVal || '');
+          }
+          Store.touchNode(d);
+        });
+        Store.persistFS();
+        hooks.saveAndRender();
+        renderAll();
+      };
+
+      cardCtxMenuEl.querySelector('#sb-ctx-tag-inp')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          const val = cardCtxMenuEl.querySelector('#sb-ctx-tag-inp')?.value || '';
+          applyTagAndColorToTargets(val, curTagCol, false);
+          closeCardCtxMenu();
+          hooks.showToast('🏷️ 구분 태그가 적용되었습니다.');
+        }
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-save-tag]')?.addEventListener('click', () => {
+        const val = cardCtxMenuEl.querySelector('#sb-ctx-tag-inp')?.value || '';
+        applyTagAndColorToTargets(val, curTagCol, false);
+        closeCardCtxMenu();
+        hooks.showToast('🏷️ 구분 태그가 적용되었습니다.');
+      });
+      cardCtxMenuEl.querySelectorAll('[data-ctx-color]').forEach((sw) => {
+        sw.addEventListener('click', () => {
+          const col = sw.dataset.ctxColor || '';
+          const tagInputVal = cardCtxMenuEl.querySelector('#sb-ctx-tag-inp')?.value || curPrimaryTag;
+          applyTagAndColorToTargets(tagInputVal, col, true);
+          closeCardCtxMenu();
+          hooks.showToast(col ? '🎨 태그·테두리 색상이 적용되었습니다.' : '🎨 태그·테두리 색상이 초기화되었습니다.');
+        });
+      });
 
       cardCtxMenuEl.querySelectorAll('[data-ctx-role]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -7832,6 +7899,98 @@
       });
     }
 
+    function openProjectTagColorMenu(e, pid) {
+      const ent = Store.findParaEntity?.(pid);
+      if (!ent) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (!cardCtxMenuEl) {
+        cardCtxMenuEl = document.createElement('div');
+        cardCtxMenuEl.id = 'sb-card-ctx-menu';
+        cardCtxMenuEl.className = 'sb-card-ctx-menu';
+        document.body.appendChild(cardCtxMenuEl);
+      }
+
+      const tagSwatches = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#64748b'];
+      const curTag = ent.tagLabel || '';
+      const curCol = ent.color || (curTag ? Store.getTagColor?.(curTag) : '') || '';
+
+      cardCtxMenuEl.innerHTML = `
+        <div class="sb-ctx-head">📌 ${esc(String(ent.name || '').slice(0, 24))}</div>
+        <div class="sb-ctx-color-box">
+          <div class="sb-ctx-sec" style="padding:0 0 4px;">🎨 구분 태그 · L1 테두리 색</div>
+          <div class="sb-ctx-tag-row">
+            <input type="text" id="sb-pctx-tag-inp" class="sb-ctx-tag-inp" value="${esc(curTag)}" placeholder="구분 태그 (예: 회사, 개인, 핵심)">
+            <button type="button" class="sb-ctx-tag-save" data-pctx-save-tag="1">적용</button>
+          </div>
+          <div class="sb-ctx-swatches">
+            ${tagSwatches.map((col) => `<button type="button" class="sb-ctx-swatch${curCol === col ? ' is-active' : ''}" data-pctx-color="${col}" style="background:${col};" title="태그·테두리 색 ${col}"></button>`).join('')}
+            <button type="button" class="sb-ctx-swatch is-clear" data-pctx-color="" title="색상 초기화">✕</button>
+          </div>
+        </div>
+        <div class="sb-ctx-sep"></div>
+        <button type="button" class="sb-ctx-item" data-pctx-act="open">📂 상세 워크스페이스 열기</button>
+        <button type="button" class="sb-ctx-item" data-pctx-act="edit">⚙️ 속성 편집</button>
+        <button type="button" class="sb-ctx-item" data-pctx-act="important">${ent.isImportant ? '⭐ 중요 해제' : '⭐ 중요 표시'}</button>
+      `;
+
+      cardCtxMenuEl.style.display = 'block';
+      const menuW = cardCtxMenuEl.offsetWidth || 248;
+      const menuH = cardCtxMenuEl.offsetHeight || 240;
+      cardCtxMenuEl.style.left = `${Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX))}px`;
+      cardCtxMenuEl.style.top = `${Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY))}px`;
+
+      const saveProjTagColor = (tagVal, colorVal, applyColor = false) => {
+        const cleanTag = String(tagVal || '').trim().replace(/^#+/, '');
+        const patch = { tagLabel: cleanTag };
+        if (applyColor) {
+          patch.color = colorVal || '';
+          if (cleanTag) Store.setTagColor?.(cleanTag, colorVal || '');
+        }
+        Store.updateParaEntity(ent.id, patch);
+        hooks.saveAndRender();
+        renderAll();
+      };
+
+      cardCtxMenuEl.querySelector('#sb-pctx-tag-inp')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          saveProjTagColor(cardCtxMenuEl.querySelector('#sb-pctx-tag-inp')?.value || '', curCol, false);
+          closeCardCtxMenu();
+          hooks.showToast('🏷️ 구분 태그가 저장되었습니다.');
+        }
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-save-tag]')?.addEventListener('click', () => {
+        saveProjTagColor(cardCtxMenuEl.querySelector('#sb-pctx-tag-inp')?.value || '', curCol, false);
+        closeCardCtxMenu();
+        hooks.showToast('🏷️ 구분 태그가 저장되었습니다.');
+      });
+      cardCtxMenuEl.querySelectorAll('[data-pctx-color]').forEach((sw) => {
+        sw.addEventListener('click', () => {
+          const col = sw.dataset.pctxColor || '';
+          const tagInputVal = cardCtxMenuEl.querySelector('#sb-pctx-tag-inp')?.value || curTag;
+          saveProjTagColor(tagInputVal, col, true);
+          closeCardCtxMenu();
+          hooks.showToast(col ? '🎨 태그·테두리 색상이 적용되었습니다.' : '🎨 태그·테두리 색상이 초기화되었습니다.');
+        });
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-act="open"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        openProjectDetail(ent.id, 'cards');
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-act="edit"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        openProjectModal(ent, 'project');
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-act="important"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        Store.updateParaEntity(ent.id, { isImportant: !ent.isImportant });
+        hooks.saveAndRender();
+        renderAll();
+      });
+    }
+
     const homeCanvasRoot = $('para-main-canvas');
     if (homeCanvasRoot && !homeCanvasRoot.dataset.bulkCtxBound) {
       homeCanvasRoot.dataset.bulkCtxBound = '1';
@@ -7848,6 +8007,12 @@
         syncSelectedCardVisuals();
       }, true);
       homeCanvasRoot.addEventListener('contextmenu', (e) => {
+        const projEl = e.target.closest?.('[data-pid], [data-open-subproj]');
+        const pid = projEl?.dataset?.pid || projEl?.dataset?.openSubproj;
+        if (pid && Store.findParaEntity?.(pid)) {
+          openProjectTagColorMenu(e, pid);
+          return;
+        }
         const { id } = getDocIdFromEl(e.target);
         if (!id) return;
         const node = Store.findNodeAndParent(id)?.node;

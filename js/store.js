@@ -283,6 +283,44 @@
     return raw === `# ${cleanTitle}` || raw === cleanTitle;
   }
 
+  // ---- 구분 태그 색상 맵 (L1 테두리 및 태그 칩 연동) ----
+  function getTagColorsStorageKey() {
+    return activeUserEmail ? `brainOS_tag_colors_${activeUserEmail}` : 'brainOS_tag_colors_guest';
+  }
+
+  function getAllTagColors() {
+    try {
+      const raw = localStorage.getItem(getTagColorsStorageKey());
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function getTagColor(tag) {
+    const k = String(tag || '').trim().replace(/^#+/, '');
+    if (!k) return '';
+    const map = getAllTagColors();
+    const col = String(map[k] || '').trim();
+    return /^#[0-9a-f]{3,8}$/i.test(col) ? col : '';
+  }
+
+  function setTagColor(tag, color) {
+    const k = String(tag || '').trim().replace(/^#+/, '');
+    if (!k) return '';
+    const map = getAllTagColors();
+    const c = String(color || '').trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(c)) {
+      map[k] = c;
+    } else {
+      delete map[k];
+    }
+    try { localStorage.setItem(getTagColorsStorageKey(), JSON.stringify(map)); } catch (_) {}
+    return map[k] || '';
+  }
+
   function getParaPrefixLetter(paraType) {
     if (paraType === 'project') return 'P';
     if (paraType === 'resource') return 'R';
@@ -549,6 +587,7 @@
       if (patch.ganttOrder !== undefined && Number.isFinite(Number(patch.ganttOrder))) ent.ganttOrder = Number(patch.ganttOrder);
       if (patch.nextProjectId !== undefined) ent.nextProjectId = String(patch.nextProjectId || '').trim();
       if (patch.taskKind !== undefined) ent.taskKind = String(patch.taskKind || 'general').trim() || 'general';
+      if (patch.tagLabel !== undefined) ent.tagLabel = String(patch.tagLabel || '').trim().replace(/^#+/, '');
     }
     if (patch.archived !== undefined) {
       ent.archived = Boolean(patch.archived);
@@ -5647,6 +5686,9 @@
     deleteTaskType,
     renderTaskTypeTemplate,
     isDocSummaryEmptyOrDefault,
+    getAllTagColors,
+    getTagColor,
+    setTagColor,
     touchNode,
     searchAll,
     genId,

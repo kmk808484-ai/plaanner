@@ -26366,6 +26366,136 @@ body.is-mobile-view .aim-pill-btn {
   margin-left: 2px;
 }
 
+/* --- 5. Exact Alignment Spacer, Context Tag/Color Picker & Bordered Next-Process --- */
+.sb-tree-chk-spacer {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.sb-pd-subproj-row.sb-tree-card-row {
+  padding: 9px 12px;
+}
+.sb-pd-subproj-row.sb-tree-card-row.is-subcard {
+  padding: 4px 10px !important;
+}
+
+.sb-ctx-color-box {
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
+.sb-ctx-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.sb-ctx-tag-inp {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.74rem;
+}
+.sb-ctx-tag-save {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sb-ctx-tag-save:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.sb-ctx-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.sb-ctx-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  transition: transform 0.12s ease;
+}
+.sb-ctx-swatch:hover {
+  transform: scale(1.14);
+}
+.sb-ctx-swatch.is-active {
+  border-color: var(--bg-surface);
+  box-shadow: 0 0 0 2px var(--text-primary);
+}
+.sb-ctx-swatch.is-clear {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+/* Bordered Next-Process indicator so wrapping never obscures process links */
+.sb-next-proc-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: var(--bg-surface);
+  color: #0369a1;
+  border: 1.5px solid rgba(14, 165, 233, 0.55);
+  max-width: 165px;
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.25;
+}
+[data-theme="dark"] .sb-next-proc-pill {
+  background: var(--bg-surface);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+.sb-next-proc-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 2px 34px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(14, 165, 233, 0.45);
+  background: var(--bg-surface);
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: #0284c7;
+}
+[data-theme="dark"] .sb-next-proc-arrow {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.sb-next-proc-stem {
+  display: none;
+}
+
+
 
 
 
