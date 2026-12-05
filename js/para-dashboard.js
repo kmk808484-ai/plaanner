@@ -4579,49 +4579,46 @@
         const code = Store.getParaCode(p);
         const lv = lvByProjId.get(p.id) || Store.getProjectLevel(p.id);
         const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
-        const indentPx = lv === 1 ? 0 : (lv === 2 ? 16 : 16 + (lv - 2) * 30);
+        const indentPx = lv === 1 ? 0 : (lv === 2 ? 18 : 18 + (lv - 2) * 26);
         const hasKids = (childrenByParent.get(p.id) || []).length > 0;
         const isFolded = hasKids && collapsedProjIds.has(p.id);
         const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
         const bCol = projColorById.get(p.id) || '#4f46e5';
         const nextProj = p.nextProjectId ? Store.findParaEntity?.(p.nextProjectId) : null;
-        const rowStyle = lv === 1
-          ? `border-left:4px solid ${esc(bCol)}; background:color-mix(in srgb, ${esc(bCol)} 9%, transparent);`
-          : (lv === 2
-            ? `border:1.5px solid color-mix(in srgb, ${esc(bCol)} 52%, transparent); border-radius:8px; margin:3px 0; background:color-mix(in srgb, ${esc(bCol)} 3%, transparent);`
-            : `border-left:2px dashed color-mix(in srgb, ${esc(bCol)} 45%, transparent); margin:1px 0;`);
         return `
-          <div class="sb-proj-row is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${rowStyle}">
-            <div class="sb-proj-name-wrap" style="padding-left:${indentPx}px">
+          <div class="sb-proj-row is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="--pcol:${esc(bCol)};">
+            <div class="sb-proj-name-wrap${lv >= 3 ? ' is-deep-lv' : ''}" style="padding-left:${indentPx}px">
               ${hasKids
                 ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
                 : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
               <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 프로젝트 상세 열기 · 드래그하여 다른 프로젝트 하위로 이동">
                 <span class="sb-proj-dot ${missedCnt > 0 ? 'is-overdue' : (isHold ? 'is-hold' : 'is-active')}" style="background:${esc(bCol)};"></span>
-                ${projViewOpts.level ? `<span class="sb-lv-badge" style="background:color-mix(in srgb, ${esc(bCol)} 18%, transparent); color:${esc(bCol)};">Lv.${lv}</span>` : ''}
-                ${projViewOpts.code ? `<span class="sb-code-pill-xs">${esc(code)}</span>` : ''}
-                ${p.isImportant ? `<span class="sb-imp-badge" title="중요 프로젝트">⭐ 중요</span>` : ''}
+                ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요 프로젝트">★</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
-                ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 14))}</span>` : ''}
-                ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
-                ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
-                ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini">${linkedCnt}</span>` : ''}
+                <span class="sb-proj-meta-inline">
+                  ${projViewOpts.code ? `<span class="sb-proj-code-quiet">${esc(code)}</span>` : ''}
+                  ${projViewOpts.level ? `<span class="sb-proj-lv-quiet">L${lv}</span>` : ''}
+                  ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
+                  ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 12))}</span>` : ''}
+                  ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
+                  ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini" title="연결된 카드 ${linkedCnt}건">${linkedCnt}</span>` : ''}
+                </span>
               </button>
-              ${lv > 1 ? `<button type="button" class="sb-mini-icon-act" data-pact="unnest" title="상하관계 해제 (Lv.1)">⤴</button>` : ''}
+              ${lv > 1 ? `<button type="button" class="sb-mini-icon-act sb-proj-hover-act" data-pact="unnest" title="상하관계 해제 (Lv.1)">⤴</button>` : ''}
             </div>
             <div class="sb-proj-prog-cell" data-pact="step-prog" title="클릭하여 진행도 +10% 조절">
               ${projViewOpts.progress ? `<div class="sb-prog-track"><div class="sb-prog-fill" style="width:${prog}%; background:${esc(bCol)};"></div></div><span class="sb-prog-pct">${prog}%</span>` : `<span class="sb-muted-sm">—</span>`}
             </div>
-            <div>
+            <div class="sb-proj-cell-center">
               ${projViewOpts.dday ? `<button type="button" class="sb-dday-pill${dday.urgent ? ' is-urgent' : ''}${dday.days === null ? ' is-empty' : ''}" data-pact="edit" title="마감일·속성 편집">${esc(dday.text)}</button>` : `<span class="sb-muted-sm">—</span>`}
             </div>
-            <div>
+            <div class="sb-proj-cell-center">
               ${projViewOpts.status ? `<button type="button" class="sb-status-pill ${p.archived ? 'is-done' : (isHold ? 'is-hold' : 'is-active')}" data-pact="toggle-status" title="클릭하여 진행/대기 전환">${p.archived ? '완료' : (isHold ? '대기' : '진행')}</button>` : `<span class="sb-muted-sm">—</span>`}
             </div>
             <div class="sb-proj-act-cell">
               ${p.archived
                 ? `<button type="button" class="sb-complete-link" data-pact="restore-arch">복원</button>`
-                : `<button type="button" class="sb-complete-link" data-pact="complete">완료 → 보관</button>`}
+                : `<button type="button" class="sb-complete-link" data-pact="complete" title="완료 처리 후 보관함 이동">완료</button>`}
             </div>
           </div>
         `;
@@ -4638,18 +4635,18 @@
         </div>
         <div class="sb-proj-table">
           <div class="sb-proj-thead">
-            <span style="display:flex; align-items:center; gap:6px;">
-              <span>프로젝트 (드래그로 상하관계 설정)</span>
+            <span class="sb-proj-th-name">
+              <span>프로젝트</span>
               ${parentProjIds.length > 0 ? `<button type="button" class="sb-proj-fold-all-btn" data-pact="toggle-all-fold" title="하위 프로젝트 전체 접기/펼치기">${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>` : ''}
             </span>
             <span>진행도</span>
-            <span>마감까지</span>
-            <span>상태</span>
-            <span>작업</span>
+            <span class="sb-proj-cell-center">마감</span>
+            <span class="sb-proj-cell-center">상태</span>
+            <span class="sb-proj-act-cell">작업</span>
           </div>
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 프로젝트 (${activeGroupRows.length})</div>` : ''}
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중</span><span class="sb-grp-cnt">${activeGroupRows.length}</span></div>` : ''}
           ${activeGroupRows.map(renderOneProjRow).join('')}
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending">⏸️ 대기 · 미진행 프로젝트 (${pendingGroupRows.length})</div>` : ''}
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>대기 · 미진행</span><span class="sb-grp-cnt">${pendingGroupRows.length}</span></div>` : ''}
           ${pendingGroupRows.map(renderOneProjRow).join('')}
           ${archivedGroupRows.map(renderOneProjRow).join('')}
         </div>

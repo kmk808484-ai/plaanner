@@ -1311,10 +1311,20 @@
         const hCode = Store.getCardHierarchyCode ? Store.getCardHierarchyCode(doc) : '';
 
         const isImportant = Boolean(doc.isImportant || doc.isTodayCore || doc.isUrgent);
+        const nextProcHtml = (() => {
+          if (!doc.nextStepId) return '';
+          const nextDoc = Store.findNodeAndParent(doc.nextStepId)?.node;
+          if (!nextDoc) return '';
+          const nextTitle = String(nextDoc.name || '').replace(/\.md$/i, '');
+          return `<span class="sb-next-proc-pill" title="다음 프로세스: ${esc(nextTitle)}">→ ${esc(nextTitle.slice(0, 14))}</span>`;
+        })();
+        const visibleTags = cardViewOpts.tags ? tags.slice(0, 5) : [];
+        const hasSubMeta = visibleTags.length > 0 || linkedReqs.length > 0 || linkedRefs.length > 0;
+
         let html = `
-          <div class="sb-tree-card-block" style="margin-left:${Math.min(depth, 4) * 24}px">
+          <div class="sb-tree-card-block${depth > 0 ? ' is-sub-block' : ''}" style="margin-left:${Math.min(depth, 4) * 24}px">
             <div class="sb-tree-card-row${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}">
-              <div class="sb-tc-left">
+              <div class="sb-tc-main">
                 ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                 ${hasKids
                   ? `<button type="button" class="sb-tree-toggle" data-act="toggle-sub" title="${isExpanded ? '하위 접기' : '하위 펼치기'}">${isExpanded ? '−' : '+'}</button>`
@@ -1323,51 +1333,46 @@
                   ? `<button type="button" class="sb-checkbox-box${doc.completed ? ' is-checked' : ''}" data-act="complete" title="${doc.completed ? '완료 취소' : '완료 처리'}">${doc.completed ? svg('check', 11) : ''}</button>`
                   : `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`}
                 <button type="button" class="sb-role-pill ${rMeta.cls}" data-act="cycle-role" title="${esc(rMeta.title)}">${rMeta.label}</button>
-                ${hCode ? `<span class="sb-code-pill-xs" title="계층 카드 번호">${esc(hCode)}</span>` : ''}
-                ${doc.isProjectNotice ? `<span class="sb-notice-pill" title="프로젝트 상단 공지">📢 공지</span>` : ''}
-                ${doc.isImportant ? `<span class="sb-imp-badge" title="프로젝트 중요업무">⭐ 중요업무</span>` : ''}
-                ${difficultySel}
-                ${subtypeSel}
-                ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-urgent-pill" title="긴급">🔥 긴급</span>` : ''}
-                ${cardViewOpts.flags && doc.isTodayCore ? `<span class="sb-core-pill-mini" title="오늘의 핵심">★ 핵심</span>` : ''}
+                ${doc.isProjectNotice ? `<span class="sb-tc-flag-ico is-notice" title="프로젝트 상단 공지">📢</span>` : ''}
+                ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-tc-flag-ico is-urgent" title="긴급">🔥</span>` : ''}
+                ${cardViewOpts.flags && doc.isTodayCore ? `<span class="sb-tc-flag-ico is-core" title="오늘의 핵심">★</span>` : ''}
                 <button type="button" class="sb-tc-title" data-act="open">${esc(cleanTitle)}</button>
-                ${(() => {
-                  if (!doc.nextStepId) return '';
-                  const nextDoc = Store.findNodeAndParent(doc.nextStepId)?.node;
-                  if (!nextDoc) return '';
-                  const nextTitle = String(nextDoc.name || '').replace(/\.md$/i, '');
-                  return `<span class="sb-next-proc-pill" title="다음 프로세스: ${esc(nextTitle)}">→ ${esc(nextTitle.slice(0, 16))}</span>`;
-                })()}
+              </div>
+              <div class="sb-tc-right">
+                ${nextProcHtml}
                 ${isRunning ? `<span class="sb-running-pill">수행중</span>` : ''}
                 ${compBadge}
                 ${reuseBadge}
                 ${extractBadge}
                 ${periodHtml}
-                ${cardViewOpts.tags ? tags.slice(0, 5).map((t) => `<span class="sb-tag-chip">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('') : ''}
-              </div>
-              <div class="sb-tc-actions sb-tc-actions-compact">
-                <button type="button" class="sb-mini-icon-act${doc.isImportant ? ' is-star-on' : ''}" data-act="toggle-important" title="${doc.isImportant ? '중요업무 해제' : '프로젝트 중요업무로 강조'}">${doc.isImportant ? '★' : '☆'}</button>
-                <div class="sb-card-menu-wrap">
-                  <button type="button" class="sb-mini-ghost sb-card-menu-trigger${isMenuOpen ? ' active' : ''}" data-act="toggle-menu" title="카드 옵션 열기">▾</button>
-                  ${isMenuOpen ? `
-                    <div class="sb-card-action-pop" data-menu-pop="${esc(doc.id)}">
-                      <button type="button" class="sb-cap-item${doc.isImportant ? ' is-on' : ''}" data-act="toggle-important">${doc.isImportant ? '⭐ 중요업무 해제' : '⭐ 중요업무 지정'}</button>
-                      <button type="button" class="sb-cap-item${doc.isProjectNotice ? ' is-on' : ''}" data-act="toggle-notice">${doc.isProjectNotice ? '📢 공지 해제' : '📢 프로젝트 공지 고정'}</button>
-                      <button type="button" class="sb-cap-item${doc.isTodayCore ? ' is-on' : ''}" data-act="toggle-core">${doc.isTodayCore ? '★ 핵심 해제' : '☆ 핵심 지정'}</button>
-                      <button type="button" class="sb-cap-item${doc.isUrgent ? ' is-on' : ''}" data-act="toggle-urgent">${doc.isUrgent ? '🔥 긴급 해제' : '🔥 긴급 지정'}</button>
-                      <button type="button" class="sb-cap-item" data-act="add-sub">＋ 하위 추가</button>
-                      <button type="button" class="sb-cap-item" data-act="edit-tags"># 태그 편집</button>
-                      <button type="button" class="sb-cap-item" data-act="open">⚙️ 속성 · 참조 · 요구사항</button>
-                      ${canComplete && !doc.completed ? `<button type="button" class="sb-cap-item is-accent" data-act="complete">✓ 완료 처리</button>` : ''}
-                      <div class="sb-cap-sep"></div>
-                      <button type="button" class="sb-cap-item is-danger" data-act="delete">🗑️ 삭제</button>
-                    </div>
-                  ` : ''}
+                ${difficultySel}
+                ${subtypeSel}
+                ${hCode ? `<span class="sb-tc-code-quiet" title="계층 카드 번호">${esc(hCode)}</span>` : ''}
+                <div class="sb-tc-actions sb-tc-actions-compact">
+                  <button type="button" class="sb-mini-icon-act${doc.isImportant ? ' is-star-on' : ' is-hover-subtle'}" data-act="toggle-important" title="${doc.isImportant ? '중요업무 해제' : '프로젝트 중요업무로 강조'}">${doc.isImportant ? '★' : '☆'}</button>
+                  <div class="sb-card-menu-wrap">
+                    <button type="button" class="sb-mini-ghost sb-card-menu-trigger${isMenuOpen ? ' active' : ''}" data-act="toggle-menu" title="카드 옵션 열기">⋯</button>
+                    ${isMenuOpen ? `
+                      <div class="sb-card-action-pop" data-menu-pop="${esc(doc.id)}">
+                        <button type="button" class="sb-cap-item${doc.isImportant ? ' is-on' : ''}" data-act="toggle-important">${doc.isImportant ? '⭐ 중요업무 해제' : '⭐ 중요업무 지정'}</button>
+                        <button type="button" class="sb-cap-item${doc.isProjectNotice ? ' is-on' : ''}" data-act="toggle-notice">${doc.isProjectNotice ? '📢 공지 해제' : '📢 프로젝트 공지 고정'}</button>
+                        <button type="button" class="sb-cap-item${doc.isTodayCore ? ' is-on' : ''}" data-act="toggle-core">${doc.isTodayCore ? '★ 핵심 해제' : '☆ 핵심 지정'}</button>
+                        <button type="button" class="sb-cap-item${doc.isUrgent ? ' is-on' : ''}" data-act="toggle-urgent">${doc.isUrgent ? '🔥 긴급 해제' : '🔥 긴급 지정'}</button>
+                        <button type="button" class="sb-cap-item" data-act="add-sub">＋ 하위 추가</button>
+                        <button type="button" class="sb-cap-item" data-act="edit-tags"># 태그 편집</button>
+                        <button type="button" class="sb-cap-item" data-act="open">⚙️ 속성 · 참조 · 요구사항</button>
+                        ${canComplete && !doc.completed ? `<button type="button" class="sb-cap-item is-accent" data-act="complete">✓ 완료 처리</button>` : ''}
+                        <div class="sb-cap-sep"></div>
+                        <button type="button" class="sb-cap-item is-danger" data-act="delete">🗑️ 삭제</button>
+                      </div>
+                    ` : ''}
+                  </div>
                 </div>
               </div>
             </div>
-            ${(linkedReqs.length > 0 || linkedRefs.length > 0) ? `
-              <div class="sb-tc-linked-sub">
+            ${hasSubMeta ? `
+              <div class="sb-tc-submeta">
+                ${visibleTags.map((t) => `<span class="sb-tag-chip">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('')}
                 ${linkedReqs.map((r) => `<button type="button" class="sb-tc-link-chip is-req" data-jump-req="${esc(r.id)}" title="연결된 요구사항 열기">📋 ${esc(r.title)}</button>`).join('')}
                 ${linkedRefs.map((refDoc) => `<button type="button" class="sb-tc-link-chip is-ref" data-jump-ref="${esc(refDoc.id)}" title="참조 자료/산출물 열기">📎 ${esc(String(refDoc.name || '').replace(/\.md$/i, ''))}</button>`).join('')}
               </div>
@@ -1427,33 +1432,33 @@
           .filter((p) => p && p.parentProjectId === cp.id && !p.archived);
         const hasExpandable = grandChildProjs.length > 0 || cpDocs.length > 0;
         const isSubExp = expandedSubProjIds.has(cp.id);
-        const marginLeftPx = subDepth === 0 ? 0 : (16 + (subDepth - 1) * 28);
+        const marginLeftPx = subDepth === 0 ? 0 : (18 + (subDepth - 1) * 26);
         const nextSubProj = cp.nextProjectId ? Store.findParaEntity?.(cp.nextProjectId) : null;
         const cpDocsVisible = hideCompletedCards ? cpDocs.filter((d) => !d.completed) : cpDocs;
 
         let out = `
-          <div class="sb-pd-node-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; border-radius:10px; border:1.5px solid rgba(99,102,241,0.34); background:rgba(99,102,241,0.06); margin-bottom:6px; margin-left:${marginLeftPx}px;">
-            <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+          <div class="sb-pd-node-row sb-pd-subproj-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="margin-left:${marginLeftPx}px;">
+            <div class="sb-pd-subproj-left">
               ${hasExpandable
                 ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 항목 접기' : '하위 프로젝트·카드 펼치기'}">${isSubExp ? '−' : '+'}</button>`
                 : `<span class="sb-tree-toggle-spacer"></span>`}
-              <span class="sb-role-pill" style="background:linear-gradient(135deg,#4f46e5,#0ea5e9); color:#fff; font-weight:800; padding:2px 8px; border-radius:6px; font-size:0.72rem; flex-shrink:0;">🚀 프로젝트</span>
-              <span class="sb-code-pill-xs">${esc(Store.getParaCode(cp))}</span>
-              <strong style="font-size:0.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(cp.name)}</strong>
-              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 14))}</span>` : ''}
-              <span class="sb-muted-sm" style="flex-shrink:0;">할일 ${cpDone}/${cpTasks.length}건 · 전체 ${cpDocs.length}건</span>
+              <span class="sb-pd-subproj-badge">프로젝트</span>
+              <strong class="sb-pd-subproj-title">${esc(cp.name)}</strong>
+              <span class="sb-tc-code-quiet">${esc(Store.getParaCode(cp))}</span>
+              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 12))}</span>` : ''}
             </div>
-            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-              <div class="sb-prog-track" style="width:72px; height:6px;"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
-              <span style="font-size:0.75rem; font-weight:700; min-width:30px; text-align:right;">${cpProg}%</span>
-              <button type="button" class="sb-icon-btn-xs" data-unnest-subproj="${esc(cp.id)}" title="상위 프로젝트에서 분리(Lv.1 독립)">✕</button>
+            <div class="sb-pd-subproj-right">
+              <span class="sb-pd-subproj-stat">할일 ${cpDone}/${cpTasks.length} · 총 ${cpDocs.length}</span>
+              <div class="sb-prog-track sb-pd-subproj-track"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
+              <span class="sb-prog-pct">${cpProg}%</span>
+              <button type="button" class="sb-icon-btn-xs sb-proj-hover-act" data-unnest-subproj="${esc(cp.id)}" title="상위 프로젝트에서 분리(Lv.1 독립)">✕</button>
             </div>
           </div>
         `;
         if (isSubExp) {
           out += grandChildProjs.map((gp) => renderSubProjRecursive(gp, subDepth + 1, nextSeen)).join('');
           if (cpDocsVisible.length > 0) {
-            const subCardIndent = 24 + subDepth * 28;
+            const subCardIndent = 26 + subDepth * 26;
             out += sortProjectCardsSmart(cpDocsVisible).map((sd) => {
               const sRole = Store.getCardRole(sd);
               const sTitle = String(sd.name || '').replace(/\.md$/i, '');
@@ -1462,7 +1467,7 @@
                   <span class="sb-sub-arrow">↳</span>
                   <span class="sb-role-pill-xs is-role-${sRole.toLowerCase()}">${sRole}</span>
                   <span class="sb-subproj-inline-title">${esc(sTitle)}</span>
-                  ${sd.endDate ? `<span class="sb-muted-sm">${esc(formatShortDate(sd.endDate))}</span>` : ''}
+                  ${sd.endDate ? `<span class="sb-period-pill">${esc(formatShortDate(sd.endDate))}</span>` : ''}
                 </div>
               `;
             }).join('');
@@ -1478,7 +1483,7 @@
             ${[
               { k: 'all', lbl: '전체' },
               { k: 'T', lbl: '할일' },
-              { k: 'P', lbl: `🚀 프로젝트 (${childProjs.length})` },
+              { k: 'P', lbl: `하위 프로젝트 (${childProjs.length})` },
               { k: 'S', lbl: '자료' },
               { k: 'R', lbl: '산출물' },
               { k: 'M', lbl: '마일스톤' },
@@ -1489,11 +1494,11 @@
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
           </div>
           <div class="sb-view-opts-wrap" style="display:flex; align-items:center; gap:8px;">
-            <label class="sb-check-inline" style="font-size:0.76rem; cursor:pointer;" title="완료된 할일 카드를 목록에서 숨깁니다">
+            <label class="sb-check-inline sb-hide-done-toggle" title="완료된 할일 카드를 목록에서 숨깁니다">
               <input type="checkbox" id="sb-pw-hide-done"${hideCompletedCards ? ' checked' : ''}>
               <span>완료 숨기기</span>
             </label>
-            <button type="button" class="sb-mini-ghost${showViewOptsMenu ? ' active' : ''}" id="sb-pd-view-opts-btn" title="카드 옆 항목 보기/숨기기 설정">👁️ 표시 옵션 ▾</button>
+            <button type="button" class="sb-mini-ghost${showViewOptsMenu ? ' active' : ''}" id="sb-pd-view-opts-btn" title="카드 옆 항목 보기/숨기기 설정">표시 옵션 ▾</button>
             ${showViewOptsMenu ? `
               <div class="sb-view-opts-pop" id="sb-pd-view-opts-pop">
                 ${[
@@ -1533,7 +1538,7 @@
         ` : ''}
 
         <div class="sb-pd-tree-list">
-          ${subProjRowsHtml}
+          ${subProjRowsHtml ? `<div class="sb-proj-grp-divider is-subproj"><span class="sb-grp-dot"></span><span>하위 프로젝트</span><span class="sb-grp-cnt">${filteredChildProjs.length}</span></div>${subProjRowsHtml}` : ''}
           ${(() => {
             if (visibleRoots.length === 0) {
               return !subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '';
@@ -1541,7 +1546,7 @@
             const renderGroupWithArrows = (arr) => arr.map((d, i) => {
               const prev = i > 0 ? arr[i - 1] : null;
               const isLinkedFromPrev = prev && ((prev.nextStepId && prev.nextStepId === d.id) || (d.prevStepId && d.prevStepId === prev.id));
-              return (isLinkedFromPrev ? `<div class="sb-next-proc-arrow">↓ 다음 프로세스</div>` : '') + renderNodeRecursive(d, 0);
+              return (isLinkedFromPrev ? `<div class="sb-next-proc-arrow"><span class="sb-next-proc-stem"></span><span>↓ 다음 프로세스</span></div>` : '') + renderNodeRecursive(d, 0);
             }).join('');
 
             const impRoots = visibleRoots.filter((d) => !d.completed && (d.isImportant || d.isTodayCore || d.isUrgent));
@@ -1556,16 +1561,16 @@
             }
             let out = '';
             if (impRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-important">⭐ 중요 업무 (${impRoots.length})</div>` + renderGroupWithArrows(impRoots);
+              out += `<div class="sb-proj-grp-divider is-important"><span class="sb-grp-dot"></span><span>중요 업무</span><span class="sb-grp-cnt">${impRoots.length}</span></div>` + renderGroupWithArrows(impRoots);
             }
             if (inProgRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 업무 (${inProgRoots.length})</div>` + renderGroupWithArrows(inProgRoots);
+              out += `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중 · 일정 배정</span><span class="sb-grp-cnt">${inProgRoots.length}</span></div>` + renderGroupWithArrows(inProgRoots);
             }
             if (pendingRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-pending">📋 미진행 · 대기 업무 (${pendingRoots.length})</div>` + renderGroupWithArrows(pendingRoots);
+              out += `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>미진행 · 대기</span><span class="sb-grp-cnt">${pendingRoots.length}</span></div>` + renderGroupWithArrows(pendingRoots);
             }
             if (doneRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-done">✅ 완료된 업무 (${doneRoots.length})</div>` + renderGroupWithArrows(doneRoots);
+              out += `<div class="sb-proj-grp-divider is-done"><span class="sb-grp-dot"></span><span>완료됨</span><span class="sb-grp-cnt">${doneRoots.length}</span></div>` + renderGroupWithArrows(doneRoots);
             }
             return out;
           })()}
@@ -1722,7 +1727,8 @@
           rerender();
         });
 
-        row.querySelectorAll('[data-rm-tag]').forEach((rmBtn) => {
+        const cardBlockEl = row.closest('.sb-tree-card-block') || row;
+        cardBlockEl.querySelectorAll('[data-rm-tag]').forEach((rmBtn) => {
           rmBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             const targetTag = rmBtn.dataset.rmTag;
