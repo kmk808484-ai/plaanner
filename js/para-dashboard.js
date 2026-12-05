@@ -1694,9 +1694,152 @@
       const delBtn = $('pem-delete-btn');
       if (delBtn) delBtn.style.display = isEdit ? 'inline-flex' : 'none';
 
+      const wfHost = $('pem-workflow-diagram');
+      if (wfHost) {
+        if (isEdit && pType === 'project') {
+          wfHost.style.display = 'block';
+          renderPemWorkflowDiagram(entity);
+        } else {
+          wfHost.style.display = 'none';
+          wfHost.innerHTML = '';
+        }
+      }
+
       renderPemReuseRecommendations();
       modal.style.display = 'flex';
       setTimeout(() => $('pem-name')?.focus(), 20);
+    }
+
+    function renderPemWorkflowDiagram(entity, pickerSlot = '') {
+      const host = $('pem-workflow-diagram');
+      if (!host || !entity) return;
+      const allActive = (Store.getParaEntities('project', { onlyActive: true }) || []).filter((p) => p.id !== entity.id);
+      const parentP = entity.parentProjectId ? Store.findParaEntity?.(entity.parentProjectId) : null;
+      const prevP = entity.prevProjectId ? Store.findParaEntity?.(entity.prevProjectId) : null;
+      const nextP = entity.nextProjectId ? Store.findParaEntity?.(entity.nextProjectId) : null;
+      const childProjs = allActive.filter((p) => p.parentProjectId === entity.id);
+
+      const slotBtn = (slot, icon, label, targetP) => `
+        <div class="sb-pem-wf-slot${pickerSlot === slot ? ' is-picking' : ''}${targetP ? ' is-filled' : ''}">
+          <button type="button" class="sb-pem-wf-slot-btn" data-pwf-pick="${slot}">
+            <span class="sb-pem-wf-lbl">${icon} ${label}</span>
+            <strong class="sb-pem-wf-val">${targetP ? esc(targetP.name) : '+ 선택'}</strong>
+          </button>
+          ${targetP ? `<button type="button" class="sb-pem-wf-x" data-pwf-clear="${slot}" title="연결 해제">✕</button>` : ''}
+        </div>
+      `;
+
+      const pickerLabels = {
+        parent: '⬆️ 상위 프로젝트 선택',
+        prev: '⬅️ 이전 프로세스 프로젝트 선택',
+        next: '➡️ 다음 프로세스 프로젝트 선택',
+        child: '⬇️ 하위 프로젝트로 연결할 프로젝트 선택'
+      };
+
+      const pickerCandidates = pickerSlot === 'child'
+        ? allActive.filter((p) => p.parentProjectId !== entity.id && p.id !== entity.parentProjectId)
+        : allActive;
+
+      host.innerHTML = `
+        <div class="sb-pem-wf-head">🔀 2D 프로젝트 체계도 (상위·하위 · 이전·다음 프로세스 연결)</div>
+        <div class="sb-pem-wf-grid">
+          <div class="sb-pem-wf-row-center">${slotBtn('parent', '⬆️', '상위 프로젝트', parentP)}</div>
+          <div class="sb-pem-wf-vconn">│</div>
+          <div class="sb-pem-wf-row-mid">
+            ${slotBtn('prev', '⬅️', '이전 프로세스', prevP)}
+            <span class="sb-pem-wf-hconn">→</span>
+            <div class="sb-pem-wf-center-node">🚀 ${esc(entity.name)}</div>
+            <span class="sb-pem-wf-hconn">→</span>
+            ${slotBtn('next', '➡️', '다음 프로세스', nextP)}
+          </div>
+          <div class="sb-pem-wf-vconn">│</div>
+          <div class="sb-pem-wf-row-bottom">
+            <div class="sb-pem-wf-children">
+              ${childProjs.map((cp) => `
+                <span class="sb-pem-wf-child-chip">
+                  <span>↳ ${esc(cp.name)}</span>
+                  <button type="button" data-pwf-unchild="${esc(cp.id)}" title="하위 연결 해제">✕</button>
+                </span>
+              `).join('')}
+              <button type="button" class="sb-pem-wf-add-child" data-pwf-pick="child">＋ 하위 프로젝트 연결</button>
+            </div>
+          </div>
+        </div>
+        ${pickerSlot ? `
+          <div class="sb-pem-wf-picker">
+            <div class="sb-pem-wf-picker-head">
+              <span>${pickerLabels[pickerSlot] || '프로젝트 선택'}</span>
+              <button type="button" class="sb-btn-subtle" data-pwf-pick="" style="padding:1px 6px; font-size:11px;">닫기</button>
+            </div>
+            <div class="sb-pem-wf-picker-list">
+              ${pickerCandidates.length > 0 ? pickerCandidates.map((p) => `
+                <button type="button" class="sb-pem-wf-picker-item" data-pwf-assign="${pickerSlot}::${esc(p.id)}">
+                  <span>Lv.${Store.getProjectLevel(p.id)}</span>
+                  <strong>${esc(p.name)}</strong>
+                </button>
+              `).join('') : `<div class="sb-muted-sm" style="padding:6px;">연결 가능한 다른 프로젝트가 없습니다.</div>`}
+            </div>
+          </div>
+        ` : ''}
+      `;
+
+      host.querySelectorAll('[data-pwf-pick]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextSlot = b.dataset.pwfPick || '';
+          renderPemWorkflowDiagram(entity, pickerSlot === nextSlot ? '' : nextSlot);
+        });
+      });
+
+      host.querySelectorAll('[data-pwf-clear]').forEach((b) => {
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const slot = b.dataset.pwfClear;
+          if (slot === 'parent') {
+            Store.setProjectParent?.(entity.id, '');
+            if ($('pem-parent-proj')) $('pem-parent-proj').value = '';
+          } else if (slot === 'prev') {
+            const oldPrev = entity.prevProjectId ? Store.findParaEntity?.(entity.prevProjectId) : null;
+            if (oldPrev && oldPrev.nextProjectId === entity.id) Store.updateParaEntity(oldPrev.id, { nextProjectId: '' });
+            Store.updateParaEntity(entity.id, { prevProjectId: '' });
+          } else if (slot === 'next') {
+            const oldNext = entity.nextProjectId ? Store.findParaEntity?.(entity.nextProjectId) : null;
+            if (oldNext && oldNext.prevProjectId === entity.id) Store.updateParaEntity(oldNext.id, { prevProjectId: '' });
+            Store.updateParaEntity(entity.id, { nextProjectId: '' });
+          }
+          hooks.saveAndRender();
+          renderPemWorkflowDiagram(Store.findParaEntity(entity.id) || entity, '');
+        });
+      });
+
+      host.querySelectorAll('[data-pwf-unchild]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const cid = b.dataset.pwfUnchild;
+          if (cid) Store.setProjectParent?.(cid, '');
+          hooks.saveAndRender();
+          renderPemWorkflowDiagram(Store.findParaEntity(entity.id) || entity, '');
+        });
+      });
+
+      host.querySelectorAll('[data-pwf-assign]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const [slot, targetId] = String(b.dataset.pwfAssign || '').split('::');
+          if (!slot || !targetId) return;
+          if (slot === 'parent') {
+            Store.setProjectParent?.(entity.id, targetId);
+            if ($('pem-parent-proj')) $('pem-parent-proj').value = targetId;
+          } else if (slot === 'child') {
+            Store.setProjectParent?.(targetId, entity.id);
+          } else if (slot === 'prev') {
+            Store.updateParaEntity(entity.id, { prevProjectId: targetId });
+            Store.updateParaEntity(targetId, { nextProjectId: entity.id });
+          } else if (slot === 'next') {
+            Store.updateParaEntity(entity.id, { nextProjectId: targetId });
+            Store.updateParaEntity(targetId, { prevProjectId: entity.id });
+          }
+          hooks.saveAndRender();
+          renderPemWorkflowDiagram(Store.findParaEntity(entity.id) || entity, '');
+        });
+      });
     }
 
     function bindProjectModalOnce() {
@@ -2382,10 +2525,10 @@
       } catch (_) {}
     }
     const GANTT_RANGE_KEY = 'brainOS_dash_gantt_range_m_v1';
-    let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
+    let ganttRangeMonths = 28; // 3 | 7 | 14 | 28 | 90 (days)
     try {
       const savedM = Number(localStorage.getItem(GANTT_RANGE_KEY));
-      if ([1, 3, 6, 9, 12].includes(savedM)) ganttRangeMonths = savedM;
+      if ([3, 7, 14, 28, 90].includes(savedM)) ganttRangeMonths = savedM;
     } catch (_) {}
     const GANTT_COLS_KEY = 'brainOS_gantt_col_widths_v1';
     let ganttColCfg = (() => {
@@ -3885,7 +4028,7 @@
       const naW = ganttColCfg.naW;
       const rowH = Math.max(38, Math.min(96, Number(ganttColCfg.rowH || 56)));
       const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - 28);
-      const minDayPx = totalDays >= 90 ? 14 : (totalDays >= 28 ? 24 : 44);
+      const minDayPx = totalDays >= 90 ? 4.5 : (totalDays >= 28 ? 14 : (totalDays >= 14 ? 28 : 48));
       const dayPx = Math.max(minDayPx, availTimelineW / totalDays);
       const timelinePx = Math.max(availTimelineW, Math.round(totalDays * dayPx));
       const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
@@ -3898,7 +4041,7 @@
           ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${wds[d.getUTCDay()]})`
           : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       };
-      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 28 ? 4 : 7));
+      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 28 ? 4 : 10));
       const ticks = [];
       for (let d = 0; d <= totalDays; d += tickStepDays) {
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
@@ -4410,33 +4553,22 @@
       const parentProjIds = Array.from(childrenByParent.keys());
       const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
 
-      // L1 / L2 계층 색상 배정 (Lv.2까지만 열려있으면 L1별 동일색, Lv.3+까지 열려있으면 L1 계열 내 L2별 변주색)
+      // L1별 고유 색상 배정 (L1=색상, L2=테두리 구분, L3+=더 깊은 들여쓰기)
       const Engine = global.BrainViewEngine;
       const lvByProjId = new Map();
-      let maxVisibleProjLv = 1;
       flatHierarchy.forEach((p) => {
-        const lv = Store.getProjectLevel(p.id);
-        lvByProjId.set(p.id, lv);
-        if (lv > maxVisibleProjLv) maxVisibleProjLv = lv;
+        lvByProjId.set(p.id, Store.getProjectLevel(p.id));
       });
       const projColorById = new Map();
       let pL1Idx = -1;
       let curPL1Color = '#4f46e5';
-      let curPL2Idx = -1;
       flatHierarchy.forEach((p) => {
         const lv = lvByProjId.get(p.id) || 1;
         if (lv === 1) {
           pL1Idx += 1;
           curPL1Color = Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(p, pL1Idx) : '#4f46e5';
-          curPL2Idx = -1;
-          projColorById.set(p.id, curPL1Color);
-        } else {
-          if (lv === 2) curPL2Idx += 1;
-          const col = (maxVisibleProjLv >= 3 && curPL2Idx >= 0 && Engine?.getHierarchyBranchColor)
-            ? Engine.getHierarchyBranchColor(curPL1Color, curPL2Idx)
-            : curPL1Color;
-          projColorById.set(p.id, col);
         }
+        projColorById.set(p.id, curPL1Color);
       });
 
       const renderOneProjRow = (p) => {
@@ -4447,14 +4579,19 @@
         const code = Store.getParaCode(p);
         const lv = lvByProjId.get(p.id) || Store.getProjectLevel(p.id);
         const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
-        const indentPx = Math.min(lv - 1, 3) * 18;
+        const indentPx = lv === 1 ? 0 : (lv === 2 ? 16 : 16 + (lv - 2) * 30);
         const hasKids = (childrenByParent.get(p.id) || []).length > 0;
         const isFolded = hasKids && collapsedProjIds.has(p.id);
         const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
         const bCol = projColorById.get(p.id) || '#4f46e5';
-        const rowStyle = `border-left:4px solid ${esc(bCol)}; background:color-mix(in srgb, ${esc(bCol)} ${lv === 1 ? '8%' : '4%'}, transparent);`;
+        const nextProj = p.nextProjectId ? Store.findParaEntity?.(p.nextProjectId) : null;
+        const rowStyle = lv === 1
+          ? `border-left:4px solid ${esc(bCol)}; background:color-mix(in srgb, ${esc(bCol)} 9%, transparent);`
+          : (lv === 2
+            ? `border:1.5px solid color-mix(in srgb, ${esc(bCol)} 52%, transparent); border-radius:8px; margin:3px 0; background:color-mix(in srgb, ${esc(bCol)} 3%, transparent);`
+            : `border-left:2px dashed color-mix(in srgb, ${esc(bCol)} 45%, transparent); margin:1px 0;`);
         return `
-          <div class="sb-proj-row${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${rowStyle}">
+          <div class="sb-proj-row is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${rowStyle}">
             <div class="sb-proj-name-wrap" style="padding-left:${indentPx}px">
               ${hasKids
                 ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
@@ -4465,6 +4602,7 @@
                 ${projViewOpts.code ? `<span class="sb-code-pill-xs">${esc(code)}</span>` : ''}
                 ${p.isImportant ? `<span class="sb-imp-badge" title="중요 프로젝트">⭐ 중요</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
+                ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 14))}</span>` : ''}
                 ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
                 ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
                 ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini">${linkedCnt}</span>` : ''}

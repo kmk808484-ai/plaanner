@@ -2582,7 +2582,10 @@
 
       renderCardPropsBody(doc);
       const modal = $('card-props-modal');
-      if (modal) modal.style.display = 'flex';
+      if (modal) {
+        modal.style.zIndex = '30000';
+        modal.style.display = 'flex';
+      }
     }
 
     return {

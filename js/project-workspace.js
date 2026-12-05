@@ -88,6 +88,7 @@
     let editingGanttDocId = null;
     let inlineSubParentId = null;
     const collapsedCardIds = new Set();
+    const expandedSubProjIds = new Set();
     let openActionMenuDocId = null;
     let showViewOptsMenu = false;
 
@@ -1330,6 +1331,13 @@
                 ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-urgent-pill" title="긴급">🔥 긴급</span>` : ''}
                 ${cardViewOpts.flags && doc.isTodayCore ? `<span class="sb-core-pill-mini" title="오늘의 핵심">★ 핵심</span>` : ''}
                 <button type="button" class="sb-tc-title" data-act="open">${esc(cleanTitle)}</button>
+                ${(() => {
+                  if (!doc.nextStepId) return '';
+                  const nextDoc = Store.findNodeAndParent(doc.nextStepId)?.node;
+                  if (!nextDoc) return '';
+                  const nextTitle = String(nextDoc.name || '').replace(/\.md$/i, '');
+                  return `<span class="sb-next-proc-pill" title="다음 프로세스: ${esc(nextTitle)}">→ ${esc(nextTitle.slice(0, 16))}</span>`;
+                })()}
                 ${isRunning ? `<span class="sb-running-pill">수행중</span>` : ''}
                 ${compBadge}
                 ${reuseBadge}
@@ -1407,17 +1415,32 @@
           return true;
         })
         : [];
-      const subProjRowsHtml = filteredChildProjs.map((cp) => {
+      const renderSubProjRecursive = (cp, subDepth = 0, seenP = new Set()) => {
+        if (!cp || seenP.has(cp.id)) return '';
+        const nextSeen = new Set(seenP);
+        nextSeen.add(cp.id);
         const cpDocs = Store.getProjectLinkedDocs(cp.id, hooks.isItemVisible);
         const cpTasks = cpDocs.filter((d) => Store.getCardRole(d) === 'T');
         const cpDone = cpTasks.filter((d) => d.completed).length;
         const cpProg = Math.max(0, Math.min(100, Number(cp.progress || 0)));
-        return `
-          <div class="sb-pd-node-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(99,102,241,0.28); background:rgba(99,102,241,0.06); margin-bottom:6px;">
+        const grandChildProjs = Store.getParaEntities('project', { onlyActive: false })
+          .filter((p) => p && p.parentProjectId === cp.id && !p.archived);
+        const hasExpandable = grandChildProjs.length > 0 || cpDocs.length > 0;
+        const isSubExp = expandedSubProjIds.has(cp.id);
+        const marginLeftPx = subDepth === 0 ? 0 : (16 + (subDepth - 1) * 28);
+        const nextSubProj = cp.nextProjectId ? Store.findParaEntity?.(cp.nextProjectId) : null;
+        const cpDocsVisible = hideCompletedCards ? cpDocs.filter((d) => !d.completed) : cpDocs;
+
+        let out = `
+          <div class="sb-pd-node-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; border-radius:10px; border:1.5px solid rgba(99,102,241,0.34); background:rgba(99,102,241,0.06); margin-bottom:6px; margin-left:${marginLeftPx}px;">
             <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+              ${hasExpandable
+                ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 항목 접기' : '하위 프로젝트·카드 펼치기'}">${isSubExp ? '−' : '+'}</button>`
+                : `<span class="sb-tree-toggle-spacer"></span>`}
               <span class="sb-role-pill" style="background:linear-gradient(135deg,#4f46e5,#0ea5e9); color:#fff; font-weight:800; padding:2px 8px; border-radius:6px; font-size:0.72rem; flex-shrink:0;">🚀 프로젝트</span>
               <span class="sb-code-pill-xs">${esc(Store.getParaCode(cp))}</span>
               <strong style="font-size:0.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(cp.name)}</strong>
+              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 14))}</span>` : ''}
               <span class="sb-muted-sm" style="flex-shrink:0;">할일 ${cpDone}/${cpTasks.length}건 · 전체 ${cpDocs.length}건</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
@@ -1427,7 +1450,27 @@
             </div>
           </div>
         `;
-      }).join('');
+        if (isSubExp) {
+          out += grandChildProjs.map((gp) => renderSubProjRecursive(gp, subDepth + 1, nextSeen)).join('');
+          if (cpDocsVisible.length > 0) {
+            const subCardIndent = 24 + subDepth * 28;
+            out += sortProjectCardsSmart(cpDocsVisible).map((sd) => {
+              const sRole = Store.getCardRole(sd);
+              const sTitle = String(sd.name || '').replace(/\.md$/i, '');
+              return `
+                <div class="sb-subproj-inline-card${sd.completed ? ' is-done' : ''}" data-open-subdoc="${esc(sd.id)}" style="margin-left:${subCardIndent}px;">
+                  <span class="sb-sub-arrow">↳</span>
+                  <span class="sb-role-pill-xs is-role-${sRole.toLowerCase()}">${sRole}</span>
+                  <span class="sb-subproj-inline-title">${esc(sTitle)}</span>
+                  ${sd.endDate ? `<span class="sb-muted-sm">${esc(formatShortDate(sd.endDate))}</span>` : ''}
+                </div>
+              `;
+            }).join('');
+          }
+        }
+        return out;
+      };
+      const subProjRowsHtml = filteredChildProjs.map((cp) => renderSubProjRecursive(cp, 0)).join('');
 
       container.innerHTML = `
         <div class="sb-pd-filter-bar sb-pd-filter-bar-split">
@@ -1495,6 +1538,12 @@
             if (visibleRoots.length === 0) {
               return !subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '';
             }
+            const renderGroupWithArrows = (arr) => arr.map((d, i) => {
+              const prev = i > 0 ? arr[i - 1] : null;
+              const isLinkedFromPrev = prev && ((prev.nextStepId && prev.nextStepId === d.id) || (d.prevStepId && d.prevStepId === prev.id));
+              return (isLinkedFromPrev ? `<div class="sb-next-proc-arrow">↓ 다음 프로세스</div>` : '') + renderNodeRecursive(d, 0);
+            }).join('');
+
             const impRoots = visibleRoots.filter((d) => !d.completed && (d.isImportant || d.isTodayCore || d.isUrgent));
             const impIds = new Set(impRoots.map((d) => d.id));
             const inProgRoots = visibleRoots.filter((d) => !d.completed && !impIds.has(d.id) && (Store.isTaskCurrentlyRunning(d) || d.startDate || d.endDate));
@@ -1503,20 +1552,20 @@
             const doneRoots = visibleRoots.filter((d) => d.completed);
             const activeGroupCount = [impRoots, inProgRoots, pendingRoots, doneRoots].filter((g) => g.length > 0).length;
             if (activeGroupCount <= 1) {
-              return visibleRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+              return renderGroupWithArrows(visibleRoots);
             }
             let out = '';
             if (impRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-important">⭐ 중요 업무 (${impRoots.length})</div>` + impRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+              out += `<div class="sb-proj-grp-divider is-important">⭐ 중요 업무 (${impRoots.length})</div>` + renderGroupWithArrows(impRoots);
             }
             if (inProgRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 업무 (${inProgRoots.length})</div>` + inProgRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+              out += `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 업무 (${inProgRoots.length})</div>` + renderGroupWithArrows(inProgRoots);
             }
             if (pendingRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-pending">📋 미진행 · 대기 업무 (${pendingRoots.length})</div>` + pendingRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+              out += `<div class="sb-proj-grp-divider is-pending">📋 미진행 · 대기 업무 (${pendingRoots.length})</div>` + renderGroupWithArrows(pendingRoots);
             }
             if (doneRoots.length > 0) {
-              out += `<div class="sb-proj-grp-divider is-done">✅ 완료된 업무 (${doneRoots.length})</div>` + doneRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+              out += `<div class="sb-proj-grp-divider is-done">✅ 완료된 업무 (${doneRoots.length})</div>` + renderGroupWithArrows(doneRoots);
             }
             return out;
           })()}
@@ -1547,9 +1596,27 @@
         </form>
       `;
 
-      // Bind Sub-Project cards (click to enter sub-project / ✕ to unnest)
+      // Bind Sub-Project expand/collapse (+/−), inline sub-doc open, and enter sub-project
+      container.querySelectorAll('[data-toggle-subproj]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const cid = btn.dataset.toggleSubproj;
+          if (!cid) return;
+          if (expandedSubProjIds.has(cid)) expandedSubProjIds.delete(cid);
+          else expandedSubProjIds.add(cid);
+          rerender();
+        });
+      });
+      container.querySelectorAll('[data-open-subdoc]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const sd = Store.findNodeAndParent(el.dataset.openSubdoc)?.node;
+          if (sd) hooks.openCardPropertiesModal?.(sd, rerender);
+        });
+      });
       container.querySelectorAll('[data-open-subproj]').forEach((cardEl) => {
-        cardEl.addEventListener('click', () => {
+        cardEl.addEventListener('click', (e) => {
+          if (e.target.closest('[data-toggle-subproj], [data-unnest-subproj]')) return;
           const cid = cardEl.dataset.openSubproj;
           if (cid && ctx.canvas) {
             renderProjectDetailView(ctx.canvas, cid, { onBack: ctx.onBack, onOpenProjectModal: ctx.onOpenProjectModal });
