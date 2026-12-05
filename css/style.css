@@ -26495,6 +26495,91 @@ body.is-mobile-view .aim-pill-btn {
   display: none;
 }
 
+/* --- 6. Thicker 2px L1 Borders, Far-Left Dot Alignment, L1 Drag Drop Lines & Custom Group Chips --- */
+.sb-proj-group-card,
+.sbm-proj-group-card {
+  border-width: 2px !important;
+}
+.sb-tree-card-row:not(.is-subcard),
+.sb-pd-subproj-row.is-lv-1 {
+  border-width: 2px !important;
+}
+
+.sb-nocomplete-dot.is-left-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.sb-proj-group-card.is-drop-before,
+.sb-tree-card-row.is-drop-before {
+  box-shadow: 0 -3px 0 0 #4f46e5 !important;
+}
+.sb-proj-group-card.is-drop-after,
+.sb-tree-card-row.is-drop-after {
+  box-shadow: 0 3px 0 0 #4f46e5 !important;
+}
+.sb-tree-card-row[draggable="true"] {
+  cursor: grab;
+}
+.sb-tree-card-row.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.sb-proj-fold-all-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sb-proj-grp-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.67rem;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sb-ctx-grp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.sb-ctx-grp-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sb-ctx-grp-chip:hover,
+.sb-ctx-grp-chip.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.sb-ctx-grp-chip.is-clear {
+  color: var(--text-muted);
+}
+
+
 
 
 

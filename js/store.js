@@ -588,6 +588,8 @@
       if (patch.nextProjectId !== undefined) ent.nextProjectId = String(patch.nextProjectId || '').trim();
       if (patch.taskKind !== undefined) ent.taskKind = String(patch.taskKind || 'general').trim() || 'general';
       if (patch.tagLabel !== undefined) ent.tagLabel = String(patch.tagLabel || '').trim().replace(/^#+/, '');
+      if (patch.groupName !== undefined) ent.groupName = String(patch.groupName || '').trim();
+      if (patch.sortOrder !== undefined && Number.isFinite(Number(patch.sortOrder))) ent.sortOrder = Number(patch.sortOrder);
     }
     if (patch.archived !== undefined) {
       ent.archived = Boolean(patch.archived);

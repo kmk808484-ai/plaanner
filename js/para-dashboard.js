@@ -4646,6 +4646,17 @@
         return out;
       };
 
+      const PROJ_GRP_MODE_KEY = 'sb_proj_group_mode_v1';
+      let projGroupMode = 'default';
+      try { projGroupMode = localStorage.getItem(PROJ_GRP_MODE_KEY) === 'custom' ? 'custom' : 'default'; } catch (_) {}
+
+      // Respect manual L1 sortOrder
+      roots.sort((a, b) => {
+        const sa = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : (Number(a.paraNumber || 0) * 100);
+        const sb = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : (Number(b.paraNumber || 0) * 100);
+        return sa - sb;
+      });
+
       const parentProjIds = Array.from(childrenByParent.keys());
       const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
 
@@ -4656,7 +4667,6 @@
         const linkedCnt = getLinkedCount(p.id);
         const code = Store.getParaCode(p);
         const lv = Store.getProjectLevel(p.id);
-        const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
         const hasKids = (childrenByParent.get(p.id) || []).length > 0;
         const isFolded = hasKids && collapsedProjIds.has(p.id);
         const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
@@ -4666,22 +4676,22 @@
         const tagCol = isCardHead ? (p.color || Store.getTagColor?.(p.tagLabel) || '') : '';
         const tagChipStyle = tagCol ? ` style="border:1px solid ${esc(tagCol)}; color:${esc(tagCol)}; background:color-mix(in srgb, ${esc(tagCol)} 10%, var(--bg-surface));"` : '';
         return `
-          <div class="sb-proj-row ${isCardHead ? 'sb-proj-card-head-row' : 'sb-proj-sub-row'} is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${subIndentPx > 0 ? `margin-left:${subIndentPx}px;` : ''}">
+          <div class="sb-proj-row ${isCardHead ? 'sb-proj-card-head-row' : 'sb-proj-sub-row'} is-lv-${Math.min(4, lv)}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" data-is-l1="${isCardHead ? '1' : '0'}" style="${subIndentPx > 0 ? `margin-left:${subIndentPx}px;` : ''}">
             <div class="sb-proj-name-wrap">
               ${hasKids
                 ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 할일 펼치기' : '하위 할일 접기'}">${isFolded ? '▸' : '▾'}</button>`
                 : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
-              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 열기 · 우클릭하여 구분 태그·테두리 색 지정 · 드래그하여 상하관계 이동">
+              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 열기 · 우클릭하여 그룹/태그/테두리 색 지정 · 드래그하여 위아래 정렬 또는 하위 편입">
                 ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
                 <span class="sb-proj-meta-inline">
+                  ${p.groupName && projGroupMode !== 'custom' ? `<span class="sb-proj-grp-chip">📁 ${esc(p.groupName)}</span>` : ''}
                   ${p.tagLabel ? `<span class="sb-tag-chip sb-tag-chip-inline"${tagChipStyle}>#${esc(p.tagLabel)}</span>` : ''}
                   ${projViewOpts.code ? `<span class="sb-proj-code-quiet">${esc(code)}</span>` : ''}
                   ${projViewOpts.level ? `<span class="sb-proj-lv-quiet is-lv-${Math.min(4, lv)}">L${lv}</span>` : ''}
                   ${isCardHead && lifeGoal ? `<span class="sb-proj-goal-quiet" title="인생 주요목표: ${esc(lifeGoal.title)}">🎯 ${esc(lifeGoal.title.slice(0, 10))}</span>` : ''}
                   ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 항목 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
                   ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 항목: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 12))}</span>` : ''}
-                  ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
                   ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini" title="연결된 할일 ${linkedCnt}건">${linkedCnt}</span>` : ''}
                 </span>
               </button>
@@ -4709,11 +4719,10 @@
         const subtree = collectSubtree(root);
         const head = subtree[0];
         const children = subtree.slice(1);
-        const missedCnt = Store.getProjectOverdueMissedTasks(root.id, hooks.isItemVisible).length;
         const rootColor = root.color || Store.getTagColor?.(root.tagLabel) || '';
         const cardStyle = rootColor ? ` style="border-color:${esc(rootColor)} !important;"` : '';
         return `
-          <div class="sb-proj-group-card${missedCnt > 0 ? ' is-overdue-card' : ''}${root.isImportant ? ' is-important-card' : ''}"${cardStyle}>
+          <div class="sb-proj-group-card${root.isImportant ? ' is-important-card' : ''}" data-root-pid="${esc(root.id)}"${cardStyle}>
             <div class="sb-proj-group-head${children.length > 0 ? ' has-children' : ''}">
               ${renderOneProjRow(head, true)}
             </div>
@@ -4731,6 +4740,39 @@
       const archivedRoots = roots.filter((p) => p.archived);
       const showGroupDividers = activeRoots.length > 0 && pendingRoots.length > 0;
 
+      const renderRootsBodyHtml = () => {
+        if (projGroupMode === 'custom') {
+          const allVisibleRoots = [...activeRoots, ...pendingRoots, ...archivedRoots];
+          const grpMap = new Map();
+          allVisibleRoots.forEach((r) => {
+            const gKey = String(r.groupName || r.tagLabel || '').trim() || '미분류';
+            if (!grpMap.has(gKey)) grpMap.set(gKey, []);
+            grpMap.get(gKey).push(r);
+          });
+          const keys = Array.from(grpMap.keys()).sort((a, b) => {
+            if (a === '미분류') return 1;
+            if (b === '미분류') return -1;
+            return a.localeCompare(b, 'ko');
+          });
+          return keys.map((gName) => {
+            const list = grpMap.get(gName) || [];
+            return `
+              <div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>📁 ${esc(gName)}</span><span class="sb-grp-cnt">${list.length}</span></div>
+              <div class="sb-proj-groups">${list.map(renderRootCard).join('')}</div>
+            `;
+          }).join('');
+        }
+        return `
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중</span><span class="sb-grp-cnt">${activeRoots.length}</span></div>` : ''}
+          <div class="sb-proj-groups">
+            ${activeRoots.map(renderRootCard).join('')}
+          </div>
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>대기 · 미진행</span><span class="sb-grp-cnt">${pendingRoots.length}</span></div>` : ''}
+          ${pendingRoots.length > 0 ? `<div class="sb-proj-groups">${pendingRoots.map(renderRootCard).join('')}</div>` : ''}
+          ${archivedRoots.length > 0 ? `<div class="sb-proj-groups">${archivedRoots.map(renderRootCard).join('')}</div>` : ''}
+        `;
+      };
+
       container.innerHTML = `
         <div class="sb-proj-unnest-zone" id="sb-proj-unnest-zone" style="display:none; padding:7px 10px; margin-bottom:8px; border:1.5px dashed #6366f1; border-radius:9px; background:rgba(99,102,241,0.08); color:#4f46e5; font-size:0.78rem; font-weight:700; text-align:center;">
           ⬆️ 여기로 드롭하면 상위에서 분리되어 최상위(L1)로 독립됩니다
@@ -4739,6 +4781,7 @@
           <div class="sb-proj-thead">
             <span class="sb-proj-th-name">
               <span>할일 계층</span>
+              <button type="button" class="sb-proj-fold-all-btn${projGroupMode === 'custom' ? ' is-active' : ''}" data-pact="toggle-group-mode" title="우클릭으로 지정한 그룹/태그별로 묶어 보기">${projGroupMode === 'custom' ? '📁 그룹핑 ON' : '📁 그룹핑'}</button>
               ${parentProjIds.length > 0 ? `<button type="button" class="sb-proj-fold-all-btn" data-pact="toggle-all-fold" title="하위 항목 전체 접기/펼치기">${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>` : ''}
             </span>
             <span>진행도</span>
@@ -4746,15 +4789,16 @@
             <span class="sb-proj-cell-center">상태</span>
             <span class="sb-proj-act-cell">작업</span>
           </div>
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중</span><span class="sb-grp-cnt">${activeRoots.length}</span></div>` : ''}
-          <div class="sb-proj-groups">
-            ${activeRoots.map(renderRootCard).join('')}
-          </div>
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>대기 · 미진행</span><span class="sb-grp-cnt">${pendingRoots.length}</span></div>` : ''}
-          ${pendingRoots.length > 0 ? `<div class="sb-proj-groups">${pendingRoots.map(renderRootCard).join('')}</div>` : ''}
-          ${archivedRoots.length > 0 ? `<div class="sb-proj-groups">${archivedRoots.map(renderRootCard).join('')}</div>` : ''}
+          ${renderRootsBodyHtml()}
         </div>
       `;
+
+      container.querySelector('[data-pact="toggle-group-mode"]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nextMode = projGroupMode === 'custom' ? 'default' : 'custom';
+        try { localStorage.setItem(PROJ_GRP_MODE_KEY, nextMode); } catch (_) {}
+        renderProjectsTableInto(container, projects, compact);
+      });
 
       container.querySelector('[data-pact="toggle-all-fold"]')?.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -4783,15 +4827,44 @@
             Store.setProjectParent(dragProjectId, '');
             hooks.saveAndRender();
             renderAll();
-            hooks.showToast(`⤴ "${dragged.name}" 프로젝트가 최상위(Lv.1)로 독립되었습니다.`);
+            hooks.showToast(`⤴ "${dragged.name}" 항목이 최상위(L1)로 독립되었습니다.`);
           }
         });
       });
+
+      const clearAllDropVisuals = () => {
+        container.querySelectorAll('.sb-proj-row, .sb-proj-group-card').forEach((el) => {
+          el.classList.remove('is-drag-over', 'is-drop-before', 'is-drop-after');
+        });
+      };
+
+      const reorderL1Roots = (draggedId, targetId, position) => {
+        const dragged = Store.findParaEntity(draggedId);
+        const target = Store.findParaEntity(targetId);
+        if (!dragged || !target) return false;
+        if (dragged.parentProjectId) Store.setProjectParent(draggedId, '');
+        const orderedIds = roots.map((r) => r.id).filter((id) => id !== draggedId);
+        const targetIdx = orderedIds.indexOf(targetId);
+        if (targetIdx < 0) return false;
+        const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+        orderedIds.splice(insertIdx, 0, draggedId);
+        orderedIds.forEach((id, idx) => {
+          Store.updateParaEntity(id, { sortOrder: (idx + 1) * 10 });
+        });
+        if (projGroupMode === 'custom' && target.groupName !== undefined) {
+          Store.updateParaEntity(draggedId, { groupName: target.groupName || '' });
+        }
+        hooks.saveAndRender();
+        renderAll();
+        return true;
+      };
 
       container.querySelectorAll('.sb-proj-row').forEach((row) => {
         const pid = row.dataset.pid;
         const ent = Store.findParaEntity(pid);
         if (!ent) return;
+        const isL1Row = row.dataset.isL1 === '1';
+        const groupCardEl = row.closest('.sb-proj-group-card');
 
         row.querySelector('[data-pact="toggle-fold"]')?.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -4811,22 +4884,43 @@
           dragProjectId = null;
           row.classList.remove('is-dragging');
           if (unnestZone) { unnestZone.style.display = 'none'; unnestZone.classList.remove('is-drag-over'); }
-          container.querySelectorAll('.sb-proj-row').forEach((r) => r.classList.remove('is-drag-over'));
+          clearAllDropVisuals();
         });
         row.addEventListener('dragover', (e) => {
           e.preventDefault();
-          if (dragProjectId && dragProjectId !== pid) row.classList.add('is-drag-over');
+          if (!dragProjectId || dragProjectId === pid) return;
+          clearAllDropVisuals();
+          const rect = row.getBoundingClientRect();
+          const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+          if (isL1Row && relY < 0.32) {
+            (groupCardEl || row).classList.add('is-drop-before');
+            row.dataset.dropZone = 'before';
+          } else if (isL1Row && relY > 0.68) {
+            (groupCardEl || row).classList.add('is-drop-after');
+            row.dataset.dropZone = 'after';
+          } else {
+            row.classList.add('is-drag-over');
+            row.dataset.dropZone = 'nest';
+          }
         });
-        row.addEventListener('dragleave', () => row.classList.remove('is-drag-over'));
+        row.addEventListener('dragleave', () => {
+          row.classList.remove('is-drag-over');
+          groupCardEl?.classList.remove('is-drop-before', 'is-drop-after');
+        });
         row.addEventListener('drop', (e) => {
           e.preventDefault();
-          row.classList.remove('is-drag-over');
+          const zone = row.dataset.dropZone || 'nest';
+          clearAllDropVisuals();
           if (!dragProjectId || dragProjectId === pid) return;
+          if (isL1Row && (zone === 'before' || zone === 'after')) {
+            reorderL1Roots(dragProjectId, pid, zone);
+            return;
+          }
           if (Store.setProjectParent(dragProjectId, pid)) {
             const childEnt = Store.findParaEntity(dragProjectId);
             hooks.saveAndRender();
             renderAll();
-            hooks.showToast(`📂 "${childEnt?.name || ''}" → "${ent.name}" 하위(Lv.${Store.getProjectLevel(dragProjectId)})로 편입됨`);
+            hooks.showToast(`📂 "${childEnt?.name || ''}" → "${ent.name}" 하위(L${Store.getProjectLevel(dragProjectId)})로 편입됨`);
           }
         });
 
@@ -7744,6 +7838,10 @@
             ${tagSwatches.map((col) => `<button type="button" class="sb-ctx-swatch${curTagCol === col ? ' is-active' : ''}" data-ctx-color="${col}" style="background:${col};" title="태그·테두리 색 ${col}"></button>`).join('')}
             <button type="button" class="sb-ctx-swatch is-clear" data-ctx-color="" title="색상 초기화">✕</button>
           </div>
+          <div class="sb-ctx-tag-row" style="margin-top:6px; margin-bottom:0;">
+            <input type="text" id="sb-ctx-grp-inp" class="sb-ctx-tag-inp" value="${esc(doc.customGroup || '')}" placeholder="📁 사용자 그룹명 지정">
+            <button type="button" class="sb-ctx-tag-save" data-ctx-save-grp="1">그룹</button>
+          </div>
         </div>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
@@ -7813,6 +7911,24 @@
         closeCardCtxMenu();
         hooks.showToast('🏷️ 구분 태그가 적용되었습니다.');
       });
+      const saveCardCustomGroup = () => {
+        const gVal = String(cardCtxMenuEl.querySelector('#sb-ctx-grp-inp')?.value || '').trim();
+        targetIds.forEach((did) => {
+          const d = Store.findNodeAndParent(did)?.node;
+          if (!d || d.type !== 'doc') return;
+          d.customGroup = gVal;
+          Store.touchNode(d);
+        });
+        Store.persistFS();
+        hooks.saveAndRender();
+        renderAll();
+        closeCardCtxMenu();
+        hooks.showToast(gVal ? `📁 "${gVal}" 그룹으로 지정되었습니다.` : '📁 그룹 지정이 해제되었습니다.');
+      };
+      cardCtxMenuEl.querySelector('#sb-ctx-grp-inp')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); saveCardCustomGroup(); }
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-save-grp]')?.addEventListener('click', saveCardCustomGroup);
       cardCtxMenuEl.querySelectorAll('[data-ctx-color]').forEach((sw) => {
         sw.addEventListener('click', () => {
           const col = sw.dataset.ctxColor || '';
@@ -7914,12 +8030,29 @@
 
       const tagSwatches = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#64748b'];
       const curTag = ent.tagLabel || '';
+      const curGrp = ent.groupName || '';
       const curCol = ent.color || (curTag ? Store.getTagColor?.(curTag) : '') || '';
+      const existingGroups = Array.from(new Set(
+        (Store.state.paraEntities || [])
+          .filter((x) => x && x.paraType === 'project' && x.groupName)
+          .map((x) => String(x.groupName).trim())
+      )).slice(0, 6);
 
       cardCtxMenuEl.innerHTML = `
         <div class="sb-ctx-head">📌 ${esc(String(ent.name || '').slice(0, 24))}</div>
         <div class="sb-ctx-color-box">
-          <div class="sb-ctx-sec" style="padding:0 0 4px;">🎨 구분 태그 · L1 테두리 색</div>
+          <div class="sb-ctx-sec" style="padding:0 0 4px;">📁 사용자 그룹 지정</div>
+          <div class="sb-ctx-tag-row">
+            <input type="text" id="sb-pctx-grp-inp" class="sb-ctx-tag-inp" value="${esc(curGrp)}" placeholder="그룹명 (예: 회사, 개인, 1분기)">
+            <button type="button" class="sb-ctx-tag-save" data-pctx-save-grp="1">그룹</button>
+          </div>
+          ${existingGroups.length ? `
+            <div class="sb-ctx-grp-chips">
+              ${existingGroups.map((g) => `<button type="button" class="sb-ctx-grp-chip${curGrp === g ? ' is-active' : ''}" data-pctx-pick-grp="${esc(g)}">${esc(g)}</button>`).join('')}
+              ${curGrp ? `<button type="button" class="sb-ctx-grp-chip is-clear" data-pctx-pick-grp="">해제</button>` : ''}
+            </div>
+          ` : ''}
+          <div class="sb-ctx-sec" style="padding:6px 0 4px;">🎨 구분 태그 · L1 테두리 색</div>
           <div class="sb-ctx-tag-row">
             <input type="text" id="sb-pctx-tag-inp" class="sb-ctx-tag-inp" value="${esc(curTag)}" placeholder="구분 태그 (예: 회사, 개인, 핵심)">
             <button type="button" class="sb-ctx-tag-save" data-pctx-save-tag="1">적용</button>
@@ -7937,9 +8070,27 @@
 
       cardCtxMenuEl.style.display = 'block';
       const menuW = cardCtxMenuEl.offsetWidth || 248;
-      const menuH = cardCtxMenuEl.offsetHeight || 240;
+      const menuH = cardCtxMenuEl.offsetHeight || 310;
       cardCtxMenuEl.style.left = `${Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX))}px`;
       cardCtxMenuEl.style.top = `${Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY))}px`;
+
+      const saveProjGroup = (gVal) => {
+        const cleanG = String(gVal || '').trim();
+        Store.updateParaEntity(ent.id, { groupName: cleanG });
+        hooks.saveAndRender();
+        renderAll();
+        closeCardCtxMenu();
+        hooks.showToast(cleanG ? `📁 "${cleanG}" 그룹으로 지정되었습니다.` : '📁 그룹 지정이 해제되었습니다.');
+      };
+      cardCtxMenuEl.querySelector('#sb-pctx-grp-inp')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); saveProjGroup(cardCtxMenuEl.querySelector('#sb-pctx-grp-inp')?.value || ''); }
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-save-grp]')?.addEventListener('click', () => {
+        saveProjGroup(cardCtxMenuEl.querySelector('#sb-pctx-grp-inp')?.value || '');
+      });
+      cardCtxMenuEl.querySelectorAll('[data-pctx-pick-grp]').forEach((btn) => {
+        btn.addEventListener('click', () => saveProjGroup(btn.dataset.pctxPickGrp || ''));
+      });
 
       const saveProjTagColor = (tagVal, colorVal, applyColor = false) => {
         const cleanTag = String(tagVal || '').trim().replace(/^#+/, '');

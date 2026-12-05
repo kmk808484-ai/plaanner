@@ -109,7 +109,7 @@
     let cardSortMode = (() => {
       try {
         const v = localStorage.getItem(CARD_SORT_KEY);
-        if (['smart', 'type', 'period', 'important', 'name'].includes(v)) return v;
+        if (['smart', 'manual', 'group', 'type', 'period', 'important', 'name'].includes(v)) return v;
       } catch (_) {}
       return 'smart';
     })();
@@ -1224,10 +1224,17 @@
         return `${dt} ${tm}`;
       };
 
-      // 정렬 기준별 정렬 (기본 스마트 / 타입별 / 기간별 / 중요도순 / 이름순)
+      // 정렬 기준별 정렬 (기본 스마트 / 수동 드래그 / 사용자 그룹 / 타입별 / 기간별 / 중요도순 / 이름순)
       const roleRank = { T: 0, M: 1, R: 2, S: 3 };
       const sortProjectCardsSmart = (list) => {
         const arr = [...(list || [])];
+        if (cardSortMode === 'manual') {
+          return arr.sort((a, b) => {
+            const ma = Number.isFinite(Number(a.manualOrder)) ? Number(a.manualOrder) : (extractNumOrder(a) * 100);
+            const mb = Number.isFinite(Number(b.manualOrder)) ? Number(b.manualOrder) : (extractNumOrder(b) * 100);
+            return ma - mb;
+          });
+        }
         if (cardSortMode === 'type') {
           return arr.sort((a, b) => {
             const ra = roleRank[Store.getCardRole(a)] ?? 9;
@@ -1387,16 +1394,20 @@
           ? ` style="border-color:${esc(resolvedTagColor)} !important;"`
           : '';
         let html = `
-          <div class="sb-tree-card-block ${lvClass}${depth > 0 ? ' is-sub-block' : ''}" style="margin-left:${Math.min(depth, 4) * 20}px">
-            <div class="sb-tree-card-row ${lvClass}${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}"${l1BorderStyle}>
+          <div class="sb-tree-card-block ${lvClass}${depth > 0 ? ' is-sub-block' : ''}"${depth === 0 ? ` data-l1-block="${esc(doc.id)}"` : ''} style="margin-left:${Math.min(depth, 4) * 20}px">
+            <div class="sb-tree-card-row ${lvClass}${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}"${depth === 0 ? ` draggable="true" data-l1-drag="${esc(doc.id)}"` : ''}${l1BorderStyle}>
               <div class="sb-tc-main">
                 ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                 ${hasKids
                   ? `<button type="button" class="sb-tree-toggle" data-act="toggle-sub" title="${isExpanded ? '하위 접기' : '하위 펼치기'}">${isExpanded ? '−' : '+'}</button>`
-                  : `<span class="sb-tree-toggle-spacer"></span>`}
+                  : (!canComplete
+                    ? `<span class="sb-nocomplete-dot is-left-dot" title="자료/산출물은 완료 체크 불필요">•</span>`
+                    : `<span class="sb-tree-toggle-spacer"></span>`)}
                 ${canComplete
                   ? `<button type="button" class="sb-checkbox-box${doc.completed ? ' is-checked' : ''}" data-act="complete" title="${doc.completed ? '완료 취소' : '완료 처리'}">${doc.completed ? svg('check', 11) : ''}</button>`
-                  : `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`}
+                  : (hasKids
+                    ? `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`
+                    : `<span class="sb-tree-chk-spacer" aria-hidden="true"></span>`)}
                 <button type="button" class="sb-role-pill ${rMeta.cls}" data-act="cycle-role" title="${esc(rMeta.title)}">${rMeta.label}</button>
                 ${doc.isProjectNotice ? `<span class="sb-tc-flag-ico is-notice" title="상단 공지">📢</span>` : ''}
                 ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-tc-flag-ico is-urgent" title="긴급">🔥</span>` : ''}
@@ -1405,6 +1416,7 @@
                 ${taskTypeObj ? `<span class="sb-task-kind-pill" title="할일 종류: ${esc(taskTypeObj.name)}">${esc(taskTypeObj.icon || '🏷️')} ${esc(taskTypeObj.name)}</span>` : ''}
               </div>
               <div class="sb-tc-right">
+                ${doc.customGroup && cardSortMode !== 'group' ? `<span class="sb-proj-grp-chip">📁 ${esc(doc.customGroup)}</span>` : ''}
                 ${visibleTags.map((t) => {
                   const tc = Store.getTagColor?.(t) || (depth === 0 ? doc.tagColor : '') || '';
                   const tStyle = tc ? ` style="border:1px solid ${esc(tc)}; color:${esc(tc)}; background:color-mix(in srgb, ${esc(tc)} 10%, var(--bg-surface));"` : '';
@@ -1604,8 +1616,10 @@
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
           </div>
           <div class="sb-view-opts-wrap" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <select id="sb-pw-sort-sel" class="sb-select-sm" title="프로젝트 항목 정렬 기준 선택" style="height:26px; font-size:0.74rem;">
+            <select id="sb-pw-sort-sel" class="sb-select-sm" title="프로젝트 항목 정렬 · 그룹핑 기준 선택" style="height:26px; font-size:0.74rem;">
               <option value="smart"${cardSortMode === 'smart' ? ' selected' : ''}>정렬: 기본 (일정·흐름)</option>
+              <option value="manual"${cardSortMode === 'manual' ? ' selected' : ''}>정렬: 수동 (드래그)</option>
+              <option value="group"${cardSortMode === 'group' ? ' selected' : ''}>그룹: 사용자 그룹별</option>
               <option value="type"${cardSortMode === 'type' ? ' selected' : ''}>정렬: 타입별</option>
               <option value="period"${cardSortMode === 'period' ? ' selected' : ''}>정렬: 기간별</option>
               <option value="important"${cardSortMode === 'important' ? ' selected' : ''}>정렬: 중요도순</option>
@@ -1668,7 +1682,26 @@
                 `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>기간 미지정</span><span class="sb-grp-cnt">${noDate.length}</span></div>` + renderGroupWithArrows(noDate);
             }
 
-            if (cardSortMode === 'name' || cardSortMode === 'important') {
+            if (cardSortMode === 'group') {
+              const grpMap = new Map();
+              visibleRoots.forEach((d) => {
+                const tags = Store.getCardTags ? Store.getCardTags(d) : [];
+                const gKey = String(d.customGroup || tags[0] || '').trim() || '미분류';
+                if (!grpMap.has(gKey)) grpMap.set(gKey, []);
+                grpMap.get(gKey).push(d);
+              });
+              const keys = Array.from(grpMap.keys()).sort((a, b) => {
+                if (a === '미분류') return 1;
+                if (b === '미분류') return -1;
+                return a.localeCompare(b, 'ko');
+              });
+              return keys.map((gName) => {
+                const list = grpMap.get(gName) || [];
+                return `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>📁 ${esc(gName)}</span><span class="sb-grp-cnt">${list.length}</span></div>` + renderGroupWithArrows(list);
+              }).join('');
+            }
+
+            if (cardSortMode === 'name' || cardSortMode === 'important' || cardSortMode === 'manual') {
               return renderGroupWithArrows(visibleRoots);
             }
 
@@ -1770,6 +1803,71 @@
         cardSortMode = e.target.value || 'smart';
         saveCardSortMode();
         rerender();
+      });
+
+      // L1 Card Drag-and-Drop Vertical Reorder
+      let dragL1CardId = null;
+      const clearL1DropHints = () => {
+        container.querySelectorAll('[data-l1-drag]').forEach((el) => {
+          el.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+        });
+      };
+      container.querySelectorAll('[data-l1-drag]').forEach((rowEl) => {
+        const cid = rowEl.dataset.l1Drag;
+        if (!cid) return;
+        rowEl.addEventListener('dragstart', (e) => {
+          dragL1CardId = cid;
+          rowEl.classList.add('is-dragging');
+          e.dataTransfer.effectAllowed = 'move';
+        });
+        rowEl.addEventListener('dragend', () => {
+          dragL1CardId = null;
+          clearL1DropHints();
+        });
+        rowEl.addEventListener('dragover', (e) => {
+          if (!dragL1CardId || dragL1CardId === cid) return;
+          e.preventDefault();
+          clearL1DropHints();
+          const rect = rowEl.getBoundingClientRect();
+          const isTop = (e.clientY - rect.top) < (rect.height / 2);
+          rowEl.classList.add(isTop ? 'is-drop-before' : 'is-drop-after');
+          rowEl.dataset.l1DropPos = isTop ? 'before' : 'after';
+        });
+        rowEl.addEventListener('dragleave', () => {
+          rowEl.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        rowEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          const pos = rowEl.dataset.l1DropPos || 'after';
+          const draggedId = dragL1CardId;
+          dragL1CardId = null;
+          clearL1DropHints();
+          if (!draggedId || draggedId === cid) return;
+          const orderedIds = visibleRoots.map((d) => d.id).filter((id) => id !== draggedId);
+          const targetIdx = orderedIds.indexOf(cid);
+          if (targetIdx < 0) return;
+          orderedIds.splice(pos === 'before' ? targetIdx : targetIdx + 1, 0, draggedId);
+          orderedIds.forEach((id, idx) => {
+            const node = Store.findNodeAndParent(id)?.node;
+            if (node) {
+              node.manualOrder = (idx + 1) * 10;
+              Store.touchNode(node);
+            }
+          });
+          if (cardSortMode === 'group') {
+            const draggedNode = Store.findNodeAndParent(draggedId)?.node;
+            const targetNode = Store.findNodeAndParent(cid)?.node;
+            if (draggedNode && targetNode) {
+              draggedNode.customGroup = targetNode.customGroup || '';
+            }
+          } else {
+            cardSortMode = 'manual';
+            saveCardSortMode();
+          }
+          Store.persistFS();
+          hooks.saveAndRender();
+          rerender();
+        });
       });
       $('sb-pw-hide-done')?.addEventListener('change', (e) => {
         try { localStorage.setItem(HIDE_DONE_KEY, e.target.checked ? '1' : '0'); } catch (_) {}
