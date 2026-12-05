@@ -25734,37 +25734,33 @@ body.is-mobile-view .aim-pill-btn {
   background: transparent !important;
 }
 
-/* Level-distinct clean border colors + spacing for sub-levels inside a group */
-.sb-proj-card-mode .sb-proj-sub-row {
-  padding: 8px 12px;
-  background: var(--bg-surface) !important;
+/* Clean borderless sub-levels inside each L1 bordered group card */
+.sb-proj-card-mode .sb-proj-sub-row,
+.sb-proj-card-mode .sb-proj-sub-row.is-lv-2,
+.sb-proj-card-mode .sb-proj-sub-row.is-lv-3,
+.sb-proj-card-mode .sb-proj-sub-row.is-lv-4 {
+  padding: 7px 10px;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 7px;
+  background: transparent !important;
 }
 .sb-proj-card-mode .sb-proj-sub-row:hover {
   background: var(--bg-subtle) !important;
 }
-.sb-proj-card-mode .sb-proj-sub-row.is-lv-2 {
-  border: 1.25px solid rgba(79, 70, 229, 0.34);
-  border-left: 3px solid #4f46e5;
-}
-.sb-proj-card-mode .sb-proj-sub-row.is-lv-3 {
-  border: 1.25px solid rgba(13, 148, 136, 0.38);
-  border-left: 3px solid #0d9488;
-}
-.sb-proj-card-mode .sb-proj-sub-row.is-lv-4 {
-  border: 1.25px solid rgba(217, 119, 6, 0.38);
-  border-left: 3px solid #d97706;
-}
 .sb-proj-card-mode .sb-proj-row.is-overdue-row {
   background: transparent !important;
 }
+.sb-proj-group-body {
+  gap: 2px;
+}
 
-.sb-proj-lv-quiet.is-lv-1 { color: var(--text-muted); }
-.sb-proj-lv-quiet.is-lv-2 { color: #4f46e5; }
-.sb-proj-lv-quiet.is-lv-3 { color: #0d9488; }
-.sb-proj-lv-quiet.is-lv-4 { color: #d97706; }
-[data-theme="dark"] .sb-proj-lv-quiet.is-lv-2 { color: #a5b4fc; }
-[data-theme="dark"] .sb-proj-lv-quiet.is-lv-3 { color: #5eead4; }
-[data-theme="dark"] .sb-proj-lv-quiet.is-lv-4 { color: #fcd34d; }
+.sb-proj-lv-quiet.is-lv-1,
+.sb-proj-lv-quiet.is-lv-2,
+.sb-proj-lv-quiet.is-lv-3,
+.sb-proj-lv-quiet.is-lv-4 {
+  color: var(--text-muted);
+}
 
 .sb-proj-goal-quiet {
   font-size: 0.67rem;
@@ -25777,13 +25773,13 @@ body.is-mobile-view .aim-pill-btn {
   white-space: nowrap;
 }
 
-/* --- 2. Inside Workspace Tree: Bordered Cards with Level-Distinct Border Colors & Spacing --- */
+/* --- 2. Inside Workspace Tree: Only L1 Has Border, Sub-Levels Are Clean & Borderless --- */
 .sb-pd-tree-list {
-  gap: 8px;
+  gap: 6px;
 }
 
 .sb-tree-card-block.is-sub-block {
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .sb-tree-card-row {
@@ -25792,46 +25788,90 @@ body.is-mobile-view .aim-pill-btn {
   border: 1.25px solid var(--border-default);
   background: var(--bg-surface);
 }
-.sb-tree-card-row.is-subcard,
-.sb-pd-subproj-row,
-.sb-subproj-inline-card {
-  background: var(--bg-surface) !important;
-  box-shadow: none !important;
-  border-radius: 9px !important;
-  border-style: solid !important;
-}
-.sb-tree-card-row.is-lv-2,
-.sb-pd-subproj-row.is-lv-2,
-.sb-subproj-inline-card.is-lv-2 {
-  border: 1.25px solid rgba(79, 70, 229, 0.34) !important;
-  border-left: 3px solid #4f46e5 !important;
-}
-.sb-tree-card-row.is-lv-3,
-.sb-pd-subproj-row.is-lv-3,
-.sb-subproj-inline-card.is-lv-3 {
-  border: 1.25px solid rgba(13, 148, 136, 0.38) !important;
-  border-left: 3px solid #0d9488 !important;
-}
-.sb-tree-card-row.is-lv-4,
-.sb-pd-subproj-row.is-lv-4,
-.sb-subproj-inline-card.is-lv-4 {
-  border: 1.25px solid rgba(217, 119, 6, 0.38) !important;
-  border-left: 3px solid #d97706 !important;
-}
 .sb-pd-subproj-row.is-lv-1 {
   border: 1.25px solid var(--border-default) !important;
-  border-left: 3px solid var(--accent, #4f46e5) !important;
+  box-shadow: none !important;
+  background: var(--bg-surface) !important;
+  border-radius: 10px !important;
   margin-bottom: 0;
 }
+.sb-tree-card-row.is-subcard,
+.sb-tree-card-row.is-lv-2,
+.sb-tree-card-row.is-lv-3,
+.sb-tree-card-row.is-lv-4,
+.sb-pd-subproj-row.is-lv-2,
+.sb-pd-subproj-row.is-lv-3,
+.sb-pd-subproj-row.is-lv-4,
+.sb-subproj-inline-card {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 7px !important;
+}
+.sb-tree-card-row.is-subcard:hover,
+.sb-pd-subproj-row.is-lv-2:hover,
+.sb-pd-subproj-row.is-lv-3:hover,
+.sb-pd-subproj-row.is-lv-4:hover,
+.sb-subproj-inline-card:hover {
+  background: var(--bg-subtle) !important;
+}
 .sb-tree-card-row.is-important-card {
-  border-color: rgba(245, 158, 11, 0.48) !important;
-  border-left: 3px solid #f59e0b !important;
+  border-color: rgba(245, 158, 11, 0.5) !important;
   background: var(--bg-surface) !important;
 }
+.sb-tree-card-row.is-subcard.is-important-card {
+  border: none !important;
+  background: rgba(245, 158, 11, 0.06) !important;
+}
 .sb-subproj-inline-card {
-  padding: 7px 11px;
-  margin-top: 4px;
-  margin-bottom: 2px;
+  padding: 6px 10px;
+  margin-top: 2px;
+  margin-bottom: 1px;
+}
+
+/* --- 2b. Mobile Projects Sync: L1 Bordered Cards + Spacing, Borderless Sub-Levels --- */
+.sbm-proj-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sbm-proj-group-card {
+  border: 1.5px solid var(--border-default, rgba(148, 163, 184, 0.35));
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--bg-surface, var(--surface, #ffffff));
+}
+.sbm-proj-group-card.is-important-card {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+.sbm-proj-group-head.has-children {
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.22));
+}
+.sbm-proj-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sbm-proj-head-row {
+  cursor: pointer;
+}
+.sbm-proj-sub-item {
+  padding: 6px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.sbm-proj-sub-item:active {
+  background: var(--bg-subtle, rgba(148, 163, 184, 0.1));
+}
+.sbm-sub-arrow {
+  color: var(--text-muted, #94a3b8);
+  font-size: 0.78rem;
+  margin-right: 2px;
+  flex-shrink: 0;
 }
 
 .sb-task-kind-pill {

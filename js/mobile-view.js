@@ -444,7 +444,7 @@
   let inboxSubTab = 'unassigned'; // 'unassigned' | 'todayAdded'
   let ganttProjFilter = '';
   let ganttMaxLevel = 99;
-  let ganttRangeMonths = 1; // 1 | 3 | 6 | 9 | 12
+  let ganttRangeDays = 14; // 3 | 7 | 14 | 28 | 90
   let quickMemoToast = '';
   let savedMainScrollTop = 0;
   let savedWikiListScrollTop = 0;
@@ -610,6 +610,14 @@
       const role = doc.cardRole || (doc.cardKind === 'task' ? 'T' : 'S');
       const rLbl = role === 'T' ? '☑️ 할일(T)' : (role === 'R' ? '📚 자료(R)' : '📝 메모(S)');
       pills.push(`<span class="sbm-pill">${rLbl}</span>`);
+    }
+    if (doc.taskKind && doc.taskKind !== 'general' && Store?.getTaskTypeById) {
+      const tk = Store.getTaskTypeById(doc.taskKind);
+      if (tk) pills.push(`<span class="sbm-pill">${esc(tk.icon || '🏷️')} ${esc(tk.name)}</span>`);
+    }
+    if (doc.lifeGoalId && Store?.getLifeGoalById) {
+      const lg = Store.getLifeGoalById(doc.lifeGoalId);
+      if (lg) pills.push(`<span class="sbm-pill">🎯 ${esc(lg.title.slice(0, 10))}</span>`);
     }
     if (opts.urgent && doc.isUrgent) {
       pills.push(`<span class="sbm-pill is-urgent">🔥 긴급</span>`);
@@ -851,11 +859,10 @@
       return new Date(y, (m || 1) - 1, d || 1);
     };
     const dayMs = 86400000;
-    const rangeDaysMap = { 1: 31, 3: 92, 6: 183, 9: 274, 12: 365 };
-    const totalDays = rangeDaysMap[ganttRangeMonths] || 31;
-    const startDt = new Date(parseD(todayStr).getTime() - 2 * dayMs);
-    const dayPx = ganttRangeMonths >= 12 ? 6 : ganttRangeMonths >= 9 ? 8 : ganttRangeMonths >= 6 ? 10 : ganttRangeMonths >= 3 ? 14 : 22;
-    const labelStep = ganttRangeMonths >= 9 ? 30 : ganttRangeMonths >= 6 ? 15 : ganttRangeMonths >= 3 ? 7 : 2;
+    const totalDays = [3, 7, 14, 28, 90].includes(ganttRangeDays) ? ganttRangeDays : 14;
+    const startDt = new Date(parseD(todayStr).getTime() - (totalDays <= 7 ? 0 : 2) * dayMs);
+    const dayPx = totalDays >= 90 ? 5 : (totalDays >= 28 ? 11 : (totalDays >= 14 ? 18 : (totalDays >= 7 ? 32 : 64)));
+    const labelStep = totalDays >= 90 ? 14 : (totalDays >= 28 ? 5 : (totalDays >= 14 ? 2 : 1));
     const timelineW = totalDays * dayPx;
 
     const days = [];
@@ -878,21 +885,21 @@
     return `
       <div class="sbm-gantt-controls">
         <select id="sbm-gantt-proj-sel" class="sbm-select">
-          <option value="">전체 프로젝트</option>
-          ${orderedAll.map(({ proj, depth }) => `<option value="${esc(proj.id)}"${proj.id === ganttProjFilter ? ' selected' : ''}>${'· '.repeat(depth)}Lv.${depth + 1} ${esc(proj.name)}</option>`).join('')}
+          <option value="">전체 항목</option>
+          ${orderedAll.map(({ proj, depth }) => `<option value="${esc(proj.id)}"${proj.id === ganttProjFilter ? ' selected' : ''}>${'· '.repeat(depth)}L${depth + 1} ${esc(proj.name)}</option>`).join('')}
         </select>
-        <select id="sbm-gantt-lv-sel" class="sbm-select" style="flex:0 0 74px;">
-          <option value="1"${ganttMaxLevel === 1 ? ' selected' : ''}>Lv.1</option>
-          <option value="2"${ganttMaxLevel === 2 ? ' selected' : ''}>Lv.2</option>
-          <option value="3"${ganttMaxLevel === 3 ? ' selected' : ''}>Lv.3</option>
+        <select id="sbm-gantt-lv-sel" class="sbm-select" style="flex:0 0 70px;">
+          <option value="1"${ganttMaxLevel === 1 ? ' selected' : ''}>L1</option>
+          <option value="2"${ganttMaxLevel === 2 ? ' selected' : ''}>L2</option>
+          <option value="3"${ganttMaxLevel === 3 ? ' selected' : ''}>L3</option>
           <option value="99"${ganttMaxLevel >= 99 ? ' selected' : ''}>전체</option>
         </select>
-        <select id="sbm-gantt-range-sel" class="sbm-select" style="flex:0 0 76px;">
-          <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
-          <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
-          <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
-          <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
-          <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
+        <select id="sbm-gantt-range-sel" class="sbm-select" style="flex:0 0 74px;">
+          <option value="3"${totalDays === 3 ? ' selected' : ''}>3일</option>
+          <option value="7"${totalDays === 7 ? ' selected' : ''}>1주</option>
+          <option value="14"${totalDays === 14 ? ' selected' : ''}>2주</option>
+          <option value="28"${totalDays === 28 ? ' selected' : ''}>4주</option>
+          <option value="90"${totalDays === 90 ? ' selected' : ''}>3달</option>
         </select>
       </div>
       <div class="sbm-gantt-scroll">
@@ -1303,6 +1310,57 @@
           return false;
         };
         const visibleProjRows = orderedProjects.filter(({ proj }) => !isHiddenByCollapse(proj));
+        // Group visible rows under each L1 root card (only L1 gets a border)
+        const groupedRoots = [];
+        let curGroup = null;
+        visibleProjRows.forEach((entry) => {
+          if (entry.depth === 0 || !curGroup) {
+            curGroup = { root: entry, subs: [] };
+            groupedRoots.push(curGroup);
+          } else {
+            curGroup.subs.push(entry);
+          }
+        });
+        const renderMobProjRow = ({ proj: p, depth, childCount }, isRoot) => {
+          const isCollapsed = collapsedProjs.has(p.id);
+          const linkedCnt = Store.getLinkedDocsForPara ? Store.getLinkedDocsForPara(p.id).length : 0;
+          const due = p.endDate || p.dueDate || '';
+          let ddayHtml = '';
+          if (projOpts.dday && due) {
+            const diff = Math.round((new Date(due) - new Date(todayStr)) / 86400000);
+            const dText = diff === 0 ? 'D-Day' : (diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`);
+            ddayHtml = `<span class="sbm-pill${diff < 0 && projOpts.overdue ? ' is-urgent' : ''}">${dText}</span>`;
+          }
+          const statusMap = { active: '진행', hold: '대기', completed: '완료' };
+          const lifeGoal = isRoot && p.lifeGoalId && Store.getLifeGoalById ? Store.getLifeGoalById(p.lifeGoalId) : null;
+          const nextProj = p.nextProjectId && Store.findParaEntity ? Store.findParaEntity(p.nextProjectId) : null;
+          const subIndentPx = isRoot ? 0 : Math.min(3, depth - 1) * 14;
+          return `
+            <div class="${isRoot ? 'sbm-proj-head-row' : 'sbm-proj-sub-item'}" style="${subIndentPx > 0 ? `margin-left:${subIndentPx}px;` : ''}" data-m-proj="${esc(p.id)}">
+              <div class="sbm-proj-top">
+                <div class="sbm-proj-title-wrap">
+                  ${childCount > 0
+                    ? `<button type="button" class="sbm-fold-btn" data-m-proj-fold="${esc(p.id)}">${isCollapsed ? '▸' : '▾'}</button>`
+                    : (!isRoot ? `<span class="sbm-sub-arrow">↳</span>` : '')}
+                  ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
+                  <strong>${esc(p.name)}</strong>
+                  ${projOpts.code ? `<span class="sb-proj-code-quiet">${esc(Store.getParaCode(p))}</span>` : ''}
+                  ${projOpts.level ? `<span class="sb-proj-lv-quiet">L${depth + 1}</span>` : ''}
+                  ${isCollapsed && childCount > 0 ? `<span class="sbm-pill">+${childCount}</span>` : ''}
+                </div>
+                ${projOpts.progress ? `<span class="sbm-cnt">${Number(p.progress || 0)}%</span>` : ''}
+              </div>
+              <div class="sbm-item-sub">
+                ${lifeGoal ? `<span class="sbm-pill">🎯 ${esc(lifeGoal.title.slice(0, 10))}</span>` : ''}
+                ${nextProj ? `<span class="sb-next-proc-pill">→ ${esc(nextProj.name.slice(0, 10))}</span>` : ''}
+                ${projOpts.status ? `<span class="sbm-pill">${statusMap[p.status] || '진행'}</span>` : ''}
+                ${ddayHtml}
+                ${projOpts.linkedCount && linkedCnt > 0 ? `<span class="sbm-pill">🗂 ${linkedCnt}</span>` : ''}
+              </div>
+              ${isRoot && projOpts.progress ? `<div class="sbm-prog-bar"><div style="width:${Math.max(0, Math.min(100, Number(p.progress || 0)))}%"></div></div>` : ''}
+            </div>
+          `;
+        };
         return `
           <section class="sbm-card" data-m-mod="projects">
             <div class="sbm-card-head">
@@ -1315,43 +1373,24 @@
             ${renderOptsPanelHtml('projects', projOpts, [
               { k: 'level', lbl: '레벨' }, { k: 'code', lbl: '코드' },
               { k: 'progress', lbl: '진행률' }, { k: 'dday', lbl: 'D-Day' },
-              { k: 'status', lbl: '상태' }, { k: 'linkedCount', lbl: '연결카드' },
+              { k: 'status', lbl: '상태' }, { k: 'linkedCount', lbl: '연결할일' },
               { k: 'overdue', lbl: '지연경고' }
             ])}
-            <div class="sbm-list sbm-scroll-list">
-              ${visibleProjRows.length
-                ? visibleProjRows.map(({ proj: p, depth, childCount }) => {
-                  const isCollapsed = collapsedProjs.has(p.id);
-                  const linkedCnt = Store.getLinkedDocsForPara ? Store.getLinkedDocsForPara(p.id).length : 0;
-                  const due = p.endDate || p.dueDate || '';
-                  let ddayHtml = '';
-                  if (projOpts.dday && due) {
-                    const diff = Math.round((new Date(due) - new Date(todayStr)) / 86400000);
-                    const dText = diff === 0 ? 'D-Day' : (diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`);
-                    ddayHtml = `<span class="sbm-pill${diff < 0 && projOpts.overdue ? ' is-urgent' : ''}">${dText}</span>`;
-                  }
-                  const statusMap = { active: '진행중', hold: '보류', completed: '완료' };
-                  return `
-                    <div class="sbm-proj-item" style="margin-left:${depth * 14}px;" data-m-proj="${esc(p.id)}">
-                      <div class="sbm-proj-top">
-                        <div class="sbm-proj-title-wrap">
-                          ${childCount > 0 ? `<button type="button" class="sbm-fold-btn" data-m-proj-fold="${esc(p.id)}">${isCollapsed ? '▸' : '▾'}</button>` : ''}
-                          ${projOpts.level ? `<span class="sbm-pill is-lv">Lv.${depth + 1}</span>` : ''}
-                          <strong>${projOpts.code ? `${esc(Store.getParaCode(p))} ` : ''}${esc(p.name)}</strong>
-                          ${isCollapsed && childCount > 0 ? `<span class="sbm-pill">+${childCount}</span>` : ''}
-                        </div>
-                        ${projOpts.progress ? `<span class="sbm-cnt">${Number(p.progress || 0)}%</span>` : ''}
-                      </div>
-                      <div class="sbm-item-sub">
-                        ${projOpts.status ? `<span class="sbm-pill">${statusMap[p.status] || '진행중'}</span>` : ''}
-                        ${ddayHtml}
-                        ${projOpts.linkedCount ? `<span class="sbm-pill">🗂 ${linkedCnt}건</span>` : ''}
-                      </div>
-                      ${projOpts.progress ? `<div class="sbm-prog-bar"><div style="width:${Math.max(0, Math.min(100, Number(p.progress || 0)))}%"></div></div>` : ''}
+            <div class="sbm-proj-groups sbm-scroll-list">
+              ${groupedRoots.length
+                ? groupedRoots.map(({ root, subs }) => `
+                  <div class="sbm-proj-group-card${root.proj.isImportant ? ' is-important-card' : ''}">
+                    <div class="sbm-proj-group-head${subs.length > 0 ? ' has-children' : ''}">
+                      ${renderMobProjRow(root, true)}
                     </div>
-                  `;
-                }).join('')
-                : `<div class="sbm-empty">진행 중인 프로젝트가 없습니다.</div>`}
+                    ${subs.length > 0 ? `
+                      <div class="sbm-proj-group-body">
+                        ${subs.map((s) => renderMobProjRow(s, false)).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                `).join('')
+                : `<div class="sbm-empty">진행 중인 항목이 없습니다.</div>`}
             </div>
           </section>
         `;
@@ -2061,8 +2100,9 @@
       });
     });
     shell.querySelectorAll('[data-m-proj]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const proj = Store.findNodeAndParent(el.dataset.mProj)?.node;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-m-proj-fold]')) return;
+        const proj = Store.findParaEntity?.(el.dataset.mProj) || Store.findNodeAndParent(el.dataset.mProj)?.node;
         if (proj) openProjectPropsSafe(proj);
       });
     });
@@ -2077,7 +2117,7 @@
       renderMobileShell();
     });
     shell.querySelector('#sbm-gantt-range-sel')?.addEventListener('change', (e) => {
-      ganttRangeMonths = Number(e.target.value) || 1;
+      ganttRangeDays = Number(e.target.value) || 14;
       renderMobileShell();
     });
     shell.querySelectorAll('[data-m-gantt-id]').forEach((row) => {
