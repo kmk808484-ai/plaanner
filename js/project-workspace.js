@@ -3385,7 +3385,6 @@
                 const hasDates = Boolean(sDt && eDt);
                 const barLeft = hasDates ? Math.max(0, (diffDays(minDt, sDt) / totalSpanDays) * 100) : 0;
                 const barWidth = hasDates ? Math.max(2.5, ((Math.max(0, diffDays(sDt, eDt)) + 1) / totalSpanDays) * 100) : 0;
-                const barCol = item.completed ? '#10b981' : lvColors[Math.min(lvColors.length - 1, depth)];
                 const itemTitle = String(item.name || '').replace(/\.md$/i, '');
                 return `
                   <div class="sb-tgantt-row${item.completed ? ' is-done' : ''}" data-tg-doc="${esc(item.id)}">
@@ -3396,7 +3395,7 @@
                     <div class="sb-tgantt-cell-track">
                       <span class="sb-tgantt-today-line" style="left:${todayOffsetPct.toFixed(2)}%;"></span>
                       ${hasDates
-                        ? `<button type="button" class="sb-tgantt-bar" data-tg-open="${esc(item.id)}" style="left:${barLeft.toFixed(2)}%; width:${Math.min(100 - barLeft, barWidth).toFixed(2)}%; background:${barCol};" title="${esc(itemTitle)}: ${esc(toYmd(sDt))} ~ ${esc(toYmd(eDt))}">${esc(formatShortDate(toYmd(sDt)))}~${esc(formatShortDate(toYmd(eDt)))}</button>`
+                        ? `<button type="button" class="sb-tgantt-bar${item.completed ? ' is-done' : ''}" data-tg-open="${esc(item.id)}" style="left:${barLeft.toFixed(2)}%; width:${Math.min(100 - barLeft, barWidth).toFixed(2)}%;" title="${esc(itemTitle)}: ${esc(toYmd(sDt))} ~ ${esc(toYmd(eDt))}">${esc(formatShortDate(toYmd(sDt)))}~${esc(formatShortDate(toYmd(eDt)))}</button>`
                         : `<button type="button" class="sb-tgantt-nodate-btn" data-tg-open="${esc(item.id)}">+ 일정 지정</button>`}
                     </div>
                   </div>

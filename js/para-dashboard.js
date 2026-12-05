@@ -3853,6 +3853,7 @@
               <span>칸 높이</span>
               <input type="range" data-gantt-rowh-range min="38" max="96" step="4" value="${ganttColCfg.rowH || 56}">
             </label>
+            <button type="button" class="sb-select-sm sb-gantt-act-btn sb-gantt-fs-btn${container._ganttFullscreen ? ' is-active' : ''}" data-gantt-fullscreen title="${container._ganttFullscreen ? '간트차트 원래 크기로 축소 (ESC)' : '간트차트를 전체창으로 넓혀 보기'}">${container._ganttFullscreen ? '✕ 축소' : '⛶ 전체창'}</button>
           </div>
         </div>
       `;
@@ -4058,23 +4059,56 @@
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
       }
 
+      // Pre-calculate overlap lanes per row so overlapping schedules never cover each other's text
+      const computeRowLayout = (r) => {
+        if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
+          const items = r.segments.map((seg, si) => {
+            const sl = toPx(seg.startMs);
+            const sw = Math.max(48, toPx(seg.endMs + DAY_MS) - sl);
+            return { seg, si, sl, sw, sr: sl + sw };
+          }).sort((a, b) => a.sl - b.sl || a.sr - b.sr);
+          const laneEnds = [];
+          items.forEach((it) => {
+            let assigned = -1;
+            for (let li = 0; li < laneEnds.length; li++) {
+              if (laneEnds[li] <= it.sl - 3) {
+                assigned = li;
+                break;
+              }
+            }
+            if (assigned < 0) {
+              assigned = laneEnds.length;
+              laneEnds.push(it.sr);
+            } else {
+              laneEnds[assigned] = it.sr;
+            }
+            it.lane = assigned;
+          });
+          const laneCount = Math.max(1, laneEnds.length);
+          const actualH = laneCount > 1 ? Math.max(rowH, laneCount * 26 + (laneCount - 1) * 3 + 10) : rowH;
+          return { laneCount, actualH, segLayouts: items };
+        }
+        return { laneCount: 1, actualH: rowH, segLayouts: [] };
+      };
+      const rowLayouts = rows.map(computeRowLayout);
+
       container.innerHTML = `
         ${toolbarHtml}
-        <div class="sb-gantt-split" style="--gantt-row-h:${rowH}px;">
+        <div class="sb-gantt-split sb-gantt-clean" style="--gantt-row-h:${rowH}px;">
           <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤 + (+)/(-) 개별 접기/펼치기) -->
           <div class="sb-gantt-pane sb-gantt-pane-name" style="width:${nameW}px;">
             <div class="sb-gantt-pane-head">계층 항목 (상위 → 하위)</div>
             <div class="sb-gantt-pane-rows">
-              ${rows.map((r) => {
+              ${rows.map((r, idx) => {
+                const lay = rowLayouts[idx];
                 const indent = Math.max(0, r.level - 1) * 16;
                 const toggleBtnHtml = r.hasChildren
                   ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
                   : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
-                const rowTint = `border-left:4px solid ${esc(r.branchColor)}; background:color-mix(in srgb, ${esc(r.branchColor)} ${r.level === 1 ? '10%' : '5%'}, transparent);`;
                 return `
-                  <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" style="padding-left:${indent + 6}px; ${rowTint}">
+                  <div class="sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
                     ${toggleBtnHtml}
-                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}" style="background:color-mix(in srgb, ${esc(r.branchColor)} 18%, transparent); color:${esc(r.branchColor)};">${r.kind === 'milestone' ? '◆' : `Lv.${r.level}`}</span>
+                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `L${r.level}`}</span>
                     <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
                     ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
                   </div>
@@ -4089,51 +4123,57 @@
           <div class="sb-gantt-pane sb-gantt-pane-na" style="width:${naW}px;">
             <div class="sb-gantt-pane-head">⚡ 당장 다음 행동</div>
             <div class="sb-gantt-pane-rows">
-              ${rows.map((r) => `
-                <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" title="${esc(r.nextAction || '')}" style="background:color-mix(in srgb, ${esc(r.branchColor)} ${r.level === 1 ? '7%' : '3%'}, transparent);">
-                  ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
-                </div>
-              `).join('')}
+              ${rows.map((r, idx) => {
+                const lay = rowLayouts[idx];
+                return `
+                  <div class="sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                    ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
+                  </div>
+                `;
+              }).join('')}
             </div>
           </div>
 
           <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
 
-          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 상단 기간 고정 + 레벨별 색상 막대) -->
+          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 상단 기간 고정 + 테두리 기반 깔끔한 막대) -->
           <div class="sb-gantt-pane sb-gantt-pane-timeline">
             <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
               <div class="sb-gantt-pane-head sb-gantt-ticks-head">
                 ${ticks.map((tk) => `<span class="sb-gantt-tick-lbl" style="left:${tk.left}px;">${tk.lbl}</span>`).join('')}
               </div>
               <div class="sb-gantt-pane-rows">
-                ${rows.map((r) => {
+                ${rows.map((r, idx) => {
+                  const lay = rowLayouts[idx];
                   let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
                   if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
                     const pos = toPx(r.endMs || r.startMs);
                     barHtml =
                       `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
                       `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
-                  } else if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
+                  } else if (r.kind === 'project' && lay.segLayouts.length > 0) {
                     const bgL = toPx(r.startMs);
                     const bgW = Math.max(24, toPx(r.endMs + DAY_MS) - bgL);
-                    const segsHtml = r.segments.map((seg, si) => {
-                      const sl = toPx(seg.startMs);
-                      const sw = Math.max(44, toPx(seg.endMs + DAY_MS) - sl);
-                      const segCls = seg.completed ? 'is-done' : (si % 2 === 0 ? 'is-seg-a' : 'is-seg-b');
-                      const segStyle = seg.completed ? '' : `background:${esc(r.branchColor)};`;
-                      return `<div class="sb-gantt-bar-seg ${segCls}" data-seg-doc="${esc(seg.id)}" style="left:${sl.toFixed(1)}px; width:${sw.toFixed(1)}px; ${segStyle}" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                    const isMultiLane = lay.laneCount > 1;
+                    const laneH = isMultiLane
+                      ? Math.max(22, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 3) / lay.laneCount))
+                      : Math.max(24, lay.actualH - 14);
+                    const segsHtml = lay.segLayouts.map((it) => {
+                      const seg = it.seg;
+                      const segCls = seg.completed ? 'is-done' : 'is-clean-seg';
+                      const topPx = isMultiLane ? (5 + it.lane * (laneH + 3)) : Math.max(4, Math.floor((lay.actualH - laneH) / 2));
+                      return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
                     }).join('');
-                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; border-color:${esc(r.branchColor)}; background:color-mix(in srgb, ${esc(r.branchColor)} 14%, transparent);"></div>${segsHtml}`;
+                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
                   } else if (r.startMs && r.endMs) {
                     const left = toPx(r.startMs);
                     const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
                     const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
                     const barLbl = r.nextAction || r.title;
-                    const barBg = r.completed ? '' : `background:${esc(r.branchColor)};`;
-                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px; ${barBg}" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
                   }
                   return `
-                    <div class="sb-gantt-cell-row sb-gantt-bar-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}">
+                    <div class="sb-gantt-cell-row sb-gantt-bar-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="height:${lay.actualH}px; min-height:${lay.actualH}px;">
                       <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
                       ${barHtml}
                     </div>
@@ -4253,6 +4293,49 @@
         saveGanttColCfg();
         const splitEl = container.querySelector('.sb-gantt-split');
         if (splitEl) splitEl.style.setProperty('--gantt-row-h', `${nextH}px`);
+        container.querySelectorAll('.sb-gantt-cell-row[data-lanes]').forEach((rowEl) => {
+          const lanes = Math.max(1, Number(rowEl.dataset.lanes || 1));
+          const actualH = lanes > 1 ? Math.max(nextH, lanes * 26 + (lanes - 1) * 3 + 10) : nextH;
+          rowEl.style.height = `${actualH}px`;
+          rowEl.style.minHeight = `${actualH}px`;
+          if (rowEl.classList.contains('sb-gantt-bar-row')) {
+            const laneH = lanes > 1
+              ? Math.max(22, Math.floor((actualH - 10 - (lanes - 1) * 3) / lanes))
+              : Math.max(24, actualH - 14);
+            rowEl.querySelectorAll('.sb-gantt-bar-seg[data-lane]').forEach((segEl) => {
+              const li = Number(segEl.dataset.lane || 0);
+              const topPx = lanes > 1 ? (5 + li * (laneH + 3)) : Math.max(4, Math.floor((actualH - laneH) / 2));
+              segEl.style.top = `${topPx}px`;
+              segEl.style.height = `${laneH}px`;
+            });
+          }
+        });
+      });
+
+      const fsTarget = container.closest('.sb-gantt-widget-card') || container;
+      if (fsTarget) {
+        fsTarget.classList.toggle('is-gantt-fullscreen', Boolean(container._ganttFullscreen));
+      }
+      container.querySelector('[data-gantt-fullscreen]')?.addEventListener('click', () => {
+        container._ganttFullscreen = !container._ganttFullscreen;
+        if (fsTarget) fsTarget.classList.toggle('is-gantt-fullscreen', container._ganttFullscreen);
+        if (container._ganttFsEscHandler) {
+          document.removeEventListener('keydown', container._ganttFsEscHandler);
+          container._ganttFsEscHandler = null;
+        }
+        if (container._ganttFullscreen) {
+          container._ganttFsEscHandler = (ev) => {
+            if (ev.key === 'Escape' && container._ganttFullscreen) {
+              container._ganttFullscreen = false;
+              if (fsTarget) fsTarget.classList.remove('is-gantt-fullscreen');
+              document.removeEventListener('keydown', container._ganttFsEscHandler);
+              container._ganttFsEscHandler = null;
+              rerenderSelf();
+            }
+          };
+          document.addEventListener('keydown', container._ganttFsEscHandler);
+        }
+        rerenderSelf();
       });
 
       // Bind column width drag-resizers

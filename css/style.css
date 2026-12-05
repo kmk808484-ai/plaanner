@@ -26147,4 +26147,159 @@ body.is-mobile-view .aim-pill-btn {
   }
 }
 
+/* ============================================================
+   Clean Border-Only Gantt Chart, Multi-Lane Overlap Packing & Fullscreen
+   ============================================================ */
+
+/* --- 1. Fullscreen Expansion for Gantt Widget / Host --- */
+.sb-gantt-widget-card.is-gantt-fullscreen,
+.sb-gantt-widget-host.is-gantt-fullscreen {
+  position: fixed !important;
+  inset: 12px !important;
+  z-index: 15000 !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border-radius: 14px !important;
+  border: 1.5px solid var(--border-default) !important;
+  background: var(--bg-surface) !important;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.34) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+.sb-gantt-widget-card.is-gantt-fullscreen .sb-gantt-widget-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sb-gantt-widget-card.is-gantt-fullscreen .sb-gantt-split,
+.sb-gantt-widget-host.is-gantt-fullscreen .sb-gantt-split {
+  flex: 1 !important;
+  max-height: none !important;
+  height: 100% !important;
+  min-height: 0 !important;
+}
+.sb-gantt-fs-btn.is-active {
+  background: var(--bg-subtle) !important;
+  border-color: var(--border-strong, var(--border-default)) !important;
+  color: var(--text-primary) !important;
+  font-weight: 700;
+}
+
+/* --- 2. Border-Only Clean Unified Gantt (No Colorful Fills) --- */
+.sb-gantt-split.sb-gantt-clean {
+  border: 1.25px solid var(--border-default);
+  background: var(--bg-surface);
+}
+.sb-gantt-clean .sb-gantt-cell-row {
+  background: var(--bg-surface) !important;
+  border-left: none !important;
+  border-bottom: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+.sb-gantt-clean .sb-gantt-cell-row.is-lv-1 {
+  border-top: 1.5px solid var(--border-default);
+  font-weight: 650;
+}
+.sb-gantt-clean .sb-gantt-cell-row.is-lv-1:first-child {
+  border-top: none;
+}
+.sb-gantt-clean .sb-gantt-cell-row:hover {
+  background: var(--bg-subtle) !important;
+}
+.sb-gantt-clean .sb-gantt-lv-pill {
+  background: var(--bg-subtle) !important;
+  color: var(--text-muted) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+
+/* Clean Bordered Bars (Neutral Surface + Crisp Border + Readable Dark Text) */
+.sb-gantt-clean .sb-gantt-proj-span {
+  background: transparent !important;
+  border: 1px dashed var(--border-default) !important;
+  transform: none !important;
+}
+.sb-gantt-clean .sb-gantt-bar,
+.sb-gantt-clean .sb-gantt-bar-seg {
+  background: var(--bg-surface) !important;
+  border: 1.5px solid var(--border-strong, #64748b) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+  color: var(--text-primary) !important;
+}
+.sb-gantt-clean .sb-gantt-bar.is-proj {
+  border-width: 1.75px !important;
+  border-color: var(--text-secondary, #475569) !important;
+}
+.sb-gantt-clean .sb-gantt-bar-seg {
+  top: auto;
+  transform: none !important;
+  min-height: 20px;
+}
+.sb-gantt-clean .sb-gantt-bar-seg.is-stacked {
+  padding: 1px 6px;
+}
+.sb-gantt-clean .sb-gantt-bar-seg.is-stacked .sb-gantt-bar-lbl {
+  -webkit-line-clamp: 1;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+.sb-gantt-clean .sb-gantt-bar.is-done,
+.sb-gantt-clean .sb-gantt-bar-seg.is-done {
+  background: var(--bg-subtle) !important;
+  border: 1px dashed var(--border-default) !important;
+  opacity: 0.72;
+}
+.sb-gantt-clean .sb-gantt-bar:hover,
+.sb-gantt-clean .sb-gantt-bar-seg:hover {
+  background: var(--bg-subtle) !important;
+  border-color: var(--text-primary) !important;
+  filter: none;
+  z-index: 6;
+}
+.sb-gantt-clean .sb-gantt-bar-lbl {
+  color: var(--text-primary) !important;
+  font-weight: 600;
+}
+
+/* --- 3. Border-Only Task Detail Gantt & Mobile Gantt Bars --- */
+.sb-tgantt-bar {
+  background: var(--bg-surface) !important;
+  border: 1.5px solid var(--border-strong, #64748b) !important;
+  color: var(--text-primary) !important;
+  box-shadow: none !important;
+}
+.sb-tgantt-bar.is-done {
+  background: var(--bg-subtle) !important;
+  border-style: dashed !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-muted) !important;
+}
+.sb-tgantt-bar:hover {
+  background: var(--bg-subtle) !important;
+  border-color: var(--text-primary) !important;
+  filter: none;
+}
+
+.sbm-gantt-bar,
+.sbm-gantt-bar.is-project,
+.sbm-gantt-bar.is-task {
+  background: var(--bg-surface, #ffffff) !important;
+  border: 1.5px solid var(--border-strong, #64748b) !important;
+  color: var(--text-primary, #0f172a) !important;
+  box-shadow: none !important;
+}
+.sbm-gantt-bar span {
+  color: var(--text-primary, #0f172a) !important;
+}
+[data-theme="dark"] .sbm-gantt-bar,
+[data-theme="dark"] .sbm-gantt-bar span {
+  color: var(--text-primary, #f1f5f9) !important;
+}
+
+
 
