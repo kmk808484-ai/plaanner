@@ -1370,6 +1370,33 @@
             ` : ''}
           </div>
 
+          <div class="sb-cpm-unified-row">
+            <label class="sb-cpm-field" style="flex:1; min-width:150px;">
+              <span>🎯 인생 주요목표 연결</span>
+              <select id="cpm-life-goal" class="sb-select-sm" style="height:30px; width:100%;">
+                ${(() => {
+                  const goals = (Store.state.lifeGoals || []).filter((g) => g && g.title);
+                  const effG = Store.getEffectiveDocLifeGoal ? Store.getEffectiveDocLifeGoal(doc) : { goal: null, inherited: false };
+                  return `<option value="">${effG.inherited && effG.goal ? `상속 (${esc(effG.goal.title)})` : '연결 안 함'}</option>` +
+                    goals.map((g, i) => `<option value="${esc(g.id)}"${doc.lifeGoalId === g.id ? ' selected' : ''}>목표 ${i + 1}: ${esc(g.title)}</option>`).join('');
+                })()}
+              </select>
+            </label>
+            <label class="sb-cpm-field" style="flex:1; min-width:150px;">
+              <span>🏷️ 할일 종류 (기본 템플릿 연동)</span>
+              <div style="display:flex; gap:5px; align-items:center;">
+                <select id="cpm-task-kind" class="sb-select-sm" style="height:30px; flex:1;">
+                  ${(Store.getTaskTypes ? Store.getTaskTypes() : []).map((t) => `<option value="${esc(t.id)}"${(doc.taskKind || 'general') === t.id ? ' selected' : ''}>${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
+                </select>
+                <button type="button" class="sb-btn-soft-sm" id="cpm-apply-kind-tpl" style="height:30px; white-space:nowrap; font-size:0.73rem;" title="선택한 할일 종류의 기본 MD 템플릿을 본문에 채웁니다">📝 템플릿</button>
+              </div>
+            </label>
+            <div class="sb-cpm-field" style="justify-content:flex-end;">
+              <span>📊 할일 간트 · 워크스페이스</span>
+              <button type="button" class="sb-btn-soft-sm" id="cpm-open-workspace-btn" style="height:30px; color:#0284c7; font-weight:700; white-space:nowrap;" title="이 할일의 하위 트리 · 간트차트 · 템플릿 워크스페이스를 엽니다">📊 간트 · 워크스페이스 열기</button>
+            </div>
+          </div>
+
           <div class="sb-cpm-check-row">
             <label class="sb-check-inline">
               <input type="checkbox" id="cpm-core" ${doc.isTodayCore ? 'checked' : ''}>
@@ -1381,7 +1408,7 @@
             </label>
             <label class="sb-check-inline">
               <input type="checkbox" id="cpm-notice" ${doc.isProjectNotice ? 'checked' : ''}>
-              <span>📢 프로젝트 공지</span>
+              <span>📢 상단 공지</span>
             </label>
             <input type="text" id="cpm-core-time" class="edit-input input-sm" style="width:104px;" value="${esc(doc.coreTime || '')}" placeholder="시간 (14:00)">
             <label class="sb-check-inline sb-cpm-sched-pill">
@@ -1392,7 +1419,7 @@
               <input type="checkbox" id="cpm-completed" ${doc.completed ? 'checked' : ''}>
               <span>${(role === 'R' || role === 'S') ? '☑️ 보완 완료 (계획미지정 제외)' : '☑️ 완료 처리'}</span>
             </label>
-            <label class="sb-check-inline" title="AI 전송 시 이 카드의 공개 등급 (민감 태그·업무 영역이면 자동 하향)">
+            <label class="sb-check-inline" title="${esc((Store.getEffectiveDocAiVisibility?.(doc)?.reason) || 'AI 전송 시 이 할일의 공개 등급')}">
               <span>🛡️ AI 공개:</span>
               <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
                 <option value="open"${(!doc.aiVisibility || doc.aiVisibility === 'open') ? ' selected' : ''}>🌐 전문 (open)</option>
@@ -1760,6 +1787,45 @@
       });
 
       // Bind interactive controls inside body
+      bodyEl.querySelector('#cpm-task-kind')?.addEventListener('change', (e) => {
+        const nextKind = e.target.value || 'general';
+        doc.taskKind = nextKind;
+        if (Store.isDocSummaryEmptyOrDefault?.(doc) && Store.renderTaskTypeTemplate) {
+          const pName = (Store.getRelationsForNode?.(doc.id)?.projects || [])[0]?.node?.name || '';
+          doc.summary = Store.renderTaskTypeTemplate(nextKind, {
+            title: String(bodyEl.querySelector('#cpm-name')?.value || doc.name || '').replace(/\.md$/i, ''),
+            projectName: pName
+          });
+          Store.touchNode(doc);
+          Store.persistFS();
+          hooks.showToast('🏷️ 선택한 할일 종류의 기본 MD 템플릿이 본문에 자동 적용되었습니다.');
+        }
+      });
+
+      bodyEl.querySelector('#cpm-apply-kind-tpl')?.addEventListener('click', () => {
+        const kindVal = bodyEl.querySelector('#cpm-task-kind')?.value || doc.taskKind || 'general';
+        doc.taskKind = kindVal;
+        if (Store.renderTaskTypeTemplate) {
+          const pName = (Store.getRelationsForNode?.(doc.id)?.projects || [])[0]?.node?.name || '';
+          const tpl = Store.renderTaskTypeTemplate(kindVal, {
+            title: String(bodyEl.querySelector('#cpm-name')?.value || doc.name || '').replace(/\.md$/i, ''),
+            projectName: pName
+          });
+          doc.summary = Store.isDocSummaryEmptyOrDefault?.(doc)
+            ? tpl
+            : `${String(doc.summary || '').trimEnd()}\n\n---\n\n${tpl}`;
+          Store.touchNode(doc);
+          Store.persistFS();
+          hooks.saveAndRender();
+          hooks.showToast(`📝 "${Store.getTaskTypeById?.(kindVal)?.name || '기본'}" 템플릿을 본문에 적용했습니다.`);
+        }
+      });
+
+      bodyEl.querySelector('#cpm-open-workspace-btn')?.addEventListener('click', () => {
+        saveCardPropsForm({ silent: true, closeAfter: true });
+        global.BrainParaDashboard?.openTaskDetail?.(doc.id, 'gantt');
+      });
+
       bodyEl.querySelectorAll('[data-cpm-jump-doc]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           const pid = e.currentTarget.dataset.cpmJumpDoc;
@@ -2377,6 +2443,14 @@
       const aiVisEl = bodyEl.querySelector('#cpm-ai-vis');
       if (aiVisEl && ['open', 'title-only', 'hidden'].includes(aiVisEl.value)) {
         doc.aiVisibility = aiVisEl.value;
+      }
+      const lgEl = bodyEl.querySelector('#cpm-life-goal');
+      if (lgEl) {
+        doc.lifeGoalId = String(lgEl.value || '').trim();
+      }
+      const tkEl = bodyEl.querySelector('#cpm-task-kind');
+      if (tkEl) {
+        doc.taskKind = String(tkEl.value || 'general').trim() || 'general';
       }
       const diffEl = bodyEl.querySelector('#cpm-difficulty');
       if (diffEl && cpmSelectedRole === 'T') doc.difficulty = diffEl.value || 'medium';

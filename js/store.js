@@ -110,6 +110,179 @@
     }
   ];
 
+  // ---- 통합 할일 종류 & 기본 MD 템플릿 연동 ----
+  const DEFAULT_TASK_TYPES = [
+    {
+      id: 'general',
+      name: '일반 할일',
+      icon: '📌',
+      template:
+        '# {{제목}}\n\n' +
+        '- **작성일**: {{날짜}}\n' +
+        '- **연결 상위**: {{프로젝트}}\n\n' +
+        '## 목표 · 완료 기준\n- \n\n' +
+        '## 실행 체크리스트\n- [ ] \n\n' +
+        '## 결과 · 메모\n- \n'
+    },
+    {
+      id: 'plan',
+      name: '기획 · 조사',
+      icon: '🧭',
+      template:
+        '# {{제목}} (기획 · 조사)\n\n' +
+        '- **기준일**: {{날짜}}\n' +
+        '- **상위 항목**: {{프로젝트}}\n\n' +
+        '## 1. 배경 및 목적 (Why)\n- \n\n' +
+        '## 2. 조사 · 리서치 포인트\n- [ ] \n\n' +
+        '## 3. 비교 · 의사결정\n- \n\n' +
+        '## 4. 다음 행동\n- [ ] \n'
+    },
+    {
+      id: 'build',
+      name: '실행 · 제작',
+      icon: '🛠️',
+      template:
+        '# {{제목}} (실행 · 제작)\n\n' +
+        '- **일자**: {{날짜}}\n' +
+        '- **상위 항목**: {{프로젝트}}\n\n' +
+        '## 요구사항 · 범위\n- \n\n' +
+        '## 작업 단계\n- [ ] 설계 / 준비\n- [ ] 핵심 구현 / 제작\n- [ ] 검증 / 마무리\n\n' +
+        '## 이슈 · 트러블슈팅\n- \n\n' +
+        '## 산출물 · 링크\n- \n'
+    },
+    {
+      id: 'meeting',
+      name: '회의 · 미팅',
+      icon: '🗣️',
+      template:
+        '# {{제목}} — 회의록\n\n' +
+        '- **일시**: {{날짜}}\n' +
+        '- **참석자**: \n' +
+        '- **관련 항목**: {{프로젝트}}\n\n' +
+        '## 논의 안건\n1. \n\n' +
+        '## 핵심 결정 사항\n- \n\n' +
+        '## 후속 액션 (Action Items)\n- [ ] \n'
+    },
+    {
+      id: 'study',
+      name: '학습 · 정리',
+      icon: '📚',
+      template:
+        '# {{제목}} — 학습 정리\n\n' +
+        '- **학습일**: {{날짜}}\n' +
+        '- **출처 / 참고**: \n\n' +
+        '## 핵심 개념 요약\n- \n\n' +
+        '## 실전 적용 아이디어\n- [ ] \n\n' +
+        '## 남은 질문 · 추가 조사\n- \n'
+    },
+    {
+      id: 'routine',
+      name: '루틴 · 점검',
+      icon: '🔁',
+      template:
+        '# {{제목}} — 루틴 점검\n\n' +
+        '- **점검일**: {{날짜}}\n\n' +
+        '## 점검 항목\n- [ ] \n\n' +
+        '## 완료 기준 · 회고\n- \n'
+    }
+  ];
+
+  function getTaskTypesStorageKey() {
+    return activeUserEmail ? `brainOS_task_types_${activeUserEmail}` : 'brainOS_task_types_guest';
+  }
+
+  function loadStoredTaskTypesRaw() {
+    try {
+      const raw = localStorage.getItem(getTaskTypesStorageKey());
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter((x) => x && x.id && x.name) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function persistStoredTaskTypesRaw(list) {
+    try {
+      localStorage.setItem(getTaskTypesStorageKey(), JSON.stringify(list));
+    } catch (_) {}
+  }
+
+  function getTaskTypes() {
+    const stored = loadStoredTaskTypesRaw();
+    const overrideMap = new Map(stored.map((x) => [x.id, x]));
+    const builtInIds = new Set(DEFAULT_TASK_TYPES.map((x) => x.id));
+    const merged = DEFAULT_TASK_TYPES.map((def) => {
+      const ov = overrideMap.get(def.id);
+      return ov
+        ? { ...def, name: String(ov.name || def.name), icon: String(ov.icon || def.icon), template: String(ov.template ?? def.template), isBuiltIn: true, isCustomized: true }
+        : { ...def, isBuiltIn: true, isCustomized: false };
+    });
+    stored.forEach((x) => {
+      if (!builtInIds.has(x.id)) {
+        merged.push({
+          id: String(x.id),
+          name: String(x.name),
+          icon: String(x.icon || '🏷️'),
+          template: String(x.template || ''),
+          isBuiltIn: false,
+          isCustomized: true
+        });
+      }
+    });
+    return merged;
+  }
+
+  function getTaskTypeById(id) {
+    const all = getTaskTypes();
+    return all.find((t) => t.id === id) || all[0];
+  }
+
+  function saveTaskType({ id, name, icon = '🏷️', template = '' }) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const cleanId = String(id || '').trim() || `tk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const stored = loadStoredTaskTypesRaw();
+    const nextItem = {
+      id: cleanId,
+      name: cleanName,
+      icon: String(icon || '🏷️').trim() || '🏷️',
+      template: String(template || '')
+    };
+    const idx = stored.findIndex((x) => x.id === cleanId);
+    if (idx >= 0) stored[idx] = nextItem;
+    else stored.push(nextItem);
+    persistStoredTaskTypesRaw(stored);
+    return getTaskTypeById(cleanId);
+  }
+
+  function deleteTaskType(id) {
+    if (!id) return false;
+    const stored = loadStoredTaskTypesRaw();
+    const next = stored.filter((x) => x.id !== id);
+    persistStoredTaskTypesRaw(next);
+    return next.length !== stored.length;
+  }
+
+  function renderTaskTypeTemplate(typeOrId, { title = '', date = '', projectName = '' } = {}) {
+    const tObj = typeof typeOrId === 'string' ? getTaskTypeById(typeOrId) : (typeOrId || getTaskTypeById('general'));
+    const ymd = date || (typeof getLocalYmd === 'function' ? getLocalYmd() : new Date().toISOString().slice(0, 10));
+    const cleanTitle = String(title || '새 할일').replace(/\.md$/i, '').trim() || '새 할일';
+    const cleanProj = String(projectName || '미지정').trim() || '미지정';
+    return String(tObj?.template || '')
+      .replace(/\{\{제목\}\}/g, cleanTitle)
+      .replace(/\{\{날짜\}\}/g, ymd)
+      .replace(/\{\{프로젝트\}\}/g, cleanProj);
+  }
+
+  function isDocSummaryEmptyOrDefault(doc) {
+    if (!doc) return true;
+    const raw = String(doc.summary || '').trim();
+    if (!raw) return true;
+    const cleanTitle = String(doc.name || '').replace(/\.md$/i, '').trim();
+    return raw === `# ${cleanTitle}` || raw === cleanTitle;
+  }
+
   function getParaPrefixLetter(paraType) {
     if (paraType === 'project') return 'P';
     if (paraType === 'resource') return 'R';
@@ -256,6 +429,7 @@
       if (!Array.isArray(e.evaluationCriteria)) e.evaluationCriteria = [];
       if (typeof e.ganttOrder !== 'number' || !Number.isFinite(e.ganttOrder)) e.ganttOrder = e.paraNumber || 0;
       if (typeof e.nextProjectId !== 'string') e.nextProjectId = '';
+      if (typeof e.taskKind !== 'string' || !e.taskKind.trim()) e.taskKind = 'general';
     }
     return e;
   }
@@ -374,6 +548,7 @@
       if (Array.isArray(patch.evaluationCriteria)) ent.evaluationCriteria = patch.evaluationCriteria;
       if (patch.ganttOrder !== undefined && Number.isFinite(Number(patch.ganttOrder))) ent.ganttOrder = Number(patch.ganttOrder);
       if (patch.nextProjectId !== undefined) ent.nextProjectId = String(patch.nextProjectId || '').trim();
+      if (patch.taskKind !== undefined) ent.taskKind = String(patch.taskKind || 'general').trim() || 'general';
     }
     if (patch.archived !== undefined) {
       ent.archived = Boolean(patch.archived);
@@ -433,10 +608,28 @@
     let reason = best === 'hidden' ? '카드 비공개' : (best === 'title-only' ? '카드 제목만 공개' : '');
     if (best === 'hidden') return { visibility: 'hidden', reason };
 
+    // 상위 할일 카드 계층(parentCardId) 상속 확인
+    if (doc.parentCardId) {
+      const seenCards = new Set([doc.id]);
+      let curParentId = doc.parentCardId;
+      while (curParentId && !seenCards.has(curParentId)) {
+        seenCards.add(curParentId);
+        const pCard = findNodeAndParent(curParentId)?.node;
+        if (!pCard) break;
+        const pVis = ['open', 'title-only', 'hidden'].includes(pCard.aiVisibility) ? pCard.aiVisibility : 'open';
+        if ((AI_VIS_RANK[pVis] || 0) > (AI_VIS_RANK[best] || 0)) {
+          best = pVis;
+          reason = `상위 할일 "${String(pCard.name || '').replace(/\.md$/i, '')}" ${best === 'hidden' ? 'AI 비공개' : '제목만 공개'}`;
+          if (best === 'hidden') return { visibility: 'hidden', reason };
+        }
+        curParentId = pCard.parentCardId || '';
+      }
+    }
+
     if (doc.id) {
       const rels = getRelationsForNode(doc.id);
       const linked = [
-        ...(rels.projects || []).map((x) => ({ node: x?.node, label: '프로젝트' })),
+        ...(rels.projects || []).map((x) => ({ node: x?.node, label: '상위 할일' })),
         ...(rels.areas || []).map((x) => ({ node: x?.node, label: '영역' })),
         ...(rels.resources || []).map((x) => ({ node: x?.node, label: '자료' }))
       ];
@@ -453,6 +646,45 @@
       }
     }
     return { visibility: best, reason };
+  }
+
+  // 할일 자체 lifeGoalId -> 상위 할일 카드 -> 연결된 상위 프로젝트(및 그 조상) 순으로 실효 인생 주요목표 조회
+  function getEffectiveDocLifeGoal(doc) {
+    if (!doc) return { goal: null, inherited: false, sourceName: '' };
+    if (doc.lifeGoalId) {
+      const own = getLifeGoalById(doc.lifeGoalId);
+      if (own) return { goal: own, inherited: false, sourceName: '' };
+    }
+    if (doc.parentCardId) {
+      const seen = new Set([doc.id]);
+      let pid = doc.parentCardId;
+      while (pid && !seen.has(pid)) {
+        seen.add(pid);
+        const pCard = findNodeAndParent(pid)?.node;
+        if (!pCard) break;
+        if (pCard.lifeGoalId) {
+          const g = getLifeGoalById(pCard.lifeGoalId);
+          if (g) return { goal: g, inherited: true, sourceName: String(pCard.name || '').replace(/\.md$/i, '') };
+        }
+        pid = pCard.parentCardId || '';
+      }
+    }
+    if (doc.id) {
+      const rels = getRelationsForNode(doc.id);
+      for (const rel of (rels.projects || [])) {
+        let cur = rel?.node;
+        const seenP = new Set();
+        while (cur && !seenP.has(cur.id)) {
+          seenP.add(cur.id);
+          if (cur.lifeGoalId) {
+            const g = getLifeGoalById(cur.lifeGoalId);
+            if (g) return { goal: g, inherited: true, sourceName: cur.name || '' };
+          }
+          cur = cur.parentProjectId ? findParaEntity(cur.parentProjectId) : null;
+        }
+      }
+    }
+    return { goal: null, inherited: false, sourceName: '' };
   }
 
   function completeAndArchiveProject(entityId) {
@@ -5407,6 +5639,14 @@
     getParaAiVisibility,
     getEffectiveParaAiVisibility,
     getEffectiveDocAiVisibility,
+    getEffectiveDocLifeGoal,
+    DEFAULT_TASK_TYPES,
+    getTaskTypes,
+    getTaskTypeById,
+    saveTaskType,
+    deleteTaskType,
+    renderTaskTypeTemplate,
+    isDocSummaryEmptyOrDefault,
     touchNode,
     searchAll,
     genId,

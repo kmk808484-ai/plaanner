@@ -252,8 +252,9 @@
       }
     }
 
-    let activeView = 'home'; // 'home' | 'inbox' | 'next-actions' | 'calendar' | 'project' | 'project-detail' | 'master-gantt' | 'area' | 'resource' | 'archive' | 'review' | 'history'
+    let activeView = 'home'; // 'home' | 'inbox' | 'next-actions' | 'calendar' | 'project' | 'project-detail' | 'task-detail' | 'master-gantt' | 'area' | 'resource' | 'archive' | 'review' | 'history'
     let activeProjectId = null;
+    let activeTaskDocId = null;
     let inboxTab = 'all';    // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week' | 'memos' | 'files' | 'tasks' | 'done'
     let homeInboxTab = 'all'; // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week'
     let homeInboxTagFilter = '';
@@ -1478,7 +1479,17 @@
     function openProjectDetail(projectId, initialTab = 'cards') {
       if (!projectId || !Store.findParaEntity(projectId)) return;
       activeProjectId = projectId;
+      activeTaskDocId = null;
       activeView = 'project-detail';
+      if (projectWorkspace && initialTab) projectWorkspace.setDetailTab(initialTab);
+      renderAll();
+    }
+
+    function openTaskDetail(docId, initialTab = 'cards') {
+      if (!docId || !Store.findNodeAndParent(docId)?.node) return;
+      activeTaskDocId = docId;
+      activeProjectId = null;
+      activeView = 'task-detail';
       if (projectWorkspace && initialTab) projectWorkspace.setDetailTab(initialTab);
       renderAll();
     }
@@ -4537,77 +4548,61 @@
         });
         return total;
       };
-      const flatHierarchy = [];
-      const walkH = (list, visited = new Set()) => {
-        list.forEach((p) => {
-          if (visited.has(p.id)) return;
+      // Collect visible subtree per root so each top-level group renders as its own clean bordered card
+      const collectSubtree = (root) => {
+        const out = [];
+        const walkSub = (p, visited = new Set()) => {
+          if (!p || visited.has(p.id)) return;
           visited.add(p.id);
-          flatHierarchy.push(p);
+          out.push(p);
           if (childrenByParent.has(p.id) && !collapsedProjIds.has(p.id)) {
-            walkH(childrenByParent.get(p.id), visited);
+            childrenByParent.get(p.id).forEach((child) => walkSub(child, visited));
           }
-        });
+        };
+        walkSub(root);
+        return out;
       };
-      walkH(roots);
 
       const parentProjIds = Array.from(childrenByParent.keys());
       const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
 
-      // L1별 고유 색상 배정 (L1=색상, L2=테두리 구분, L3+=더 깊은 들여쓰기)
-      const Engine = global.BrainViewEngine;
-      const lvByProjId = new Map();
-      flatHierarchy.forEach((p) => {
-        lvByProjId.set(p.id, Store.getProjectLevel(p.id));
-      });
-      const projColorById = new Map();
-      let pL1Idx = -1;
-      let curPL1Color = '#4f46e5';
-      flatHierarchy.forEach((p) => {
-        const lv = lvByProjId.get(p.id) || 1;
-        if (lv === 1) {
-          pL1Idx += 1;
-          curPL1Color = Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(p, pL1Idx) : '#4f46e5';
-        }
-        projColorById.set(p.id, curPL1Color);
-      });
-
-      const renderOneProjRow = (p) => {
+      const renderOneProjRow = (p, isCardHead = false) => {
         const dday = computeDdayInfo(p.dueDate);
         const isHold = p.status === 'hold';
         const prog = Math.max(0, Math.min(100, Number(p.progress || 0)));
         const linkedCnt = getLinkedCount(p.id);
         const code = Store.getParaCode(p);
-        const lv = lvByProjId.get(p.id) || Store.getProjectLevel(p.id);
+        const lv = Store.getProjectLevel(p.id);
         const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
-        const indentPx = lv === 1 ? 0 : (lv === 2 ? 18 : 18 + (lv - 2) * 26);
         const hasKids = (childrenByParent.get(p.id) || []).length > 0;
         const isFolded = hasKids && collapsedProjIds.has(p.id);
         const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
-        const bCol = projColorById.get(p.id) || '#4f46e5';
         const nextProj = p.nextProjectId ? Store.findParaEntity?.(p.nextProjectId) : null;
+        const lifeGoal = p.lifeGoalId ? Store.getLifeGoalById?.(p.lifeGoalId) : null;
+        const subIndentPx = isCardHead ? 0 : (lv <= 2 ? 0 : (lv - 2) * 20);
         return `
-          <div class="sb-proj-row is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="--pcol:${esc(bCol)};">
-            <div class="sb-proj-name-wrap${lv >= 3 ? ' is-deep-lv' : ''}" style="padding-left:${indentPx}px">
+          <div class="sb-proj-row ${isCardHead ? 'sb-proj-card-head-row' : 'sb-proj-sub-row'} is-lv-${Math.min(4, lv)}${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${subIndentPx > 0 ? `margin-left:${subIndentPx}px;` : ''}">
+            <div class="sb-proj-name-wrap">
               ${hasKids
-                ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
+                ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 할일 펼치기' : '하위 할일 접기'}">${isFolded ? '▸' : '▾'}</button>`
                 : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
-              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 프로젝트 상세 열기 · 드래그하여 다른 프로젝트 하위로 이동">
-                <span class="sb-proj-dot ${missedCnt > 0 ? 'is-overdue' : (isHold ? 'is-hold' : 'is-active')}" style="background:${esc(bCol)};"></span>
-                ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요 프로젝트">★</span>` : ''}
+              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 통합 할일 워크스페이스 열기 · 드래그하여 상하관계 이동">
+                ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
                 <span class="sb-proj-meta-inline">
                   ${projViewOpts.code ? `<span class="sb-proj-code-quiet">${esc(code)}</span>` : ''}
-                  ${projViewOpts.level ? `<span class="sb-proj-lv-quiet">L${lv}</span>` : ''}
-                  ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
-                  ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 12))}</span>` : ''}
+                  ${projViewOpts.level ? `<span class="sb-proj-lv-quiet is-lv-${Math.min(4, lv)}">L${lv}</span>` : ''}
+                  ${isCardHead && lifeGoal ? `<span class="sb-proj-goal-quiet" title="인생 주요목표: ${esc(lifeGoal.title)}">🎯 ${esc(lifeGoal.title.slice(0, 10))}</span>` : ''}
+                  ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 항목 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
+                  ${nextProj ? `<span class="sb-next-proc-pill" title="다음 연결 항목: ${esc(nextProj.name)}">→ ${esc(nextProj.name.slice(0, 12))}</span>` : ''}
                   ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
-                  ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini" title="연결된 카드 ${linkedCnt}건">${linkedCnt}</span>` : ''}
+                  ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini" title="연결된 할일 ${linkedCnt}건">${linkedCnt}</span>` : ''}
                 </span>
               </button>
-              ${lv > 1 ? `<button type="button" class="sb-mini-icon-act sb-proj-hover-act" data-pact="unnest" title="상하관계 해제 (Lv.1)">⤴</button>` : ''}
+              ${lv > 1 ? `<button type="button" class="sb-mini-icon-act sb-proj-hover-act" data-pact="unnest" title="상하관계 해제 (최상위 독립)">⤴</button>` : ''}
             </div>
             <div class="sb-proj-prog-cell" data-pact="step-prog" title="클릭하여 진행도 +10% 조절">
-              ${projViewOpts.progress ? `<div class="sb-prog-track"><div class="sb-prog-fill" style="width:${prog}%; background:${esc(bCol)};"></div></div><span class="sb-prog-pct">${prog}%</span>` : `<span class="sb-muted-sm">—</span>`}
+              ${projViewOpts.progress ? `<div class="sb-prog-track"><div class="sb-prog-fill" style="width:${prog}%;"></div></div><span class="sb-prog-pct">${prog}%</span>` : `<span class="sb-muted-sm">—</span>`}
             </div>
             <div class="sb-proj-cell-center">
               ${projViewOpts.dday ? `<button type="button" class="sb-dday-pill${dday.urgent ? ' is-urgent' : ''}${dday.days === null ? ' is-empty' : ''}" data-pact="edit" title="마감일·속성 편집">${esc(dday.text)}</button>` : `<span class="sb-muted-sm">—</span>`}
@@ -4624,31 +4619,52 @@
         `;
       };
 
-      const activeGroupRows = flatHierarchy.filter((p) => p.status !== 'hold' && !p.archived);
-      const pendingGroupRows = flatHierarchy.filter((p) => p.status === 'hold' && !p.archived);
-      const archivedGroupRows = flatHierarchy.filter((p) => p.archived);
-      const showGroupDividers = activeGroupRows.length > 0 && pendingGroupRows.length > 0;
+      const renderRootCard = (root) => {
+        const subtree = collectSubtree(root);
+        const head = subtree[0];
+        const children = subtree.slice(1);
+        const missedCnt = Store.getProjectOverdueMissedTasks(root.id, hooks.isItemVisible).length;
+        return `
+          <div class="sb-proj-group-card${missedCnt > 0 ? ' is-overdue-card' : ''}${root.isImportant ? ' is-important-card' : ''}">
+            <div class="sb-proj-group-head${children.length > 0 ? ' has-children' : ''}">
+              ${renderOneProjRow(head, true)}
+            </div>
+            ${children.length > 0 ? `
+              <div class="sb-proj-group-body">
+                ${children.map((c) => renderOneProjRow(c, false)).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      };
+
+      const activeRoots = roots.filter((p) => p.status !== 'hold' && !p.archived);
+      const pendingRoots = roots.filter((p) => p.status === 'hold' && !p.archived);
+      const archivedRoots = roots.filter((p) => p.archived);
+      const showGroupDividers = activeRoots.length > 0 && pendingRoots.length > 0;
 
       container.innerHTML = `
-        <div class="sb-proj-unnest-zone" id="sb-proj-unnest-zone" style="display:none; padding:7px 10px; margin-bottom:6px; border:1.5px dashed #6366f1; border-radius:9px; background:rgba(99,102,241,0.1); color:#4f46e5; font-size:0.78rem; font-weight:700; text-align:center;">
-          ⬆️ 여기로 드롭하면 상위 프로젝트에서 분리되어 최상위(Lv.1)로 독립됩니다
+        <div class="sb-proj-unnest-zone" id="sb-proj-unnest-zone" style="display:none; padding:7px 10px; margin-bottom:8px; border:1.5px dashed #6366f1; border-radius:9px; background:rgba(99,102,241,0.08); color:#4f46e5; font-size:0.78rem; font-weight:700; text-align:center;">
+          ⬆️ 여기로 드롭하면 상위에서 분리되어 최상위(L1)로 독립됩니다
         </div>
-        <div class="sb-proj-table">
+        <div class="sb-proj-table sb-proj-card-mode">
           <div class="sb-proj-thead">
             <span class="sb-proj-th-name">
-              <span>프로젝트</span>
-              ${parentProjIds.length > 0 ? `<button type="button" class="sb-proj-fold-all-btn" data-pact="toggle-all-fold" title="하위 프로젝트 전체 접기/펼치기">${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>` : ''}
+              <span>할일 계층</span>
+              ${parentProjIds.length > 0 ? `<button type="button" class="sb-proj-fold-all-btn" data-pact="toggle-all-fold" title="하위 항목 전체 접기/펼치기">${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>` : ''}
             </span>
             <span>진행도</span>
             <span class="sb-proj-cell-center">마감</span>
             <span class="sb-proj-cell-center">상태</span>
             <span class="sb-proj-act-cell">작업</span>
           </div>
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중</span><span class="sb-grp-cnt">${activeGroupRows.length}</span></div>` : ''}
-          ${activeGroupRows.map(renderOneProjRow).join('')}
-          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>대기 · 미진행</span><span class="sb-grp-cnt">${pendingGroupRows.length}</span></div>` : ''}
-          ${pendingGroupRows.map(renderOneProjRow).join('')}
-          ${archivedGroupRows.map(renderOneProjRow).join('')}
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>진행 중</span><span class="sb-grp-cnt">${activeRoots.length}</span></div>` : ''}
+          <div class="sb-proj-groups">
+            ${activeRoots.map(renderRootCard).join('')}
+          </div>
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>대기 · 미진행</span><span class="sb-grp-cnt">${pendingRoots.length}</span></div>` : ''}
+          ${pendingRoots.length > 0 ? `<div class="sb-proj-groups">${pendingRoots.map(renderRootCard).join('')}</div>` : ''}
+          ${archivedRoots.length > 0 ? `<div class="sb-proj-groups">${archivedRoots.map(renderRootCard).join('')}</div>` : ''}
         </div>
       `;
 
@@ -7450,6 +7466,16 @@
       else if (activeView === 'review') renderWeeklyReviewView(canvas);
       else if (activeView === 'resource-detail' && activeResourceId) {
         renderResourceDetailView(canvas, activeResourceId);
+      } else if (activeView === 'task-detail' && projectWorkspace && activeTaskDocId) {
+        projectWorkspace.renderTaskDetailView?.(canvas, activeTaskDocId, {
+          onBack: () => {
+            activeView = 'project';
+            activeTaskDocId = null;
+            renderAll();
+          },
+          onOpenTaskDetail: openTaskDetail,
+          onOpenProjectDetail: openProjectDetail
+        });
       } else if (activeView === 'project-detail' && projectWorkspace && activeProjectId) {
         projectWorkspace.renderProjectDetailView(canvas, activeProjectId, {
           onBack: () => {
@@ -7457,10 +7483,11 @@
             activeProjectId = null;
             renderAll();
           },
-          onOpenProjectModal: (ent) => openProjectModal(ent, 'project')
+          onOpenProjectModal: (ent) => openProjectModal(ent, 'project'),
+          onOpenTaskDetail: openTaskDetail
         });
       } else {
-        renderParaStageView(canvas, activeView === 'project-detail' ? 'project' : activeView);
+        renderParaStageView(canvas, (activeView === 'project-detail' || activeView === 'task-detail') ? 'project' : activeView);
       }
       if (global.BrainMobileView && typeof global.BrainMobileView.isActive === 'function' && global.BrainMobileView.isActive()) {
         global.BrainMobileView.render();
@@ -7616,6 +7643,7 @@
         <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
+        <button type="button" class="sb-ctx-item" data-ctx-act="workspace" style="font-weight:700; color:#0284c7;">📊 할일 워크스페이스 · 간트</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
         <div class="sb-ctx-sep"></div>
@@ -7691,6 +7719,10 @@
         closeCardCtxMenu();
         openCardProps(doc);
       });
+      cardCtxMenuEl.querySelector('[data-ctx-act="workspace"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        openTaskDetail(doc.id, 'cards');
+      });
       cardCtxMenuEl.querySelector('[data-ctx-act="breakdown"]')?.addEventListener('click', () => {
         closeCardCtxMenu();
         if (global.BrainManagerAI?.openTaskBreakdown) {
@@ -7763,6 +7795,7 @@
         renderAll();
       },
       openProjectDetail,
+      openTaskDetail,
       openResourceDetail,
       openCardProps,
       openTaskCompletionModal(doc, projectId) {
@@ -7776,6 +7809,7 @@
     global.BrainParaDashboard.openCardProps = openCardProps;
     global.BrainParaDashboard.openProjectModal = openProjectModal;
     global.BrainParaDashboard.openProjectDetail = openProjectDetail;
+    global.BrainParaDashboard.openTaskDetail = openTaskDetail;
     global.BrainParaDashboard.renderAll = api.renderAll;
     global.BrainParaDashboard.renderUnifiedGantt = renderUnifiedGantt;
     global.BrainParaDashboard.getGoogleCalendar = getGoogleCalendar;

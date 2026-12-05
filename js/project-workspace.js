@@ -531,7 +531,9 @@
       isTodayCore = false,
       isUrgent = false,
       difficulty = 'medium',
-      parentDoc = null
+      parentDoc = null,
+      taskKind = 'general',
+      lifeGoalId = ''
     }) {
       const cleanTitle = String(title || '').trim();
       if (!cleanTitle) return null;
@@ -547,6 +549,13 @@
       const kindVal = roleVal === 'M'
         ? 'milestone'
         : (roleVal === 'R' ? 'deliverable' : (startDate || endDate ? 'event' : (roleVal === 'T' ? 'task' : 'note')));
+      const cleanTaskKind = String(taskKind || 'general').trim() || 'general';
+      const defaultSummary = (roleVal === 'T' && Store.renderTaskTypeTemplate)
+        ? Store.renderTaskTypeTemplate(cleanTaskKind, {
+          title: cleanTitle,
+          projectName: projectEntity?.name || String(parentDoc?.name || '').replace(/\.md$/i, '') || '미지정'
+        })
+        : `# ${cleanTitle}\n\n`;
 
       const wantCore = Boolean(isTodayCore);
       let finalCore = false;
@@ -567,6 +576,8 @@
         customTags: parsedTags,
         cardRole: roleVal,
         cardKind: kindVal,
+        taskKind: roleVal === 'T' ? cleanTaskKind : undefined,
+        lifeGoalId: String(lifeGoalId || '').trim(),
         resultSubtype: roleVal === 'R' ? 'output' : undefined,
         difficulty: roleVal === 'T' ? (['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium') : undefined,
         extractStage: roleVal === 'S' ? 1 : undefined,
@@ -579,7 +590,7 @@
         endDate: String(endDate || '').trim(),
         plannedEndDate: String(endDate || '').trim(),
         parentCardId: parentDoc ? parentDoc.id : '',
-        summary: `# ${cleanTitle}\n\n`,
+        summary: defaultSummary || `# ${cleanTitle}\n\n`,
         link: ''
       });
       folder.children.unshift(doc);
@@ -601,7 +612,7 @@
     }
 
     // ---- Project Detail Workspace Main Renderer ----
-    function renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal }) {
+    function renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal, onOpenTaskDetail }) {
       const proj = Store.findParaEntity(projectId);
       if (!proj) {
         onBack?.();
@@ -627,32 +638,32 @@
         <header class="sb-pd-header${missedTasks.length > 0 ? ' is-overdue-proj' : ''}">
           <div class="sb-pd-header-left">
             <div class="sb-flex-gap-xs">
-              <button type="button" class="sb-btn-subtle" id="sb-pd-back-btn">← 프로젝트 목록</button>
-              <span class="sb-lv-badge">Lv.${lv}</span>
-              ${parentProj ? `<button type="button" class="sb-btn-subtle" id="sb-pd-unnest-btn" title="상위 프로젝트(${esc(parentProj.name)})에서 분리">상위: ${esc(parentProj.name)} ✕</button>` : ''}
+              <button type="button" class="sb-btn-subtle" id="sb-pd-back-btn">← 목록으로</button>
+              <span class="sb-lv-badge">L${lv}</span>
+              ${parentProj ? `<button type="button" class="sb-btn-subtle" id="sb-pd-unnest-btn" title="상위(${esc(parentProj.name)})에서 분리">상위: ${esc(parentProj.name)} ✕</button>` : ''}
               ${lifeGoal ? `<span class="sb-goal-chip" style="--gcol:${esc(lifeGoal.color || '#4f46e5')}">🎯 ${esc(lifeGoal.title)}</span>` : ''}
             </div>
             <div class="sb-pd-title-row">
               <span class="sb-code-pill">${esc(code)}</span>
               <h1 class="sb-page-title">${esc(proj.name)}</h1>
-              <span class="sb-status-pill ${isHold ? 'is-hold' : 'is-active'}">${proj.archived ? '보관됨' : (isHold ? '보류' : '진행')}</span>
+              <span class="sb-status-pill ${isHold ? 'is-hold' : 'is-active'}">${proj.archived ? '보관됨' : (isHold ? '대기' : '진행')}</span>
               ${proj.dueDate ? `<span class="sb-dday-pill">마감 ${esc(proj.dueDate)}</span>` : ''}
               ${missedTasks.length > 0 ? `<span class="sb-overdue-badge">⚠️ 수행일 누락 ${missedTasks.length}건 → 대기 이동됨</span>` : ''}
             </div>
             <p class="sb-page-sub">
-              ${esc(proj.summary || '프로젝트 내부 구성(카드·다음행동·요구사항 5-Why·산출물·간트차트)을 한 곳에서 관리합니다.')}
+              ${esc(proj.summary || '하위 할일 · 업무 프로세스 · 다음행동 · 요구사항 · 간트차트 · 템플릿을 한 곳에서 관리합니다.')}
             </p>
           </div>
           <div class="sb-pd-header-actions">
-            <button type="button" class="sb-btn-subtle" id="sb-pd-breakdown-btn" style="color:#6366f1; font-weight:700;" title="AI비서와 함께 이 프로젝트를 시간 단위 할일·체크박스로 쪼개기">🧩 AI 업무 쪼개기</button>
-            <button type="button" class="sb-btn-subtle" id="sb-pd-qr-btn" title="이 프로젝트와 하위 카드를 자료구조 DB CSV로 내보내기">📄 CSV 내보내기</button>
+            <button type="button" class="sb-btn-subtle" id="sb-pd-breakdown-btn" style="color:#6366f1; font-weight:700;" title="AI비서와 함께 이 할일을 시간 단위 하위 할일·체크박스로 쪼개기">🧩 AI 업무 쪼개기</button>
+            <button type="button" class="sb-btn-subtle" id="sb-pd-qr-btn" title="이 항목과 하위 할일을 자료구조 DB CSV로 내보내기">📄 CSV 내보내기</button>
             <button type="button" class="sb-btn-subtle" id="sb-pd-edit-btn">속성 편집</button>
             ${!proj.archived ? `<button type="button" class="sb-btn-primary-sm" id="sb-pd-archive-btn">완료 검증 · 보관</button>` : ''}
           </div>
         </header>
 
         <div class="sb-pd-summary-strip">
-          <div class="sb-pd-mini-stat"><span>전체 카드</span><strong>${linkedDocs.length}</strong></div>
+          <div class="sb-pd-mini-stat"><span>전체 항목</span><strong>${linkedDocs.length}</strong></div>
           <div class="sb-pd-mini-stat"><span>다음 행동</span><strong>${naCount}건</strong></div>
           <div class="sb-pd-mini-stat"><span>할일 완료</span><strong>${doneTasks} / ${totalTasks}</strong></div>
           <div class="sb-pd-mini-stat ${missedTasks.length > 0 ? 'is-danger' : ''}"><span>수행일 누락</span><strong>${missedTasks.length}건</strong></div>
@@ -664,18 +675,18 @@
 
         <section class="sb-card sb-pd-main-card">
           <div class="sb-subtabs" id="sb-pd-tabs">
-            <button type="button" class="sb-subtab${detailTab === 'cards' ? ' active' : ''}" data-pd-tab="cards">구성 · 카드 트리 (${linkedDocs.length})</button>
+            <button type="button" class="sb-subtab${detailTab === 'cards' ? ' active' : ''}" data-pd-tab="cards">구성 · 할일 트리 (${linkedDocs.length})</button>
             <button type="button" class="sb-subtab${detailTab === 'process' ? ' active' : ''}" data-pd-tab="process">🔀 업무 프로세스</button>
             <button type="button" class="sb-subtab${detailTab === 'next-actions' ? ' active' : ''}" data-pd-tab="next-actions">다음 행동 (${naCount})</button>
             <button type="button" class="sb-subtab${detailTab === 'requirements' ? ' active' : ''}" data-pd-tab="requirements">요구사항 · 산출물 (${reqCount})</button>
             <button type="button" class="sb-subtab${detailTab === 'gantt' ? ' active' : ''}" data-pd-tab="gantt">간트차트 (${datedCount})</button>
-            <button type="button" class="sb-subtab${detailTab === 'templates' ? ' active' : ''}" data-pd-tab="templates">MD 템플릿</button>
+            <button type="button" class="sb-subtab${detailTab === 'templates' ? ' active' : ''}" data-pd-tab="templates">템플릿 · 종류</button>
           </div>
           <div id="sb-pd-tab-body"></div>
         </section>
       `;
 
-      const rerender = () => renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal });
+      const rerender = () => renderProjectDetailView(canvas, projectId, { onBack, onOpenProjectModal, onOpenTaskDetail });
       $('sb-pd-back-btn')?.addEventListener('click', () => onBack?.());
       $('sb-pd-breakdown-btn')?.addEventListener('click', () => {
         if (global.BrainManagerAI?.openTaskBreakdown) {
@@ -693,7 +704,7 @@
       $('sb-pd-unnest-btn')?.addEventListener('click', () => {
         Store.setProjectParent(proj.id, '');
         hooks.saveAndRender();
-        hooks.showToast(`"${proj.name}" 상하관계가 해제되어 Lv.1이 되었습니다.`);
+        hooks.showToast(`"${proj.name}" 상하관계가 해제되어 최상위(L1)가 되었습니다.`);
         rerender();
       });
       $('sb-pd-archive-btn')?.addEventListener('click', () => {
@@ -709,7 +720,7 @@
 
       const body = $('sb-pd-tab-body');
       if (detailTab === 'cards') {
-        renderProjectCardsTab(body, proj, linkedDocs, rerender, { canvas, onBack, onOpenProjectModal });
+        renderProjectCardsTab(body, proj, linkedDocs, rerender, { canvas, onBack, onOpenProjectModal, onOpenTaskDetail });
       } else if (detailTab === 'process') {
         renderProjectProcessTab(body, proj, linkedDocs, rerender, { onBack, onOpenProjectModal, canvas });
       } else if (detailTab === 'next-actions') {
@@ -1321,9 +1332,13 @@
         const visibleTags = cardViewOpts.tags ? tags.slice(0, 5) : [];
         const hasSubMeta = visibleTags.length > 0 || linkedReqs.length > 0 || linkedRefs.length > 0;
 
+        const lvClass = `is-lv-${Math.min(4, depth + 1)}`;
+        const taskTypeObj = (role === 'T' && doc.taskKind && doc.taskKind !== 'general' && Store.getTaskTypeById)
+          ? Store.getTaskTypeById(doc.taskKind)
+          : null;
         let html = `
-          <div class="sb-tree-card-block${depth > 0 ? ' is-sub-block' : ''}" style="margin-left:${Math.min(depth, 4) * 24}px">
-            <div class="sb-tree-card-row${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}">
+          <div class="sb-tree-card-block ${lvClass}${depth > 0 ? ' is-sub-block' : ''}" style="margin-left:${Math.min(depth, 4) * 20}px">
+            <div class="sb-tree-card-row ${lvClass}${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}">
               <div class="sb-tc-main">
                 ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                 ${hasKids
@@ -1333,10 +1348,11 @@
                   ? `<button type="button" class="sb-checkbox-box${doc.completed ? ' is-checked' : ''}" data-act="complete" title="${doc.completed ? '완료 취소' : '완료 처리'}">${doc.completed ? svg('check', 11) : ''}</button>`
                   : `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`}
                 <button type="button" class="sb-role-pill ${rMeta.cls}" data-act="cycle-role" title="${esc(rMeta.title)}">${rMeta.label}</button>
-                ${doc.isProjectNotice ? `<span class="sb-tc-flag-ico is-notice" title="프로젝트 상단 공지">📢</span>` : ''}
+                ${doc.isProjectNotice ? `<span class="sb-tc-flag-ico is-notice" title="상단 공지">📢</span>` : ''}
                 ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-tc-flag-ico is-urgent" title="긴급">🔥</span>` : ''}
                 ${cardViewOpts.flags && doc.isTodayCore ? `<span class="sb-tc-flag-ico is-core" title="오늘의 핵심">★</span>` : ''}
                 <button type="button" class="sb-tc-title" data-act="open">${esc(cleanTitle)}</button>
+                ${taskTypeObj ? `<span class="sb-task-kind-pill" title="할일 종류: ${esc(taskTypeObj.name)}">${esc(taskTypeObj.icon || '🏷️')} ${esc(taskTypeObj.name)}</span>` : ''}
               </div>
               <div class="sb-tc-right">
                 ${nextProcHtml}
@@ -1347,20 +1363,21 @@
                 ${periodHtml}
                 ${difficultySel}
                 ${subtypeSel}
-                ${hCode ? `<span class="sb-tc-code-quiet" title="계층 카드 번호">${esc(hCode)}</span>` : ''}
+                ${hCode ? `<span class="sb-tc-code-quiet" title="계층 번호">${esc(hCode)}</span>` : ''}
                 <div class="sb-tc-actions sb-tc-actions-compact">
-                  <button type="button" class="sb-mini-icon-act${doc.isImportant ? ' is-star-on' : ' is-hover-subtle'}" data-act="toggle-important" title="${doc.isImportant ? '중요업무 해제' : '프로젝트 중요업무로 강조'}">${doc.isImportant ? '★' : '☆'}</button>
+                  <button type="button" class="sb-mini-icon-act${doc.isImportant ? ' is-star-on' : ' is-hover-subtle'}" data-act="toggle-important" title="${doc.isImportant ? '중요업무 해제' : '중요업무로 강조'}">${doc.isImportant ? '★' : '☆'}</button>
                   <div class="sb-card-menu-wrap">
-                    <button type="button" class="sb-mini-ghost sb-card-menu-trigger${isMenuOpen ? ' active' : ''}" data-act="toggle-menu" title="카드 옵션 열기">⋯</button>
+                    <button type="button" class="sb-mini-ghost sb-card-menu-trigger${isMenuOpen ? ' active' : ''}" data-act="toggle-menu" title="할일 옵션 열기">⋯</button>
                     ${isMenuOpen ? `
                       <div class="sb-card-action-pop" data-menu-pop="${esc(doc.id)}">
+                        <button type="button" class="sb-cap-item is-accent" data-act="open-workspace">📊 워크스페이스 · 간트 열기</button>
                         <button type="button" class="sb-cap-item${doc.isImportant ? ' is-on' : ''}" data-act="toggle-important">${doc.isImportant ? '⭐ 중요업무 해제' : '⭐ 중요업무 지정'}</button>
-                        <button type="button" class="sb-cap-item${doc.isProjectNotice ? ' is-on' : ''}" data-act="toggle-notice">${doc.isProjectNotice ? '📢 공지 해제' : '📢 프로젝트 공지 고정'}</button>
+                        <button type="button" class="sb-cap-item${doc.isProjectNotice ? ' is-on' : ''}" data-act="toggle-notice">${doc.isProjectNotice ? '📢 공지 해제' : '📢 상단 공지 고정'}</button>
                         <button type="button" class="sb-cap-item${doc.isTodayCore ? ' is-on' : ''}" data-act="toggle-core">${doc.isTodayCore ? '★ 핵심 해제' : '☆ 핵심 지정'}</button>
                         <button type="button" class="sb-cap-item${doc.isUrgent ? ' is-on' : ''}" data-act="toggle-urgent">${doc.isUrgent ? '🔥 긴급 해제' : '🔥 긴급 지정'}</button>
-                        <button type="button" class="sb-cap-item" data-act="add-sub">＋ 하위 추가</button>
+                        <button type="button" class="sb-cap-item" data-act="add-sub">＋ 하위 할일 추가</button>
                         <button type="button" class="sb-cap-item" data-act="edit-tags"># 태그 편집</button>
-                        <button type="button" class="sb-cap-item" data-act="open">⚙️ 속성 · 참조 · 요구사항</button>
+                        <button type="button" class="sb-cap-item" data-act="open">⚙️ 속성 · 템플릿 · 목표</button>
                         ${canComplete && !doc.completed ? `<button type="button" class="sb-cap-item is-accent" data-act="complete">✓ 완료 처리</button>` : ''}
                         <div class="sb-cap-sep"></div>
                         <button type="button" class="sb-cap-item is-danger" data-act="delete">🗑️ 삭제</button>
@@ -1382,9 +1399,9 @@
 
         if (inlineSubParentId === doc.id) {
           html += `
-            <form class="sb-inline-sub-form" data-sub-parent="${esc(doc.id)}" style="margin-left:${(Math.min(depth, 4) + 1) * 24}px">
+            <form class="sb-inline-sub-form" data-sub-parent="${esc(doc.id)}" style="margin-left:${(Math.min(depth, 4) + 1) * 20}px">
               <span class="sb-sub-arrow">↳</span>
-              <input type="text" class="sb-field-input sb-sub-title-inp" placeholder="제목" required>
+              <input type="text" class="sb-field-input sb-sub-title-inp" placeholder="하위 할일 제목" required>
               <select class="sb-field-select sb-sub-role-sel">
                 <option value="T">할일</option>
                 <option value="S">자료</option>
@@ -1412,9 +1429,10 @@
         .filter((x) => x.project.id !== proj.id && !linkedIdSet.has(x.doc.id))
         .slice(0, 4);
 
-      const showSubProjectsInList = (cardRoleFilter === 'all' || cardRoleFilter === 'P' || cardRoleFilter === 'open' || cardRoleFilter === 'done');
+      const showSubProjectsInList = (cardRoleFilter === 'all' || cardRoleFilter === 'T' || cardRoleFilter === 'open' || cardRoleFilter === 'done');
       const filteredChildProjs = showSubProjectsInList
         ? childProjs.filter((cp) => {
+          if (hideCompletedCards && (cp.status === 'completed' || cp.archived)) return false;
           if (cardRoleFilter === 'open') return cp.status !== 'completed' && !cp.archived;
           if (cardRoleFilter === 'done') return cp.status === 'completed' || cp.archived;
           return true;
@@ -1432,38 +1450,41 @@
           .filter((p) => p && p.parentProjectId === cp.id && !p.archived);
         const hasExpandable = grandChildProjs.length > 0 || cpDocs.length > 0;
         const isSubExp = expandedSubProjIds.has(cp.id);
-        const marginLeftPx = subDepth === 0 ? 0 : (18 + (subDepth - 1) * 26);
+        const marginLeftPx = subDepth * 20;
         const nextSubProj = cp.nextProjectId ? Store.findParaEntity?.(cp.nextProjectId) : null;
         const cpDocsVisible = hideCompletedCards ? cpDocs.filter((d) => !d.completed) : cpDocs;
+        const subLvClass = `is-lv-${Math.min(4, subDepth + 1)}`;
 
         let out = `
-          <div class="sb-pd-node-row sb-pd-subproj-row is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="margin-left:${marginLeftPx}px;">
+          <div class="sb-pd-node-row sb-pd-subproj-row ${subLvClass} is-subproj-role-row" data-open-subproj="${esc(cp.id)}" style="margin-left:${marginLeftPx}px;">
             <div class="sb-pd-subproj-left">
+              ${subDepth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
               ${hasExpandable
-                ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 항목 접기' : '하위 프로젝트·카드 펼치기'}">${isSubExp ? '−' : '+'}</button>`
+                ? `<button type="button" class="sb-tree-toggle" data-toggle-subproj="${esc(cp.id)}" title="${isSubExp ? '하위 할일 접기' : '하위 할일 펼치기'}">${isSubExp ? '−' : '+'}</button>`
                 : `<span class="sb-tree-toggle-spacer"></span>`}
-              <span class="sb-pd-subproj-badge">프로젝트</span>
+              <span class="sb-role-pill is-role-t">할일</span>
               <strong class="sb-pd-subproj-title">${esc(cp.name)}</strong>
               <span class="sb-tc-code-quiet">${esc(Store.getParaCode(cp))}</span>
-              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 프로젝트: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 12))}</span>` : ''}
+              ${nextSubProj ? `<span class="sb-next-proc-pill" title="다음 연결 할일: ${esc(nextSubProj.name)}">→ ${esc(nextSubProj.name.slice(0, 12))}</span>` : ''}
             </div>
             <div class="sb-pd-subproj-right">
-              <span class="sb-pd-subproj-stat">할일 ${cpDone}/${cpTasks.length} · 총 ${cpDocs.length}</span>
+              <span class="sb-pd-subproj-stat">하위 ${cpDone}/${cpTasks.length} · 총 ${cpDocs.length}</span>
               <div class="sb-prog-track sb-pd-subproj-track"><div class="sb-prog-fill" style="width:${cpProg}%"></div></div>
               <span class="sb-prog-pct">${cpProg}%</span>
-              <button type="button" class="sb-icon-btn-xs sb-proj-hover-act" data-unnest-subproj="${esc(cp.id)}" title="상위 프로젝트에서 분리(Lv.1 독립)">✕</button>
+              <button type="button" class="sb-icon-btn-xs sb-proj-hover-act" data-unnest-subproj="${esc(cp.id)}" title="상위에서 분리(최상위 독립)">✕</button>
             </div>
           </div>
         `;
         if (isSubExp) {
           out += grandChildProjs.map((gp) => renderSubProjRecursive(gp, subDepth + 1, nextSeen)).join('');
           if (cpDocsVisible.length > 0) {
-            const subCardIndent = 26 + subDepth * 26;
+            const subCardIndent = 20 + subDepth * 20;
+            const childLvClass = `is-lv-${Math.min(4, subDepth + 2)}`;
             out += sortProjectCardsSmart(cpDocsVisible).map((sd) => {
               const sRole = Store.getCardRole(sd);
               const sTitle = String(sd.name || '').replace(/\.md$/i, '');
               return `
-                <div class="sb-subproj-inline-card${sd.completed ? ' is-done' : ''}" data-open-subdoc="${esc(sd.id)}" style="margin-left:${subCardIndent}px;">
+                <div class="sb-subproj-inline-card ${childLvClass}${sd.completed ? ' is-done' : ''}" data-open-subdoc="${esc(sd.id)}" style="margin-left:${subCardIndent}px;">
                   <span class="sb-sub-arrow">↳</span>
                   <span class="sb-role-pill-xs is-role-${sRole.toLowerCase()}">${sRole}</span>
                   <span class="sb-subproj-inline-title">${esc(sTitle)}</span>
@@ -1476,6 +1497,7 @@
         return out;
       };
       const subProjRowsHtml = filteredChildProjs.map((cp) => renderSubProjRecursive(cp, 0)).join('');
+      const taskTypesList = Store.getTaskTypes ? Store.getTaskTypes() : [];
 
       container.innerHTML = `
         <div class="sb-pd-filter-bar sb-pd-filter-bar-split">
@@ -1483,7 +1505,6 @@
             ${[
               { k: 'all', lbl: '전체' },
               { k: 'T', lbl: '할일' },
-              { k: 'P', lbl: `하위 프로젝트 (${childProjs.length})` },
               { k: 'S', lbl: '자료' },
               { k: 'R', lbl: '산출물' },
               { k: 'M', lbl: '마일스톤' },
@@ -1498,7 +1519,7 @@
               <input type="checkbox" id="sb-pw-hide-done"${hideCompletedCards ? ' checked' : ''}>
               <span>완료 숨기기</span>
             </label>
-            <button type="button" class="sb-mini-ghost${showViewOptsMenu ? ' active' : ''}" id="sb-pd-view-opts-btn" title="카드 옆 항목 보기/숨기기 설정">표시 옵션 ▾</button>
+            <button type="button" class="sb-mini-ghost${showViewOptsMenu ? ' active' : ''}" id="sb-pd-view-opts-btn" title="항목 옆 표시 옵션 설정">표시 옵션 ▾</button>
             ${showViewOptsMenu ? `
               <div class="sb-view-opts-pop" id="sb-pd-view-opts-pop">
                 ${[
@@ -1538,7 +1559,7 @@
         ` : ''}
 
         <div class="sb-pd-tree-list">
-          ${subProjRowsHtml ? `<div class="sb-proj-grp-divider is-subproj"><span class="sb-grp-dot"></span><span>하위 프로젝트</span><span class="sb-grp-cnt">${filteredChildProjs.length}</span></div>${subProjRowsHtml}` : ''}
+          ${subProjRowsHtml}
           ${(() => {
             if (visibleRoots.length === 0) {
               return !subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '';
@@ -1578,15 +1599,17 @@
 
         <!-- Bottom Quick Add Form -->
         <form class="sb-pd-add-event-box" id="sb-pd-add-card-form">
-          <div class="sb-pd-add-head">＋ 프로젝트 세부 추가</div>
-          <div class="sb-pd-add-grid">
-            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 프로젝트 추가 지정 가능)" required>
-            <select id="sb-pd-new-role" class="sb-field-select">
+          <div class="sb-pd-add-head">＋ 하위 할일 · 항목 추가</div>
+          <div class="sb-pd-add-grid sb-pd-add-grid-4">
+            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 항목 추가 지정 가능)" required>
+            <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
               <option value="T">할일</option>
-              <option value="P">🚀 프로젝트</option>
               <option value="S">자료</option>
               <option value="R">산출물</option>
               <option value="M">마일스톤</option>
+            </select>
+            <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
+              ${taskTypesList.map((t) => `<option value="${esc(t.id)}">${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
             </select>
             <input type="text" id="sb-pd-new-tags" class="sb-field-input" placeholder="태그">
           </div>
@@ -1737,6 +1760,12 @@
             hooks.saveAndRender();
             rerender();
           });
+        });
+
+        row.querySelector('[data-act="open-workspace"]')?.addEventListener('click', () => {
+          openActionMenuDocId = null;
+          if (typeof ctx.onOpenTaskDetail === 'function') ctx.onOpenTaskDetail(doc.id, 'cards');
+          else global.BrainParaDashboard?.openTaskDetail?.(doc.id, 'cards');
         });
 
         row.querySelectorAll('[data-act="open"]').forEach((b) => {
@@ -1911,6 +1940,7 @@
           : { cleanText: rawTitle, matchedProjects: [] };
         const title = mentionRes.cleanText || rawTitle;
         const role = $('sb-pd-new-role')?.value || 'T';
+        const taskKind = $('sb-pd-new-kind')?.value || 'general';
         const tagsRaw = $('sb-pd-new-tags')?.value || '';
         const isSameDay = Boolean($('sb-pd-new-sameday')?.checked);
         const today = getTodayYmd();
@@ -1923,19 +1953,7 @@
           hooks.showToast('종료일은 시작일 이후여야 합니다.');
           return;
         }
-        if (role === 'P') {
-          Store.declareParaEntity({
-            paraType: 'project',
-            name: title.trim(),
-            parentProjectId: proj.id,
-            dueDate: endDate || ''
-          });
-          hooks.saveAndRender();
-          hooks.showToast(`🚀 하위 프로젝트 "${title.trim()}"이 추가되었습니다.`);
-          rerender();
-          return;
-        }
-        const createdDoc = createProjectCard(proj, { title, role, tagsRaw, startDate, endDate, isTodayCore, isUrgent });
+        const createdDoc = createProjectCard(proj, { title, role, taskKind, tagsRaw, startDate, endDate, isTodayCore, isUrgent });
         if (createdDoc && mentionRes.matchedProjects.length > 0) {
           mentionRes.matchedProjects.forEach((mp) => {
             if (mp && mp.id !== proj.id) {
@@ -2261,6 +2279,101 @@
       });
     }
 
+    // ---- Reusable Task Types (할일 종류 & 기본 MD 템플릿) Manager ----
+    function renderTaskTypesManagerSection(host, onChanged) {
+      if (!host || !Store.getTaskTypes) return;
+      const types = Store.getTaskTypes();
+      let editingId = '';
+      const draw = () => {
+        const curTypes = Store.getTaskTypes();
+        const editObj = editingId ? curTypes.find((t) => t.id === editingId) : null;
+        host.innerHTML = `
+          <div class="sb-ttm-box">
+            <div class="sb-ttm-head">
+              <div>
+                <strong>🏷️ 할일 종류별 기본 템플릿 관리</strong>
+                <span class="sb-muted-sm">할일 생성·편집 시 종류를 선택하면 연결된 기본 MD 템플릿이 자동 적용됩니다.</span>
+              </div>
+              <button type="button" class="sb-btn-subtle" data-ttm-new="1">＋ 새 할일 종류</button>
+            </div>
+            <div class="sb-ttm-grid">
+              ${curTypes.map((t) => `
+                <div class="sb-ttm-card${editingId === t.id ? ' is-editing' : ''}" data-ttm-id="${esc(t.id)}">
+                  <div class="sb-ttm-card-top">
+                    <span><b>${esc(t.icon || '🏷️')} ${esc(t.name)}</b>${t.isBuiltIn ? '' : ' <em class="sb-ttm-custom">커스텀</em>'}</span>
+                    <div class="sb-ttm-acts">
+                      <button type="button" class="sb-mini-ghost" data-ttm-edit="${esc(t.id)}">편집</button>
+                      ${(!t.isBuiltIn || t.isCustomized) ? `<button type="button" class="sb-icon-btn-xs" data-ttm-del="${esc(t.id)}" title="${t.isBuiltIn ? '기본값으로 복원' : '삭제'}">${t.isBuiltIn ? '↺' : '✕'}</button>` : ''}
+                    </div>
+                  </div>
+                  <pre class="sb-tpl-preview">${esc(String(t.template || '').slice(0, 150))}</pre>
+                </div>
+              `).join('')}
+            </div>
+            ${(editingId === '__NEW__' || editObj) ? `
+              <form class="sb-ttm-editor" id="sb-ttm-form">
+                <div class="sb-pd-add-head">${editObj ? `✏️ "${esc(editObj.name)}" 템플릿 수정` : '＋ 새 할일 종류 · 기본 템플릿 추가'}</div>
+                <div class="sb-ttm-form-row">
+                  <input type="text" id="sb-ttm-icon" class="sb-field-input" style="width:64px; text-align:center;" value="${esc(editObj?.icon || '🏷️')}" placeholder="아이콘">
+                  <input type="text" id="sb-ttm-name" class="sb-field-input" style="flex:1;" value="${esc(editObj?.name || '')}" placeholder="종류 이름 (예: 고객 대응, 디자인 시안)" required>
+                </div>
+                <textarea id="sb-ttm-tpl" rows="6" class="sb-field-textarea" placeholder="# {{제목}}&#10;&#10;- 작성일: {{날짜}}&#10;- 상위: {{프로젝트}}&#10;&#10;## 체크리스트&#10;- [ ] " required>${esc(editObj?.template || '# {{제목}}\n\n- **일자**: {{날짜}}\n- **상위**: {{프로젝트}}\n\n## 핵심 목표\n- \n\n## 실행 체크리스트\n- [ ] \n')}</textarea>
+                <div class="sb-qm-foot">
+                  <span class="sb-muted-sm">사용 가능 변수: <code>{{제목}}</code> <code>{{날짜}}</code> <code>{{프로젝트}}</code></span>
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" class="sb-btn-subtle" id="sb-ttm-cancel">취소</button>
+                    <button type="submit" class="sb-btn-primary-sm">💾 저장</button>
+                  </div>
+                </div>
+              </form>
+            ` : ''}
+          </div>
+        `;
+        host.querySelector('[data-ttm-new]')?.addEventListener('click', () => {
+          editingId = '__NEW__';
+          draw();
+        });
+        host.querySelectorAll('[data-ttm-edit]').forEach((b) => {
+          b.addEventListener('click', () => {
+            editingId = b.dataset.ttmEdit || '';
+            draw();
+          });
+        });
+        host.querySelectorAll('[data-ttm-del]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const id = b.dataset.ttmDel;
+            Store.deleteTaskType(id);
+            if (editingId === id) editingId = '';
+            hooks.showToast('할일 종류 설정이 갱신되었습니다.');
+            draw();
+            onChanged?.();
+          });
+        });
+        host.querySelector('#sb-ttm-cancel')?.addEventListener('click', () => {
+          editingId = '';
+          draw();
+        });
+        host.querySelector('#sb-ttm-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const icon = host.querySelector('#sb-ttm-icon')?.value || '🏷️';
+          const name = host.querySelector('#sb-ttm-name')?.value || '';
+          const template = host.querySelector('#sb-ttm-tpl')?.value || '';
+          if (!name.trim()) return;
+          Store.saveTaskType({
+            id: editObj ? editObj.id : '',
+            name,
+            icon,
+            template
+          });
+          editingId = '';
+          hooks.showToast(`🏷️ "${name.trim()}" 기본 템플릿이 저장되었습니다.`);
+          draw();
+          onChanged?.();
+        });
+      };
+      draw();
+    }
+
     // ---- Tab 4: Global & Project MD Template Manager ----
     function renderProjectTemplatesTab(container, proj, rerender) {
       const globals = Store.getGlobalTemplates();
@@ -2268,7 +2381,7 @@
 
       const renderTplList = (list, scope) => {
         if (list.length === 0) {
-          return `<div class="sb-empty-line"><span>등록된 ${scope === 'project' ? '프로젝트 전용' : '글로벌'} 템플릿이 없습니다.</span></div>`;
+          return `<div class="sb-empty-line"><span>등록된 ${scope === 'project' ? '전용' : '글로벌'} 템플릿이 없습니다.</span></div>`;
         }
         return list.map((t) => `
           <div class="sb-tpl-card" data-tpl-scope="${scope}" data-tpl-id="${esc(t.id)}">
@@ -2282,16 +2395,18 @@
       };
 
       container.innerHTML = `
-        <form class="sb-tpl-form" id="sb-add-tpl-form">
+        <div id="sb-pd-task-types-host"></div>
+
+        <form class="sb-tpl-form" id="sb-add-tpl-form" style="margin-top:16px;">
           <div class="sb-pd-add-head">＋ 새 외부처리 MD 템플릿 추가 (변수: <code>{{제목}}</code>, <code>{{날짜}}</code>, <code>{{프로젝트}}</code>)</div>
           <div class="sb-risk-form-grid">
             <input type="text" id="sb-tpl-name" class="sb-field-input" placeholder="템플릿 이름 (예: 주간 고객사 메일 회신 양식)" required>
             <select id="sb-tpl-scope" class="sb-field-select">
-              <option value="project">이 프로젝트 전용 (${esc(proj.name)})</option>
-              <option value="global">글로벌 템플릿 (모든 프로젝트 공용)</option>
+              <option value="project">이 항목 전용 (${esc(proj.name)})</option>
+              <option value="global">글로벌 템플릿 (모든 할일 공용)</option>
             </select>
           </div>
-          <textarea id="sb-tpl-content" rows="5" class="sb-field-textarea" placeholder="# {{제목}}&#10;&#10;- 날짜: {{날짜}}&#10;- 프로젝트: {{프로젝트}}&#10;&#10;## 처리 내용&#10;- " required></textarea>
+          <textarea id="sb-tpl-content" rows="5" class="sb-field-textarea" placeholder="# {{제목}}&#10;&#10;- 날짜: {{날짜}}&#10;- 상위: {{프로젝트}}&#10;&#10;## 처리 내용&#10;- " required></textarea>
           <div class="sb-qm-foot">
             <span class="sb-page-sub" style="margin:0;">할일 완료 시 [외부처리] 메모장에서 바로 선택해 사용할 수 있습니다.</span>
             <button type="submit" class="sb-btn-primary-sm">＋ 템플릿 저장</button>
@@ -2300,7 +2415,7 @@
 
         <div class="sb-tpl-columns">
           <div>
-            <h3 class="sb-tpl-col-title">프로젝트 전용 템플릿 (${projTpls.length})</h3>
+            <h3 class="sb-tpl-col-title">전용 템플릿 (${projTpls.length})</h3>
             ${renderTplList(projTpls, 'project')}
           </div>
           <div>
@@ -2309,6 +2424,8 @@
           </div>
         </div>
       `;
+
+      renderTaskTypesManagerSection($('sb-pd-task-types-host'), () => {});
 
       $('sb-add-tpl-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -2930,8 +3047,434 @@
       modal.style.display = 'flex';
     }
 
+    // ---- Unified Task Detail Workspace (Any Task Card gets Sub-Tasks, Gantt Chart, Templates/Kind, Life Goal, AI Scope) ----
+    function renderTaskDetailView(canvas, docId, { onBack, onOpenTaskDetail, onOpenProjectDetail } = {}) {
+      const doc = Store.findNodeAndParent(docId)?.node;
+      if (!doc) {
+        onBack?.();
+        return;
+      }
+      const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+      const role = Store.getCardRole(doc);
+      const rMeta = getRoleMeta(role);
+      const parentCard = doc.parentCardId ? Store.findNodeAndParent(doc.parentCardId)?.node : null;
+      const rels = Store.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+      const linkedProj = (rels.projects || []).map((x) => x?.node).find((p) => p && p.type === 'para-entity') || null;
+      const allDesc = Store.getAllDescendantCards ? Store.getAllDescendantCards(doc.id, hooks.isItemVisible) : [];
+      const allTreeItems = [doc, ...allDesc];
+      const totalSubTasks = allDesc.filter((d) => Store.getCardRole(d) === 'T').length;
+      const doneSubTasks = allDesc.filter((d) => Store.getCardRole(d) === 'T' && d.completed).length;
+      const progressPct = totalSubTasks > 0 ? Math.round((doneSubTasks / totalSubTasks) * 100) : (doc.completed ? 100 : 0);
+      const datedItems = allTreeItems.filter((d) => d.startDate || d.endDate);
+      const lifeGoals = (Store.state.lifeGoals || []).filter((g) => g && g.title);
+      const effGoal = Store.getEffectiveDocLifeGoal ? Store.getEffectiveDocLifeGoal(doc) : { goal: null, inherited: false };
+      const taskTypes = Store.getTaskTypes ? Store.getTaskTypes() : [];
+      const curTaskKind = doc.taskKind || 'general';
+      const curAiVis = ['open', 'title-only', 'hidden'].includes(doc.aiVisibility) ? doc.aiVisibility : 'open';
+      const effAiVis = Store.getEffectiveDocAiVisibility ? Store.getEffectiveDocAiVisibility(doc) : { visibility: curAiVis, reason: '' };
+      if (!['cards', 'gantt', 'templates'].includes(detailTab)) detailTab = 'cards';
+
+      const rerender = () => renderTaskDetailView(canvas, docId, { onBack, onOpenTaskDetail, onOpenProjectDetail });
+
+      canvas.innerHTML = `
+        <header class="sb-pd-header">
+          <div class="sb-pd-header-left">
+            <div class="sb-flex-gap-xs">
+              <button type="button" class="sb-btn-subtle" id="sb-td-back-btn">← 목록으로</button>
+              ${parentCard ? `<button type="button" class="sb-btn-subtle" id="sb-td-parent-card-btn">⤴ 상위 할일: ${esc(String(parentCard.name || '').replace(/\.md$/i, ''))}</button>` : ''}
+              ${(!parentCard && linkedProj) ? `<button type="button" class="sb-btn-subtle" id="sb-td-parent-proj-btn">⤴ 상위: ${esc(linkedProj.name)}</button>` : ''}
+              ${effGoal.goal ? `<span class="sb-goal-chip" style="--gcol:${esc(effGoal.goal.color || '#4f46e5')}">🎯 ${esc(effGoal.goal.title)}${effGoal.inherited ? ' (상속)' : ''}</span>` : ''}
+            </div>
+            <div class="sb-pd-title-row">
+              <span class="sb-role-pill ${rMeta.cls}">${rMeta.label}</span>
+              <h1 class="sb-page-title">${esc(cleanTitle)}</h1>
+              <span class="sb-status-pill ${doc.completed ? 'is-done' : 'is-active'}">${doc.completed ? '완료' : '진행'}</span>
+              ${(doc.startDate || doc.endDate) ? `<span class="sb-dday-pill">${esc(doc.startDate || '?')} ~ ${esc(doc.endDate || '?')}</span>` : ''}
+            </div>
+            <div class="sb-td-unified-bar">
+              <label class="sb-td-inline-field">
+                <span>🎯 인생 주요목표</span>
+                <select id="sb-td-life-goal" class="sb-field-select">
+                  <option value="">${effGoal.inherited && effGoal.goal ? `상속 (${esc(effGoal.goal.title)})` : '연결 안 함'}</option>
+                  ${lifeGoals.map((g, i) => `<option value="${esc(g.id)}"${doc.lifeGoalId === g.id ? ' selected' : ''}>목표 ${i + 1}: ${esc(g.title)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="sb-td-inline-field">
+                <span>🏷️ 할일 종류</span>
+                <select id="sb-td-task-kind" class="sb-field-select">
+                  ${taskTypes.map((t) => `<option value="${esc(t.id)}"${curTaskKind === t.id ? ' selected' : ''}>${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
+                </select>
+              </label>
+              <button type="button" class="sb-btn-subtle" id="sb-td-apply-tpl-btn" title="선택한 할일 종류의 기본 MD 템플릿을 본문에 적용">📝 기본 템플릿 적용</button>
+              <label class="sb-td-inline-field" title="${esc(effAiVis.reason || 'AI 공개 범위')}">
+                <span>🛡️ AI 공개</span>
+                <select id="sb-td-ai-vis" class="sb-field-select">
+                  <option value="open"${curAiVis === 'open' ? ' selected' : ''}>🌐 전문 (open)</option>
+                  <option value="title-only"${curAiVis === 'title-only' ? ' selected' : ''}>🏷️ 제목만</option>
+                  <option value="hidden"${curAiVis === 'hidden' ? ' selected' : ''}>🔒 차단</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="sb-pd-header-actions">
+            <button type="button" class="sb-btn-subtle" id="sb-td-breakdown-btn" style="color:#6366f1; font-weight:700;">🧩 AI 업무 쪼개기</button>
+            <button type="button" class="sb-btn-subtle" id="sb-td-props-btn">⚙️ 상세 속성</button>
+            <button type="button" class="sb-btn-primary-sm" id="sb-td-toggle-done-btn">${doc.completed ? '↩️ 완료 해제' : '✓ 완료 처리'}</button>
+          </div>
+        </header>
+
+        <div class="sb-pd-summary-strip">
+          <div class="sb-pd-mini-stat"><span>하위 할일</span><strong>${allDesc.length}건</strong></div>
+          <div class="sb-pd-mini-stat"><span>완료 / 전체</span><strong>${doneSubTasks} / ${totalSubTasks}</strong></div>
+          <div class="sb-pd-mini-stat"><span>일정 배정</span><strong>${datedItems.length}건</strong></div>
+          <div class="sb-pd-mini-stat"><span>마감일</span><strong>${esc(doc.endDate || '미지정')}</strong></div>
+          <div class="sb-pd-mini-stat sb-pd-prog-stat">
+            <span>진행도 ${progressPct}%</span>
+            <div class="sb-prog-track"><div class="sb-prog-fill" style="width:${progressPct}%"></div></div>
+          </div>
+        </div>
+
+        <section class="sb-card sb-pd-main-card">
+          <div class="sb-subtabs" id="sb-td-tabs">
+            <button type="button" class="sb-subtab${detailTab === 'cards' ? ' active' : ''}" data-td-tab="cards">구성 · 하위 할일 트리 (${allDesc.length})</button>
+            <button type="button" class="sb-subtab${detailTab === 'gantt' ? ' active' : ''}" data-td-tab="gantt">📊 간트차트 (${datedItems.length})</button>
+            <button type="button" class="sb-subtab${detailTab === 'templates' ? ' active' : ''}" data-td-tab="templates">📝 본문 · 템플릿 · 종류</button>
+          </div>
+          <div id="sb-td-tab-body"></div>
+        </section>
+      `;
+
+      $('sb-td-back-btn')?.addEventListener('click', () => onBack?.());
+      $('sb-td-parent-card-btn')?.addEventListener('click', () => parentCard && onOpenTaskDetail?.(parentCard.id, 'cards'));
+      $('sb-td-parent-proj-btn')?.addEventListener('click', () => linkedProj && onOpenProjectDetail?.(linkedProj.id, 'cards'));
+      $('sb-td-life-goal')?.addEventListener('change', (e) => {
+        doc.lifeGoalId = String(e.target.value || '').trim();
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        hooks.showToast('🎯 인생 주요목표 연결이 저장되었습니다.');
+        rerender();
+      });
+      $('sb-td-task-kind')?.addEventListener('change', (e) => {
+        const nextKind = e.target.value || 'general';
+        doc.taskKind = nextKind;
+        if (Store.isDocSummaryEmptyOrDefault?.(doc) && Store.renderTaskTypeTemplate) {
+          doc.summary = Store.renderTaskTypeTemplate(nextKind, {
+            title: cleanTitle,
+            projectName: linkedProj?.name || String(parentCard?.name || '').replace(/\.md$/i, '') || '미지정'
+          });
+          hooks.showToast('🏷️ 할일 종류 변경 및 기본 템플릿이 본문에 자동 채워졌습니다.');
+        } else {
+          hooks.showToast('🏷️ 할일 종류가 변경되었습니다. (기본 템플릿 적용 버튼으로 본문에 삽입 가능)');
+        }
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        rerender();
+      });
+      $('sb-td-apply-tpl-btn')?.addEventListener('click', () => {
+        if (!Store.renderTaskTypeTemplate) return;
+        const tplText = Store.renderTaskTypeTemplate(doc.taskKind || 'general', {
+          title: cleanTitle,
+          projectName: linkedProj?.name || String(parentCard?.name || '').replace(/\.md$/i, '') || '미지정'
+        });
+        if (Store.isDocSummaryEmptyOrDefault?.(doc)) {
+          doc.summary = tplText;
+        } else {
+          doc.summary = `${String(doc.summary || '').trimEnd()}\n\n---\n\n${tplText}`;
+        }
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        hooks.showToast('📝 기본 템플릿이 본문에 적용되었습니다.');
+        detailTab = 'templates';
+        rerender();
+      });
+      $('sb-td-ai-vis')?.addEventListener('change', (e) => {
+        doc.aiVisibility = e.target.value || 'open';
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        hooks.showToast('🛡️ AI 공개범위가 저장되었습니다.');
+        rerender();
+      });
+      $('sb-td-breakdown-btn')?.addEventListener('click', () => {
+        if (global.BrainManagerAI?.openTaskBreakdown) {
+          global.BrainManagerAI.openTaskBreakdown({ docId: doc.id, onDone: rerender });
+        } else {
+          hooks.showToast('⚠️ AI비서 모듈을 불러오지 못했습니다.');
+        }
+      });
+      $('sb-td-props-btn')?.addEventListener('click', () => hooks.openCardPropertiesModal?.(doc, rerender));
+      $('sb-td-toggle-done-btn')?.addEventListener('click', () => {
+        doc.completed = !doc.completed;
+        doc.completedAt = doc.completed ? getTodayYmd() : '';
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        rerender();
+      });
+      canvas.querySelectorAll('[data-td-tab]').forEach((b) => {
+        b.addEventListener('click', () => {
+          detailTab = b.dataset.tdTab || 'cards';
+          rerender();
+        });
+      });
+
+      const body = $('sb-td-tab-body');
+      if (!body) return;
+
+      if (detailTab === 'cards') {
+        const renderSubTree = (parentId, depth = 0, seen = new Set()) => {
+          const kids = Store.getSubCards ? Store.getSubCards(parentId, hooks.isItemVisible) : [];
+          return kids.map((k) => {
+            if (!k || seen.has(k.id)) return '';
+            const nextSeen = new Set(seen);
+            nextSeen.add(k.id);
+            const kRole = Store.getCardRole(k);
+            const kMeta = getRoleMeta(kRole);
+            const kTitle = String(k.name || '').replace(/\.md$/i, '');
+            const kType = (kRole === 'T' && k.taskKind && k.taskKind !== 'general' && Store.getTaskTypeById) ? Store.getTaskTypeById(k.taskKind) : null;
+            const lvCls = `is-lv-${Math.min(4, depth + 2)}`;
+            return `
+              <div class="sb-tree-card-block ${lvCls} is-sub-block" style="margin-left:${Math.min(depth, 4) * 20}px">
+                <div class="sb-tree-card-row ${lvCls} is-subcard${k.completed ? ' is-done' : ''}" data-td-doc="${esc(k.id)}">
+                  <div class="sb-tc-main">
+                    ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                    <button type="button" class="sb-checkbox-box${k.completed ? ' is-checked' : ''}" data-td-act="done">${k.completed ? svg('check', 11) : ''}</button>
+                    <span class="sb-role-pill ${kMeta.cls}">${kMeta.label}</span>
+                    <button type="button" class="sb-tc-title" data-td-act="props">${esc(kTitle)}</button>
+                    ${kType ? `<span class="sb-task-kind-pill">${esc(kType.icon || '🏷️')} ${esc(kType.name)}</span>` : ''}
+                  </div>
+                  <div class="sb-tc-right">
+                    ${(k.startDate || k.endDate) ? `<span class="sb-period-pill">${esc(formatShortDate(k.startDate || k.endDate))}~${esc(formatShortDate(k.endDate || k.startDate))}</span>` : ''}
+                    <button type="button" class="sb-mini-ghost" data-td-act="zoom" title="이 하위 할일의 워크스페이스·간트 열기">📊</button>
+                    <button type="button" class="sb-mini-ghost" data-td-act="props" title="속성 편집">⚙️</button>
+                  </div>
+                </div>
+              </div>
+              ${renderSubTree(k.id, depth + 1, nextSeen)}
+            `;
+          }).join('');
+        };
+
+        const subTreeHtml = renderSubTree(doc.id, 0);
+        body.innerHTML = `
+          <div class="sb-pd-tree-list">
+            ${subTreeHtml || `<div class="sb-empty-line"><span>아직 하위 할일이 없습니다. 아래에서 추가하거나 🧩 AI 업무 쪼개기를 이용해 보세요.</span></div>`}
+          </div>
+          <form class="sb-pd-add-event-box" id="sb-td-add-sub-form">
+            <div class="sb-pd-add-head">＋ 하위 할일 추가</div>
+            <div class="sb-pd-add-grid sb-pd-add-grid-4">
+              <input type="text" id="sb-td-new-title" class="sb-field-input" placeholder="하위 할일 제목" required>
+              <select id="sb-td-new-role" class="sb-field-select">
+                <option value="T">할일</option>
+                <option value="S">자료</option>
+                <option value="R">산출물</option>
+                <option value="M">마일스톤</option>
+              </select>
+              <select id="sb-td-new-kind" class="sb-field-select" title="할일 종류 (기본 템플릿 연동)">
+                ${taskTypes.map((t) => `<option value="${esc(t.id)}">${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
+              </select>
+              <input type="text" id="sb-td-new-tags" class="sb-field-input" placeholder="태그">
+            </div>
+            <div class="sb-pd-add-grid-2">
+              <label class="sb-date-field"><span>시작일</span><input type="date" id="sb-td-new-start" class="sb-field-input"></label>
+              <label class="sb-date-field"><span>종료일</span><input type="date" id="sb-td-new-end" class="sb-field-input"></label>
+              <label class="sb-check-inline"><input type="checkbox" id="sb-td-new-sameday"><span>당일처리</span></label>
+              <button type="submit" class="sb-btn-primary-sm">＋ 추가</button>
+            </div>
+          </form>
+        `;
+
+        body.querySelectorAll('[data-td-doc]').forEach((row) => {
+          const kidDoc = Store.findNodeAndParent(row.dataset.tdDoc)?.node;
+          if (!kidDoc) return;
+          row.querySelector('[data-td-act="done"]')?.addEventListener('click', () => {
+            kidDoc.completed = !kidDoc.completed;
+            kidDoc.completedAt = kidDoc.completed ? getTodayYmd() : '';
+            Store.touchNode(kidDoc);
+            Store.persistFS();
+            hooks.saveAndRender();
+            rerender();
+          });
+          row.querySelectorAll('[data-td-act="props"]').forEach((b) => {
+            b.addEventListener('click', () => hooks.openCardPropertiesModal?.(kidDoc, rerender));
+          });
+          row.querySelector('[data-td-act="zoom"]')?.addEventListener('click', () => onOpenTaskDetail?.(kidDoc.id, 'cards'));
+        });
+
+        $('sb-td-new-sameday')?.addEventListener('change', (e) => {
+          if (e.target.checked) {
+            const today = getTodayYmd();
+            if ($('sb-td-new-start')) $('sb-td-new-start').value = today;
+            if ($('sb-td-new-end')) $('sb-td-new-end').value = today;
+          }
+        });
+        $('sb-td-add-sub-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const title = $('sb-td-new-title')?.value || '';
+          const rVal = $('sb-td-new-role')?.value || 'T';
+          const taskKind = $('sb-td-new-kind')?.value || 'general';
+          const tagsRaw = $('sb-td-new-tags')?.value || '';
+          const today = getTodayYmd();
+          const isSame = Boolean($('sb-td-new-sameday')?.checked);
+          const startDate = isSame ? today : ($('sb-td-new-start')?.value || '');
+          const endDate = isSame ? today : ($('sb-td-new-end')?.value || '');
+          if (!title.trim()) return;
+          if (startDate && endDate && endDate < startDate) {
+            hooks.showToast('종료일은 시작일 이후여야 합니다.');
+            return;
+          }
+          createProjectCard(linkedProj, { title, role: rVal, taskKind, tagsRaw, startDate, endDate, parentDoc: doc });
+          hooks.showToast(`"${title.trim()}" 하위 할일이 추가되었습니다.`);
+          rerender();
+        });
+      } else if (detailTab === 'gantt') {
+        const parseYmd = (s) => {
+          const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (!m) return null;
+          return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        };
+        const toYmd = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        const addDays = (dt, n) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n);
+        const diffDays = (a, b) => Math.round((b - a) / 86400000);
+        const todayDt = parseYmd(getTodayYmd()) || new Date();
+
+        const rows = [];
+        const pushTree = (node, depth = 0, seen = new Set()) => {
+          if (!node || seen.has(node.id)) return;
+          seen.add(node.id);
+          rows.push({ doc: node, depth });
+          const kids = Store.getSubCards ? Store.getSubCards(node.id, hooks.isItemVisible) : [];
+          kids.forEach((k) => pushTree(k, depth + 1, seen));
+        };
+        pushTree(doc, 0);
+
+        let minDt = addDays(todayDt, -3);
+        let maxDt = addDays(todayDt, 21);
+        rows.forEach(({ doc: item }) => {
+          const s = parseYmd(item.startDate || item.endDate);
+          const e = parseYmd(item.endDate || item.startDate);
+          if (s && s < minDt) minDt = addDays(s, -2);
+          if (e && e > maxDt) maxDt = addDays(e, 3);
+        });
+        const totalSpanDays = Math.max(14, diffDays(minDt, maxDt) + 1);
+        const todayOffsetPct = Math.max(0, Math.min(100, (diffDays(minDt, todayDt) / totalSpanDays) * 100));
+        const tickCount = Math.min(10, Math.max(5, Math.floor(totalSpanDays / 3)));
+        const ticks = [];
+        for (let i = 0; i <= tickCount; i++) {
+          const dOff = Math.round((totalSpanDays * i) / tickCount);
+          const dObj = addDays(minDt, dOff);
+          ticks.push({ pct: (dOff / totalSpanDays) * 100, label: `${dObj.getMonth() + 1}/${dObj.getDate()}` });
+        }
+        const lvColors = ['#4f46e5', '#0d9488', '#d97706', '#64748b'];
+
+        body.innerHTML = `
+          <div class="sb-tgantt-wrap">
+            <div class="sb-tgantt-head">
+              <div class="sb-tgantt-col-name">할일 계층 (${rows.length})</div>
+              <div class="sb-tgantt-col-axis">
+                ${ticks.map((tk) => `<span class="sb-tgantt-tick" style="left:${tk.pct.toFixed(2)}%;">${esc(tk.label)}</span>`).join('')}
+              </div>
+            </div>
+            <div class="sb-tgantt-rows">
+              ${rows.map(({ doc: item, depth }) => {
+                const sDt = parseYmd(item.startDate || item.endDate);
+                const eDt = parseYmd(item.endDate || item.startDate);
+                const hasDates = Boolean(sDt && eDt);
+                const barLeft = hasDates ? Math.max(0, (diffDays(minDt, sDt) / totalSpanDays) * 100) : 0;
+                const barWidth = hasDates ? Math.max(2.5, ((Math.max(0, diffDays(sDt, eDt)) + 1) / totalSpanDays) * 100) : 0;
+                const barCol = item.completed ? '#10b981' : lvColors[Math.min(lvColors.length - 1, depth)];
+                const itemTitle = String(item.name || '').replace(/\.md$/i, '');
+                return `
+                  <div class="sb-tgantt-row${item.completed ? ' is-done' : ''}" data-tg-doc="${esc(item.id)}">
+                    <div class="sb-tgantt-cell-name" style="padding-left:${10 + depth * 18}px;">
+                      ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
+                      <button type="button" class="sb-tgantt-name-btn" data-tg-open="${esc(item.id)}" title="클릭하여 기간·속성 편집">${esc(itemTitle)}</button>
+                    </div>
+                    <div class="sb-tgantt-cell-track">
+                      <span class="sb-tgantt-today-line" style="left:${todayOffsetPct.toFixed(2)}%;"></span>
+                      ${hasDates
+                        ? `<button type="button" class="sb-tgantt-bar" data-tg-open="${esc(item.id)}" style="left:${barLeft.toFixed(2)}%; width:${Math.min(100 - barLeft, barWidth).toFixed(2)}%; background:${barCol};" title="${esc(itemTitle)}: ${esc(toYmd(sDt))} ~ ${esc(toYmd(eDt))}">${esc(formatShortDate(toYmd(sDt)))}~${esc(formatShortDate(toYmd(eDt)))}</button>`
+                        : `<button type="button" class="sb-tgantt-nodate-btn" data-tg-open="${esc(item.id)}">+ 일정 지정</button>`}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <form class="sb-pd-add-event-box" id="sb-td-gantt-add-form" style="margin-top:12px;">
+            <div class="sb-pd-add-head">＋ 간트차트에 일정 있는 하위 할일 추가</div>
+            <div class="sb-pd-add-grid-2">
+              <input type="text" id="sb-td-g-title" class="sb-field-input" placeholder="하위 할일 제목" required>
+              <label class="sb-date-field"><span>시작일</span><input type="date" id="sb-td-g-start" class="sb-field-input" value="${esc(getTodayYmd())}" required></label>
+              <label class="sb-date-field"><span>종료일</span><input type="date" id="sb-td-g-end" class="sb-field-input" value="${esc(getTodayYmd())}" required></label>
+              <button type="submit" class="sb-btn-primary-sm">＋ 일정 추가</button>
+            </div>
+          </form>
+        `;
+
+        body.querySelectorAll('[data-tg-open]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const targetDoc = Store.findNodeAndParent(b.dataset.tgOpen)?.node;
+            if (targetDoc) hooks.openCardPropertiesModal?.(targetDoc, rerender);
+          });
+        });
+        $('sb-td-gantt-add-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const title = $('sb-td-g-title')?.value || '';
+          const startDate = $('sb-td-g-start')?.value || '';
+          const endDate = $('sb-td-g-end')?.value || '';
+          if (!title.trim()) return;
+          if (startDate && endDate && endDate < startDate) {
+            hooks.showToast('종료일은 시작일 이후여야 합니다.');
+            return;
+          }
+          createProjectCard(linkedProj, { title, role: 'T', taskKind: doc.taskKind || 'general', startDate, endDate, parentDoc: doc });
+          hooks.showToast(`📊 "${title.trim()}" 일정이 간트차트에 추가되었습니다.`);
+          rerender();
+        });
+      } else {
+        body.innerHTML = `
+          <div class="sb-td-body-box">
+            <div class="sb-ttm-head">
+              <strong>📝 이 할일의 본문 (Markdown)</strong>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="sb-btn-subtle" id="sb-td-body-apply-tpl">📋 현재 종류(${esc(Store.getTaskTypeById?.(curTaskKind)?.name || '일반')}) 템플릿 삽입</button>
+                <button type="button" class="sb-btn-primary-sm" id="sb-td-body-save">💾 본문 저장</button>
+              </div>
+            </div>
+            <textarea id="sb-td-summary-editor" rows="10" class="sb-field-textarea">${esc(doc.summary || '')}</textarea>
+          </div>
+          <div id="sb-td-task-types-host" style="margin-top:16px;"></div>
+        `;
+        $('sb-td-body-apply-tpl')?.addEventListener('click', () => {
+          const ed = $('sb-td-summary-editor');
+          if (!ed || !Store.renderTaskTypeTemplate) return;
+          const tpl = Store.renderTaskTypeTemplate(doc.taskKind || 'general', {
+            title: cleanTitle,
+            projectName: linkedProj?.name || String(parentCard?.name || '').replace(/\.md$/i, '') || '미지정'
+          });
+          ed.value = ed.value.trim() ? `${ed.value.trimEnd()}\n\n---\n\n${tpl}` : tpl;
+          hooks.showToast('📋 기본 템플릿을 삽입했습니다. [본문 저장]을 눌러 확정하세요.');
+        });
+        $('sb-td-body-save')?.addEventListener('click', () => {
+          doc.summary = $('sb-td-summary-editor')?.value || '';
+          Store.touchNode(doc);
+          Store.persistFS();
+          hooks.saveAndRender();
+          hooks.showToast('💾 본문이 저장되었습니다.');
+        });
+        renderTaskTypesManagerSection($('sb-td-task-types-host'), () => rerender());
+      }
+    }
+
     return {
       renderProjectDetailView,
+      renderTaskDetailView,
+      renderTaskTypesManagerSection,
       openTaskCompletionModal,
       openRequirementEditorModal,
       openProjectCompleteModal,
