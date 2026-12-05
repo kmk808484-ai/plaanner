@@ -3688,16 +3688,16 @@
               <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
               <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
             </select>
-            <select class="sb-select-sm" data-gantt-range-sel title="간트차트 표시 기간 선택">
-              <option value="1"${ganttRangeMonths === 1 ? ' selected' : ''}>1개월</option>
-              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3개월</option>
-              <option value="6"${ganttRangeMonths === 6 ? ' selected' : ''}>6개월</option>
-              <option value="9"${ganttRangeMonths === 9 ? ' selected' : ''}>9개월</option>
-              <option value="12"${ganttRangeMonths === 12 ? ' selected' : ''}>1년</option>
+            <select class="sb-select-sm" data-gantt-range-sel title="현재 화면에 표시할 기간 범위 선택">
+              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3일 범위</option>
+              <option value="7"${ganttRangeMonths === 7 ? ' selected' : ''}>1주일 범위</option>
+              <option value="14"${ganttRangeMonths === 14 ? ' selected' : ''}>2주 범위</option>
+              <option value="28"${(ganttRangeMonths === 28 || ganttRangeMonths === 1) ? ' selected' : ''}>4주 범위</option>
+              <option value="90"${ganttRangeMonths === 90 ? ' selected' : ''}>3달 범위</option>
             </select>
-            <label class="sb-gantt-zoom-ctrl" title="기간 타임라인 가로 폭 조절">
-              <span>기간</span>
-              <input type="range" data-gantt-zoom-range min="14" max="54" step="2" value="${ganttColCfg.dayPx}">
+            <label class="sb-gantt-zoom-ctrl" title="간트 각 칸의 높이 조절">
+              <span>칸 높이</span>
+              <input type="range" data-gantt-rowh-range min="38" max="96" step="4" value="${ganttColCfg.rowH || 56}">
             </label>
           </div>
         </div>
@@ -3855,39 +3855,58 @@
         rootProjs.forEach((p) => walkProj(p, 1));
       }
 
-      // Compute timeline range in days based on selected range (1M/3M/6M/9M/1Y)
-      const rangeDaysMap = { 1: 31, 3: 92, 6: 183, 9: 274, 12: 365 };
-      const selectedDays = rangeDaysMap[ganttRangeMonths] || 31;
-      const minMs = todayMs - 3 * DAY_MS;
-      const totalDays = selectedDays;
-      const baseDayPx = ganttColCfg.dayPx || 24;
-      const dayPx = ganttRangeMonths >= 12 ? Math.max(6, Math.round(baseDayPx * 0.35))
-        : ganttRangeMonths >= 9 ? Math.max(8, Math.round(baseDayPx * 0.45))
-        : ganttRangeMonths >= 6 ? Math.max(10, Math.round(baseDayPx * 0.55))
-        : ganttRangeMonths >= 3 ? Math.max(14, Math.round(baseDayPx * 0.72))
-        : baseDayPx;
-      const timelinePx = Math.max(480, totalDays * dayPx);
+      // L1 / L2 계층 색상 자동 배정 (최하위 열림 레벨이 Lv.2면 L1별 색상 통일, Lv.3+면 L1 계열 내 L2별 색상 변주)
+      const Engine = global.BrainViewEngine;
+      const maxVisibleLevel = rows.reduce((m, r) => Math.max(m, r.level || 1), 1);
+      let l1Counter = -1;
+      let curL1Color = '#4f46e5';
+      let curL2Counter = -1;
+      rows.forEach((r) => {
+        if ((r.level || 1) === 1) {
+          l1Counter += 1;
+          curL1Color = Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(r.proj || { id: r.id }, l1Counter) : '#4f46e5';
+          curL2Counter = -1;
+          r.branchColor = curL1Color;
+        } else {
+          if (r.level === 2) curL2Counter += 1;
+          r.branchColor = (maxVisibleLevel >= 3 && curL2Counter >= 0 && Engine?.getHierarchyBranchColor)
+            ? Engine.getHierarchyBranchColor(curL1Color, curL2Counter)
+            : curL1Color;
+        }
+      });
+
+      // 현재 화면 단위 맞춤 기간 범위 (3일 / 1주일 / 2주 / 4주 / 3달)
+      const validRanges = [3, 7, 14, 28, 90];
+      const totalDays = validRanges.includes(ganttRangeMonths) ? ganttRangeMonths : 28;
+      const leadDays = totalDays <= 3 ? 0 : (totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : 3));
+      const minMs = todayMs - leadDays * DAY_MS;
+
+      const nameW = ganttColCfg.nameW;
+      const naW = ganttColCfg.naW;
+      const rowH = Math.max(38, Math.min(96, Number(ganttColCfg.rowH || 56)));
+      const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - 28);
+      const minDayPx = totalDays >= 90 ? 14 : (totalDays >= 28 ? 24 : 44);
+      const dayPx = Math.max(minDayPx, availTimelineW / totalDays);
+      const timelinePx = Math.max(availTimelineW, Math.round(totalDays * dayPx));
       const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
       const todayPx = toPx(todayMs);
 
       const fmtShortDate = (ms) => {
         const d = new Date(ms);
-        return ganttRangeMonths >= 6
-          ? `${String(d.getUTCFullYear()).slice(2)}.${d.getUTCMonth() + 1}/${d.getUTCDate()}`
+        const wds = ['일', '월', '화', '수', '목', '금', '토'];
+        return totalDays <= 14
+          ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${wds[d.getUTCDay()]})`
           : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       };
-      const tickStepDays = ganttRangeMonths >= 9 ? 30 : ganttRangeMonths >= 6 ? 15 : ganttRangeMonths >= 3 ? 7 : (dayPx >= 36 ? 2 : (dayPx >= 22 ? 4 : 7));
+      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 28 ? 4 : 7));
       const ticks = [];
       for (let d = 0; d <= totalDays; d += tickStepDays) {
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
       }
 
-      const nameW = ganttColCfg.nameW;
-      const naW = ganttColCfg.naW;
-
       container.innerHTML = `
         ${toolbarHtml}
-        <div class="sb-gantt-split">
+        <div class="sb-gantt-split" style="--gantt-row-h:${rowH}px;">
           <!-- Pane 1: 계층 항목 (리사이즈 + 가로 스크롤 + (+)/(-) 개별 접기/펼치기) -->
           <div class="sb-gantt-pane sb-gantt-pane-name" style="width:${nameW}px;">
             <div class="sb-gantt-pane-head">계층 항목 (상위 → 하위)</div>
@@ -3897,10 +3916,11 @@
                 const toggleBtnHtml = r.hasChildren
                   ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
                   : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
+                const rowTint = `border-left:4px solid ${esc(r.branchColor)}; background:color-mix(in srgb, ${esc(r.branchColor)} ${r.level === 1 ? '10%' : '5%'}, transparent);`;
                 return `
-                  <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" style="padding-left:${indent + 6}px;">
+                  <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" style="padding-left:${indent + 6}px; ${rowTint}">
                     ${toggleBtnHtml}
-                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `Lv.${r.level}`}</span>
+                    <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}" style="background:color-mix(in srgb, ${esc(r.branchColor)} 18%, transparent); color:${esc(r.branchColor)};">${r.kind === 'milestone' ? '◆' : `Lv.${r.level}`}</span>
                     <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
                     ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
                   </div>
@@ -3916,7 +3936,7 @@
             <div class="sb-gantt-pane-head">⚡ 당장 다음 행동</div>
             <div class="sb-gantt-pane-rows">
               ${rows.map((r) => `
-                <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" title="${esc(r.nextAction || '')}">
+                <div class="sb-gantt-cell-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" title="${esc(r.nextAction || '')}" style="background:color-mix(in srgb, ${esc(r.branchColor)} ${r.level === 1 ? '7%' : '3%'}, transparent);">
                   ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
                 </div>
               `).join('')}
@@ -3925,7 +3945,7 @@
 
           <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
 
-          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 진행 할일 단위 막대 라벨 + 마일스톤 다이아몬드) -->
+          <!-- Pane 3: 기간 타임라인 (가로 스크롤 + 상단 기간 고정 + 레벨별 색상 막대) -->
           <div class="sb-gantt-pane sb-gantt-pane-timeline">
             <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
               <div class="sb-gantt-pane-head sb-gantt-ticks-head">
@@ -3946,15 +3966,17 @@
                       const sl = toPx(seg.startMs);
                       const sw = Math.max(44, toPx(seg.endMs + DAY_MS) - sl);
                       const segCls = seg.completed ? 'is-done' : (si % 2 === 0 ? 'is-seg-a' : 'is-seg-b');
-                      return `<div class="sb-gantt-bar-seg ${segCls}" data-seg-doc="${esc(seg.id)}" style="left:${sl.toFixed(1)}px; width:${sw.toFixed(1)}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                      const segStyle = seg.completed ? '' : `background:${esc(r.branchColor)};`;
+                      return `<div class="sb-gantt-bar-seg ${segCls}" data-seg-doc="${esc(seg.id)}" style="left:${sl.toFixed(1)}px; width:${sw.toFixed(1)}px; ${segStyle}" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
                     }).join('');
-                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px;"></div>${segsHtml}`;
+                    barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; border-color:${esc(r.branchColor)}; background:color-mix(in srgb, ${esc(r.branchColor)} 14%, transparent);"></div>${segsHtml}`;
                   } else if (r.startMs && r.endMs) {
                     const left = toPx(r.startMs);
                     const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
                     const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
                     const barLbl = r.nextAction || r.title;
-                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                    const barBg = r.completed ? '' : `background:${esc(r.branchColor)};`;
+                    barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px; ${barBg}" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
                   }
                   return `
                     <div class="sb-gantt-cell-row sb-gantt-bar-row is-${r.kind}${r.completed ? ' is-done' : ''}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}">
@@ -4067,14 +4089,16 @@
         rerenderSelf();
       });
       container.querySelector('[data-gantt-range-sel]')?.addEventListener('change', (e) => {
-        ganttRangeMonths = Number(e.target.value || 1);
+        ganttRangeMonths = Number(e.target.value || 28);
         try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
         rerenderSelf();
       });
-      container.querySelector('[data-gantt-zoom-range]')?.addEventListener('input', (e) => {
-        ganttColCfg.dayPx = Math.max(14, Math.min(54, Number(e.target.value) || 24));
+      container.querySelector('[data-gantt-rowh-range]')?.addEventListener('input', (e) => {
+        const nextH = Math.max(38, Math.min(96, Number(e.target.value) || 56));
+        ganttColCfg.rowH = nextH;
         saveGanttColCfg();
-        rerenderSelf();
+        const splitEl = container.querySelector('.sb-gantt-split');
+        if (splitEl) splitEl.style.setProperty('--gantt-row-h', `${nextH}px`);
       });
 
       // Bind column width drag-resizers
@@ -4386,6 +4410,90 @@
       const parentProjIds = Array.from(childrenByParent.keys());
       const allCollapsed = parentProjIds.length > 0 && parentProjIds.every((id) => collapsedProjIds.has(id));
 
+      // L1 / L2 계층 색상 배정 (Lv.2까지만 열려있으면 L1별 동일색, Lv.3+까지 열려있으면 L1 계열 내 L2별 변주색)
+      const Engine = global.BrainViewEngine;
+      const lvByProjId = new Map();
+      let maxVisibleProjLv = 1;
+      flatHierarchy.forEach((p) => {
+        const lv = Store.getProjectLevel(p.id);
+        lvByProjId.set(p.id, lv);
+        if (lv > maxVisibleProjLv) maxVisibleProjLv = lv;
+      });
+      const projColorById = new Map();
+      let pL1Idx = -1;
+      let curPL1Color = '#4f46e5';
+      let curPL2Idx = -1;
+      flatHierarchy.forEach((p) => {
+        const lv = lvByProjId.get(p.id) || 1;
+        if (lv === 1) {
+          pL1Idx += 1;
+          curPL1Color = Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(p, pL1Idx) : '#4f46e5';
+          curPL2Idx = -1;
+          projColorById.set(p.id, curPL1Color);
+        } else {
+          if (lv === 2) curPL2Idx += 1;
+          const col = (maxVisibleProjLv >= 3 && curPL2Idx >= 0 && Engine?.getHierarchyBranchColor)
+            ? Engine.getHierarchyBranchColor(curPL1Color, curPL2Idx)
+            : curPL1Color;
+          projColorById.set(p.id, col);
+        }
+      });
+
+      const renderOneProjRow = (p) => {
+        const dday = computeDdayInfo(p.dueDate);
+        const isHold = p.status === 'hold';
+        const prog = Math.max(0, Math.min(100, Number(p.progress || 0)));
+        const linkedCnt = getLinkedCount(p.id);
+        const code = Store.getParaCode(p);
+        const lv = lvByProjId.get(p.id) || Store.getProjectLevel(p.id);
+        const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
+        const indentPx = Math.min(lv - 1, 3) * 18;
+        const hasKids = (childrenByParent.get(p.id) || []).length > 0;
+        const isFolded = hasKids && collapsedProjIds.has(p.id);
+        const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
+        const bCol = projColorById.get(p.id) || '#4f46e5';
+        const rowStyle = `border-left:4px solid ${esc(bCol)}; background:color-mix(in srgb, ${esc(bCol)} ${lv === 1 ? '8%' : '4%'}, transparent);`;
+        return `
+          <div class="sb-proj-row${missedCnt > 0 ? ' is-overdue-row' : ''}${p.isImportant ? ' is-important-proj' : ''}" draggable="true" data-pid="${esc(p.id)}" style="${rowStyle}">
+            <div class="sb-proj-name-wrap" style="padding-left:${indentPx}px">
+              ${hasKids
+                ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
+                : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
+              <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 프로젝트 상세 열기 · 드래그하여 다른 프로젝트 하위로 이동">
+                <span class="sb-proj-dot ${missedCnt > 0 ? 'is-overdue' : (isHold ? 'is-hold' : 'is-active')}" style="background:${esc(bCol)};"></span>
+                ${projViewOpts.level ? `<span class="sb-lv-badge" style="background:color-mix(in srgb, ${esc(bCol)} 18%, transparent); color:${esc(bCol)};">Lv.${lv}</span>` : ''}
+                ${projViewOpts.code ? `<span class="sb-code-pill-xs">${esc(code)}</span>` : ''}
+                ${p.isImportant ? `<span class="sb-imp-badge" title="중요 프로젝트">⭐ 중요</span>` : ''}
+                <span class="sb-proj-name">${esc(p.name)}</span>
+                ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
+                ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
+                ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini">${linkedCnt}</span>` : ''}
+              </button>
+              ${lv > 1 ? `<button type="button" class="sb-mini-icon-act" data-pact="unnest" title="상하관계 해제 (Lv.1)">⤴</button>` : ''}
+            </div>
+            <div class="sb-proj-prog-cell" data-pact="step-prog" title="클릭하여 진행도 +10% 조절">
+              ${projViewOpts.progress ? `<div class="sb-prog-track"><div class="sb-prog-fill" style="width:${prog}%; background:${esc(bCol)};"></div></div><span class="sb-prog-pct">${prog}%</span>` : `<span class="sb-muted-sm">—</span>`}
+            </div>
+            <div>
+              ${projViewOpts.dday ? `<button type="button" class="sb-dday-pill${dday.urgent ? ' is-urgent' : ''}${dday.days === null ? ' is-empty' : ''}" data-pact="edit" title="마감일·속성 편집">${esc(dday.text)}</button>` : `<span class="sb-muted-sm">—</span>`}
+            </div>
+            <div>
+              ${projViewOpts.status ? `<button type="button" class="sb-status-pill ${p.archived ? 'is-done' : (isHold ? 'is-hold' : 'is-active')}" data-pact="toggle-status" title="클릭하여 진행/대기 전환">${p.archived ? '완료' : (isHold ? '대기' : '진행')}</button>` : `<span class="sb-muted-sm">—</span>`}
+            </div>
+            <div class="sb-proj-act-cell">
+              ${p.archived
+                ? `<button type="button" class="sb-complete-link" data-pact="restore-arch">복원</button>`
+                : `<button type="button" class="sb-complete-link" data-pact="complete">완료 → 보관</button>`}
+            </div>
+          </div>
+        `;
+      };
+
+      const activeGroupRows = flatHierarchy.filter((p) => p.status !== 'hold' && !p.archived);
+      const pendingGroupRows = flatHierarchy.filter((p) => p.status === 'hold' && !p.archived);
+      const archivedGroupRows = flatHierarchy.filter((p) => p.archived);
+      const showGroupDividers = activeGroupRows.length > 0 && pendingGroupRows.length > 0;
+
       container.innerHTML = `
         <div class="sb-proj-unnest-zone" id="sb-proj-unnest-zone" style="display:none; padding:7px 10px; margin-bottom:6px; border:1.5px dashed #6366f1; border-radius:9px; background:rgba(99,102,241,0.1); color:#4f46e5; font-size:0.78rem; font-weight:700; text-align:center;">
           ⬆️ 여기로 드롭하면 상위 프로젝트에서 분리되어 최상위(Lv.1)로 독립됩니다
@@ -4401,53 +4509,11 @@
             <span>상태</span>
             <span>작업</span>
           </div>
-          ${flatHierarchy.map((p) => {
-            const dday = computeDdayInfo(p.dueDate);
-            const isHold = p.status === 'hold';
-            const statusText = isHold ? '보류' : '진행';
-            const prog = Math.max(0, Math.min(100, Number(p.progress || 0)));
-            const linkedCnt = getLinkedCount(p.id);
-            const code = Store.getParaCode(p);
-            const lv = Store.getProjectLevel(p.id);
-            const missedCnt = Store.getProjectOverdueMissedTasks(p.id, hooks.isItemVisible).length;
-            const indentPx = Math.min(lv - 1, 3) * 18;
-            const hasKids = (childrenByParent.get(p.id) || []).length > 0;
-            const isFolded = hasKids && collapsedProjIds.has(p.id);
-            const foldedCnt = isFolded ? countDescProjs(p.id) : 0;
-            return `
-              <div class="sb-proj-row${missedCnt > 0 ? ' is-overdue-row' : ''}" draggable="true" data-pid="${esc(p.id)}">
-                <div class="sb-proj-name-wrap" style="padding-left:${indentPx}px">
-                  ${hasKids
-                    ? `<button type="button" class="sb-proj-fold-btn" data-pact="toggle-fold" title="${isFolded ? '하위 프로젝트 펼치기' : '하위 프로젝트 접기'}">${isFolded ? '▸' : '▾'}</button>`
-                    : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
-                  <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 프로젝트 상세 열기 · 드래그하여 다른 프로젝트 하위로 이동">
-                    <span class="sb-proj-dot ${missedCnt > 0 ? 'is-overdue' : (isHold ? 'is-hold' : 'is-active')}"></span>
-                    ${projViewOpts.level ? `<span class="sb-lv-badge">Lv.${lv}</span>` : ''}
-                    ${projViewOpts.code ? `<span class="sb-code-pill-xs">${esc(code)}</span>` : ''}
-                    <span class="sb-proj-name">${esc(p.name)}</span>
-                    ${foldedCnt > 0 ? `<span class="sb-proj-folded-cnt" title="접힌 하위 프로젝트 ${foldedCnt}개">+${foldedCnt}</span>` : ''}
-                    ${projViewOpts.overdue && missedCnt > 0 ? `<span class="sb-overdue-badge">누락 ${missedCnt}</span>` : ''}
-                    ${projViewOpts.linkedCount && linkedCnt > 0 ? `<span class="sb-proj-linked-mini">${linkedCnt}</span>` : ''}
-                  </button>
-                  ${lv > 1 ? `<button type="button" class="sb-mini-icon-act" data-pact="unnest" title="상하관계 해제 (Lv.1)">⤴</button>` : ''}
-                </div>
-                <div class="sb-proj-prog-cell" data-pact="step-prog" title="클릭하여 진행도 +10% 조절">
-                  ${projViewOpts.progress ? `<div class="sb-prog-track"><div class="sb-prog-fill" style="width:${prog}%"></div></div><span class="sb-prog-pct">${prog}%</span>` : `<span class="sb-muted-sm">—</span>`}
-                </div>
-                <div>
-                  ${projViewOpts.dday ? `<button type="button" class="sb-dday-pill${dday.urgent ? ' is-urgent' : ''}${dday.days === null ? ' is-empty' : ''}" data-pact="edit" title="마감일·속성 편집">${esc(dday.text)}</button>` : `<span class="sb-muted-sm">—</span>`}
-                </div>
-                <div>
-                  ${projViewOpts.status ? `<button type="button" class="sb-status-pill ${p.archived ? 'is-done' : (isHold ? 'is-hold' : 'is-active')}" data-pact="toggle-status" title="클릭하여 진행/대기 전환">${p.archived ? '완료' : (isHold ? '대기' : '진행')}</button>` : `<span class="sb-muted-sm">—</span>`}
-                </div>
-                <div class="sb-proj-act-cell">
-                  ${p.archived
-                    ? `<button type="button" class="sb-complete-link" data-pact="restore-arch">복원</button>`
-                    : `<button type="button" class="sb-complete-link" data-pact="complete">완료 → 보관</button>`}
-                </div>
-              </div>
-            `;
-          }).join('')}
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 프로젝트 (${activeGroupRows.length})</div>` : ''}
+          ${activeGroupRows.map(renderOneProjRow).join('')}
+          ${showGroupDividers ? `<div class="sb-proj-grp-divider is-pending">⏸️ 대기 · 미진행 프로젝트 (${pendingGroupRows.length})</div>` : ''}
+          ${pendingGroupRows.map(renderOneProjRow).join('')}
+          ${archivedGroupRows.map(renderOneProjRow).join('')}
         </div>
       `;
 
@@ -4830,7 +4896,16 @@
           </div>
         ` : '';
 
-        container.innerHTML = tree.roots.map(renderGroupNode).join('') + unassHtml;
+        if (tree.skipSingleRootWrapper && tree.roots.length === 1) {
+          const onlyRoot = tree.roots[0];
+          const directHtml = (onlyRoot.directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('');
+          const kidsHtml = (onlyRoot.children || []).length === 1 && (onlyRoot.directDocs || []).length === 0
+            ? (onlyRoot.children[0].directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('') + (onlyRoot.children[0].children || []).map(renderGroupNode).join('')
+            : (onlyRoot.children || []).map(renderGroupNode).join('');
+          container.innerHTML = directHtml + kidsHtml;
+        } else {
+          container.innerHTML = tree.roots.map(renderGroupNode).join('') + unassHtml;
+        }
 
         container.querySelectorAll('[data-tg-toggle]').forEach((el) => {
           el.addEventListener('click', (e) => {

@@ -6326,6 +6326,111 @@
     });
   }
 
+  let selCardCtxMenuEl = null;
+  function closeSelCardCtxMenu() {
+    if (selCardCtxMenuEl) selCardCtxMenuEl.style.display = 'none';
+  }
+  function createCardFromSelectedTextAndOpenProps(selectedText, sourceItem) {
+    const cleanSel = String(selectedText || '').replace(/\s+/g, ' ').trim();
+    if (!cleanSel) return;
+    saveStateForUndo();
+    const todayStr = getTodayYMD();
+    const inboxFolder = getOrCreateDailyMemoFolder();
+    const cleanTitle = cleanSel.slice(0, 80).trim();
+    const fileName = getUniqueNameInFolder(inboxFolder, cleanTitle, '.md');
+    const sourceName = sourceItem ? String(sourceItem.name || '').replace(/\.md$/i, '') : '';
+    const now = Date.now();
+    const newDoc = {
+      id: genId(),
+      type: 'doc',
+      name: fileName,
+      icon: '📝',
+      tag: `#수신함 #${todayStr}`,
+      customTags: [],
+      cardRole: 'S',
+      cardKind: 'note',
+      isTodayCore: false,
+      completed: false,
+      summary: `# ${cleanTitle}\n\n${sourceName ? `> 출처: ${sourceName}\n\n` : ''}${cleanSel}\n`,
+      link: '',
+      dailyDate: todayStr,
+      createdAt: now,
+      updatedAt: now
+    };
+    inboxFolder.children.unshift(newDoc);
+    // 원본 문서에 연결된 프로젝트·영역·자료가 있으면 자동 승계
+    if (sourceItem?.id && window.BrainStore?.getRelationsForNode) {
+      const rels = window.BrainStore.getRelationsForNode(sourceItem.id);
+      (rels.projects || []).forEach((x) => {
+        if (x?.node?.id) window.BrainStore.addRelation({ sourceId: newDoc.id, targetId: x.node.id, type: 'project', label: x.node.name || '' });
+      });
+      (rels.areas || []).forEach((x) => {
+        if (x?.node?.id) window.BrainStore.addRelation({ sourceId: newDoc.id, targetId: x.node.id, type: 'area', label: x.node.name || '' });
+      });
+      (rels.resources || []).forEach((x) => {
+        if (x?.node?.id) window.BrainStore.addRelation({ sourceId: newDoc.id, targetId: x.node.id, type: 'resource', label: x.node.name || '' });
+      });
+      window.BrainStore.persistRelations?.();
+    }
+    persistFS();
+    saveAndRender();
+    showToast(`📌 선택한 텍스트로 카드 생성됨 — 제목·속성을 이어서 편집하세요.`);
+    if (window.BrainParaDashboard && typeof window.BrainParaDashboard.openCardProps === 'function') {
+      window.BrainParaDashboard.openCardProps(newDoc);
+      setTimeout(() => {
+        const nameInp = document.getElementById('cpm-name');
+        if (nameInp) {
+          nameInp.focus();
+          try { nameInp.setSelectionRange(nameInp.value.length, nameInp.value.length); } catch (_) {}
+        }
+      }, 60);
+    }
+  }
+
+  window.BrainShowSelectionCardContextMenu = function showSelectionCardContextMenu(clientX, clientY, selectedText, sourceItem) {
+    const cleanSel = String(selectedText || '').replace(/\s+/g, ' ').trim();
+    if (!cleanSel) return false;
+    if (!selCardCtxMenuEl) {
+      selCardCtxMenuEl = document.createElement('div');
+      selCardCtxMenuEl.id = 'sb-sel-card-ctx-menu';
+      selCardCtxMenuEl.className = 'sb-card-ctx-menu';
+      selCardCtxMenuEl.style.zIndex = '29000';
+      document.body.appendChild(selCardCtxMenuEl);
+      document.addEventListener('click', (ev) => {
+        if (selCardCtxMenuEl && selCardCtxMenuEl.style.display !== 'none' && !selCardCtxMenuEl.contains(ev.target)) {
+          closeSelCardCtxMenu();
+        }
+      });
+      document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeSelCardCtxMenu(); });
+    }
+    const preview = cleanSel.length > 26 ? `${cleanSel.slice(0, 26)}…` : cleanSel;
+    selCardCtxMenuEl.innerHTML = `
+      <div class="sb-ctx-head">✂️ "${escapeHtml(preview)}"</div>
+      <button type="button" class="sb-ctx-item" data-sel-act="add-card" style="font-weight:700; color:#4f46e5;">📌 카드 추가 (속성 창 열기)</button>
+      <button type="button" class="sb-ctx-item" data-sel-act="copy">📋 텍스트 복사</button>
+    `;
+    selCardCtxMenuEl.style.display = 'block';
+    const mw = selCardCtxMenuEl.offsetWidth || 240;
+    const mh = selCardCtxMenuEl.offsetHeight || 110;
+    const left = Math.min(window.innerWidth - mw - 8, Math.max(8, clientX));
+    const top = Math.min(window.innerHeight - mh - 8, Math.max(8, clientY));
+    selCardCtxMenuEl.style.left = `${left}px`;
+    selCardCtxMenuEl.style.top = `${top}px`;
+
+    selCardCtxMenuEl.querySelector('[data-sel-act="add-card"]')?.addEventListener('click', () => {
+      closeSelCardCtxMenu();
+      createCardFromSelectedTextAndOpenProps(cleanSel, sourceItem);
+    });
+    selCardCtxMenuEl.querySelector('[data-sel-act="copy"]')?.addEventListener('click', async () => {
+      closeSelCardCtxMenu();
+      try {
+        await navigator.clipboard.writeText(cleanSel);
+        showToast('📋 선택한 텍스트를 복사했습니다.');
+      } catch (_) {}
+    });
+    return true;
+  };
+
   function openHtmlWindow(item) {
     const content = String(item?.summary || '');
     if (!content.trim()) {
@@ -6768,6 +6873,16 @@
           }
           return false;
         };
+        doc.addEventListener('contextmenu', (e) => {
+          const selTxt = String(iframe.contentWindow?.getSelection?.()?.toString?.() || '').replace(/\s+/g, ' ').trim();
+          if (!selTxt) return;
+          if (typeof window.BrainShowSelectionCardContextMenu === 'function') {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = iframe.getBoundingClientRect();
+            window.BrainShowSelectionCardContextMenu(rect.left + e.clientX, rect.top + e.clientY, selTxt, item);
+          }
+        });
         doc.addEventListener('click', (e) => {
           const a = e.target?.closest?.('a[href]');
           if (!a) return;
@@ -7133,7 +7248,21 @@
           img.alt = df.name || item.name;
           win.setBody(img);
         } else if (isDrivePdf) {
-          if (window.BrainDocPostits && typeof window.BrainDocPostits.mountPdfViewerWithPostits === 'function') {
+          if (window.BrainPdfViewer && typeof window.BrainPdfViewer.mountPdfViewer === 'function') {
+            const pdfHost = document.createElement('div');
+            pdfHost.style.cssText = 'width:100%; height:100%; overflow:hidden;';
+            win.setBody(pdfHost);
+            window.BrainPdfViewer.mountPdfViewer(pdfHost, {
+              pdfUrl: entry.url,
+              item,
+              fileName: df.name || item.name || '문서.pdf',
+              onPersist: () => {
+                touchNode(item);
+                persistFS();
+              },
+              onToast: showToast
+            });
+          } else if (window.BrainDocPostits && typeof window.BrainDocPostits.mountPdfViewerWithPostits === 'function') {
             const pdfHost = document.createElement('div');
             pdfHost.style.cssText = 'width:100%; height:100%;';
             win.setBody(pdfHost);
@@ -7791,7 +7920,20 @@
       }
     });
 
-    if (isPdf && window.BrainDocPostits) {
+    if (isPdf && window.BrainPdfViewer && typeof window.BrainPdfViewer.mountPdfViewer === 'function') {
+      host.style.display = 'block';
+      host.style.overflow = 'hidden';
+      window.BrainPdfViewer.mountPdfViewer(host, {
+        pdfUrl: blobUrl,
+        item,
+        fileName: item.name || '문서.pdf',
+        onPersist: () => {
+          touchNode(item);
+          persistFS();
+        },
+        onToast: showToast
+      });
+    } else if (isPdf && window.BrainDocPostits) {
       window.BrainDocPostits.mountPdfViewerWithPostits(host, {
         pdfUrl: blobUrl,
         item,
@@ -7905,6 +8047,18 @@
           id: parsed.id,
           name: item.name,
           mimeType: parsed.mimeType,
+          webViewLink: item.link
+        }
+      });
+    } else if (item.link && /drive\.google\.com/i.test(item.link) && (item.link.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) || item.link.match(/[?&]id=([a-zA-Z0-9_-]{10,})/))) {
+      const m = item.link.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) || item.link.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+      const isPdfLink = /\.pdf$/i.test(item.name || '') || /pdf/i.test(item.tag || '');
+      openDriveFileViewer({
+        ...item,
+        driveFile: {
+          id: m[1],
+          name: item.name,
+          mimeType: isPdfLink ? 'application/pdf' : '',
           webViewLink: item.link
         }
       });

@@ -685,6 +685,19 @@
       });
     });
 
+    stageEl.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('.pdfv-annot-rect, .pdfv-postit-card')) return;
+      const selTxt = String(window.getSelection?.()?.toString?.() || '').replace(/\s+/g, ' ').trim()
+        || String(pendingSelection?.quote || '').trim();
+      if (!selTxt) return;
+      if (typeof global.BrainShowSelectionCardContextMenu === 'function') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideSelPop();
+        global.BrainShowSelectionCardContextMenu(e.clientX, e.clientY, selTxt, opts?.item || null);
+      }
+    });
+
     // ---- Area-Drag Fallback (for scanned PDFs when highlight/underline/box/postit tool is selected & no text is selected) ----
     pageWrapEl.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;

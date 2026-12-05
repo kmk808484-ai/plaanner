@@ -1164,8 +1164,13 @@
       linkedDocs.forEach((d) => Store.getCardTags(d).forEach((t) => allTagsSet.add(t)));
       const allTags = Array.from(allTagsSet);
 
+      const HIDE_DONE_KEY = 'sb_pw_hide_completed_v1';
+      let hideCompletedCards = false;
+      try { hideCompletedCards = localStorage.getItem(HIDE_DONE_KEY) === '1'; } catch (_) {}
+
       const matchesFilter = (doc) => {
         if (cardRoleFilter === 'P') return false; // 프로젝트 필터일 때는 하위 프로젝트 항목만 표시
+        if (hideCompletedCards && cardRoleFilter !== 'done' && doc.completed) return false;
         const role = Store.getCardRole(doc);
         if (cardRoleFilter === 'T' && role !== 'T') return false;
         if (cardRoleFilter === 'S' && role !== 'S') return false;
@@ -1178,6 +1183,53 @@
         return true;
       };
 
+      const extractNumOrder = (d) => {
+        const code = Store.getCardHierarchyCode ? String(Store.getCardHierarchyCode(d) || '') : '';
+        const m = code.match(/(\d+)(?!.*\d)/);
+        if (m) return Number(m[1]);
+        return Number(d.createdAt || 0);
+      };
+
+      const getSchedSortKey = (d) => {
+        const dt = String(d.startDate || d.endDate || '').trim();
+        if (!dt) return '';
+        const tm = String(d.startTime || d.coreTime || '23:59').trim();
+        return `${dt} ${tm}`;
+      };
+
+      // 스마트 정렬: 공지 → 도래한 시간·일정순 → 연결된 다음 프로세스(nextStepId) 체인 → 넘버링 등록순서
+      const sortProjectCardsSmart = (list) => {
+        const arr = [...(list || [])];
+        const byId = new Map(arr.map((d) => [d.id, d]));
+        const placed = new Set();
+        const out = [];
+
+        const pushWithNextChain = (d) => {
+          let cur = d;
+          let guard = 0;
+          while (cur && !placed.has(cur.id) && guard < 100) {
+            placed.add(cur.id);
+            out.push(cur);
+            cur = cur.nextStepId && byId.has(cur.nextStepId) ? byId.get(cur.nextStepId) : null;
+            guard += 1;
+          }
+        };
+
+        arr.filter((d) => d.isProjectNotice).forEach(pushWithNextChain);
+
+        const scheduled = arr
+          .filter((d) => !placed.has(d.id) && getSchedSortKey(d))
+          .sort((a, b) => getSchedSortKey(a).localeCompare(getSchedSortKey(b)) || (extractNumOrder(a) - extractNumOrder(b)));
+        scheduled.forEach(pushWithNextChain);
+
+        const unscheduled = arr
+          .filter((d) => !placed.has(d.id))
+          .sort((a, b) => (extractNumOrder(a) - extractNumOrder(b)) || (Number(a.createdAt || 0) - Number(b.createdAt || 0)));
+        unscheduled.forEach(pushWithNextChain);
+
+        return out;
+      };
+
       const linkedIdSet = new Set(linkedDocs.map((d) => d.id));
       // Build parent -> children map among project docs
       const childrenByParent = new Map();
@@ -1186,7 +1238,7 @@
       linkedDocs.forEach((d) => {
         const kids = Store.getSubCards(d.id, hooks.isItemVisible).filter((k) => linkedIdSet.has(k.id));
         if (kids.length > 0) {
-          childrenByParent.set(d.id, kids);
+          childrenByParent.set(d.id, sortProjectCardsSmart(kids));
           kids.forEach((k) => hasParentInProject.add(k.id));
         }
       });
@@ -1199,9 +1251,9 @@
       };
 
       const rootDocs = linkedDocs.filter((d) => !hasParentInProject.has(d.id));
-      const visibleRoots = rootDocs
-        .filter((d) => matchesFilter(d) || hasMatchingDescendant(d.id))
-        .sort((a, b) => (b.isProjectNotice ? 1 : 0) - (a.isProjectNotice ? 1 : 0));
+      const visibleRoots = sortProjectCardsSmart(
+        rootDocs.filter((d) => matchesFilter(d) || hasMatchingDescendant(d.id))
+      );
 
       const renderNodeRecursive = (doc, depth = 0, visited = new Set()) => {
         if (visited.has(doc.id)) return '';
@@ -1257,9 +1309,10 @@
         const isMenuOpen = openActionMenuDocId === doc.id;
         const hCode = Store.getCardHierarchyCode ? Store.getCardHierarchyCode(doc) : '';
 
+        const isImportant = Boolean(doc.isImportant || doc.isTodayCore || doc.isUrgent);
         let html = `
           <div class="sb-tree-card-block" style="margin-left:${Math.min(depth, 4) * 24}px">
-            <div class="sb-tree-card-row${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}" data-doc-id="${esc(doc.id)}">
+            <div class="sb-tree-card-row${depth > 0 ? ' is-subcard' : ''}${canComplete && doc.completed ? ' is-done' : ''}${doc.missedToWaiting ? ' is-overdue-row' : ''}${doc.isProjectNotice ? ' is-project-notice' : ''}${isImportant && !doc.completed ? ' is-important-card' : ''}" data-doc-id="${esc(doc.id)}">
               <div class="sb-tc-left">
                 ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                 ${hasKids
@@ -1271,6 +1324,7 @@
                 <button type="button" class="sb-role-pill ${rMeta.cls}" data-act="cycle-role" title="${esc(rMeta.title)}">${rMeta.label}</button>
                 ${hCode ? `<span class="sb-code-pill-xs" title="계층 카드 번호">${esc(hCode)}</span>` : ''}
                 ${doc.isProjectNotice ? `<span class="sb-notice-pill" title="프로젝트 상단 공지">📢 공지</span>` : ''}
+                ${doc.isImportant ? `<span class="sb-imp-badge" title="프로젝트 중요업무">⭐ 중요업무</span>` : ''}
                 ${difficultySel}
                 ${subtypeSel}
                 ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-urgent-pill" title="긴급">🔥 긴급</span>` : ''}
@@ -1284,10 +1338,12 @@
                 ${cardViewOpts.tags ? tags.slice(0, 5).map((t) => `<span class="sb-tag-chip">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('') : ''}
               </div>
               <div class="sb-tc-actions sb-tc-actions-compact">
+                <button type="button" class="sb-mini-icon-act${doc.isImportant ? ' is-star-on' : ''}" data-act="toggle-important" title="${doc.isImportant ? '중요업무 해제' : '프로젝트 중요업무로 강조'}">${doc.isImportant ? '★' : '☆'}</button>
                 <div class="sb-card-menu-wrap">
                   <button type="button" class="sb-mini-ghost sb-card-menu-trigger${isMenuOpen ? ' active' : ''}" data-act="toggle-menu" title="카드 옵션 열기">▾</button>
                   ${isMenuOpen ? `
                     <div class="sb-card-action-pop" data-menu-pop="${esc(doc.id)}">
+                      <button type="button" class="sb-cap-item${doc.isImportant ? ' is-on' : ''}" data-act="toggle-important">${doc.isImportant ? '⭐ 중요업무 해제' : '⭐ 중요업무 지정'}</button>
                       <button type="button" class="sb-cap-item${doc.isProjectNotice ? ' is-on' : ''}" data-act="toggle-notice">${doc.isProjectNotice ? '📢 공지 해제' : '📢 프로젝트 공지 고정'}</button>
                       <button type="button" class="sb-cap-item${doc.isTodayCore ? ' is-on' : ''}" data-act="toggle-core">${doc.isTodayCore ? '★ 핵심 해제' : '☆ 핵심 지정'}</button>
                       <button type="button" class="sb-cap-item${doc.isUrgent ? ' is-on' : ''}" data-act="toggle-urgent">${doc.isUrgent ? '🔥 긴급 해제' : '🔥 긴급 지정'}</button>
@@ -1389,7 +1445,11 @@
               { k: 'done', lbl: '완료' }
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
           </div>
-          <div class="sb-view-opts-wrap">
+          <div class="sb-view-opts-wrap" style="display:flex; align-items:center; gap:8px;">
+            <label class="sb-check-inline" style="font-size:0.76rem; cursor:pointer;" title="완료된 할일 카드를 목록에서 숨깁니다">
+              <input type="checkbox" id="sb-pw-hide-done"${hideCompletedCards ? ' checked' : ''}>
+              <span>완료 숨기기</span>
+            </label>
             <button type="button" class="sb-mini-ghost${showViewOptsMenu ? ' active' : ''}" id="sb-pd-view-opts-btn" title="카드 옆 항목 보기/숨기기 설정">👁️ 표시 옵션 ▾</button>
             ${showViewOptsMenu ? `
               <div class="sb-view-opts-pop" id="sb-pd-view-opts-pop">
@@ -1431,9 +1491,35 @@
 
         <div class="sb-pd-tree-list">
           ${subProjRowsHtml}
-          ${visibleRoots.length > 0
-            ? visibleRoots.map((d) => renderNodeRecursive(d, 0)).join('')
-            : (!subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '')}
+          ${(() => {
+            if (visibleRoots.length === 0) {
+              return !subProjRowsHtml ? `<div class="sb-empty-line"><span>등록된 항목이 없습니다.</span></div>` : '';
+            }
+            const impRoots = visibleRoots.filter((d) => !d.completed && (d.isImportant || d.isTodayCore || d.isUrgent));
+            const impIds = new Set(impRoots.map((d) => d.id));
+            const inProgRoots = visibleRoots.filter((d) => !d.completed && !impIds.has(d.id) && (Store.isTaskCurrentlyRunning(d) || d.startDate || d.endDate));
+            const inProgIds = new Set(inProgRoots.map((d) => d.id));
+            const pendingRoots = visibleRoots.filter((d) => !d.completed && !impIds.has(d.id) && !inProgIds.has(d.id));
+            const doneRoots = visibleRoots.filter((d) => d.completed);
+            const activeGroupCount = [impRoots, inProgRoots, pendingRoots, doneRoots].filter((g) => g.length > 0).length;
+            if (activeGroupCount <= 1) {
+              return visibleRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+            }
+            let out = '';
+            if (impRoots.length > 0) {
+              out += `<div class="sb-proj-grp-divider is-important">⭐ 중요 업무 (${impRoots.length})</div>` + impRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+            }
+            if (inProgRoots.length > 0) {
+              out += `<div class="sb-proj-grp-divider is-active">🔥 진행 중인 업무 (${inProgRoots.length})</div>` + inProgRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+            }
+            if (pendingRoots.length > 0) {
+              out += `<div class="sb-proj-grp-divider is-pending">📋 미진행 · 대기 업무 (${pendingRoots.length})</div>` + pendingRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+            }
+            if (doneRoots.length > 0) {
+              out += `<div class="sb-proj-grp-divider is-done">✅ 완료된 업무 (${doneRoots.length})</div>` + doneRoots.map((d) => renderNodeRecursive(d, 0)).join('');
+            }
+            return out;
+          })()}
         </div>
 
         <!-- Bottom Quick Add Form -->
@@ -1492,6 +1578,10 @@
         });
       });
 
+      $('sb-pw-hide-done')?.addEventListener('change', (e) => {
+        try { localStorage.setItem(HIDE_DONE_KEY, e.target.checked ? '1' : '0'); } catch (_) {}
+        rerender();
+      });
       $('sb-pd-view-opts-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         showViewOptsMenu = !showViewOptsMenu;
@@ -1611,6 +1701,19 @@
             hooks.showToast(`"${doc.name.replace(/\.md$/i, '')}" 카드가 삭제되었습니다.`);
             rerender();
           }
+        });
+
+        row.querySelectorAll('[data-act="toggle-important"]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openActionMenuDocId = null;
+            doc.isImportant = !doc.isImportant;
+            Store.touchNode(doc);
+            Store.persistFS();
+            hooks.saveAndRender();
+            hooks.showToast(doc.isImportant ? '⭐ 프로젝트 중요업무로 강조했습니다.' : '중요업무 지정을 해제했습니다.');
+            rerender();
+          });
         });
 
         row.querySelector('[data-act="toggle-notice"]')?.addEventListener('click', () => {

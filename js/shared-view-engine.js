@@ -583,6 +583,36 @@
       directDocsByProjId.get(chosenProj.id).push(doc);
     });
 
+    const hexToHsl = (hex) => {
+      const m = String(hex || '#4f46e5').replace('#', '').match(/^([0-9a-f]{6})$/i);
+      if (!m) return { h: 243, s: 75, l: 59 };
+      const r = parseInt(m[1].slice(0, 2), 16) / 255;
+      const g = parseInt(m[1].slice(2, 4), 16) / 255;
+      const b = parseInt(m[1].slice(4, 6), 16) / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      let h = 0, s = 0;
+      const l = (max + min) / 2;
+      if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+        else if (max === g) h = ((b - r) / d + 2) / 6;
+        else h = ((r - g) / d + 4) / 6;
+      }
+      return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+    };
+
+    const getHierarchyBranchColor = (l1Hex, l2Index = 0) => {
+      if (l2Index < 0) return l1Hex;
+      const { h, s, l } = hexToHsl(l1Hex);
+      const hueOffsets = [0, 14, -14, 24, -24, 8, -8];
+      const lightOffsets = [0, 9, -8, 14, -12, 5, -5];
+      const nh = (h + hueOffsets[l2Index % hueOffsets.length] + 360) % 360;
+      const ns = Math.max(38, Math.min(88, s));
+      const nl = Math.max(32, Math.min(68, l + lightOffsets[l2Index % lightOffsets.length]));
+      return `hsl(${nh}, ${ns}%, ${nl}%)`;
+    };
+
     const buildNode = (proj, level, l1Root, l1Color) => {
       const kids = (childrenMap.get(proj.id) || [])
         .map((k) => buildNode(k, level + 1, l1Root, l1Color))
@@ -590,6 +620,10 @@
       const directDocs = sortDirect([...(directDocsByProjId.get(proj.id) || [])]);
       const totalCount = directDocs.length + kids.reduce((sum, c) => sum + c.totalCount, 0);
       if (totalCount === 0) return null;
+      // 불필요한 중간 단일 레벨 자동 생략 (예: L1 아래 다른 L2 없이 단일 L2 → L3만 있는 경우 L2 생략)
+      if (level > 1 && directDocs.length === 0 && kids.length === 1) {
+        return kids[0];
+      }
       return {
         id: proj.id,
         proj,
@@ -608,7 +642,36 @@
       .filter(Boolean);
 
     sortDirect(unassignedDocs);
-    return { roots, unassignedDocs, l1MetaByDocId };
+    // L1이 단 1개뿐이고 미지정 할일도 없다면 최상위 L1 래퍼도 표시할 필요 없음
+    const skipSingleRootWrapper = roots.length === 1 && unassignedDocs.length === 0;
+    return { roots, unassignedDocs, l1MetaByDocId, skipSingleRootWrapper };
+  }
+
+  function getHierarchyBranchColorPublic(l1Hex, l2Index = 0) {
+    if (l2Index < 0) return l1Hex;
+    const m = String(l1Hex || '#4f46e5').replace('#', '').match(/^([0-9a-f]{6})$/i);
+    let h = 243, s = 75, l = 59;
+    if (m) {
+      const r = parseInt(m[1].slice(0, 2), 16) / 255;
+      const g = parseInt(m[1].slice(2, 4), 16) / 255;
+      const b = parseInt(m[1].slice(4, 6), 16) / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      l = (max + min) / 2;
+      if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+        else if (max === g) h = ((b - r) / d + 2) / 6;
+        else h = ((r - g) / d + 4) / 6;
+      }
+      h = Math.round(h * 360); s = Math.round(s * 100); l = Math.round(l * 100);
+    }
+    const hueOffsets = [0, 14, -14, 24, -24, 8, -8];
+    const lightOffsets = [0, 9, -8, 14, -12, 5, -5];
+    const nh = (h + hueOffsets[l2Index % hueOffsets.length] + 360) % 360;
+    const ns = Math.max(40, Math.min(88, s));
+    const nl = Math.max(32, Math.min(66, l + lightOffsets[l2Index % lightOffsets.length]));
+    return `hsl(${nh}, ${ns}%, ${nl}%)`;
   }
 
   global.BrainViewEngine = {
@@ -640,6 +703,7 @@
     buildOrderedProjects,
     getL1ProjectForProject,
     getL1ProjectColor,
+    getHierarchyBranchColor: getHierarchyBranchColorPublic,
     sortTodayDocsByL1,
     buildTodayTasksProjectTree
   };
