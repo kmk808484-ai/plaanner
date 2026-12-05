@@ -105,6 +105,18 @@
       try { localStorage.setItem(VIEW_OPTS_KEY, JSON.stringify(cardViewOpts)); } catch (_) {}
     }
 
+    const CARD_SORT_KEY = 'brainOS_proj_card_sort_v1';
+    let cardSortMode = (() => {
+      try {
+        const v = localStorage.getItem(CARD_SORT_KEY);
+        if (['smart', 'type', 'period', 'important', 'name'].includes(v)) return v;
+      } catch (_) {}
+      return 'smart';
+    })();
+    function saveCardSortMode() {
+      try { localStorage.setItem(CARD_SORT_KEY, cardSortMode); } catch (_) {}
+    }
+
     // Requirement Editor Modal state
     let reqEditProjectId = null;
     let reqEditId = null;
@@ -640,7 +652,7 @@
             <div class="sb-flex-gap-xs">
               <button type="button" class="sb-btn-subtle" id="sb-pd-back-btn">← 목록으로</button>
               <span class="sb-lv-badge">L${lv}</span>
-              ${parentProj ? `<button type="button" class="sb-btn-subtle" id="sb-pd-unnest-btn" title="상위(${esc(parentProj.name)})에서 분리">상위: ${esc(parentProj.name)} ✕</button>` : ''}
+              ${parentProj ? `<button type="button" class="sb-btn-subtle" id="sb-pd-go-parent-btn" title="상위(${esc(parentProj.name)})로 이동">⤴ 상위로: ${esc(parentProj.name)}</button>` : ''}
               ${lifeGoal ? `<span class="sb-goal-chip" style="--gcol:${esc(lifeGoal.color || '#4f46e5')}">🎯 ${esc(lifeGoal.title)}</span>` : ''}
             </div>
             <div class="sb-pd-title-row">
@@ -701,11 +713,13 @@
         if (pkg) global.BrainQrSync.openQrExportModal(pkg, hooks);
       });
       $('sb-pd-edit-btn')?.addEventListener('click', () => onOpenProjectModal?.(proj));
-      $('sb-pd-unnest-btn')?.addEventListener('click', () => {
-        Store.setProjectParent(proj.id, '');
-        hooks.saveAndRender();
-        hooks.showToast(`"${proj.name}" 상하관계가 해제되어 최상위(L1)가 되었습니다.`);
-        rerender();
+      $('sb-pd-go-parent-btn')?.addEventListener('click', () => {
+        if (!parentProj) return;
+        if (global.BrainParaDashboard?.openProjectDetail) {
+          global.BrainParaDashboard.openProjectDetail(parentProj.id, 'cards');
+        } else {
+          renderProjectDetailView(canvas, parentProj.id, { onBack, onOpenProjectModal, onOpenTaskDetail });
+        }
       });
       $('sb-pd-archive-btn')?.addEventListener('click', () => {
         openProjectCompleteModal(proj, () => onBack?.());
@@ -1209,9 +1223,38 @@
         return `${dt} ${tm}`;
       };
 
-      // 스마트 정렬: 공지 → 도래한 시간·일정순 → 연결된 다음 프로세스(nextStepId) 체인 → 넘버링 등록순서
+      // 정렬 기준별 정렬 (기본 스마트 / 타입별 / 기간별 / 중요도순 / 이름순)
+      const roleRank = { T: 0, M: 1, R: 2, S: 3 };
       const sortProjectCardsSmart = (list) => {
         const arr = [...(list || [])];
+        if (cardSortMode === 'type') {
+          return arr.sort((a, b) => {
+            const ra = roleRank[Store.getCardRole(a)] ?? 9;
+            const rb = roleRank[Store.getCardRole(b)] ?? 9;
+            if (ra !== rb) return ra - rb;
+            const ka = getSchedSortKey(a) || '9999-99-99';
+            const kb = getSchedSortKey(b) || '9999-99-99';
+            return ka.localeCompare(kb) || (extractNumOrder(a) - extractNumOrder(b));
+          });
+        }
+        if (cardSortMode === 'period') {
+          return arr.sort((a, b) => {
+            const ka = String(a.endDate || a.startDate || '').trim();
+            const kb = String(b.endDate || b.startDate || '').trim();
+            if (ka && !kb) return -1;
+            if (!ka && kb) return 1;
+            if (ka !== kb) return ka.localeCompare(kb);
+            return (extractNumOrder(a) - extractNumOrder(b));
+          });
+        }
+        if (cardSortMode === 'important') {
+          const score = (d) => (d.isProjectNotice ? 100 : 0) + (d.isUrgent ? 30 : 0) + (d.isTodayCore ? 20 : 0) + (d.isImportant ? 15 : 0) - (d.completed ? 50 : 0);
+          return arr.sort((a, b) => (score(b) - score(a)) || (extractNumOrder(a) - extractNumOrder(b)));
+        }
+        if (cardSortMode === 'name') {
+          return arr.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
+        }
+
         const byId = new Map(arr.map((d) => [d.id, d]));
         const placed = new Set();
         const out = [];
@@ -1329,8 +1372,8 @@
           const nextTitle = String(nextDoc.name || '').replace(/\.md$/i, '');
           return `<span class="sb-next-proc-pill" title="다음 프로세스: ${esc(nextTitle)}">→ ${esc(nextTitle.slice(0, 14))}</span>`;
         })();
-        const visibleTags = cardViewOpts.tags ? tags.slice(0, 5) : [];
-        const hasSubMeta = visibleTags.length > 0 || linkedReqs.length > 0 || linkedRefs.length > 0;
+        const visibleTags = cardViewOpts.tags ? tags.slice(0, 4) : [];
+        const hasSubMeta = linkedReqs.length > 0 || linkedRefs.length > 0;
 
         const lvClass = `is-lv-${Math.min(4, depth + 1)}`;
         const taskTypeObj = (role === 'T' && doc.taskKind && doc.taskKind !== 'general' && Store.getTaskTypeById)
@@ -1355,6 +1398,7 @@
                 ${taskTypeObj ? `<span class="sb-task-kind-pill" title="할일 종류: ${esc(taskTypeObj.name)}">${esc(taskTypeObj.icon || '🏷️')} ${esc(taskTypeObj.name)}</span>` : ''}
               </div>
               <div class="sb-tc-right">
+                ${visibleTags.map((t) => `<span class="sb-tag-chip sb-tag-chip-inline">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('')}
                 ${nextProcHtml}
                 ${isRunning ? `<span class="sb-running-pill">수행중</span>` : ''}
                 ${compBadge}
@@ -1389,7 +1433,6 @@
             </div>
             ${hasSubMeta ? `
               <div class="sb-tc-submeta">
-                ${visibleTags.map((t) => `<span class="sb-tag-chip">#${esc(t)}<button type="button" class="sb-tag-rm" data-rm-tag="${esc(t)}" title="태그 삭제">×</button></span>`).join('')}
                 ${linkedReqs.map((r) => `<button type="button" class="sb-tc-link-chip is-req" data-jump-req="${esc(r.id)}" title="연결된 요구사항 열기">📋 ${esc(r.title)}</button>`).join('')}
                 ${linkedRefs.map((refDoc) => `<button type="button" class="sb-tc-link-chip is-ref" data-jump-ref="${esc(refDoc.id)}" title="참조 자료/산출물 열기">📎 ${esc(String(refDoc.name || '').replace(/\.md$/i, ''))}</button>`).join('')}
               </div>
@@ -1500,6 +1543,32 @@
       const taskTypesList = Store.getTaskTypes ? Store.getTaskTypes() : [];
 
       container.innerHTML = `
+        <!-- Top Quick Add Form -->
+        <form class="sb-pd-add-event-box sb-pd-add-top" id="sb-pd-add-card-form">
+          <div class="sb-pd-add-head">＋ 하위 할일 · 항목 추가</div>
+          <div class="sb-pd-add-grid sb-pd-add-grid-4">
+            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 항목 추가 지정 가능)" required>
+            <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
+              <option value="T">할일</option>
+              <option value="S">자료</option>
+              <option value="R">산출물</option>
+              <option value="M">마일스톤</option>
+            </select>
+            <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
+              ${taskTypesList.map((t) => `<option value="${esc(t.id)}">${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
+            </select>
+            <input type="text" id="sb-pd-new-tags" class="sb-field-input" placeholder="태그">
+          </div>
+          <div class="sb-pd-add-grid-2">
+            <label class="sb-date-field"><span>시작일</span><input type="date" id="sb-pd-new-start" class="sb-field-input"></label>
+            <label class="sb-date-field"><span>종료일</span><input type="date" id="sb-pd-new-end" class="sb-field-input"></label>
+            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-sameday"><span>당일처리</span></label>
+            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-core"><span>오늘의 핵심</span></label>
+            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-urgent"><span>긴급</span></label>
+            <button type="submit" class="sb-btn-primary-sm">추가</button>
+          </div>
+        </form>
+
         <div class="sb-pd-filter-bar sb-pd-filter-bar-split">
           <div class="sb-filter-group">
             ${[
@@ -1514,7 +1583,14 @@
               { k: 'done', lbl: '완료' }
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
           </div>
-          <div class="sb-view-opts-wrap" style="display:flex; align-items:center; gap:8px;">
+          <div class="sb-view-opts-wrap" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <select id="sb-pw-sort-sel" class="sb-select-sm" title="프로젝트 항목 정렬 기준 선택" style="height:26px; font-size:0.74rem;">
+              <option value="smart"${cardSortMode === 'smart' ? ' selected' : ''}>정렬: 기본 (일정·흐름)</option>
+              <option value="type"${cardSortMode === 'type' ? ' selected' : ''}>정렬: 타입별</option>
+              <option value="period"${cardSortMode === 'period' ? ' selected' : ''}>정렬: 기간별</option>
+              <option value="important"${cardSortMode === 'important' ? ' selected' : ''}>정렬: 중요도순</option>
+              <option value="name"${cardSortMode === 'name' ? ' selected' : ''}>정렬: 이름순</option>
+            </select>
             <label class="sb-check-inline sb-hide-done-toggle" title="완료된 할일 카드를 목록에서 숨깁니다">
               <input type="checkbox" id="sb-pw-hide-done"${hideCompletedCards ? ' checked' : ''}>
               <span>완료 숨기기</span>
@@ -1541,23 +1617,6 @@
           </div>
         </div>
 
-        ${recs.length > 0 ? `
-          <div class="sb-reuse-rec-box">
-            <div class="sb-reuse-rec-head">♻️ 재사용 추천 (인용수 높은 순)</div>
-            <div class="sb-reuse-rec-grid">
-              ${recs.map(({ doc: rdoc, project: rproj, citations }) => `
-                <div class="sb-reuse-rec-item">
-                  <div class="sb-reuse-rec-info">
-                    <strong>${esc(rdoc.name.replace(/\.md$/i, ''))}</strong>
-                    <span>${esc(Store.getParaCode(rproj))} ${esc(rproj.name)} · ${getResultSubtypeLabel(rdoc.resultSubtype)} · 📎 인용 ${Number(citations ?? Store.getDeliverableCitationCount(rdoc.id))}회</span>
-                  </div>
-                  <button type="button" class="sb-mini-accent" data-reuse-doc="${esc(rdoc.id)}">＋ 불러오기</button>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        ` : ''}
-
         <div class="sb-pd-tree-list">
           ${subProjRowsHtml}
           ${(() => {
@@ -1569,6 +1628,29 @@
               const isLinkedFromPrev = prev && ((prev.nextStepId && prev.nextStepId === d.id) || (d.prevStepId && d.prevStepId === prev.id));
               return (isLinkedFromPrev ? `<div class="sb-next-proc-arrow"><span class="sb-next-proc-stem"></span><span>↓ 다음 프로세스</span></div>` : '') + renderNodeRecursive(d, 0);
             }).join('');
+
+            if (cardSortMode === 'type') {
+              const buckets = [
+                { k: 'T', cls: 'is-active', lbl: '할일', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'T') },
+                { k: 'M', cls: 'is-important', lbl: '마일스톤', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'M') },
+                { k: 'R', cls: 'is-done', lbl: '산출물', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'R') },
+                { k: 'S', cls: 'is-pending', lbl: '자료', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'S') }
+              ].filter((b) => b.items.length > 0);
+              if (buckets.length <= 1) return renderGroupWithArrows(visibleRoots);
+              return buckets.map((b) => `<div class="sb-proj-grp-divider ${b.cls}"><span class="sb-grp-dot"></span><span>${b.lbl}</span><span class="sb-grp-cnt">${b.items.length}</span></div>` + renderGroupWithArrows(b.items)).join('');
+            }
+
+            if (cardSortMode === 'period') {
+              const withDate = visibleRoots.filter((d) => d.startDate || d.endDate);
+              const noDate = visibleRoots.filter((d) => !d.startDate && !d.endDate);
+              if (withDate.length === 0 || noDate.length === 0) return renderGroupWithArrows(visibleRoots);
+              return `<div class="sb-proj-grp-divider is-active"><span class="sb-grp-dot"></span><span>기간 배정됨</span><span class="sb-grp-cnt">${withDate.length}</span></div>` + renderGroupWithArrows(withDate) +
+                `<div class="sb-proj-grp-divider is-pending"><span class="sb-grp-dot"></span><span>기간 미지정</span><span class="sb-grp-cnt">${noDate.length}</span></div>` + renderGroupWithArrows(noDate);
+            }
+
+            if (cardSortMode === 'name' || cardSortMode === 'important') {
+              return renderGroupWithArrows(visibleRoots);
+            }
 
             const impRoots = visibleRoots.filter((d) => !d.completed && (d.isImportant || d.isTodayCore || d.isUrgent));
             const impIds = new Set(impRoots.map((d) => d.id));
@@ -1597,31 +1679,22 @@
           })()}
         </div>
 
-        <!-- Bottom Quick Add Form -->
-        <form class="sb-pd-add-event-box" id="sb-pd-add-card-form">
-          <div class="sb-pd-add-head">＋ 하위 할일 · 항목 추가</div>
-          <div class="sb-pd-add-grid sb-pd-add-grid-4">
-            <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 항목 추가 지정 가능)" required>
-            <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
-              <option value="T">할일</option>
-              <option value="S">자료</option>
-              <option value="R">산출물</option>
-              <option value="M">마일스톤</option>
-            </select>
-            <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
-              ${taskTypesList.map((t) => `<option value="${esc(t.id)}">${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
-            </select>
-            <input type="text" id="sb-pd-new-tags" class="sb-field-input" placeholder="태그">
+        ${recs.length > 0 ? `
+          <div class="sb-reuse-rec-box sb-reuse-rec-bottom">
+            <div class="sb-reuse-rec-head">♻️ 재사용 추천 (인용수 높은 순)</div>
+            <div class="sb-reuse-rec-grid">
+              ${recs.map(({ doc: rdoc, project: rproj, citations }) => `
+                <div class="sb-reuse-rec-item">
+                  <div class="sb-reuse-rec-info">
+                    <strong>${esc(rdoc.name.replace(/\.md$/i, ''))}</strong>
+                    <span>${esc(Store.getParaCode(rproj))} ${esc(rproj.name)} · ${getResultSubtypeLabel(rdoc.resultSubtype)} · 📎 인용 ${Number(citations ?? Store.getDeliverableCitationCount(rdoc.id))}회</span>
+                  </div>
+                  <button type="button" class="sb-mini-accent" data-reuse-doc="${esc(rdoc.id)}">＋ 불러오기</button>
+                </div>
+              `).join('')}
+            </div>
           </div>
-          <div class="sb-pd-add-grid-2">
-            <label class="sb-date-field"><span>시작일</span><input type="date" id="sb-pd-new-start" class="sb-field-input"></label>
-            <label class="sb-date-field"><span>종료일</span><input type="date" id="sb-pd-new-end" class="sb-field-input"></label>
-            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-sameday"><span>당일처리</span></label>
-            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-core"><span>오늘의 핵심</span></label>
-            <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-urgent"><span>긴급</span></label>
-            <button type="submit" class="sb-btn-primary-sm">추가</button>
-          </div>
-        </form>
+        ` : ''}
       `;
 
       // Bind Sub-Project expand/collapse (+/−), inline sub-doc open, and enter sub-project
@@ -1673,6 +1746,11 @@
         });
       });
 
+      $('sb-pw-sort-sel')?.addEventListener('change', (e) => {
+        cardSortMode = e.target.value || 'smart';
+        saveCardSortMode();
+        rerender();
+      });
       $('sb-pw-hide-done')?.addEventListener('change', (e) => {
         try { localStorage.setItem(HIDE_DONE_KEY, e.target.checked ? '1' : '0'); } catch (_) {}
         rerender();

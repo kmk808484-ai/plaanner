@@ -26301,5 +26301,71 @@ body.is-mobile-view .aim-pill-btn {
   color: var(--text-primary, #f1f5f9) !important;
 }
 
+/* --- 4. Compact Sub-Item Spacing, Inline Tags & Top Quick-Add Form --- */
+.sb-pd-add-event-box.sb-pd-add-top {
+  margin-top: 0;
+  margin-bottom: 12px;
+  padding: 11px 13px;
+}
+
+.sb-reuse-rec-box.sb-reuse-rec-bottom {
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+
+.sb-pd-tree-list {
+  gap: 2px;
+}
+.sb-tree-card-block:not(.is-sub-block) {
+  margin-top: 6px;
+}
+.sb-tree-card-block:not(.is-sub-block):first-child,
+.sb-proj-grp-divider + .sb-tree-card-block:not(.is-sub-block) {
+  margin-top: 2px;
+}
+.sb-tree-card-block.is-sub-block {
+  margin-top: 0;
+}
+.sb-tree-card-row.is-subcard {
+  padding: 4px 10px !important;
+  min-height: 30px;
+}
+.sb-subproj-inline-card {
+  padding: 4px 10px !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.sb-tag-chip-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.67rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.sb-tag-chip-inline .sb-tag-rm {
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 0.12s ease, width 0.12s ease;
+}
+.sb-tag-chip-inline:hover .sb-tag-rm {
+  opacity: 0.85;
+  width: 12px;
+  margin-left: 2px;
+}
+
+
 
 
