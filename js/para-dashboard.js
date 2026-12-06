@@ -2919,11 +2919,6 @@
                 </div>
               </div>
               <div class="sb-top3-list" id="sb-home-top3-list"></div>
-              <form class="sb-top3-quick-form" id="sb-top3-quick-form">
-                <input type="text" id="sb-top3-quick-input" class="sb-inline-input" placeholder="핵심 할 일 입력 (@로 프로젝트 호출) 후 Enter...">
-                <input type="time" id="sb-top3-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
-                <button type="submit" class="sb-btn-subtle">추가</button>
-              </form>
               <div class="sb-today-sub-sec">
                 <div class="sb-today-sub-head">
                   <span>📌 오늘 할일</span>
@@ -3723,6 +3718,7 @@
           getOrCreateDailyMemoFolder: hooks.getOrCreateDailyMemoFolder,
           getUniqueNameInFolder: hooks.getUniqueNameInFolder,
           syncDocAfterSave: hooks.syncDocAfterSave,
+          deleteCardNode,
           saveAndRender: () => {
             hooks.saveAndRender?.();
             renderAll();

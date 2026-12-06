@@ -750,9 +750,10 @@ export default {
               </div>
               ${st.memo ? `<div class="sb-route-memo">${esc(st.memo)}</div>` : ''}
               <div class="sb-route-addr">📍 ${esc(st.geo?.roadAddress || st.address)}</div>
+              ${st.legEtaHtml || ''}
               ${navBtns}
             </div>
-            ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="오늘 일정 루트에서 삭제">✕</button>`}
+            ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="일정 삭제 (루트 · 오늘 할일 · 캘린더에서 함께 삭제)">✕</button>`}
           </div>
         `;
       }).join('');
@@ -763,19 +764,32 @@ export default {
           const delId = btn.dataset.rstopDel;
           const docId = btn.dataset.rstopDoc;
           const isManual = btn.dataset.rstopManual === '1';
+          saveRouteOrder(loadRouteOrder().filter((id) => id !== delId));
           if (isManual) {
             saveManualStops(loadManualStops().filter((x) => x.id !== delId));
-          } else if (docId && global.BrainStore) {
+            opts.showToast?.('🗑️ 경유지가 삭제되었습니다.');
+            rerender();
+            return;
+          }
+          if (docId && global.BrainStore) {
             const doc = global.BrainStore.findNodeById?.(docId);
             if (doc) {
-              doc.location = '';
-              doc.routeHiddenDate = getTodayYmd();
-              global.BrainStore.touchNode?.(doc);
-              global.BrainStore.persistFS?.();
+              if (typeof opts.deleteCardNode === 'function') {
+                opts.deleteCardNode(doc);
+              } else {
+                const found = global.BrainStore.findNodeAndParent?.(docId);
+                if (found?.parent && Array.isArray(found.parent.children)) {
+                  found.parent.children = found.parent.children.filter((c) => c && c.id !== docId);
+                }
+                global.BrainStore.removeRelationsForNode?.(docId);
+                global.BrainStore.persistFS?.();
+                global.BrainStore.persistRelations?.();
+                opts.saveAndRender?.();
+              }
+              opts.showToast?.('🗑️ 일정 카드가 루트 · 오늘 할일 · 캘린더에서 삭제되었습니다.');
+              return;
             }
           }
-          saveRouteOrder(loadRouteOrder().filter((id) => id !== delId));
-          opts.showToast?.('🗑️ 오늘 일정 루트에서 삭제되었습니다.');
           rerender();
         });
       });
@@ -946,17 +960,72 @@ export default {
           });
         });
 
-        // Draw route: Mode A (real Directions 5 road polyline) or Mode B (directional dashed line)
+        // Draw route: Mode A (real Directions 5 road polyline + per-leg departure -> ETA) or Mode B
+        const parseHHMMToTodayMs = (hhmm) => {
+          const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+          if (!m) return null;
+          const d = new Date();
+          d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+          return d.getTime();
+        };
+        const fmtHHMM = (ms) => {
+          const d = new Date(ms);
+          return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        };
+        const calcModeDurationMs = (carMs, distM, mode) => {
+          if (mode === 'walk') return Math.max(60000, Math.round((distM / 67) * 60000));
+          if (mode === 'transit') return Math.max(60000, Math.round(carMs * 1.25));
+          return Math.max(60000, carMs);
+        };
+
         const tMode = cfg.travelMode || 'car';
         let routeDrawn = false;
         if (validStops.length >= 2 && cfg.proxyUrl) {
-          const dir = await fetchDirectionsModeA(validStops.map((s) => s.geo), cfg);
-          if (dir && dir.path.length > 1) {
-            const roadPath = dir.path.map(([lng, lat]) => new nmaps.LatLng(lat, lng));
+          // 구간별 이동시간·거리 + 전체 경로 동시 계산
+          const legPromises = [];
+          for (let i = 1; i < validStops.length; i++) {
+            legPromises.push(fetchDirectionsModeA([validStops[i - 1].geo, validStops[i].geo], cfg));
+          }
+          const legResults = await Promise.all(legPromises);
+          const allRoadPts = [];
+          let totalCarMs = 0;
+          let totalDistM = 0;
+          let totalTaxiFare = 0;
+
+          // 출발시간 기준 체인 계산 (이전 경유지 시각이 있으면 그 시각 출발, 없으면 현재시각/이전 도착예상시각 기준)
+          let cursorDepartMs = parseHHMMToTodayMs(validStops[0].time) ?? Date.now();
+          const firstDepartMs = cursorDepartMs;
+          let lastArrivalMs = cursorDepartMs;
+
+          for (let i = 1; i < validStops.length; i++) {
+            const leg = legResults[i - 1];
+            if (!leg || !Array.isArray(leg.path) || leg.path.length < 2) continue;
+            leg.path.forEach(([lng, lat]) => allRoadPts.push(new nmaps.LatLng(lat, lng)));
+            totalCarMs += leg.durationMs;
+            totalDistM += leg.distanceM;
+            totalTaxiFare += leg.taxiFare || 0;
+
+            const prevStop = validStops[i - 1];
+            const curStop = validStops[i];
+            const explicitPrevMs = parseHHMMToTodayMs(prevStop.time);
+            const departMs = (i === 1)
+              ? (explicitPrevMs ?? cursorDepartMs)
+              : (explicitPrevMs && explicitPrevMs > cursorDepartMs ? explicitPrevMs : cursorDepartMs);
+            const legDurMs = calcModeDurationMs(leg.durationMs, leg.distanceM, tMode);
+            const etaMs = departMs + legDurMs;
+            lastArrivalMs = etaMs;
+            cursorDepartMs = etaMs;
+
+            const modeIco = tMode === 'walk' ? '🚶' : (tMode === 'transit' ? '🚇' : '🚗');
+            const approxPrefix = tMode === 'car' ? '' : '약 ';
+            curStop.legEtaHtml = `<div class="sb-route-eta-pill">${modeIco} <b>${fmtHHMM(departMs)} 출발</b> → <b>${fmtHHMM(etaMs)} 도착예상</b> <span>(${approxPrefix}${formatDuration(legDurMs)} · ${formatDistance(leg.distanceM)})</span></div>`;
+          }
+
+          if (allRoadPts.length > 1) {
             const lineColor = tMode === 'transit' ? '#2563eb' : (tMode === 'walk' ? '#059669' : '#03c75a');
             new nmaps.Polyline({
               map,
-              path: roadPath,
+              path: allRoadPts,
               strokeColor: lineColor,
               strokeWeight: 5,
               strokeOpacity: 0.9,
@@ -964,16 +1033,18 @@ export default {
               strokeLineJoin: 'round',
               strokeLineCap: 'round'
             });
-            roadPath.forEach((pt) => bounds.extend(pt));
+            allRoadPts.forEach((pt) => bounds.extend(pt));
             routeDrawn = true;
+            renderStopsList(resolved);
             if (summaryEl) {
+              const totalModeMs = calcModeDurationMs(totalCarMs, totalDistM, tMode);
+              const timeRangeStr = `${fmtHHMM(firstDepartMs)} 출발 → ${fmtHHMM(lastArrivalMs)} 도착예상`;
               if (tMode === 'walk') {
-                const walkMs = Math.max(60000, Math.round((dir.distanceM / 67) * 60000));
-                summaryEl.innerHTML = `🚶 도보 예상 · 약 <b>${formatDuration(walkMs)}</b> · <b>${formatDistance(dir.distanceM)}</b> · 하단 <b>🚶 도보</b> 버튼으로 상세 길안내`;
+                summaryEl.innerHTML = `🚶 도보 예상 · <b>${timeRangeStr}</b> · 약 <b>${formatDuration(totalModeMs)}</b> · <b>${formatDistance(totalDistM)}</b>`;
               } else if (tMode === 'transit') {
-                summaryEl.innerHTML = `🚇 대중교통 모드 · 이동거리 <b>${formatDistance(dir.distanceM)}</b> (차량 기준 ${formatDuration(dir.durationMs)}) · 하단 <b>🚇 대중교통</b> 버튼으로 실시간 환승 경로 보기`;
+                summaryEl.innerHTML = `🚇 대중교통 예상 · <b>${timeRangeStr}</b> · 약 <b>${formatDuration(totalModeMs)}</b> · <b>${formatDistance(totalDistM)}</b>`;
               } else {
-                summaryEl.innerHTML = `🚗 자동차 실제 경로 · 총 <b>${formatDuration(dir.durationMs)}</b> · <b>${formatDistance(dir.distanceM)}</b>${dir.taxiFare ? ` · 택시 약 ${dir.taxiFare.toLocaleString()}원` : ''}`;
+                summaryEl.innerHTML = `🚗 자동차 실제 경로 · <b>${timeRangeStr}</b> · 총 <b>${formatDuration(totalCarMs)}</b> · <b>${formatDistance(totalDistM)}</b>${totalTaxiFare ? ` · 택시 약 ${totalTaxiFare.toLocaleString()}원` : ''}`;
               }
             }
           }

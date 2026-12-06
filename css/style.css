@@ -27692,6 +27692,23 @@ body.is-mobile-view .aim-pill-btn {
   color: var(--accent, #4f46e5);
   font-weight: 700;
 }
+.sb-route-eta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  color: #0f766e;
+  background: rgba(13, 148, 136, 0.1);
+  border: 1px solid rgba(13, 148, 136, 0.25);
+}
+.sb-route-eta-pill span {
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+}
 .sb-route-num {
   flex: 0 0 auto;
   min-width: 24px;
