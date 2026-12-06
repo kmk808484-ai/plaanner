@@ -27241,51 +27241,22 @@ body.is-mobile-view .aim-pill-btn {
   background: rgba(2, 6, 23, 0.45);
 }
 
-/* Continuous L1 outer solid borders */
-.sb-gantt-clean .sb-gantt-cell-row.is-l1-group-start {
-  border-top: 2px solid var(--gantt-l1-color, #475569) !important;
+/* Keep Lv.2 and Lv.3+ identical to clean Slim Gantt design (no heavy nested colored boxes) */
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-cell-row.is-l1-group-start {
+  border-top: 1px solid #e2e8f0 !important;
 }
-.sb-gantt-clean .sb-gantt-cell-row.is-l1-group-end {
-  border-bottom: 2px solid var(--gantt-l1-color, #475569) !important;
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-cell-row.is-l1-group-end {
+  border-bottom: 1px solid #e2e8f0 !important;
   margin-bottom: 0 !important;
 }
-.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row {
-  border-left: 3.5px solid var(--gantt-l1-color, #475569) !important;
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-pane-name .sb-gantt-cell-row {
+  border-left: none !important;
+  box-shadow: none !important;
 }
-
-/* Solid nested L2 borders inside L1 — cleanly inset so L2 NEVER overlaps L1 */
-.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-start {
-  box-shadow: inset 0 2px 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-end {
-  box-shadow: inset 0 -2px 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
-  box-shadow: inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-in-l2-group {
-  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start {
-  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-end {
-  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
-}
-.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
-  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
-}
-[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-in-l2-group {
-  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b);
-}
-[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start {
-  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b);
-}
-[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-end {
-  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
-}
-[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
-  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-cell-row.is-in-l2-group,
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-cell-row.is-l2-group-start,
+.sb-gantt-clean.sb-gantt-slim .sb-gantt-cell-row.is-l2-group-end {
+  box-shadow: none !important;
 }
 
 /* 5-item Role Bar in Unified Right-Click Context Menu */
