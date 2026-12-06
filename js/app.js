@@ -5150,6 +5150,9 @@
     'brainOS_inbox_meta_opts_v1',
     'brainOS_proj_view_opts_v1',
     'brainOS_wf_svg_w_v1',
+    'brainOS_naver_route_cfg_v1',
+    'brainOS_naver_route_order_v1',
+    'brainOS_naver_route_breaks_v1',
     'theme'
   ];
 
@@ -5176,12 +5179,13 @@
   function buildCloudPayload() {
     const meta = getSyncMeta();
     return {
-      version: '10.0',
+      version: '10.1',
       updatedAt: meta.updatedAt || Date.now(),
       fileSystem: state.fileSystem,
       chatHistory: state.chatHistory,
       relations: state.relations || [],
       paraEntities: state.paraEntities || [],
+      changeLogs: (state.changeLogs || []).slice(0, 400),
       pinnedAppIds: state.pinnedAppIds || [],
       lifeGoals: state.lifeGoals || [],
       gtdTagOptions: state.gtdTagOptions || null,
@@ -5202,6 +5206,10 @@
     }
     if (Array.isArray(data.relations)) {
       state.relations = data.relations;
+    }
+    if (Array.isArray(data.changeLogs)) {
+      state.changeLogs = data.changeLogs.slice(0, 400);
+      BrainStore.persistChangeLogs?.();
     }
     if (Array.isArray(data.lifeGoals)) {
       state.lifeGoals = data.lifeGoals;

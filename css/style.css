@@ -27542,16 +27542,21 @@ body.is-mobile-view .aim-pill-btn {
 .sb-route-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   flex: 1 1 auto;
+  height: 780px;
   min-height: 460px;
+}
+.sb-dash-widget[data-wid="route-widget"].has-custom-h .sb-route-body {
+  height: 100%;
+  min-height: 0;
 }
 .sb-route-map-wrap {
   display: flex;
   flex-direction: column;
   width: 100%;
-  flex: 1 1 400px;
-  min-height: 380px;
+  flex: 1 1 auto;
+  min-height: 220px;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -27559,7 +27564,7 @@ body.is-mobile-view .aim-pill-btn {
 }
 .sb-route-map-canvas {
   flex: 1 1 auto;
-  min-height: 340px;
+  min-height: 180px;
   width: 100%;
   position: relative;
   cursor: grab;
@@ -27568,6 +27573,25 @@ body.is-mobile-view .aim-pill-btn {
 }
 .sb-route-map-canvas:active {
   cursor: grabbing;
+}
+.sb-route-v-resizer {
+  flex: 0 0 auto;
+  height: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  color: var(--text-muted, #94a3b8);
+  font-size: 0.78rem;
+  line-height: 1;
+  border-radius: 5px;
+  user-select: none;
+  transition: background 0.12s, color 0.12s;
+}
+.sb-route-v-resizer:hover,
+.sb-route-v-resizer.is-resizing {
+  background: rgba(79, 70, 229, 0.12);
+  color: var(--accent, #4f46e5);
 }
 .sb-route-summary-bar {
   padding: 6px 10px;
@@ -27578,7 +27602,7 @@ body.is-mobile-view .aim-pill-btn {
 }
 .sb-route-placeholder {
   height: 100%;
-  min-height: 320px;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -27593,8 +27617,8 @@ body.is-mobile-view .aim-pill-btn {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  flex: 0 0 auto;
   overflow-y: auto;
-  max-height: 240px;
   padding-right: 2px;
 }
 .sb-route-stop-row {

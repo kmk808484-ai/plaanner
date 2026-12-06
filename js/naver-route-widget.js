@@ -75,11 +75,13 @@ export default {
           originAddress: String(p.originAddress || '').trim(),
           includeOrigin: Boolean(p.includeOrigin),
           useGpsOrigin: Boolean(p.useGpsOrigin),
-          travelMode: ['car', 'transit', 'walk'].includes(p.travelMode) ? p.travelMode : 'car'
+          travelMode: ['car', 'transit', 'walk'].includes(p.travelMode) ? p.travelMode : 'car',
+          mapHeightPx: Math.max(0, Math.min(1200, Number(p.mapHeightPx || 0))),
+          stopsHeightPx: Math.max(110, Math.min(720, Number(p.stopsHeightPx || 240)))
         };
       }
     } catch (_) {}
-    return { clientId: '', proxyUrl: '', originName: '집', originAddress: '', includeOrigin: false, useGpsOrigin: false, travelMode: 'car' };
+    return { clientId: '', proxyUrl: '', originName: '집', originAddress: '', includeOrigin: false, useGpsOrigin: false, travelMode: 'car', mapHeightPx: 0, stopsHeightPx: 240 };
   }
 
   function saveCfg(cfg) {
@@ -586,10 +588,11 @@ export default {
       ` : ''}
 
       <div class="sb-route-body">
-        <div class="sb-route-map-wrap" draggable="false">
+        <div class="sb-route-map-wrap" draggable="false" style="${cfg.mapHeightPx > 0 ? `flex:0 0 ${cfg.mapHeightPx}px; height:${cfg.mapHeightPx}px;` : ''}">
           <div class="sb-route-map-canvas" data-route-map draggable="false"></div>
           <div class="sb-route-summary-bar" data-route-summary></div>
         </div>
+        <div class="sb-route-v-resizer" data-route-resize-map title="드래그하여 지도 크기 조절 (더블클릭: 경로 크기에 맞춰 자동 최적화)"><span>⋯</span></div>
         <div class="sb-route-mode-bar" role="radiogroup" aria-label="이동 수단 선택">
           <span class="sb-route-mode-lbl">이동 수단:</span>
           <label class="sb-route-mode-opt${cfg.travelMode === 'car' ? ' is-selected' : ''}">
@@ -605,11 +608,65 @@ export default {
             <span>🚶 도보</span>
           </label>
         </div>
-        <div class="sb-route-stops-col" data-route-stops></div>
+        <div class="sb-route-stops-col" data-route-stops style="height:${cfg.stopsHeightPx}px;"></div>
+        <div class="sb-route-v-resizer" data-route-resize-stops title="드래그하여 경로 목록 크기 조절 (지도가 남은 공간에 자동 최적화됩니다)"><span>⋯</span></div>
       </div>
     `;
 
     const rerender = () => renderRouteWidget(container, opts);
+
+    // 지도 크기 / 경로 목록 크기 독립 세로 리사이즈 핸들 바인딩
+    const bindRouteVerticalResizer = (handleSel, targetEl, cfgKey, { minH, maxH, allowDblReset = false }) => {
+      const handle = container.querySelector(handleSel);
+      if (!handle || !targetEl) return;
+      if (allowDblReset) {
+        handle.addEventListener('dblclick', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          saveCfg({ ...loadCfg(), [cfgKey]: 0 });
+          targetEl.style.flex = '';
+          targetEl.style.height = '';
+          if (container._naverMapInstance && global.naver?.maps?.Event) {
+            global.naver.maps.Event.trigger(container._naverMapInstance, 'resize');
+          }
+          opts.showToast?.('🗺️ 지도 크기가 경로 크기에 맞춰 자동 최적화되었습니다.');
+        });
+      }
+      handle.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const outerW = container.closest('.sb-dash-widget');
+        if (outerW) outerW.setAttribute('draggable', 'false');
+        const startY = e.clientY;
+        const startH = targetEl.getBoundingClientRect().height;
+        handle.classList.add('is-resizing');
+        const onMove = (ev) => {
+          const nextH = Math.max(minH, Math.min(maxH, Math.round(startH + (ev.clientY - startY))));
+          if (cfgKey === 'mapHeightPx') {
+            targetEl.style.flex = `0 0 ${nextH}px`;
+            targetEl.style.height = `${nextH}px`;
+          } else {
+            targetEl.style.height = `${nextH}px`;
+          }
+          if (container._naverMapInstance && global.naver?.maps?.Event) {
+            global.naver.maps.Event.trigger(container._naverMapInstance, 'resize');
+          }
+        };
+        const onUp = (ev) => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          handle.classList.remove('is-resizing');
+          if (outerW) outerW.setAttribute('draggable', 'true');
+          const finalH = Math.max(minH, Math.min(maxH, Math.round(startH + (ev.clientY - startY))));
+          saveCfg({ ...loadCfg(), [cfgKey]: finalH });
+          if (container._naverMapInstance && global.naver?.maps?.Event) {
+            global.naver.maps.Event.trigger(container._naverMapInstance, 'resize');
+          }
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    };
 
     container.querySelectorAll('[data-route-mode]').forEach((inp) => {
       inp.addEventListener('change', () => {
@@ -664,7 +721,9 @@ export default {
         originAddress: String(container.querySelector('[data-rcfg="originAddress"]')?.value || '').trim(),
         includeOrigin: Boolean(container.querySelector('[data-rcfg="includeOrigin"]')?.checked),
         useGpsOrigin: Boolean(container.querySelector('[data-rcfg="useGpsOrigin"]')?.checked),
-        travelMode: prev.travelMode || 'car'
+        travelMode: prev.travelMode || 'car',
+        mapHeightPx: prev.mapHeightPx || 0,
+        stopsHeightPx: prev.stopsHeightPx || 240
       };
       saveCfg(next);
       container._routeShowSettings = false;
@@ -734,6 +793,9 @@ export default {
     const summaryEl = container.querySelector('[data-route-summary]');
     const stopsEl = container.querySelector('[data-route-stops]');
 
+    bindRouteVerticalResizer('[data-route-resize-map]', mapWrapEl, 'mapHeightPx', { minH: 180, maxH: 1100, allowDblReset: true });
+    bindRouteVerticalResizer('[data-route-resize-stops]', stopsEl, 'stopsHeightPx', { minH: 110, maxH: 720, allowDblReset: false });
+
     // 바깥 대시보드 위젯(draggable="true")이 지도 드래그를 가로채지 않도록 지도 영역 진입/클릭 시 draggable="false" 잠금
     if (mapWrapEl) {
       const lockOuterDrag = () => {
@@ -801,7 +863,7 @@ export default {
           ? `<span class="sb-route-group-tag" style="background:${st.routeColor}1a; color:${st.routeColor}; border-color:${st.routeColor}55;">루트 ${st.routeIdx + 1}</span>`
           : '';
         return `
-          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}${st.isNewRoute && idx > 0 ? ' is-route-split' : ''}" style="border-left:4px solid ${st.routeColor};" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.isOrigin ? '' : ' draggable="true" title="드래그하여 방문 순서 변경"'}>
+          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}${st.isNewRoute && idx > 0 ? ' is-route-split' : ''}" style="border-left:4px solid ${st.routeColor};" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.docId ? ` data-doc-id="${esc(st.docId)}"` : ''}${st.isOrigin ? '' : ' draggable="true" title="클릭: 지도 이동 · 우클릭: 카드 속성/분류 · 드래그: 순서 변경"'}>
             ${st.isOrigin ? '' : '<span class="sb-route-drag-handle" title="드래그하여 순서 변경">⋮⋮</span>'}
             <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}" style="background:${st.routeColor};">${esc(badge)}</span>
             <div class="sb-route-stop-info">
