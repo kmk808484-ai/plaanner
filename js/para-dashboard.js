@@ -4179,55 +4179,55 @@
             </div>
           </div>
           <div class="sb-card-head-actions sb-gantt-slim-right" style="gap:8px; flex-wrap:wrap;">
+            ${showPicker ? `
+              <div class="sb-gantt-proj-picker" data-gantt-picker-wrap>
+                <button type="button" class="sb-select-sm sb-gantt-picker-btn${activeSelectedIds.length > 0 ? ' is-filtered' : ''}" data-gantt-picker-toggle title="표시할 프로젝트를 체크로 선택/해제">
+                  <span class="sb-gantt-picker-lbl">${esc(pickerLabel)}</span>
+                  <span class="sb-gantt-picker-caret">▾</span>
+                </button>
+                ${isPickerOpen ? `
+                  <div class="sb-gantt-proj-menu" data-gantt-picker-menu>
+                    <div class="sb-gantt-proj-menu-head">
+                      <span>프로젝트 표시 선택</span>
+                      <div class="sb-gantt-proj-menu-acts">
+                        <button type="button" class="sb-gantt-mini-btn" data-gantt-pick-all>전체 선택</button>
+                      </div>
+                    </div>
+                    <div class="sb-gantt-proj-menu-list">
+                      ${pickerItems.length === 0 ? `<div class="sb-muted-sm" style="padding:10px;">표시할 프로젝트가 없습니다.</div>` : pickerItems.map((it) => {
+                        const checked = activeSelectedIds.length === 0 || activeSelectedIds.includes(it.proj.id);
+                        const pCollapsed = ganttPickerCollapsed.has(it.proj.id);
+                        const indentPx = it.depth * 16;
+                        return `
+                          <div class="sb-gantt-pick-row${checked ? ' is-selected' : ''}" style="padding-left:${indentPx + 6}px;">
+                            ${it.hasChildren
+                              ? `<button type="button" class="sb-gantt-pick-exp" data-gantt-pick-exp="${esc(it.proj.id)}">${pCollapsed ? '+' : '−'}</button>`
+                              : `<span class="sb-gantt-pick-exp-sp">${it.depth > 0 ? (it.isLast ? '└' : '├') : ''}</span>`}
+                            <input type="checkbox" class="sb-gantt-pick-chk" data-gantt-pick-chk="${esc(it.proj.id)}"${checked ? ' checked' : ''} title="체크로 표시/해제">
+                            <button type="button" class="sb-gantt-pick-name" data-gantt-pick-only="${esc(it.proj.id)}" title="클릭하면 이 프로젝트만 단독 보기">
+                              <span class="sb-gantt-lv-pill is-lv-${Math.min(4, it.level)}">Lv.${it.level}</span>
+                              <span class="sb-gantt-pick-title">${esc(it.proj.name)}</span>
+                              ${it.hasChildren ? `<span class="sb-gantt-pick-cnt">(${it.childCount})</span>` : ''}
+                            </button>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                    <div class="sb-gantt-proj-menu-foot">
+                      <span>체크박스: 프로젝트 표시/해제 · 이름 클릭: 단독 보기</span>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
             <label class="sb-gantt-done-toggle" title="완료된 카드도 간트에 표시">
               <input type="checkbox" data-gantt-toggle-done${showDone ? ' checked' : ''}>
               <span>완료 보기</span>
             </label>
             <div class="sb-gantt-more-wrap" data-gantt-more-wrap>
-              <button type="button" class="sb-select-sm sb-gantt-act-btn${isMoreOpen ? ' is-active' : ''}" data-gantt-more-toggle title="프로젝트 선택, 행 높이, 단위, 다음행동 칸, 새 창 등 추가 설정">⋯ 더보기</button>
+              <button type="button" class="sb-select-sm sb-gantt-act-btn${isMoreOpen ? ' is-active' : ''}" data-gantt-more-toggle title="행 높이, 단위, 다음행동 칸, 새 창 등 추가 설정">⋯ 더보기</button>
               ${isMoreOpen ? `
                 <div class="sb-gantt-more-menu" data-gantt-more-menu>
-                  ${showPicker ? `
-                    <div class="sb-gantt-more-row">
-                      <span class="sb-gantt-more-lbl">프로젝트</span>
-                      <div class="sb-gantt-proj-picker" data-gantt-picker-wrap>
-                        <button type="button" class="sb-select-sm sb-gantt-picker-btn${activeSelectedIds.length > 0 ? ' is-filtered' : ''}" data-gantt-picker-toggle>
-                          <span class="sb-gantt-picker-lbl">${esc(pickerLabel)}</span>
-                          <span class="sb-gantt-picker-caret">▾</span>
-                        </button>
-                        ${isPickerOpen ? `
-                          <div class="sb-gantt-proj-menu" data-gantt-picker-menu>
-                            <div class="sb-gantt-proj-menu-head">
-                              <span>계층별 프로젝트 선택</span>
-                              <div class="sb-gantt-proj-menu-acts">
-                                <button type="button" class="sb-gantt-mini-btn" data-gantt-pick-all>전체 보기</button>
-                              </div>
-                            </div>
-                            <div class="sb-gantt-proj-menu-list">
-                              ${pickerItems.length === 0 ? `<div class="sb-muted-sm" style="padding:10px;">표시할 프로젝트가 없습니다.</div>` : pickerItems.map((it) => {
-                                const checked = activeSelectedIds.includes(it.proj.id);
-                                const pCollapsed = ganttPickerCollapsed.has(it.proj.id);
-                                const indentPx = it.depth * 16;
-                                return `
-                                  <div class="sb-gantt-pick-row${checked ? ' is-selected' : ''}" style="padding-left:${indentPx + 6}px;">
-                                    ${it.hasChildren
-                                      ? `<button type="button" class="sb-gantt-pick-exp" data-gantt-pick-exp="${esc(it.proj.id)}">${pCollapsed ? '+' : '−'}</button>`
-                                      : `<span class="sb-gantt-pick-exp-sp">${it.depth > 0 ? (it.isLast ? '└' : '├') : ''}</span>`}
-                                    <input type="checkbox" class="sb-gantt-pick-chk" data-gantt-pick-chk="${esc(it.proj.id)}"${checked ? ' checked' : ''}>
-                                    <button type="button" class="sb-gantt-pick-name" data-gantt-pick-only="${esc(it.proj.id)}">
-                                      <span class="sb-gantt-lv-pill is-lv-${Math.min(4, it.level)}">Lv.${it.level}</span>
-                                      <span class="sb-gantt-pick-title">${esc(it.proj.name)}</span>
-                                      ${it.hasChildren ? `<span class="sb-gantt-pick-cnt">(${it.childCount})</span>` : ''}
-                                    </button>
-                                  </div>
-                                `;
-                              }).join('')}
-                            </div>
-                          </div>
-                        ` : ''}
-                      </div>
-                    </div>
-                  ` : ''}
                   <div class="sb-gantt-more-row">
                     <span class="sb-gantt-more-lbl">칸 단위</span>
                     <div class="sb-gantt-unit-group" role="group">
@@ -4767,10 +4767,13 @@
       container.querySelectorAll('[data-gantt-pick-chk]').forEach((chk) => {
         chk.addEventListener('change', () => {
           const pid = chk.dataset.ganttPickChk;
-          const next = new Set(activeSelectedIds);
+          const allRootIds = pickerRoots.map((p) => p.id);
+          const next = new Set(activeSelectedIds.length === 0 ? allRootIds : activeSelectedIds);
           if (chk.checked) next.add(pid);
           else next.delete(pid);
-          setSelectedIds(Array.from(next));
+          // 모든 루트가 선택되면 빈 배열(= 전체 보기)로 정규화
+          const allRootsChecked = allRootIds.length > 0 && allRootIds.every((id) => next.has(id));
+          setSelectedIds(allRootsChecked ? [] : Array.from(next));
           rerenderSelf();
         });
       });
@@ -4791,7 +4794,10 @@
       if (isPickerOpen || isMoreOpen) {
         container._ganttOutsideClick = (ev) => {
           const moreEl = container.querySelector('[data-gantt-more-wrap]');
-          if (!moreEl || !moreEl.contains(ev.target)) {
+          const pickerEl = container.querySelector('[data-gantt-picker-wrap]');
+          const insideMore = moreEl && moreEl.contains(ev.target);
+          const insidePicker = pickerEl && pickerEl.contains(ev.target);
+          if (!insideMore && !insidePicker) {
             container._ganttMoreOpen = false;
             container._ganttPickerOpen = false;
             document.removeEventListener('click', container._ganttOutsideClick);

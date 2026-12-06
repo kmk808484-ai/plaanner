@@ -981,7 +981,8 @@
 
     const lines = [
       `=== 📅 ${targetYmd} 전체 활동 및 등록 카드 전수 목록 (공개 카드 ${matchedOpen.length}건${matchedLocked.length > 0 ? ` · 🔒비공개 ${matchedLocked.length}건` : ''} · 변경이력 ${dayLogs.length}건) ===`,
-      '(중요: 사용자가 이 날짜에 한 일/등록한 카드를 물으면 아래 목록의 항목들을 빠짐없이 카테고리·프로젝트별로 묶어 풍부하게 요약해 주세요.)'
+      '(중요1: 사용자가 이 날짜에 한 일/등록한 카드를 물으면 아래 목록의 항목들을 빠짐없이 카테고리·프로젝트별로 묶어 풍부하게 요약해 주세요.)',
+      '(중요2: "⏰일정시간"이 실제 출발·진행 시각이며, "생성(HH:MM)/수정(HH:MM)/완료(HH:MM)"는 카드를 시스템에 등록·수정한 시각입니다. 사용자가 출발시간·일정 시간순 정렬을 물으면 반드시 ⏰일정시간 기준으로 정렬해 답하고, ⏰일정시간이 없는 항목은 "시간 미지정"으로 구분하세요.)'
     ];
 
     matchedOpen.slice(0, 120).forEach(({ doc, tags }) => {
@@ -992,10 +993,18 @@
       const rels = Store.getRelationsForNode(doc.id);
       const proj = (rels.projects || []).find((x) => x?.node && getEntityAiVis(x.node) !== 'hidden')?.node?.name || '';
       const area = (rels.areas || []).find((x) => x?.node && getEntityAiVis(x.node) !== 'hidden')?.node?.name || '';
+      const schedStart = String(doc.startTime || doc.coreTime || '').trim();
+      const schedEnd = String(doc.endTime || '').trim();
+      const schedTimeStr = schedStart ? `${schedStart}${schedEnd ? `~${schedEnd}` : ''}` : '';
+      const loc = global.BrainRouteWidget?.extractLocationFromDoc
+        ? global.BrainRouteWidget.extractLocationFromDoc(doc)
+        : String(doc.location || '').trim();
       const snippet = vis === 'title-only'
         ? '[제목만 공개]'
         : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').replace(/\s+/g, ' ').trim().slice(0, 120);
-      lines.push(`- [${doc.id}] "${title}" | 역할:${role} | 상태:${st} | ${tags.join(',')}${proj ? ` | 프로젝트:${proj}` : (area ? ` | 영역:${area}` : ' | 미분류')}${snippet ? ` | 내용:${snippet}` : ''}`);
+      lines.push(
+        `- [${doc.id}] "${title}"${schedTimeStr ? ` | ⏰일정시간:${schedTimeStr}` : ''}${loc ? ` | 📍장소:${loc}` : ''} | 역할:${role} | 상태:${st} | 기록:${tags.join(',')}${proj ? ` | 프로젝트:${proj}` : (area ? ` | 영역:${area}` : ' | 미분류')}${snippet ? ` | 내용:${snippet}` : ''}`
+      );
     });
     if (matchedOpen.length > 120) {
       lines.push(`... 외 ${matchedOpen.length - 120}건 더 있음`);

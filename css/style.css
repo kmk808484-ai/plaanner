@@ -28540,15 +28540,38 @@ body.is-mobile-view .aim-pill-btn {
   }
 }
 
-/* Compact Status Board inside Home Dashboard Widget */
+/* Compact Status Board inside Home Dashboard Widget (grows with widget height) */
+.sb-dash-widget[data-wid="status-board-widget"] .sb-sboard-widget-card,
+.sb-dash-widget[data-wid="status-board-widget"].has-custom-h .sb-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.sb-sboard-widget-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sb-sboard-widget-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .sb-sboard-shell.is-compact {
   padding: 2px 0 0;
   background: transparent;
   min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .sb-sboard-shell.is-compact .sb-sboard-summary {
   gap: 8px;
   margin-bottom: 10px;
+  flex-shrink: 0;
 }
 .sb-sboard-shell.is-compact .sb-sboard-stat {
   padding: 8px 12px;
@@ -28557,21 +28580,19 @@ body.is-mobile-view .aim-pill-btn {
 .sb-sboard-shell.is-compact .sb-sboard-stat-val {
   font-size: 1.2rem;
 }
-.sb-sboard-shell.is-compact .sb-sboard-col,
-.sb-sboard-shell.is-compact .sb-sboard-done-rail {
-  min-height: 260px;
-  max-height: 460px;
-  overflow-y: auto;
-  padding: 10px;
-}
-.sb-sboard-widget-card {
-  display: flex;
-  flex-direction: column;
-}
-.sb-sboard-widget-host {
+.sb-sboard-shell.is-compact .sb-sboard-grid {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  align-items: stretch;
+}
+.sb-sboard-shell.is-compact .sb-sboard-col,
+.sb-sboard-shell.is-compact .sb-sboard-done-rail {
+  min-height: 220px;
+  height: 100%;
+  max-height: none;
+  overflow-y: auto;
+  padding: 10px;
+  box-sizing: border-box;
 }
 
 /* 로컬 접속 시 네이버 지도(오늘 일정 루트) 관련 UI 자동 숨김 */
