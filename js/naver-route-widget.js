@@ -117,18 +117,28 @@ export default {
     } catch (_) {}
   }
 
-  // Extract location from doc.location or summary ("- 장소: ...", "장소: ...", "📍...")
+  // Extract location from doc.location, "!장소" syntax, or summary ("- 장소: ...", "📍...")
+  function extractBangLocation(text) {
+    const clean = String(text || '').replace(/\.md$/i, '');
+    const m = clean.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+    return m && m[1].trim() ? m[1].trim() : '';
+  }
+
   function extractLocationFromDoc(doc) {
     if (!doc) return '';
     if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
+    const title = String(doc.name || '');
+    const fromTitleBang = extractBangLocation(title);
+    if (fromTitleBang) return fromTitleBang;
     const summary = String(doc.summary || '');
     const m1 = summary.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
     if (m1 && m1[1].trim()) return m1[1].trim();
     const m2 = summary.match(/📍\s*([^\n,|]+)/);
     if (m2 && m2[1].trim()) return m2[1].trim();
-    const title = String(doc.name || '');
     const m3 = title.match(/📍\s*([^\n,|]+)/);
     if (m3 && m3[1].trim()) return m3[1].trim();
+    const fromSumBang = extractBangLocation(summary);
+    if (fromSumBang) return fromSumBang;
     return '';
   }
 
@@ -609,9 +619,26 @@ export default {
           ? new nmaps.LatLng(validStops[0].geo.lat, validStops[0].geo.lng)
           : new nmaps.LatLng(37.5665, 126.9780); // Seoul City Hall
 
+        if (mapEl) {
+          mapEl.setAttribute('draggable', 'false');
+          mapEl.closest('.sb-route-map-wrap')?.setAttribute('draggable', 'false');
+          const stopBubble = (ev) => { ev.stopPropagation(); };
+          mapEl.addEventListener('mousedown', stopBubble);
+          mapEl.addEventListener('pointerdown', stopBubble);
+          mapEl.addEventListener('touchstart', stopBubble, { passive: true });
+          mapEl.addEventListener('dragstart', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+          });
+        }
+
         const map = new nmaps.Map(mapEl, {
           center: defaultCenter,
           zoom: 12,
+          draggable: true,
+          pinchZoom: true,
+          scrollWheel: true,
+          disableDoubleTapZoom: false,
           zoomControl: true,
           zoomControlOptions: { position: nmaps.Position.TOP_RIGHT }
         });

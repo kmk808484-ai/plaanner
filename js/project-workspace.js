@@ -538,8 +538,14 @@
       taskKind = 'general',
       lifeGoalId = ''
     }) {
-      const cleanTitle = String(title || '').trim();
-      if (!cleanTitle) return null;
+      const rawTitle = String(title || '').trim();
+      if (!rawTitle) return null;
+      const bangLocMatch = rawTitle.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+      const parsedLocation = bangLocMatch && bangLocMatch[1].trim() ? bangLocMatch[1].trim() : '';
+      const strippedTitle = parsedLocation
+        ? rawTitle.replace(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/, '').replace(/\s{2,}/g, ' ').trim()
+        : rawTitle;
+      const cleanTitle = strippedTitle || parsedLocation || rawTitle;
       Store.saveStateForUndo();
       const folder = hooks.getOrCreateDailyMemoFolder();
       if (!Array.isArray(folder.children)) folder.children = [];
@@ -591,8 +597,9 @@
         startDate: String(startDate || '').trim(),
         endDate: String(endDate || '').trim(),
         plannedEndDate: String(endDate || '').trim(),
+        location: parsedLocation,
         parentCardId: parentDoc ? parentDoc.id : '',
-        summary: defaultSummary || `# ${cleanTitle}\n\n`,
+        summary: (defaultSummary || `# ${cleanTitle}\n\n`) + (parsedLocation ? `\n- 장소: ${parsedLocation}\n` : ''),
         link: ''
       });
       folder.children.unshift(doc);

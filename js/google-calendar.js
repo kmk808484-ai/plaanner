@@ -377,11 +377,16 @@
 
           const docLoc = (() => {
             if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
+            const nm = String(doc.name || '').replace(/\.md$/i, '');
+            const mb1 = nm.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+            if (mb1 && mb1[1].trim()) return mb1[1].trim();
             const sum = String(doc.summary || '');
             const m1 = sum.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
             if (m1 && m1[1].trim()) return m1[1].trim();
             const m2 = sum.match(/📍\s*([^\n,|]+)/);
-            return (m2 && m2[1].trim()) ? m2[1].trim() : '';
+            if (m2 && m2[1].trim()) return m2[1].trim();
+            const mb2 = sum.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+            return (mb2 && mb2[1].trim()) ? mb2[1].trim() : '';
           })();
 
           const bodyObj = {
