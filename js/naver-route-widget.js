@@ -126,6 +126,25 @@ export default {
   }
 
   const HIDDEN_GCAL_KEY = 'brainOS_naver_route_hidden_gcal_v1';
+  const ROUTE_BREAKS_KEY = 'brainOS_naver_route_breaks_v1';
+  const ROUTE_COLORS = ['#03c75a', '#2563eb', '#ea580c', '#9333ea', '#db2777', '#0891b2'];
+
+  function loadRouteBreaks() {
+    try {
+      const raw = localStorage.getItem(ROUTE_BREAKS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.ymd === getTodayYmd() && Array.isArray(parsed.ids)) {
+        return new Set(parsed.ids);
+      }
+    } catch (_) {}
+    return new Set();
+  }
+
+  function saveRouteBreaks(idSet) {
+    try {
+      localStorage.setItem(ROUTE_BREAKS_KEY, JSON.stringify({ ymd: getTodayYmd(), ids: Array.from(idSet || []) }));
+    } catch (_) {}
+  }
 
   function loadHiddenGcalIds() {
     try {
@@ -745,11 +764,26 @@ export default {
           </div>`;
         return;
       }
-      const hasOrigin = resolvedStops.some((s) => s.isOrigin);
+      const breakIds = loadRouteBreaks();
       const tMode = cfg.travelMode || 'car';
-      stopsEl.innerHTML = resolvedStops.map((st, idx) => {
-        const badge = st.isOrigin ? '출발' : String(hasOrigin ? idx : idx + 1);
-        const prev = idx > 0 ? resolvedStops[idx - 1] : null;
+      // 루트 분할 계산: 첫 경유지 또는 breakIds에 포함된 경유지부터 새 루트(새 색상) 시작
+      let curRouteIdx = 0;
+      let stepInRoute = 0;
+      const annotated = resolvedStops.map((st, idx) => {
+        const isNewRoute = idx === 0 || (!st.isOrigin && breakIds.has(st.id));
+        if (idx > 0 && isNewRoute) {
+          curRouteIdx += 1;
+          stepInRoute = 0;
+        }
+        stepInRoute += 1;
+        const routeColor = ROUTE_COLORS[curRouteIdx % ROUTE_COLORS.length];
+        return { ...st, routeIdx: curRouteIdx, routeColor, stepInRoute, isNewRoute };
+      });
+      const totalRoutes = curRouteIdx + 1;
+
+      stopsEl.innerHTML = annotated.map((st, idx) => {
+        const badge = st.isOrigin ? '출발' : (totalRoutes > 1 ? `${st.routeIdx + 1}-${st.stepInRoute}` : String(st.stepInRoute));
+        const prev = (idx > 0 && !st.isNewRoute) ? annotated[idx - 1] : null;
         const navBtns = prev ? `
           <div class="sb-route-leg-acts">
             <a class="sb-route-nav-link${tMode === 'car' ? ' is-primary-mode' : ''}" href="${esc(buildNaverDirectionsUrl(prev, st, 'car'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 자동차 길찾기">🚗 자동차</a>
@@ -760,14 +794,22 @@ export default {
         const geoStatus = st.geoFailed
           ? `<span class="sb-route-geo-err" title="네이버 Geocoding은 도로명/지번 주소 전용입니다. 상호명은 도로명 주소를 넣거나 Worker에 카카오/네이버 검색 키를 등록하세요.">⚠️ 좌표미인식</span> <a class="sb-route-nav-link" href="https://map.naver.com/p/search/${encodeURIComponent(st.address || st.title)}" target="_blank" rel="noopener noreferrer" title="네이버 지도에서 도로명 주소 확인">🔍 주소찾기</a>`
           : '';
+        const breakToggleHtml = (idx > 0 && !st.isOrigin)
+          ? `<button type="button" class="sb-route-break-btn${st.isNewRoute ? ' is-new-start' : ''}" data-rstop-break="${esc(st.id)}" title="${st.isNewRoute ? '클릭하면 이전 장소에서 이어서 연결' : '클릭하면 여기서부터 새 지점 출발(새 루트)로 분리'}">${st.isNewRoute ? '🚩 새 지점 출발' : '🔗 이전에서 이어서'}</button>`
+          : '';
+        const routeTagHtml = (totalRoutes > 1 && st.isNewRoute)
+          ? `<span class="sb-route-group-tag" style="background:${st.routeColor}1a; color:${st.routeColor}; border-color:${st.routeColor}55;">루트 ${st.routeIdx + 1}</span>`
+          : '';
         return `
-          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.isOrigin ? '' : ' draggable="true" title="드래그하여 방문 순서 변경"'}>
+          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}${st.isNewRoute && idx > 0 ? ' is-route-split' : ''}" style="border-left:4px solid ${st.routeColor};" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.isOrigin ? '' : ' draggable="true" title="드래그하여 방문 순서 변경"'}>
             ${st.isOrigin ? '' : '<span class="sb-route-drag-handle" title="드래그하여 순서 변경">⋮⋮</span>'}
-            <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}">${esc(badge)}</span>
+            <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}" style="background:${st.routeColor};">${esc(badge)}</span>
             <div class="sb-route-stop-info">
               <div class="sb-route-stop-top">
+                ${routeTagHtml}
                 ${st.time ? `<span class="sb-route-time">${esc(st.time)}</span>` : ''}
                 <span class="sb-route-title">${esc(st.title)}</span>
+                ${breakToggleHtml}
                 ${geoStatus}
               </div>
               ${st.memo ? `<div class="sb-route-memo">${esc(st.memo)}</div>` : ''}
@@ -775,18 +817,41 @@ export default {
               ${st.legEtaHtml || ''}
               ${navBtns}
             </div>
-            ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="일정 삭제 (루트 · 오늘 할일 · 캘린더에서 함께 삭제)">✕</button>`}
+            ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-title="${esc(st.title || st.address)}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="일정 삭제 (루트 · 오늘 할일 · 캘린더에서 함께 삭제)">✕</button>`}
           </div>
         `;
       }).join('');
+
+      stopsEl.querySelectorAll('[data-rstop-break]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const sid = btn.dataset.rstopBreak;
+          if (!sid) return;
+          const bSet = loadRouteBreaks();
+          if (bSet.has(sid)) bSet.delete(sid);
+          else bSet.add(sid);
+          saveRouteBreaks(bSet);
+          rerender();
+        });
+      });
 
       stopsEl.querySelectorAll('[data-rstop-del]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           const delId = btn.dataset.rstopDel;
           const docId = btn.dataset.rstopDoc;
+          const stopTitle = btn.dataset.rstopTitle || '이 일정';
           const isManual = btn.dataset.rstopManual === '1';
+
+          const msg = docId
+            ? `"${stopTitle}" 일정을 진짜 삭제하시겠어요?\n(오늘 일정 루트 · 오늘 할일 · 캘린더에서 해당 카드가 함께 삭제됩니다.)`
+            : `"${stopTitle}" 항목을 오늘 일정 루트에서 진짜 삭제하시겠어요?`;
+          if (!global.confirm(msg)) return;
+
           saveRouteOrder(loadRouteOrder().filter((id) => id !== delId));
+          const bSet = loadRouteBreaks();
+          if (bSet.delete(delId)) saveRouteBreaks(bSet);
+
           if (delId && delId.startsWith('gcal_live_')) {
             const hidden = loadHiddenGcalIds();
             hidden.add(delId);
@@ -802,12 +867,12 @@ export default {
             return;
           }
           if (docId && global.BrainStore) {
-            const doc = global.BrainStore.findNodeById?.(docId);
+            const found = global.BrainStore.findNodeAndParent?.(docId);
+            const doc = found?.node || null;
             if (doc) {
               if (typeof opts.deleteCardNode === 'function') {
                 opts.deleteCardNode(doc);
               } else {
-                const found = global.BrainStore.findNodeAndParent?.(docId);
                 if (found?.parent && Array.isArray(found.parent.children)) {
                   found.parent.children = found.parent.children.filter((c) => c && c.id !== docId);
                 }
@@ -816,7 +881,7 @@ export default {
                 global.BrainStore.persistRelations?.();
                 opts.saveAndRender?.();
               }
-              opts.showToast?.('🗑️ 일정 카드가 루트 · 오늘 할일 · 캘린더에서 삭제되었습니다.');
+              opts.showToast?.(`🗑️ "${stopTitle}" 카드가 루트 · 오늘 할일 · 캘린더에서 삭제되었습니다.`);
               return;
             }
           }
@@ -932,7 +997,7 @@ export default {
               activeStops.forEach((s) => {
                 if (s.googleEventId) existingGcalIds.add(s.googleEventId);
                 if (s.docId && Store) {
-                  const d = Store.findNodeById?.(s.docId);
+                  const d = Store.findNodeAndParent?.(s.docId)?.node;
                   if (d?.googleEventId) existingGcalIds.add(d.googleEventId);
                 }
                 existingKeys.add(`${String(s.title || '').trim()}|${String(s.address || '').trim()}`);
@@ -1018,32 +1083,51 @@ export default {
         const bounds = new nmaps.LatLngBounds();
         const openInfo = { current: null };
 
-        const hasOriginValid = validStops.some((s) => s.isOrigin);
+        const breakIds = loadRouteBreaks();
+        // 루트 분할: 첫 지점 또는 breakIds에 포함된 지점부터 새 루트 그룹(고유 색상) 시작
+        const routeGroups = [];
+        let curGroup = null;
         validStops.forEach((st, idx) => {
-          const pos = new nmaps.LatLng(st.geo.lat, st.geo.lng);
-          bounds.extend(pos);
-          const lbl = st.isOrigin ? '출발' : String(hasOriginValid ? idx : idx + 1);
-          const bg = st.isOrigin ? '#059669' : '#4f46e5';
-          const marker = new nmaps.Marker({
-            position: pos,
-            map,
-            title: st.title,
-            icon: {
-              content: `<div class="sb-nmap-pin" style="background:${bg};">${esc(lbl)}</div>`,
-              anchor: new nmaps.Point(16, 16)
-            }
-          });
-          const infoWin = new nmaps.InfoWindow({
-            content: `<div style="padding:8px 10px; font-size:12px; line-height:1.4; max-width:220px;"><b>${esc(st.title)}</b>${st.time ? ` <span style="color:#4f46e5;">(${esc(st.time)})</span>` : ''}${st.memo ? `<div style="color:#334155; margin-top:2px;">${esc(st.memo)}</div>` : ''}<div style="color:#64748b; margin-top:2px;">📍 ${esc(st.geo.roadAddress || st.address)}</div></div>`
-          });
-          nmaps.Event.addListener(marker, 'click', () => {
-            if (openInfo.current) openInfo.current.close();
-            infoWin.open(map, marker);
-            openInfo.current = infoWin;
+          const isNew = idx === 0 || (!st.isOrigin && breakIds.has(st.id));
+          if (isNew || !curGroup) {
+            const gIdx = routeGroups.length;
+            curGroup = {
+              idx: gIdx,
+              color: ROUTE_COLORS[gIdx % ROUTE_COLORS.length],
+              stops: []
+            };
+            routeGroups.push(curGroup);
+          }
+          curGroup.stops.push(st);
+        });
+        const totalGroups = routeGroups.length;
+
+        routeGroups.forEach((grp) => {
+          grp.stops.forEach((st, sIdx) => {
+            const pos = new nmaps.LatLng(st.geo.lat, st.geo.lng);
+            bounds.extend(pos);
+            const lbl = st.isOrigin ? '출발' : (totalGroups > 1 ? `${grp.idx + 1}-${sIdx + 1}` : String(sIdx + 1));
+            const marker = new nmaps.Marker({
+              position: pos,
+              map,
+              title: st.title,
+              icon: {
+                content: `<div class="sb-nmap-pin" style="background:${grp.color};">${esc(lbl)}</div>`,
+                anchor: new nmaps.Point(16, 16)
+              }
+            });
+            const infoWin = new nmaps.InfoWindow({
+              content: `<div style="padding:8px 10px; font-size:12px; line-height:1.4; max-width:220px;"><span style="display:inline-block; font-size:10px; font-weight:700; color:${grp.color}; margin-bottom:2px;">${totalGroups > 1 ? `루트 ${grp.idx + 1}` : '오늘 루트'}</span><br><b>${esc(st.title)}</b>${st.time ? ` <span style="color:#4f46e5;">(${esc(st.time)})</span>` : ''}${st.memo ? `<div style="color:#334155; margin-top:2px;">${esc(st.memo)}</div>` : ''}<div style="color:#64748b; margin-top:2px;">📍 ${esc(st.geo.roadAddress || st.address)}</div></div>`
+            });
+            nmaps.Event.addListener(marker, 'click', () => {
+              if (openInfo.current) openInfo.current.close();
+              infoWin.open(map, marker);
+              openInfo.current = infoWin;
+            });
           });
         });
 
-        // Draw route: Mode A (real Directions 5 road polyline + per-leg departure -> ETA) or Mode B
+        // Draw route per group: Mode A (real Directions 5 road polyline + per-leg departure -> ETA) or Mode B
         const parseHHMMToTodayMs = (hhmm) => {
           const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
           if (!m) return null;
@@ -1062,96 +1146,100 @@ export default {
         };
 
         const tMode = cfg.travelMode || 'car';
-        let routeDrawn = false;
-        if (validStops.length >= 2 && cfg.proxyUrl) {
-          // 구간별 이동시간·거리 + 전체 경로 동시 계산
-          const legPromises = [];
-          for (let i = 1; i < validStops.length; i++) {
-            legPromises.push(fetchDirectionsModeA([validStops[i - 1].geo, validStops[i].geo], cfg));
-          }
-          const legResults = await Promise.all(legPromises);
-          const allRoadPts = [];
-          let totalCarMs = 0;
-          let totalDistM = 0;
-          let totalTaxiFare = 0;
+        const modeIco = tMode === 'walk' ? '🚶' : (tMode === 'transit' ? '🚇' : '🚗');
+        const approxPrefix = tMode === 'car' ? '' : '약 ';
+        let anyRouteDrawn = false;
+        const groupSummaryParts = [];
 
-          // 각 구간은 해당 일정(curStop)의 시작 시각을 출발 기준으로 계산 (미지정 시 이전 일정 시각 → 이전 도착예상/현재시각 순 폴백)
-          let cursorDepartMs = parseHHMMToTodayMs(validStops[0].time) ?? Date.now();
-          let firstDepartMs = null;
-          let lastArrivalMs = null;
-
-          for (let i = 1; i < validStops.length; i++) {
-            const leg = legResults[i - 1];
-            if (!leg || !Array.isArray(leg.path) || leg.path.length < 2) continue;
-            leg.path.forEach(([lng, lat]) => allRoadPts.push(new nmaps.LatLng(lat, lng)));
-            totalCarMs += leg.durationMs;
-            totalDistM += leg.distanceM;
-            totalTaxiFare += leg.taxiFare || 0;
-
-            const prevStop = validStops[i - 1];
-            const curStop = validStops[i];
-            const curStartMs = parseHHMMToTodayMs(curStop.time);
-            const prevStartMs = parseHHMMToTodayMs(prevStop.time);
-            const departMs = curStartMs ?? (i === 1 ? (prevStartMs ?? cursorDepartMs) : cursorDepartMs);
-            const legDurMs = calcModeDurationMs(leg.durationMs, leg.distanceM, tMode);
-            const etaMs = departMs + legDurMs;
-            if (firstDepartMs === null) firstDepartMs = departMs;
-            lastArrivalMs = etaMs;
-            cursorDepartMs = etaMs;
-
-            const modeIco = tMode === 'walk' ? '🚶' : (tMode === 'transit' ? '🚇' : '🚗');
-            const approxPrefix = tMode === 'car' ? '' : '약 ';
-            curStop.legEtaHtml = `<div class="sb-route-eta-pill">${modeIco} <b>${fmtHHMM(departMs)} 출발</b> → <b>${fmtHHMM(etaMs)} 도착예상</b> <span>(${approxPrefix}${formatDuration(legDurMs)} · ${formatDistance(leg.distanceM)})</span></div>`;
-          }
-          if (firstDepartMs === null) firstDepartMs = cursorDepartMs;
-          if (lastArrivalMs === null) lastArrivalMs = cursorDepartMs;
-
-          if (allRoadPts.length > 1) {
-            const lineColor = tMode === 'transit' ? '#2563eb' : (tMode === 'walk' ? '#059669' : '#03c75a');
-            new nmaps.Polyline({
-              map,
-              path: allRoadPts,
-              strokeColor: lineColor,
-              strokeWeight: 5,
-              strokeOpacity: 0.9,
-              strokeStyle: tMode === 'walk' ? 'shortdash' : 'solid',
-              strokeLineJoin: 'round',
-              strokeLineCap: 'round'
-            });
-            allRoadPts.forEach((pt) => bounds.extend(pt));
-            routeDrawn = true;
-            renderStopsList(resolved);
-            if (summaryEl) {
-              const totalModeMs = calcModeDurationMs(totalCarMs, totalDistM, tMode);
-              const timeRangeStr = `${fmtHHMM(firstDepartMs)} 출발 → ${fmtHHMM(lastArrivalMs)} 도착예상`;
-              if (tMode === 'walk') {
-                summaryEl.innerHTML = `🚶 도보 예상 · <b>${timeRangeStr}</b> · 약 <b>${formatDuration(totalModeMs)}</b> · <b>${formatDistance(totalDistM)}</b>`;
-              } else if (tMode === 'transit') {
-                summaryEl.innerHTML = `🚇 대중교통 예상 · <b>${timeRangeStr}</b> · 약 <b>${formatDuration(totalModeMs)}</b> · <b>${formatDistance(totalDistM)}</b>`;
-              } else {
-                summaryEl.innerHTML = `🚗 자동차 실제 경로 · <b>${timeRangeStr}</b> · 총 <b>${formatDuration(totalCarMs)}</b> · <b>${formatDistance(totalDistM)}</b>${totalTaxiFare ? ` · 택시 약 ${totalTaxiFare.toLocaleString()}원` : ''}`;
-              }
+        if (cfg.proxyUrl) {
+          for (const grp of routeGroups) {
+            if (grp.stops.length < 2) continue;
+            const legPromises = [];
+            for (let i = 1; i < grp.stops.length; i++) {
+              legPromises.push(fetchDirectionsModeA([grp.stops[i - 1].geo, grp.stops[i].geo], cfg));
             }
+            const legResults = await Promise.all(legPromises);
+            const grpPts = [];
+            let gCarMs = 0;
+            let gDistM = 0;
+            let gTaxiFare = 0;
+            let cursorDepartMs = parseHHMMToTodayMs(grp.stops[0].time) ?? Date.now();
+            let firstDepartMs = null;
+            let lastArrivalMs = null;
+
+            for (let i = 1; i < grp.stops.length; i++) {
+              const leg = legResults[i - 1];
+              if (!leg || !Array.isArray(leg.path) || leg.path.length < 2) continue;
+              leg.path.forEach(([lng, lat]) => grpPts.push(new nmaps.LatLng(lat, lng)));
+              gCarMs += leg.durationMs;
+              gDistM += leg.distanceM;
+              gTaxiFare += leg.taxiFare || 0;
+
+              const prevStop = grp.stops[i - 1];
+              const curStop = grp.stops[i];
+              const curStartMs = parseHHMMToTodayMs(curStop.time);
+              const prevStartMs = parseHHMMToTodayMs(prevStop.time);
+              const departMs = curStartMs ?? (i === 1 ? (prevStartMs ?? cursorDepartMs) : cursorDepartMs);
+              const legDurMs = calcModeDurationMs(leg.durationMs, leg.distanceM, tMode);
+              const etaMs = departMs + legDurMs;
+              if (firstDepartMs === null) firstDepartMs = departMs;
+              lastArrivalMs = etaMs;
+              cursorDepartMs = etaMs;
+
+              curStop.legEtaHtml = `<div class="sb-route-eta-pill" style="border-color:${grp.color}44; color:${grp.color};">${modeIco} <b>${fmtHHMM(departMs)} 출발</b> → <b>${fmtHHMM(etaMs)} 도착예상</b> <span>(${approxPrefix}${formatDuration(legDurMs)} · ${formatDistance(leg.distanceM)})</span></div>`;
+            }
+
+            if (grpPts.length > 1) {
+              new nmaps.Polyline({
+                map,
+                path: grpPts,
+                strokeColor: grp.color,
+                strokeWeight: 5,
+                strokeOpacity: 0.92,
+                strokeStyle: tMode === 'walk' ? 'shortdash' : 'solid',
+                strokeLineJoin: 'round',
+                strokeLineCap: 'round'
+              });
+              grpPts.forEach((pt) => bounds.extend(pt));
+              anyRouteDrawn = true;
+              const gModeMs = calcModeDurationMs(gCarMs, gDistM, tMode);
+              const timeRangeStr = (firstDepartMs !== null && lastArrivalMs !== null)
+                ? `${fmtHHMM(firstDepartMs)}→${fmtHHMM(lastArrivalMs)}`
+                : '';
+              const prefix = totalGroups > 1
+                ? `<span style="color:${grp.color}; font-weight:700;">● 루트${grp.idx + 1}</span> `
+                : `${modeIco} `;
+              groupSummaryParts.push(
+                `${prefix}${timeRangeStr ? `<b>${timeRangeStr}</b> · ` : ''}${approxPrefix}<b>${formatDuration(gModeMs)}</b> · <b>${formatDistance(gDistM)}</b>${totalGroups === 1 && tMode === 'car' && gTaxiFare ? ` · 택시 약 ${gTaxiFare.toLocaleString()}원` : ''}`
+              );
+            }
+          }
+          if (anyRouteDrawn) {
+            renderStopsList(resolved);
+            if (summaryEl) summaryEl.innerHTML = groupSummaryParts.join(' &nbsp;|&nbsp; ');
           }
         }
 
-        if (!routeDrawn && validStops.length >= 2) {
-          const directPath = validStops.map((s) => new nmaps.LatLng(s.geo.lat, s.geo.lng));
-          new nmaps.Polyline({
-            map,
-            path: directPath,
-            strokeColor: '#4f46e5',
-            strokeWeight: 3.5,
-            strokeOpacity: 0.85,
-            strokeStyle: 'shortdash'
+        if (!anyRouteDrawn && validStops.length >= 2) {
+          routeGroups.forEach((grp) => {
+            if (grp.stops.length < 2) return;
+            const directPath = grp.stops.map((s) => new nmaps.LatLng(s.geo.lat, s.geo.lng));
+            new nmaps.Polyline({
+              map,
+              path: directPath,
+              strokeColor: grp.color,
+              strokeWeight: 3.5,
+              strokeOpacity: 0.85,
+              strokeStyle: 'shortdash'
+            });
           });
           if (summaryEl) {
-            summaryEl.innerHTML = `📍 오늘 경유지 <b>${validStops.length}곳</b> 동선 표시 중 · 각 항목의 <b>🚇 대중교통 / 🚗 자동차</b> 버튼으로 네이버 길찾기 바로 실행`;
+            summaryEl.innerHTML = `📍 오늘 경유지 <b>${validStops.length}곳</b> (${totalGroups}개 루트) 표시 중 · 각 항목의 <b>자동차 / 대중교통 / 도보</b> 버튼으로 길찾기 실행`;
           }
         } else if (validStops.length <= 1 && summaryEl) {
           summaryEl.innerHTML = validStops.length === 1
             ? `📍 위치 1곳 표시됨 · 경유지가 2곳 이상이면 경로선이 그려집니다.`
-            : `📍 일정 본문에 <code>- 장소: 도로명주소</code>를 넣거나 <b>＋ 장소</b>로 추가하세요.`;
+            : `📍 카드에 <code>![장소]</code>를 입력하거나 <b>＋ 장소</b>로 추가하세요.`;
         }
 
         if (validStops.length >= 2) {
