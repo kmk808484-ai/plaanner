@@ -1349,7 +1349,6 @@
                 { code: 'T', lbl: '할일' },
                 { code: 'N', lbl: '메모' },
                 { code: 'S', lbl: '자료' },
-                { code: 'R', lbl: '산출물' },
                 { code: 'M', lbl: '마일스톤' }
               ].map((r) => `
                 <button type="button" class="sb-cpm-role-pill ${role === r.code ? 'active' : ''}" data-cpm-role="${r.code}">${r.lbl}</button>
@@ -1360,13 +1359,6 @@
                 <option value="easy" ${difficulty === 'easy' ? 'selected' : ''}>난이도: 쉬움</option>
                 <option value="medium" ${difficulty === 'medium' ? 'selected' : ''}>난이도: 중간</option>
                 <option value="hard" ${difficulty === 'hard' ? 'selected' : ''}>난이도: 어려움</option>
-              </select>
-            ` : ''}
-            ${role === 'R' ? `
-              <select id="cpm-subtype" class="sb-select-sm">
-                <option value="output" ${subtype === 'output' ? 'selected' : ''}>산출물</option>
-                <option value="trial_error" ${subtype === 'trial_error' ? 'selected' : ''}>시행착오</option>
-                <option value="mistake" ${subtype === 'mistake' ? 'selected' : ''}>실수유형</option>
               </select>
             ` : ''}
           </div>

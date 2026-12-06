@@ -40,18 +40,16 @@
   }
 
   function getRoleMeta(role) {
-    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (Todo) — 클릭하여 유형 변경 (T → N → S → R → M)' };
-    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (Memo) — 클릭하여 유형 변경 (N → S → R → M → T)' };
-    if (role === 'R') return { code: 'R', label: '산출물', cls: 'is-role-r', title: '산출물 (Result) — 클릭하여 유형 변경 (R → M → T → N → S)' };
-    if (role === 'M') return { code: 'M', label: '마일스톤', cls: 'is-role-m', title: '마일스톤 (Milestone) — 클릭하여 유형 변경 (M → T → N → S → R)' };
-    return { code: 'S', label: '자료', cls: 'is-role-s', title: '자료 (Source) — 클릭하여 유형 변경 (S → R → M → T → N)' };
+    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (Todo) — 클릭하여 유형 변경 (T → N → S → M)' };
+    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (Memo) — 클릭하여 유형 변경 (N → S → M → T)' };
+    if (role === 'M') return { code: 'M', label: '마일스톤', cls: 'is-role-m', title: '마일스톤 (Milestone) — 클릭하여 유형 변경 (M → T → N → S)' };
+    return { code: 'S', label: '자료', cls: 'is-role-s', title: '자료 (Source) — 클릭하여 유형 변경 (S → M → T → N)' };
   }
 
   function nextRoleCode(role) {
     if (role === 'T') return 'N';
     if (role === 'N') return 'S';
-    if (role === 'S') return 'R';
-    if (role === 'R') return 'M';
+    if (role === 'S') return 'M';
     return 'T';
   }
 
@@ -510,29 +508,17 @@
 
     function openTaskCompletionModal(doc, projectId = null) {
       if (!doc) return;
-      bindCompletionModalOnce();
-      const modal = $('task-completion-modal');
-      if (!modal) return;
-      completionTargetDoc = doc;
-      completionProjectId = projectId || getPrimaryProjectForDoc(doc)?.id || null;
-      stagedFiles = [];
-      const proj = completionProjectId ? Store.findParaEntity(completionProjectId) : null;
+      Store.saveStateForUndo();
+      doc.completed = true;
+      doc.completedAt = Date.now();
+      Store.touchNode(doc);
+      Store.persistFS();
+      const pid = projectId || getPrimaryProjectForDoc(doc)?.id || null;
+      if (pid) Store.recalcProjectProgress?.(pid);
+      hooks.saveAndRender();
+      if (typeof hooks.onDashboardChanged === 'function') hooks.onDashboardChanged();
       const cleanName = String(doc.name || '').replace(/\.md$/i, '');
-
-      if ($('tcm-task-title')) $('tcm-task-title').textContent = cleanName;
-      if ($('tcm-task-project-badge')) {
-        $('tcm-task-project-badge').textContent = proj ? `${Store.getParaCode(proj)} ${proj.name}` : '수신함 (미분류)';
-      }
-      if ($('tcm-int-note')) $('tcm-int-note').value = '';
-      if ($('tcm-ext-title')) $('tcm-ext-title').value = `${cleanName} - 외부처리 결과`;
-      if ($('tcm-ext-editor')) {
-        const firstTpl = (proj?.templates?.[0]) || Store.getGlobalTemplates()[0];
-        $('tcm-ext-editor').value = firstTpl ? applyTemplateVars(firstTpl.content, doc, proj) : `# ${cleanName} 외부처리 결과\n\n`;
-      }
-      populateCompletionTemplates(proj);
-      renderStagedFilesList();
-      switchCompletionMode('internal');
-      modal.style.display = 'flex';
+      hooks.showToast(`✅ "${cleanName}" 완료 처리되었습니다.`);
     }
 
     // ---- Helper: Create Card / Event inside Project (or as Sub-Card) ----
@@ -1474,7 +1460,7 @@
               <select class="sb-field-select sb-sub-role-sel">
                 <option value="T">할일</option>
                 <option value="S">자료</option>
-                <option value="R">산출물</option>
+                <option value="N">메모</option>
                 <option value="M">마일스톤</option>
               </select>
               <label class="sb-check-inline"><input type="checkbox" class="sb-sub-core-chk"><span>핵심</span></label>
@@ -1586,7 +1572,7 @@
             <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
               <option value="T">할일</option>
               <option value="S">자료</option>
-              <option value="R">산출물</option>
+              <option value="N">메모</option>
               <option value="M">마일스톤</option>
             </select>
             <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
@@ -1611,10 +1597,7 @@
               { k: 'T', lbl: '할일' },
               { k: 'N', lbl: '메모' },
               { k: 'S', lbl: '자료' },
-              { k: 'R', lbl: '산출물' },
               { k: 'M', lbl: '마일스톤' },
-              { k: 'trial_error', lbl: '시행착오' },
-              { k: 'mistake', lbl: '실수유형' },
               { k: 'open', lbl: '미완료' },
               { k: 'done', lbl: '완료' }
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
@@ -1672,7 +1655,6 @@
                 { k: 'T', cls: 'is-active', lbl: '할일', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'T') },
                 { k: 'N', cls: 'is-pending', lbl: '메모', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'N') },
                 { k: 'M', cls: 'is-important', lbl: '마일스톤', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'M') },
-                { k: 'R', cls: 'is-done', lbl: '산출물', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'R') },
                 { k: 'S', cls: 'is-pending', lbl: '자료', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'S') }
               ].filter((b) => b.items.length > 0);
               if (buckets.length <= 1) return renderGroupWithArrows(visibleRoots);

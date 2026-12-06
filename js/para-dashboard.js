@@ -117,6 +117,27 @@
       renderAll();
     }
 
+    function openGanttWindow(opts = {}) {
+      if (global.BrainWindowManager && typeof global.BrainWindowManager.openWindow === 'function') {
+        const host = document.createElement('div');
+        host.className = 'sb-gantt-os-window-host';
+        host.style.cssText = 'height:100%; display:flex; flex-direction:column; padding:10px 12px; background:var(--bg-canvas); overflow:hidden; box-sizing:border-box;';
+        global.BrainWindowManager.openWindow({
+          id: opts.fixedProjectId ? `win-gantt-${opts.fixedProjectId}` : 'win-unified-gantt',
+          title: opts.title || '계층 간트차트 · 마일스톤',
+          icon: '📊',
+          meta: '자유 크기 조절 · 과거/미래 기간 · L1/L2 테두리',
+          width: Math.min(1320, window.innerWidth - 48),
+          height: Math.min(820, window.innerHeight - 56),
+          contentEl: host
+        });
+        renderUnifiedGantt(host, { ...opts, inWindow: true });
+        return;
+      }
+      activeView = 'master-gantt';
+      renderAll();
+    }
+
     const INBOX_ALLOWED_EXT_RE = /\.(pptx?|xlsx?|xlsm|csv|md|markdown|docx?|hwpx?|pdf|html?)$/i;
     function isInboxAllowedDoc(doc) {
       if (!doc || doc.type !== 'doc') return false;
@@ -256,7 +277,7 @@
     let activeProjectId = null;
     let activeTaskDocId = null;
     let inboxTab = 'all';    // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week' | 'memos' | 'files' | 'tasks' | 'done'
-    let homeInboxTab = 'all'; // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week'
+    let homeInboxTab = 'unclassified'; // 'unclassified' | 'all' | 'todayAdded' | 'noDateOrOverdue' | 'today' | 'tomorrow' | 'week'
     let homeInboxTagFilter = '';
     const CORE_ROLLOVER_KEY = 'sb_last_core_rollover_ymd_v1';
     const COMPANY_EMAIL_KEY = 'sb_company_email_v1';
@@ -487,7 +508,7 @@
       urlQuickCaptureHandled = true;
       try {
         const params = new URLSearchParams(window.location.search || '');
-        const rawMemo = String(params.get('quick_memo') || params.get('memo') || '').trim();
+        const rawMemo = String(params.get('quick_memo') || params.get('quickmemo') || params.get('memo') || '').trim();
         if (!rawMemo) return;
         const roleParam = String(params.get('role') || '').trim().toUpperCase();
         const projParam = String(params.get('project') || '').trim().toLowerCase();
@@ -501,11 +522,13 @@
         captureQuickMemo({
           title: '',
           body: rawMemo,
-          cardRole: ['T', 'S', 'R', 'M'].includes(roleParam) ? roleParam : 'S',
+          cardRole: ['T', 'N', 'S', 'M'].includes(roleParam) ? roleParam : 'N',
+          isQuickMemo: !paraId && !roleParam,
           paraType,
           paraId
         });
         params.delete('quick_memo');
+        params.delete('quickmemo');
         params.delete('memo');
         params.delete('role');
         params.delete('project');
@@ -1141,25 +1164,17 @@
       const cleanTitle = String(doc?.name || '').replace(/\.md$/i, '');
       const primaryNa = getPrimaryNextAction(doc);
       const showNa = opts?.nextAction !== false;
-      const showTitle = opts?.taskTitle !== false;
-      if (primaryNa && showNa) {
-        return { headline: `▶ ${primaryNa}`, isNaHead: true, showOutcomeTitle: showTitle, cleanTitle, primaryNa };
-      }
-      return { headline: cleanTitle, isNaHead: false, showOutcomeTitle: false, cleanTitle, primaryNa };
+      const subNaText = (primaryNa && showNa && primaryNa !== cleanTitle) ? primaryNa : '';
+      return { headline: cleanTitle, isNaHead: false, showOutcomeTitle: false, subNaText, cleanTitle, primaryNa };
     }
 
     function renderTop3MetaLineHtml(doc, todayYmd, opts = top3MetaOpts) {
       const pills = [];
-      const { cleanTitle, primaryNa, showOutcomeTitle } = resolveCardTitleAndSub(doc, opts);
+      const { primaryNa } = resolveCardTitleAndSub(doc, opts);
       if (opts.project) {
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
         if (proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
-      }
-      if (primaryNa && opts.nextAction !== false) {
-        if (showOutcomeTitle) {
-          pills.push(`<span class="sb-outcome-pill" title="할일(결과)">🎯 ${esc(cleanTitle)}</span>`);
-        }
       }
       const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc);
       if (nextStep) {
@@ -1410,14 +1425,6 @@
         pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.16); color:#047857;" title="매주 반복 루틴">${esc(inboxRoutineTxt)}</span>`);
       }
       if (inboxMetaOpts.nextAction) {
-        const openActions = (Array.isArray(doc?.nextActions) ? doc.nextActions : [])
-          .filter((a) => !a.done && String(a.text || '').trim());
-        const role = Store.getCardRole(doc);
-        if (openActions[0]) {
-          const extraCnt = openActions.length > 1 ? ` +${openActions.length - 1}` : '';
-          const lbl = (role === 'R' || role === 'S') ? '📝 보완' : '▶';
-          pills.unshift(`<span class="sb-next-step-highlight" title="${(role === 'R' || role === 'S') ? '추가 보완할 점' : '다음 행동'}">${lbl} ${esc(openActions[0].text)}${extraCnt}</span>`);
-        }
         const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc);
         if (nextStep) {
           const nsTxt = nextStep.nextAction ? `${nextStep.nextAction} (${nextStep.title})` : nextStep.title;
@@ -2572,12 +2579,14 @@
             nameW: Math.max(120, Math.min(420, Number(p.nameW) || 210)),
             naW: Math.max(110, Math.min(380, Number(p.naW) || 190)),
             dayPx: Math.max(14, Math.min(54, Number(p.dayPx) || 24)),
-            rowH: Math.max(38, Math.min(96, Number(p.rowH) || 56)),
-            bodyH: Math.max(240, Math.min(1600, Number(p.bodyH) || 640))
+            rowH: Math.max(38, Math.min(120, Number(p.rowH) || 56)),
+            bodyH: Math.max(240, Math.min(1600, Number(p.bodyH) || 640)),
+            hideNa: Boolean(p.hideNa),
+            pastDays: [0, 3, 7, 28, 90].includes(Number(p.pastDays)) ? Number(p.pastDays) : 0
           };
         }
       } catch (_) {}
-      return { nameW: 210, naW: 190, dayPx: 24, rowH: 56, bodyH: 640 };
+      return { nameW: 210, naW: 190, dayPx: 24, rowH: 56, bodyH: 640, hideNa: false, pastDays: 0 };
     })();
     function saveGanttColCfg() { try { localStorage.setItem(GANTT_COLS_KEY, JSON.stringify(ganttColCfg)); } catch (_) {} }
 
@@ -3805,6 +3814,128 @@
             });
             row.addEventListener('click', () => openCardProps(doc));
             row.addEventListener('dblclick', () => hooks.openNode(doc));
+            row.addEventListener('contextmenu', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              document.querySelectorAll('.sb-today-memo-ctx').forEach((el) => el.remove());
+              const menu = document.createElement('div');
+              menu.className = 'sb-today-memo-ctx';
+              const activeProjs = getActiveProjects().slice(0, 14);
+              const activeRes = (Store.getParaEntities?.('resource', { onlyActive: true }) || []).slice(0, 10);
+              const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+              menu.innerHTML = `
+                <div class="sb-ctx-head">📝 ${esc(cleanTitle.slice(0, 26))}</div>
+                <button type="button" class="sb-ctx-btn" data-mctx="to-task">☑️ 오늘 할일(T)로 전환</button>
+                <button type="button" class="sb-ctx-btn" data-mctx="to-core">⭐ 오늘의 핵심(Top 3) 승격</button>
+                <button type="button" class="sb-ctx-btn" data-mctx="to-resource">📚 자료(나무위키·S)로 승격</button>
+                <button type="button" class="sb-ctx-btn" data-mctx="to-unclassified">📥 미분류함으로 되돌리기</button>
+                ${activeProjs.length > 0 ? `
+                  <div class="sb-ctx-sep"></div>
+                  <div class="sb-ctx-sub">📁 프로젝트에 바로 연결</div>
+                  <div class="sb-ctx-proj-scroll">
+                    ${activeProjs.map((p) => `<button type="button" class="sb-ctx-btn sb-ctx-btn-sm" data-mctx-proj="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('')}
+                  </div>
+                ` : ''}
+                ${activeRes.length > 0 ? `
+                  <div class="sb-ctx-sep"></div>
+                  <div class="sb-ctx-sub">📚 나무위키 자료 분류 연결</div>
+                  <div class="sb-ctx-proj-scroll">
+                    ${activeRes.map((r) => `<button type="button" class="sb-ctx-btn sb-ctx-btn-sm" data-mctx-res="${esc(r.id)}">📚 ${esc(r.name)}</button>`).join('')}
+                  </div>
+                ` : ''}
+                <div class="sb-ctx-sep"></div>
+                <button type="button" class="sb-ctx-btn" data-mctx="props">⚙️ 카드 세부 속성 편집</button>
+                <button type="button" class="sb-ctx-btn" data-mctx="open">📄 문서 바로 열기</button>
+                <button type="button" class="sb-ctx-btn is-danger" data-mctx="delete">🗑️ 삭제</button>
+              `;
+              document.body.appendChild(menu);
+              const mw = menu.offsetWidth || 230;
+              const mh = menu.offsetHeight || 300;
+              const left = Math.min(window.innerWidth - mw - 10, Math.max(8, e.clientX));
+              const top = Math.min(window.innerHeight - mh - 10, Math.max(8, e.clientY));
+              menu.style.left = `${left}px`;
+              menu.style.top = `${top}px`;
+
+              const closeMenu = () => {
+                menu.remove();
+                document.removeEventListener('click', onDocClick);
+                document.removeEventListener('keydown', onEsc);
+              };
+              const onDocClick = (ev) => { if (!menu.contains(ev.target)) closeMenu(); };
+              const onEsc = (ev) => { if (ev.key === 'Escape') closeMenu(); };
+              setTimeout(() => {
+                document.addEventListener('click', onDocClick);
+                document.addEventListener('keydown', onEsc);
+              }, 0);
+
+              menu.addEventListener('click', (ev) => {
+                const btn = ev.target.closest('button');
+                if (!btn) return;
+                const act = btn.dataset.mctx;
+                const pid = btn.dataset.mctxProj;
+                const rid = btn.dataset.mctxRes;
+                const todayYmd = hooks.getTodayYMD();
+                if (pid) {
+                  const pEnt = Store.getParaEntityById(pid);
+                  doc.isQuickMemo = false;
+                  Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: pEnt?.name || '프로젝트 연결' });
+                  Store.touchNode(doc);
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`📁 "${cleanTitle}" → [${pEnt?.name || '프로젝트'}]에 연결됨`);
+                } else if (rid) {
+                  const rEnt = Store.getParaEntityById(rid);
+                  doc.isQuickMemo = false;
+                  Store.addRelation({ sourceId: doc.id, targetId: rid, type: 'resource', label: '위키 분류' });
+                  Store.touchNode(doc);
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`📚 "${cleanTitle}" → 나무위키 [${rEnt?.name || '자료'}]에 연결됨`);
+                } else if (act === 'to-task') {
+                  doc.isQuickMemo = false;
+                  Store.setCardRole(doc, 'T');
+                  Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`☑️ "${cleanTitle}" → 오늘 할일(T)로 전환됨`);
+                } else if (act === 'to-core') {
+                  doc.isQuickMemo = false;
+                  Store.setCardRole(doc, 'T');
+                  Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
+                  if (getTodayCoreCards().length < 3) Store.setCardTodayCore(doc, true);
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`⭐ "${cleanTitle}" → 오늘의 핵심으로 승격됨`);
+                } else if (act === 'to-resource') {
+                  doc.isQuickMemo = false;
+                  Store.setCardRole(doc, 'S');
+                  Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`📚 "${cleanTitle}" → 정제된 자료(나무위키·S)로 승격됨`);
+                } else if (act === 'to-unclassified') {
+                  doc.isQuickMemo = true;
+                  Store.setCardRole(doc, 'N');
+                  Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
+                  hooks.saveAndRender();
+                  renderAll();
+                  hooks.showToast(`📥 "${cleanTitle}" → 미분류함으로 이동됨`);
+                } else if (act === 'props') {
+                  openCardProps(doc);
+                } else if (act === 'open') {
+                  hooks.openNode(doc);
+                } else if (act === 'delete') {
+                  if (confirm(`"${cleanTitle}" 메모를 삭제할까요?`)) {
+                    Store.saveStateForUndo();
+                    Store.deleteNodeById(doc.id);
+                    hooks.saveAndRender();
+                    renderAll();
+                    hooks.showToast(`🗑️ "${cleanTitle}" 삭제됨`);
+                  }
+                }
+                closeMenu();
+              });
+            });
           });
         }
       }
@@ -3973,18 +4104,26 @@
               <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
               <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
             </select>
-            <select class="sb-select-sm" data-gantt-range-sel title="현재 화면에 표시할 기간 범위 선택">
-              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>3일 범위</option>
-              <option value="7"${ganttRangeMonths === 7 ? ' selected' : ''}>1주일 범위</option>
-              <option value="14"${ganttRangeMonths === 14 ? ' selected' : ''}>2주 범위</option>
-              <option value="28"${(ganttRangeMonths === 28 || ganttRangeMonths === 1) ? ' selected' : ''}>4주 범위</option>
-              <option value="90"${ganttRangeMonths === 90 ? ' selected' : ''}>3달 범위</option>
+            <select class="sb-select-sm" data-gantt-past-sel title="과거 일정 표시 기간 선택">
+              <option value="0"${(ganttColCfg.pastDays || 0) === 0 ? ' selected' : ''}>과거 숨김</option>
+              <option value="3"${ganttColCfg.pastDays === 3 ? ' selected' : ''}>과거 3일</option>
+              <option value="7"${ganttColCfg.pastDays === 7 ? ' selected' : ''}>과거 1주</option>
+              <option value="28"${ganttColCfg.pastDays === 28 ? ' selected' : ''}>과거 4주</option>
+              <option value="90"${ganttColCfg.pastDays === 90 ? ' selected' : ''}>과거 3달</option>
             </select>
-            <label class="sb-gantt-zoom-ctrl" title="간트 각 칸의 높이 조절">
+            <select class="sb-select-sm" data-gantt-range-sel title="오늘 이후 표시할 미래 기간 범위 선택">
+              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>미래 3일</option>
+              <option value="7"${ganttRangeMonths === 7 ? ' selected' : ''}>미래 1주</option>
+              <option value="14"${ganttRangeMonths === 14 ? ' selected' : ''}>미래 2주</option>
+              <option value="28"${(ganttRangeMonths === 28 || ganttRangeMonths === 1) ? ' selected' : ''}>미래 4주</option>
+              <option value="90"${ganttRangeMonths === 90 ? ' selected' : ''}>미래 3달</option>
+            </select>
+            <button type="button" class="sb-select-sm sb-gantt-act-btn${ganttColCfg.hideNa ? ' is-active' : ''}" data-gantt-toggle-na title="당장 다음 행동 컬럼 숨기기/표시">${ganttColCfg.hideNa ? '👁 다음행동 보기' : '🙈 다음행동 숨김'}</button>
+            <label class="sb-gantt-zoom-ctrl" title="간트 각 칸과 막대의 높이 조절">
               <span>칸 높이</span>
-              <input type="range" data-gantt-rowh-range min="38" max="96" step="4" value="${ganttColCfg.rowH || 56}">
+              <input type="range" data-gantt-rowh-range min="38" max="120" step="4" value="${ganttColCfg.rowH || 56}">
             </label>
-            <button type="button" class="sb-select-sm sb-gantt-act-btn sb-gantt-fs-btn${container._ganttFullscreen ? ' is-active' : ''}" data-gantt-fullscreen title="${container._ganttFullscreen ? '간트차트 원래 크기로 축소 (ESC)' : '간트차트를 전체창으로 넓혀 보기'}">${container._ganttFullscreen ? '✕ 축소' : '⛶ 전체창'}</button>
+            ${opts.inWindow ? '' : `<button type="button" class="sb-select-sm sb-gantt-act-btn sb-gantt-fs-btn" data-gantt-open-win title="간트차트를 독립된 새 창으로 열기">🪟 새창</button>`}
           </div>
         </div>
       `;
@@ -4002,6 +4141,8 @@
       };
       const todayMs = parseYmd(todayStr) || Date.now();
       const DAY_MS = 86400000;
+      const pastDays = [0, 3, 7, 28, 90].includes(Number(ganttColCfg.pastDays)) ? Number(ganttColCfg.pastDays) : 0;
+      const minCutoffMs = todayMs - pastDays * DAY_MS;
       const maxLevel = ganttWidgetMaxLevel;
 
       const rows = [];
@@ -4028,8 +4169,8 @@
         if (level > maxLevel || seenDocIds.has(doc.id)) return;
         const sMs = parseYmd(doc.startDate || doc.endDate || '');
         const eMs = parseYmd(doc.endDate || doc.startDate || '');
-        // 일정이 지난(종료일 < 오늘) 할일·마일스톤은 간트차트에서 제외
-        if (eMs && eMs < todayMs) return;
+        // 지정된 과거 기준(기본: 오늘) 이전 종료 일정은 간트차트에서 제외
+        if (eMs && eMs < minCutoffMs) return;
         seenDocIds.add(doc.id);
         const role = Store.getCardRole(doc);
         const isMilestone = role === 'M';
@@ -4037,7 +4178,7 @@
           ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => {
               if (!['T', 'M'].includes(Store.getCardRole(c))) return false;
               const ce = parseYmd(c.endDate || c.startDate || '');
-              return !(ce && ce < todayMs);
+              return !(ce && ce < minCutoffMs);
             })
           : [];
         const hasChildren = subs.length > 0;
@@ -4070,25 +4211,24 @@
         visitedP.add(proj.id);
         const pDocs = getProjectOpenDocs(proj.id).filter((d) => {
           const de = parseYmd(d.endDate || d.startDate || '');
-          return !(de && de < todayMs);
+          return !(de && de < minCutoffMs);
         });
         const activeSegments = pDocs
           .filter((d) => Store.getCardRole(d) === 'T' && (d.startDate || d.endDate))
           .map((d) => {
             const s = parseYmd(d.startDate || d.endDate);
             const e = parseYmd(d.endDate || d.startDate);
-            const na = getPrimaryNextAction(d);
             const tTitle = String(d.name || '').replace(/\.md$/i, '');
             return {
               id: d.id,
-              label: na || tTitle,
+              label: tTitle,
               fullTitle: tTitle,
               startMs: s,
               endMs: Math.max(s, e),
               completed: Boolean(d.completed)
             };
           })
-          .filter((seg) => seg.endMs >= todayMs)
+          .filter((seg) => seg.endMs >= minCutoffMs)
           .sort((a, b) => a.startMs - b.startMs);
 
         const pDocIdSet = new Set(pDocs.map((d) => d.id));
@@ -4154,45 +4294,72 @@
         rootProjs.forEach((p) => walkProj(p, 1));
       }
 
-      // L1 / L2 계층 색상 및 L1 그룹 테두리 경계 계산
+      // L1 / L2 계층 색상 및 L1/L2 중첩 테두리 경계 계산
+      // - Lv.2까지만 열리면: L1 기준 테두리
+      // - Lv.3+까지 열리면: L1 테두리 안에 L2 서브그룹 테두리도 함께 표시
       const Engine = global.BrainViewEngine;
       const maxVisibleLevel = rows.reduce((m, r) => Math.max(m, r.level || 1), 1);
       let l1Counter = -1;
       let curL1Color = '#4f46e5';
       let curL2Counter = -1;
-      rows.forEach((r, idx) => {
+      let curL1GroupIdx = -1;
+      const l1GroupHasLv3 = new Map();
+
+      rows.forEach((r) => {
         if ((r.level || 1) === 1) {
+          curL1GroupIdx += 1;
+          l1GroupHasLv3.set(curL1GroupIdx, false);
+        } else if ((r.level || 1) >= 3) {
+          l1GroupHasLv3.set(curL1GroupIdx, true);
+        }
+        r._l1GroupIdx = curL1GroupIdx;
+      });
+
+      rows.forEach((r, idx) => {
+        const lv = r.level || 1;
+        const hasLv3 = Boolean(l1GroupHasLv3.get(r._l1GroupIdx));
+        if (lv === 1) {
           l1Counter += 1;
           curL1Color = (r.proj && r.proj.borderColor)
             || (Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(r.proj || { id: r.id }, l1Counter) : '#4f46e5');
           curL2Counter = -1;
           r.branchColor = curL1Color;
           r.l1Color = curL1Color;
+          r.l2Color = curL1Color;
           r.isL1Start = true;
         } else {
-          if (r.level === 2) curL2Counter += 1;
-          r.branchColor = (maxVisibleLevel >= 3 && curL2Counter >= 0 && Engine?.getHierarchyBranchColor)
+          if (lv === 2) curL2Counter += 1;
+          r.branchColor = (hasLv3 && curL2Counter >= 0 && Engine?.getHierarchyBranchColor)
             ? Engine.getHierarchyBranchColor(curL1Color, curL2Counter)
             : curL1Color;
           r.l1Color = curL1Color;
+          r.l2Color = r.branchColor;
           r.isL1Start = false;
         }
         const nextRow = rows[idx + 1];
-        r.isL1End = !nextRow || (nextRow.level || 1) === 1;
+        const nextLv = nextRow ? (nextRow.level || 1) : 1;
+        r.isL1End = !nextRow || nextLv === 1;
+
+        // L1 내부에 Lv.3+가 열린 경우에만 L2 테두리 그룹 표시
+        r.isInL2Group = hasLv3 && lv >= 2;
+        r.isL2Start = hasLv3 && lv === 2;
+        r.isL2End = hasLv3 && lv >= 2 && (!nextRow || nextLv <= 2);
       });
 
-      // 현재 화면 단위 맞춤 기간 범위 (3일 / 1주일 / 2주 / 4주 / 3달) — 오늘부터 시작 (지난 일정 제거)
+      // 현재 화면 단위 맞춤 기간 범위 (과거 pastDays + 미래 futureDays)
       const validRanges = [3, 7, 14, 28, 90];
-      const totalDays = validRanges.includes(ganttRangeMonths) ? ganttRangeMonths : 28;
-      const minMs = todayMs;
+      const futureDays = validRanges.includes(ganttRangeMonths) ? ganttRangeMonths : 28;
+      const totalDays = pastDays + futureDays;
+      const minMs = minCutoffMs;
 
+      const hideNa = Boolean(ganttColCfg.hideNa);
       const nameW = ganttColCfg.nameW;
-      const naW = ganttColCfg.naW;
-      const rowH = Math.max(38, Math.min(96, Number(ganttColCfg.rowH || 56)));
+      const naW = hideNa ? 0 : ganttColCfg.naW;
+      const rowH = Math.max(38, Math.min(120, Number(ganttColCfg.rowH || 56)));
       const bodyH = Math.max(240, Math.min(1600, Number(ganttColCfg.bodyH || 640)));
-      const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - 28);
+      const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - (hideNa ? 18 : 28));
       const minDayPx = totalDays >= 90 ? 4.5 : (totalDays >= 28 ? 14 : (totalDays >= 14 ? 28 : 48));
-      const dayPx = Math.max(minDayPx, availTimelineW / totalDays);
+      const dayPx = Math.max(minDayPx, availTimelineW / Math.max(1, totalDays));
       const timelinePx = Math.max(availTimelineW, Math.round(totalDays * dayPx));
       const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
       const todayPx = toPx(todayMs);
@@ -4204,7 +4371,7 @@
           ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${wds[d.getUTCDay()]})`
           : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       };
-      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 28 ? 4 : 10));
+      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 35 ? 4 : 10));
       const ticks = [];
       for (let d = 0; d <= totalDays; d += tickStepDays) {
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
@@ -4215,7 +4382,7 @@
         if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
           const items = r.segments.map((seg, si) => {
             const sl = toPx(seg.startMs);
-            const sw = Math.max(48, toPx(seg.endMs + DAY_MS) - sl);
+            const sw = Math.max(52, toPx(seg.endMs + DAY_MS) - sl);
             return { seg, si, sl, sw, sr: sl + sw };
           }).sort((a, b) => a.sl - b.sl || a.sr - b.sr);
           const laneEnds = [];
@@ -4236,7 +4403,7 @@
             it.lane = assigned;
           });
           const laneCount = Math.max(1, laneEnds.length);
-          const actualH = laneCount > 1 ? Math.max(rowH, laneCount * 26 + (laneCount - 1) * 3 + 10) : rowH;
+          const actualH = laneCount > 1 ? Math.max(rowH, laneCount * 28 + (laneCount - 1) * 4 + 10) : rowH;
           return { laneCount, actualH, segLayouts: items };
         }
         return { laneCount: 1, actualH: rowH, segLayouts: [] };
@@ -4244,21 +4411,28 @@
       const rowLayouts = rows.map(computeRowLayout);
 
       const outerWidget = container.closest('.sb-dash-widget');
-      const useOuterHeight = Boolean(container._ganttFullscreen || (outerWidget && outerWidget.classList.contains('has-custom-h')));
+      const useOuterHeight = Boolean(opts.inWindow || (outerWidget && outerWidget.classList.contains('has-custom-h')));
       const splitHeightStyle = useOuterHeight ? '' : `height:${bodyH}px;`;
 
       const rowCls = (r) =>
-        `sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}${r.isL1Start ? ' is-l1-group-start' : ''}${r.isL1End ? ' is-l1-group-end' : ''}`;
+        `sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}`
+        + `${r.isL1Start ? ' is-l1-group-start' : ''}${r.isL1End ? ' is-l1-group-end' : ''}`
+        + `${r.isInL2Group ? ' is-in-l2-group' : ''}${r.isL2Start ? ' is-l2-group-start' : ''}${r.isL2End ? ' is-l2-group-end' : ''}`;
+
+      const rowStyleVars = (r) =>
+        `--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; --gantt-l2-color:${esc(r.l2Color || r.l1Color || '#64748b')};`;
 
       container.innerHTML = `
         ${toolbarHtml}
-        <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
+        <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout${hideNa ? ' is-na-hidden' : ''}${opts.inWindow ? ' is-in-window' : ''}" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
           <!-- 상단 고정 헤더 (세로 스크롤 시 항상 상단 고정, 가로 스크롤 동기화) -->
           <div class="sb-gantt-sticky-top">
             <div class="sb-gantt-head-cell sb-gantt-col-name" style="width:${nameW}px;">계층 항목 (상위 → 하위)</div>
             <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
-            <div class="sb-gantt-head-cell sb-gantt-col-na" style="width:${naW}px;">⚡ 당장 다음 행동</div>
-            <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+            ${hideNa ? '' : `
+              <div class="sb-gantt-head-cell sb-gantt-col-na" style="width:${naW}px;">⚡ 당장 다음 행동</div>
+              <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+            `}
             <div class="sb-gantt-head-timeline-vp">
               <div class="sb-gantt-pane-head sb-gantt-ticks-head" style="width:${timelinePx}px;">
                 ${ticks.map((tk) => `<span class="sb-gantt-tick-lbl" style="left:${tk.left}px;">${tk.lbl}</span>`).join('')}
@@ -4278,7 +4452,7 @@
                     ? `<button type="button" class="sb-gantt-toggle-btn${r.isCollapsed ? ' is-collapsed' : ''}" data-gantt-toggle="${esc(r.id)}" title="${r.isCollapsed ? '하위 항목 펼치기' : '하위 항목 접기'}">${r.isCollapsed ? '+' : '−'}</button>`
                     : `<span class="sb-gantt-toggle-spacer">${r.level > 1 ? '↳' : ''}</span>`;
                   return `
-                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
                       ${toggleBtnHtml}
                       <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `L${r.level}`}</span>
                       <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
@@ -4291,21 +4465,23 @@
 
             <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
 
-            <!-- Pane 2: 당장 다음 행동 -->
-            <div class="sb-gantt-pane sb-gantt-pane-na sb-gantt-col-na" style="width:${naW}px;">
-              <div class="sb-gantt-pane-rows">
-                ${rows.map((r, idx) => {
-                  const lay = rowLayouts[idx];
-                  return `
-                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; height:${lay.actualH}px; min-height:${lay.actualH}px;">
-                      ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
-                    </div>
-                  `;
-                }).join('')}
+            ${hideNa ? '' : `
+              <!-- Pane 2: 당장 다음 행동 -->
+              <div class="sb-gantt-pane sb-gantt-pane-na sb-gantt-col-na" style="width:${naW}px;">
+                <div class="sb-gantt-pane-rows">
+                  ${rows.map((r, idx) => {
+                    const lay = rowLayouts[idx];
+                    return `
+                      <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                        ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
               </div>
-            </div>
 
-            <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+              <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
+            `}
 
             <!-- Pane 3: 기간 타임라인 (가로 스크롤) -->
             <div class="sb-gantt-pane sb-gantt-pane-timeline">
@@ -4313,6 +4489,8 @@
                 <div class="sb-gantt-pane-rows">
                   ${rows.map((r, idx) => {
                     const lay = rowLayouts[idx];
+                    const singleBarH = Math.max(24, lay.actualH - 12);
+                    const singleBarTop = Math.max(4, Math.floor((lay.actualH - singleBarH) / 2));
                     let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
                     if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
                       const pos = toPx(r.endMs || r.startMs);
@@ -4324,24 +4502,24 @@
                       const bgW = Math.max(24, toPx((r.endMs || todayMs) + DAY_MS) - bgL);
                       const isMultiLane = lay.laneCount > 1;
                       const laneH = isMultiLane
-                        ? Math.max(22, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 3) / lay.laneCount))
-                        : Math.max(24, lay.actualH - 14);
+                        ? Math.max(24, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 4) / lay.laneCount))
+                        : singleBarH;
                       const segsHtml = lay.segLayouts.map((it) => {
                         const seg = it.seg;
                         const segCls = seg.completed ? 'is-done' : 'is-clean-seg';
-                        const topPx = isMultiLane ? (5 + it.lane * (laneH + 3)) : Math.max(4, Math.floor((lay.actualH - laneH) / 2));
-                        return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} · 다음행동: ${esc(seg.label)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                        const topPx = isMultiLane ? (5 + it.lane * (laneH + 4)) : singleBarTop;
+                        return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
                       }).join('');
                       barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
                     } else if (r.startMs && r.endMs) {
                       const left = toPx(r.startMs);
-                      const width = Math.max(52, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
+                      const width = Math.max(56, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
                       const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
-                      const barLbl = r.nextAction || r.title;
-                      barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                      const barLbl = r.title;
+                      barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
                     }
                     return `
-                      <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                      <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
                         <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
                         ${barHtml}
                       </div>
@@ -4352,7 +4530,7 @@
             </div>
           </div>
         </div>
-        ${container._ganttFullscreen ? '' : `<div class="sb-gantt-v-resizer" data-gantt-vresize title="드래그하여 간트차트 내부 세로 높이 늘리기/줄이기"><span>⋯</span></div>`}
+        ${opts.inWindow ? '' : `<div class="sb-gantt-v-resizer" data-gantt-vresize title="드래그하여 간트차트 내부 세로 높이 늘리기/줄이기"><span>⋯</span></div>`}
       `;
 
       const rerenderSelf = () => renderUnifiedGantt(container, opts);
@@ -4446,10 +4624,16 @@
         });
       });
 
-      // Bind Level / Range / Zoom controls
+      // Bind Level / Past / Range / Hide-NA / Zoom / New Window controls
       container.querySelector('[data-gantt-level-sel]')?.addEventListener('change', (e) => {
         ganttWidgetMaxLevel = Number(e.target.value || 99);
         try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-past-sel]')?.addEventListener('change', (e) => {
+        const val = Number(e.target.value || 0);
+        ganttColCfg.pastDays = [0, 3, 7, 28, 90].includes(val) ? val : 0;
+        saveGanttColCfg();
         rerenderSelf();
       });
       container.querySelector('[data-gantt-range-sel]')?.addEventListener('change', (e) => {
@@ -4457,55 +4641,44 @@
         try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
         rerenderSelf();
       });
+      container.querySelector('[data-gantt-toggle-na]')?.addEventListener('click', () => {
+        ganttColCfg.hideNa = !ganttColCfg.hideNa;
+        saveGanttColCfg();
+        rerenderSelf();
+      });
       container.querySelector('[data-gantt-rowh-range]')?.addEventListener('input', (e) => {
-        const nextH = Math.max(38, Math.min(96, Number(e.target.value) || 56));
+        const nextH = Math.max(38, Math.min(120, Number(e.target.value) || 56));
         ganttColCfg.rowH = nextH;
         saveGanttColCfg();
         const splitEl = container.querySelector('.sb-gantt-split');
         if (splitEl) splitEl.style.setProperty('--gantt-row-h', `${nextH}px`);
         container.querySelectorAll('.sb-gantt-cell-row[data-lanes]').forEach((rowEl) => {
           const lanes = Math.max(1, Number(rowEl.dataset.lanes || 1));
-          const actualH = lanes > 1 ? Math.max(nextH, lanes * 26 + (lanes - 1) * 3 + 10) : nextH;
+          const actualH = lanes > 1 ? Math.max(nextH, lanes * 28 + (lanes - 1) * 4 + 10) : nextH;
           rowEl.style.height = `${actualH}px`;
           rowEl.style.minHeight = `${actualH}px`;
           if (rowEl.classList.contains('sb-gantt-bar-row')) {
+            const singleBarH = Math.max(24, actualH - 12);
+            const singleBarTop = Math.max(4, Math.floor((actualH - singleBarH) / 2));
             const laneH = lanes > 1
-              ? Math.max(22, Math.floor((actualH - 10 - (lanes - 1) * 3) / lanes))
-              : Math.max(24, actualH - 14);
+              ? Math.max(24, Math.floor((actualH - 10 - (lanes - 1) * 4) / lanes))
+              : singleBarH;
             rowEl.querySelectorAll('.sb-gantt-bar-seg[data-lane]').forEach((segEl) => {
               const li = Number(segEl.dataset.lane || 0);
-              const topPx = lanes > 1 ? (5 + li * (laneH + 3)) : Math.max(4, Math.floor((actualH - laneH) / 2));
+              const topPx = lanes > 1 ? (5 + li * (laneH + 4)) : singleBarTop;
               segEl.style.top = `${topPx}px`;
               segEl.style.height = `${laneH}px`;
+            });
+            rowEl.querySelectorAll('.sb-gantt-bar').forEach((barEl) => {
+              barEl.style.top = `${singleBarTop}px`;
+              barEl.style.height = `${singleBarH}px`;
             });
           }
         });
       });
 
-      const fsTarget = container.closest('.sb-gantt-widget-card') || container;
-      if (fsTarget) {
-        fsTarget.classList.toggle('is-gantt-fullscreen', Boolean(container._ganttFullscreen));
-      }
-      container.querySelector('[data-gantt-fullscreen]')?.addEventListener('click', () => {
-        container._ganttFullscreen = !container._ganttFullscreen;
-        if (fsTarget) fsTarget.classList.toggle('is-gantt-fullscreen', container._ganttFullscreen);
-        if (container._ganttFsEscHandler) {
-          document.removeEventListener('keydown', container._ganttFsEscHandler);
-          container._ganttFsEscHandler = null;
-        }
-        if (container._ganttFullscreen) {
-          container._ganttFsEscHandler = (ev) => {
-            if (ev.key === 'Escape' && container._ganttFullscreen) {
-              container._ganttFullscreen = false;
-              if (fsTarget) fsTarget.classList.remove('is-gantt-fullscreen');
-              document.removeEventListener('keydown', container._ganttFsEscHandler);
-              container._ganttFsEscHandler = null;
-              rerenderSelf();
-            }
-          };
-          document.addEventListener('keydown', container._ganttFsEscHandler);
-        }
-        rerenderSelf();
+      container.querySelector('[data-gantt-open-win]')?.addEventListener('click', () => {
+        openGanttWindow(opts);
       });
 
       // Sync horizontal scroll between pinned date header and timeline body
@@ -5204,7 +5377,7 @@
         const role = Store.getCardRole(child);
         const cleanTitle = String(child.name || '').replace(/\.md$/i, '');
         const primaryNa = getPrimaryNextAction(child);
-        const displayHead = primaryNa ? `▶ ${primaryNa}` : cleanTitle;
+        const subNa = (primaryNa && primaryNa !== cleanTitle) ? primaryNa : '';
         return `
           <div class="sb-dash-subcard-row${child.completed ? ' is-done' : ''}" data-subdoc-id="${esc(child.id)}" data-parentdoc-id="${esc(parentDocId)}" style="padding-left:${depth * 18}px">
             <span class="sb-sub-arrow">↳</span>
@@ -5214,8 +5387,8 @@
             <button type="button" class="sb-checkbox-box sb-checkbox-xs${child.completed ? ' is-checked' : ''}" data-sact="complete" title="${child.completed ? '완료 취소' : '완료 처리'}">${child.completed ? svg('check', 10) : ''}</button>
             <span class="sb-role-pill-xs is-role-${role.toLowerCase()}" data-sact="cycle-role" title="클릭하여 자료형태 변경">${role}</span>
             <div class="sb-subcard-text-col" data-sact="open" title="클릭하여 카드 속성 열기">
-              <button type="button" class="sb-subcard-title${primaryNa ? ' is-next-action-head' : ''}" data-sact="open">${esc(displayHead)}</button>
-              ${primaryNa ? `<div class="sb-subcard-outcome">🎯 ${esc(cleanTitle)}</div>` : ''}
+              <button type="button" class="sb-subcard-title" data-sact="open">${esc(cleanTitle)}</button>
+              ${subNa ? `<div class="sb-card-sub-na">▶ ${esc(subNa)}</div>` : ''}
             </div>
             <div class="sb-subcard-acts">
               <button type="button" class="sb-mini-icon-act${child.isTodayCore ? ' is-star-on' : ''}" data-sact="toggle-core" title="오늘의 핵심 토글">${child.isTodayCore ? '★' : '☆'}</button>
@@ -5379,10 +5552,10 @@
       }
       const activeProjs = getActiveProjects();
       const renderOneTodayRow = (doc, l1Meta, { grouped = false } = {}) => {
-        const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, todayTaskMetaOpts);
+        const { headline: displayHeadline, subNaText } = resolveCardTitleAndSub(doc, todayTaskMetaOpts);
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
-        const isCompact = !metaHtml && !hierHtml;
+        const isCompact = !subNaText && !metaHtml && !hierHtml;
         const rowStyle = l1Meta?.l1Color
           ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
           : '';
@@ -5394,9 +5567,10 @@
                 <div class="sb-today-sub-top">
                   ${(!grouped && l1Meta?.l1Color) ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
-                  <span class="sb-today-sub-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
+                  <span class="sb-today-sub-title">${esc(displayHeadline)}</span>
                   ${todayTaskMetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
+                ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${metaHtml}
               </div>
               <button type="button" class="sb-mini-icon-act${doc.isTodayCore ? ' is-star-on' : ''}" data-tact="toggle-core" title="${doc.isTodayCore ? '주요업무(오늘의 핵심)에서 내리기' : '주요업무(오늘의 핵심)로 올리기'}">${doc.isTodayCore ? '★' : '☆'}</button>
@@ -5566,11 +5740,11 @@
         const isExp = expandedDashIds.has(doc.id);
         const rels = Store.getRelationsForNode(doc.id);
         const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
-        const { headline: displayHeadline, isNaHead } = resolveCardTitleAndSub(doc, top3MetaOpts);
+        const { headline: displayHeadline, subNaText } = resolveCardTitleAndSub(doc, top3MetaOpts);
         const rankCls = idx === 0 ? ' is-rank-1' : (idx === 1 ? ' is-rank-2' : (idx === 2 ? ' is-rank-3' : ''));
         const top3MetaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), top3MetaOpts);
         const top3HierHtml = renderTop3HierarchyTextHtml(doc, top3MetaOpts);
-        const isCompactCore = !top3MetaHtml && !top3HierHtml;
+        const isCompactCore = !subNaText && !top3MetaHtml && !top3HierHtml;
         return `
           <div class="sb-top3-card-block${rankCls}${isCompactCore ? ' is-compact-row' : ''}${top3HierHtml ? ' has-hier' : ''}" draggable="true" data-core-doc="${esc(doc.id)}" title="드래그하여 구글 캘린더 시간표로 바로 배치할 수 있습니다">
             <div class="sb-top3-row">
@@ -5578,12 +5752,13 @@
               ${hasSub
                 ? `<button type="button" class="sb-tree-toggle" data-cact="toggle-sub" title="${isExp ? '하위 접기' : '하위 펼치기'}">${isExp ? '−' : '+'}</button>`
                 : ''}
-              <button type="button" class="sb-checkbox-box" data-cact="complete" title="완료 처리 (내부/외부처리)" aria-label="완료">${svg('check', 12)}</button>
+              <button type="button" class="sb-checkbox-box" data-cact="complete" title="완료 처리" aria-label="완료">${svg('check', 12)}</button>
               <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;">
                 <div style="display:flex; align-items:center; gap:6px; min-width:0;">
-                  <button type="button" class="sb-top3-title sb-top3-title-btn${isNaHead ? ' is-next-action-head' : ''}" data-cact="open" title="클릭하여 카드 열기">${esc(displayHeadline)}</button>
+                  <button type="button" class="sb-top3-title sb-top3-title-btn" data-cact="open" title="클릭하여 카드 열기">${esc(displayHeadline)}</button>
                   ${top3MetaOpts.time && doc.coreTime ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.coreTime))}</span>` : ''}
                 </div>
+                ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${top3MetaHtml}
               </div>
               <div class="sb-top3-row-acts">
@@ -5838,23 +6013,23 @@
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
         const hasSub = subKids.length > 0;
         const isExp = expandedDashIds.has(doc.id);
-        const { headline: displayHeadline, isNaHead, showOutcomeTitle, cleanTitle } = resolveCardTitleAndSub(doc, inboxMetaOpts);
+        const { headline: displayHeadline, subNaText } = resolveCardTitleAndSub(doc, inboxMetaOpts);
         const metaLineHtml = renderInboxMetaLineHtml(doc, b.todayYmd);
         return `
-          <div class="sb-inbox-item-wrap" draggable="true" data-doc-id="${esc(doc.id)}" title="드래그하여 구글 캘린더 시간표로 배치할 수 있습니다">
+          <div class="sb-inbox-item-wrap" draggable="true" data-doc-id="${esc(doc.id)}" title="드래그하여 오늘 할일 · 오늘 메모 · 캘린더로 배치할 수 있습니다">
             <div class="sb-inbox-item${canComplete && !doc.completed && doc.endDate && doc.endDate < b.todayYmd ? ' is-overdue-row' : ''}">
               ${hasSub
                 ? `<button type="button" class="sb-tree-toggle" data-iact="toggle-sub" title="${isExp ? '하위 접기' : '하위 펼치기'}">${isExp ? '−' : '+'}</button>`
                 : (canComplete
                   ? `<button type="button" class="sb-checkbox-sm${doc.completed ? ' checked' : ''}" data-iact="complete" title="완료 처리">${doc.completed ? '✓' : ''}</button>`
-                  : `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`)}
+                  : `<span class="sb-nocomplete-dot" title="자료·메모는 완료 체크 불필요">•</span>`)}
               <div class="sb-inbox-item-text" data-open-doc="1" title="클릭하여 카드 속성 · 소속 · 다음 행동 편집">
                 <div class="sb-inbox-item-title-row">
-                  ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role}</span>` : ''}
+                  ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role === 'N' ? '메모' : role}</span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star" title="오늘의 핵심">★</span>` : ''}
-                  <span class="sb-inbox-item-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
+                  <span class="sb-inbox-item-title">${esc(displayHeadline)}</span>
                 </div>
-                ${showOutcomeTitle ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
+                ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${metaLineHtml}
               </div>
               <div class="sb-par-btns sb-par-btns-minimal">
@@ -6117,7 +6292,7 @@
             <select id="sb-inbox-role-select" class="sb-field-select" title="카드 유형">
               <option value="T">T 할일 (Todo)</option>
               <option value="S" selected>S 자료 (Source)</option>
-              <option value="R">R 산출물 (Result)</option>
+              <option value="N">N 메모 (Memo)</option>
               <option value="M">◆ M 마일스톤</option>
             </select>
             <select id="sb-inbox-para-select" class="sb-field-select">${paraOptionsHtml}</select>
@@ -6312,7 +6487,7 @@
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
         const hasSub = subKids.length > 0;
         const isExp = expandedDashIds.has(doc.id);
-        const { headline: displayHeadline, isNaHead, showOutcomeTitle, cleanTitle } = resolveCardTitleAndSub(doc, inboxMetaOpts);
+        const { headline: displayHeadline, subNaText } = resolveCardTitleAndSub(doc, inboxMetaOpts);
         const metaLineHtml = renderInboxMetaLineHtml(doc, todayYmd);
         const isOverdue = canComplete && !doc.completed && doc.endDate && doc.endDate < todayYmd;
         return `
@@ -6322,14 +6497,14 @@
                 ? `<button type="button" class="sb-tree-toggle" data-iact="toggle-sub" title="${isExp ? '하위 접기' : '하위 펼치기'}">${isExp ? '−' : '+'}</button>`
                 : (canComplete
                   ? `<button type="button" class="sb-checkbox-sm${doc.completed ? ' checked' : ''}" data-iact="complete" title="완료 처리">${doc.completed ? '✓' : ''}</button>`
-                  : `<span class="sb-nocomplete-dot" title="자료/산출물은 완료 체크 불필요">•</span>`)}
+                  : `<span class="sb-nocomplete-dot" title="자료·메모는 완료 체크 불필요">•</span>`)}
               <div class="sb-inbox-item-text" data-open-doc="1" title="클릭하여 카드 속성 · 소속 · 다음 행동 편집">
                 <div class="sb-inbox-item-title-row">
-                  ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role}</span>` : ''}
+                  ${inboxMetaOpts.role ? `<span class="sb-role-pill-xs is-role-${role.toLowerCase()}">${role === 'N' ? '메모' : role}</span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star" title="오늘의 핵심">★</span>` : ''}
-                  <span class="sb-inbox-item-title${isNaHead ? ' is-next-action-head' : ''}">${esc(displayHeadline)}</span>
+                  <span class="sb-inbox-item-title">${esc(displayHeadline)}</span>
                 </div>
-                ${showOutcomeTitle ? `<div class="sb-inbox-outcome-sub">🎯 ${esc(cleanTitle)}</div>` : ''}
+                ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${metaLineHtml}
               </div>
               <div class="sb-par-btns sb-par-btns-minimal">
@@ -7831,6 +8006,9 @@
           }
         });
       }
+      const prevInboxScrollTop = $('sb-home-inbox-list')?.scrollTop || 0;
+      const prevMainScrollTop = document.querySelector('#home-screen .sb-home-main')?.scrollTop || 0;
+      const prevGanttScrollTop = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-scroll-body')?.scrollTop || 0;
       bindProjectModalOnce();
       renderSidebar();
       const canvas = $('para-main-canvas');
@@ -7898,8 +8076,15 @@
       } else {
         renderParaStageView(canvas, (activeView === 'project-detail' || activeView === 'task-detail') ? 'project' : activeView);
       }
-      if (global.BrainMobileView && typeof global.BrainMobileView.isActive === 'function' && global.BrainMobileView.isActive()) {
-        global.BrainMobileView.render();
+      if (prevInboxScrollTop > 0 || prevMainScrollTop > 0 || prevGanttScrollTop > 0) {
+        requestAnimationFrame(() => {
+          const inboxEl = $('sb-home-inbox-list');
+          if (inboxEl && prevInboxScrollTop > 0) inboxEl.scrollTop = prevInboxScrollTop;
+          const mainEl = document.querySelector('#home-screen .sb-home-main');
+          if (mainEl && prevMainScrollTop > 0) mainEl.scrollTop = prevMainScrollTop;
+          const ganttBody = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-scroll-body');
+          if (ganttBody && prevGanttScrollTop > 0) ganttBody.scrollTop = prevGanttScrollTop;
+        });
       }
     }
 
