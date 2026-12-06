@@ -276,6 +276,15 @@
     let activeView = 'status-board'; // 'status-board' | 'home' | 'inbox' | 'next-actions' | 'calendar' | 'project' | 'project-detail' | 'task-detail' | 'master-gantt' | 'area' | 'resource' | 'archive' | 'review' | 'history'
     let statusBoardSubTab = 'board'; // 'board' | 'slim-gantt'
     let statusBoardDoneExpanded = false;
+    function isLocalHostEnv() {
+      if (document.body?.classList?.contains('is-local-access')) return true;
+      const proto = String(window.location?.protocol || '').toLowerCase();
+      const host = String(window.location?.hostname || '').toLowerCase();
+      if (proto === 'file:') return true;
+      if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return true;
+      if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return true;
+      return false;
+    }
     let activeProjectId = null;
     let activeTaskDocId = null;
     let inboxTab = 'all';    // 'all' | 'overdue' | 'today' | 'tomorrow' | 'week' | 'memos' | 'files' | 'tasks' | 'done'
@@ -2813,9 +2822,24 @@
           `, true);
         }
         if (w.id === 'route-widget') {
+          if (isLocalHostEnv()) return '';
           return wrap('route-widget', `
             <div class="sb-card sb-route-widget-card">
               <div id="sb-home-route-widget-host" class="sb-route-widget-host"></div>
+            </div>
+          `);
+        }
+        if (w.id === 'status-board-widget') {
+          return wrap('status-board-widget', `
+            <div class="sb-card sb-sboard-widget-card">
+              <div class="sb-card-head" style="margin-bottom:8px;">
+                <div class="sb-card-title-wrap">
+                  <span class="sb-card-ico">📌</span>
+                  <h2 class="sb-card-title">카드 진행 상태</h2>
+                </div>
+                <button type="button" class="sb-link-btn" data-open-status-board>전체 보드 ${svg('arrowRight', 13)}</button>
+              </div>
+              <div id="sb-home-status-board-host" class="sb-sboard-widget-host"></div>
             </div>
           `);
         }
@@ -3131,6 +3155,7 @@
       if (wpGrid) {
         const activeIds = new Set(dashLayout.map((x) => x.id));
         const catalog = [
+          { id: 'status-board-widget', icon: '📌', name: '카드 진행 상태 (할 일 · 진행 중 · 막힘 · 완료)' },
           { id: 'top3', icon: '⭐', name: '오늘의 핵심 · 오늘 할일' },
           { id: 'routine-widget', icon: '🔁', name: '루틴함 (주간 체크 · 캘린더 1개월)' },
           { id: 'inbox', icon: '📥', name: '수신함 (기간별 탭)' },
@@ -3139,7 +3164,7 @@
           { id: 'life-goals', icon: '🎯', name: '인생 중요 목표' },
           { id: 'kpi-strip', icon: '📊', name: '요약 KPI 4종' },
           { id: 'calendar-widget', icon: '📅', name: '구글 캘린더 (실시간 시간표)' },
-          { id: 'route-widget', icon: '🗺️', name: '오늘 일정 루트 (네이버 지도 · A+B)' },
+          ...(isLocalHostEnv() ? [] : [{ id: 'route-widget', icon: '🗺️', name: '오늘 일정 루트 (네이버 지도 · A+B)' }]),
           { id: 'gantt-widget', icon: '📊', name: '간트차트 (계층·마일스톤·다음행동)' },
           { id: 'wiki-graph', icon: '🕸️', name: '나무위키 상호참조 그래프' },
           { id: 'project-graph', icon: '🔀', name: '프로젝트 관계·절차 그래프' },
@@ -3161,8 +3186,8 @@
               if (!cur.some((x) => x.id === wid)) {
                 cur.push({
                   id: wid,
-                  cols: (wid === 'life' || wid === 'gantt-widget') ? 12 : 6,
-                  heightPx: (wid === 'calendar-widget' || wid === 'route-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 420 : 0
+                  cols: (wid === 'life' || wid === 'gantt-widget' || wid === 'status-board-widget') ? 12 : 6,
+                  heightPx: (wid === 'calendar-widget' || wid === 'route-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 420 : (wid === 'status-board-widget' ? 520 : 0)
                 });
               }
             } else {
@@ -3321,7 +3346,7 @@
             e.preventDefault();
             return;
           }
-          if (e.target.closest('input, textarea, select, button, .sb-dash-resize-handle, .sb-inbox-item-wrap, .sb-today-sub-row, .sb-top3-card-block, .sb-proj-row, .sb-route-stop-row')) {
+          if (e.target.closest('input, textarea, select, button, .sb-dash-resize-handle, .sb-inbox-item-wrap, .sb-today-sub-row, .sb-top3-card-block, .sb-proj-row, .sb-route-stop-row, .sb-sboard-card, .sb-sboard-done-rail')) {
             return;
           }
           dragDashWidgetId = wEl.dataset.wid;
@@ -3716,9 +3741,9 @@
         });
       }
 
-      // Fill Naver Maps Today Route Widget (Hybrid A+B)
+      // Fill Naver Maps Today Route Widget (Hybrid A+B) — disabled in local mode
       const routeWidgetHost = $('sb-home-route-widget-host');
-      if (routeWidgetHost && global.BrainRouteWidget?.renderRouteWidget) {
+      if (!isLocalHostEnv() && routeWidgetHost && global.BrainRouteWidget?.renderRouteWidget) {
         global.BrainRouteWidget.renderRouteWidget(routeWidgetHost, {
           showToast: hooks.showToast,
           getOrCreateDailyMemoFolder: hooks.getOrCreateDailyMemoFolder,
@@ -3731,6 +3756,17 @@
           }
         });
       }
+
+      // Fill Card Status Board Widget
+      const statusBoardHost = $('sb-home-status-board-host');
+      if (statusBoardHost) {
+        renderStatusBoardView(statusBoardHost, { compact: true });
+      }
+      canvas.querySelector('[data-open-status-board]')?.addEventListener('click', () => {
+        activeView = 'status-board';
+        statusBoardSubTab = 'board';
+        renderAll();
+      });
 
       // Fill Routine Box Widget (Weekly Mon-Sun checkboxes)
       const routineWidgetHost = $('sb-home-routine-widget-host');
@@ -8181,9 +8217,10 @@
       });
     }
 
-    // ---- Status Board (New Default Main View) + Slim Gantt Tab ----
-    function renderStatusBoardView(canvas) {
+    // ---- Status Board (New Default Main View & Dashboard Widget) + Slim Gantt Tab ----
+    function renderStatusBoardView(canvas, opts = {}) {
       if (!canvas) return;
+      const isCompact = Boolean(opts.compact);
       Store.normalizeAllDocStatuses?.();
       const todayStr = hooks.getTodayYMD();
       const parseLocalYmdMs = (ymd) => {
@@ -8201,9 +8238,9 @@
       const weekStartMs = todayMs + monOffset * DAY_MS;
       const weekEndMs = weekStartMs + 7 * DAY_MS;
 
-      const isSlimGantt = statusBoardSubTab === 'slim-gantt';
+      const isSlimGantt = !isCompact && statusBoardSubTab === 'slim-gantt';
 
-      const headerHtml = `
+      const headerHtml = isCompact ? '' : `
         <div class="sb-sboard-head">
           <div class="sb-sboard-head-left">
             <div class="sb-eyebrow sb-sboard-eyebrow">${isSlimGantt ? 'SLIM GANTT' : 'STATUS BOARD'}</div>
@@ -8414,7 +8451,7 @@
         `;
 
       canvas.innerHTML = `
-        <div class="sb-sboard-shell">
+        <div class="sb-sboard-shell${isCompact ? ' is-compact' : ''}">
           ${headerHtml}
           <div class="sb-sboard-summary">
             <div class="sb-sboard-stat">
@@ -8448,7 +8485,7 @@
       canvas.querySelectorAll('[data-sb-subtab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           statusBoardSubTab = btn.dataset.sbSubtab === 'slim-gantt' ? 'slim-gantt' : 'board';
-          renderStatusBoardView(canvas);
+          renderStatusBoardView(canvas, opts);
         });
       });
 
@@ -8457,7 +8494,7 @@
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           statusBoardDoneExpanded = !statusBoardDoneExpanded;
-          renderStatusBoardView(canvas);
+          renderStatusBoardView(canvas, opts);
         });
       });
 
