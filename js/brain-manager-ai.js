@@ -1248,15 +1248,45 @@
 
     const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs) : '';
 
+    // 오늘 일정(구글 캘린더 동기화 포함) + 현재 오늘 일정 루트 현황을 항상 AI 컨텍스트에 제공
+    const todayYmdNow = getTodayYMD(0);
+    const todayScheduleDocs = allDocs.filter((d) => {
+      if (!d || d.completed) return false;
+      const s = String(d.startDate || d.dailyDate || '').slice(0, 10);
+      const e = String(d.endDate || s || '').slice(0, 10);
+      if (d.isTodayCore || d.isToday) return true;
+      if (!s) return false;
+      return s <= todayYmdNow && (e >= todayYmdNow || s === todayYmdNow);
+    }).sort((a, b) => String(a.startTime || a.coreTime || '99:99').localeCompare(String(b.startTime || b.coreTime || '99:99')));
+    const routeCfgNow = global.BrainRouteWidget?.loadCfg ? global.BrainRouteWidget.loadCfg() : null;
+    const todayScheduleBlock = [
+      `=== 오늘 일정 및 장소 현황 (${todayYmdNow}) ===`,
+      routeCfgNow ? `- 현재 루트 기본 출발지: ${routeCfgNow.originName || '집'} (${routeCfgNow.originAddress || '미설정'})` : '',
+      ...(todayScheduleDocs.length > 0
+        ? todayScheduleDocs.slice(0, 30).map((d) => {
+            const tm = String(d.startTime || d.coreTime || '종일').trim();
+            const title = String(d.name || '').replace(/\.md$/i, '');
+            const loc = global.BrainRouteWidget?.extractLocationFromDoc ? global.BrainRouteWidget.extractLocationFromDoc(d) : String(d.location || '');
+            const gcalTag = (d.sourceGoogleCalendar || d.googleEventId) ? '[구글캘린더]' : '';
+            const snippet = String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+            return `- [${d.id}] ${tm} ${gcalTag} ${title}${loc ? ` | 📍장소: ${loc}` : ' | 장소미지정'}${snippet ? ` | 메모: ${snippet}` : ''}`;
+          })
+        : ['- 오늘 등록된 일정/할일 없음'])
+    ].filter(Boolean).join('\n');
+
     const contextBlock = isStrict
       ? [
           '=== 활성 프로젝트·영역 ===',
           `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
-          `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`
+          `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`,
+          '',
+          todayScheduleBlock
         ].join('\n')
       : [
           '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
           getOrUpdateIndexDoc({ force: false }).content,
+          '',
+          todayScheduleBlock,
           matchedCardsDetail ? `\n${matchedCardsDetail}` : ''
         ].join('\n');
 
@@ -1275,7 +1305,8 @@
       '  1) 출발지→장소 예상 이동시간(`travelMins`) + 지각 방지 예비시간(`bufferMins`, 기본 15~20분)을 합산해 **출발 시각** 역산 → `create_task`로 "🚗 [장소] 출발 (예비시간 포함)" 등록',
       '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
       '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
-      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등과 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
+      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `location`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등·🗺️ 오늘 일정 루트와 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
+      '- **🗺️ 오늘 일정 루트 입력/동기화 요청 시**: 사용자가 "내 일정 참조해서 오늘 일정 루트 입력해줘", "오늘 동선 짜줘", "오늘 루트 추가해줘" 등으로 요청하면, 위 `[오늘 일정 및 장소 현황]`(구글 캘린더 + 오늘 할일)을 모두 참조해 장소가 명시됐거나 제목·메모에서 장소/역/건물명을 파악할 수 있는 일정들을 시간순으로 모아 **`set_today_route`** 액션에 담아 실행 계획을 제시하세요. (기존 카드의 `docId`가 있으면 함께 넣어 카드의 `location` 속성도 자동 업데이트되도록 하세요.)',
       '- **🔄 자료(S/R) → 할일(T) 전환 및 본문 기반 제목·다음행동·일정 작성 요청 시**: 앱 UI에서 "자료"로 표시되는 카드는 `cardRole: "S"`(자료/소스) 또는 `"R"`(산출물)입니다. [요청과 직접 일치하는 대상 카드 상세 전문] 또는 [오늘 추가된 카드]에서 해당 카드를 모두 찾아, 새 카드를 중복 `create_task` 하지 말고 **각 기존 카드마다 `update_task`** 액션에 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "사용자 규칙을 반영한 새 제목"`, `"nextAction": "본문 기반 구체적 첫 행동"`, `"startDate": "YYYY-MM-DD"`, `"endDate": "YYYY-MM-DD"`, `"startTime": "HH:MM"`을 빠짐없이 지정하세요. (소속 프로젝트가 있으면 `"projectId"`/`"projectName"`도 함께 유지·연결 가능)',
       '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
@@ -1284,8 +1315,8 @@
       '허용된 actions 스키마:',
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
-      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택·자료→할일 전환 시 T)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "travelMins": 30, "bufferMins": 15, "completed": false }',
+      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택·자료→할일 전환 시 T)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "completed": false }',
       '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
@@ -1299,6 +1330,7 @@
       '15) { "op": "sync_google_calendar" } — Google Calendar 양방향 동기화(일정 가져오기·내보내기 + 루틴 1개월 반영) 실행',
       '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" } — 지정한 일시에 사용자 컨펌 없이 AI가 자동 수행하도록 예약 등록',
       '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" } — 기존 카드/할일/메모/자료의 제목을 변경하는 초안 제시 (사용자가 초안에서 제목을 직접 수정한 뒤 컨펌 가능)',
+      '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택·변경시에만)", "originAddress": "출발지주소(선택·변경시에만)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] } — 네이버 지도 [오늘 일정 루트] 위젯에 오늘 경유지들을 입력하고 지도를 즉시 갱신',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
@@ -1571,10 +1603,11 @@
           endDate,
           startTime: act.startTime || '',
           coreTime: act.startTime || '',
+          location: String(act.location || '').trim(),
           prevStepId: prevDoc ? prevDoc.id : '',
           nextStepId: '',
           nextActions: naText ? [{ id: Store.genId(), text: naText, done: false }] : [],
-          summary: `# ${title}\n\n${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
+          summary: `# ${title}\n\n${act.location ? `- 장소: ${String(act.location).trim()}\n` : ''}${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
           dailyDate: startDate || todayStr
         });
         if (prevDoc) {
@@ -1647,6 +1680,7 @@
           Store.syncParentTaskPeriod?.(doc);
         }
         if (act.startTime !== undefined) { doc.startTime = act.startTime; doc.coreTime = act.startTime; }
+        if (act.location !== undefined) doc.location = String(act.location || '').trim();
         if (typeof act.isSchedule === 'boolean') doc.isSchedule = act.isSchedule;
         if (Number.isFinite(Number(act.travelMins))) doc.travelMins = Number(act.travelMins);
         if (Number.isFinite(Number(act.bufferMins))) doc.bufferMins = Number(act.bufferMins);
@@ -1812,11 +1846,57 @@
           Store.touchNode(doc);
           logs.push(`🔕 반복 루틴 해제 완료: "${cleanTitle}"`);
         }
+      } else if (op === 'set_today_route' || op === 'update_today_route' || op === 'set_route' || op === 'add_route_stops') {
+        if (!global.BrainRouteWidget) {
+          logs.push('⚠️ 오늘 일정 루트 위젯 모듈을 찾을 수 없습니다.');
+        } else {
+          if (act.originName || act.originAddress) {
+            const curCfg = global.BrainRouteWidget.loadCfg();
+            global.BrainRouteWidget.saveCfg({
+              ...curCfg,
+              originName: act.originName ? String(act.originName).trim() : curCfg.originName,
+              originAddress: act.originAddress ? String(act.originAddress).trim() : curCfg.originAddress
+            });
+          }
+          const rawStops = Array.isArray(act.stops) ? act.stops : (act.address ? [act] : []);
+          const manualToSave = [];
+          const appliedLabels = [];
+          rawStops.forEach((st) => {
+            if (!st) return;
+            const addr = String(st.address || st.location || '').trim();
+            const title = String(st.title || st.name || addr).trim();
+            const time = String(st.time || '').trim();
+            if (!addr) return;
+            const linkedDoc = st.docId ? Store.findNodeById?.(st.docId) : null;
+            if (linkedDoc && linkedDoc.type === 'doc') {
+              linkedDoc.location = addr;
+              if (time && !linkedDoc.startTime) {
+                linkedDoc.startTime = time;
+                linkedDoc.coreTime = time;
+              }
+              if (!linkedDoc.startDate) {
+                linkedDoc.startDate = todayStr;
+                linkedDoc.endDate = linkedDoc.endDate || todayStr;
+              }
+              Store.touchNode(linkedDoc);
+            } else {
+              manualToSave.push({ time, title, address: addr });
+            }
+            appliedLabels.push(`${time ? `${time} ` : ''}${title}(${addr})`);
+          });
+          if (manualToSave.length > 0 || act.replace === true) {
+            global.BrainRouteWidget.setManualStops(manualToSave, { replace: act.replace !== false });
+          } else {
+            global.BrainRouteWidget.refreshMounted();
+          }
+          logs.push(`🗺️ 오늘 일정 루트 반영 완료 (${appliedLabels.length}곳): ${appliedLabels.join(' → ') || '출발지 갱신'}`);
+        }
       } else if (op === 'sync_google_calendar' || op === 'sync_calendar' || op === 'sync_gcal') {
         if (global.BrainGoogleCalendar?.syncTwoWayGoogleCalendar) {
           global.BrainGoogleCalendar.syncTwoWayGoogleCalendar({
             onDone: () => {
               global.BrainParaDashboard?.renderAll?.();
+              global.BrainRouteWidget?.refreshMounted?.();
               if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
             }
           });
@@ -1883,6 +1963,7 @@
     // 실행 후 DB 인덱스 문서 자동 갱신 (사용자 학습 메모는 유지)
     getOrUpdateIndexDoc({ force: true });
     global.BrainParaDashboard?.renderAll?.();
+    global.BrainRouteWidget?.refreshMounted?.();
     if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
     return { ok: true, logs };
   }
@@ -1891,14 +1972,14 @@
     const op = String(a?.op || '').trim().toLowerCase();
     if (op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
     if (op === 'update_project') return `🛠️ 프로젝트 수정`;
-    if (op === 'create_task') return `☑️ ${a.title}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    if (op === 'create_task') return `☑️ ${a.title}${a.location ? ` (📍 ${a.location})` : ''}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
     if (op === 'rename_doc' || op === 'rename_task' || op === 'rename_card' || op === 'update_title') {
       return `✏️ 제목 변경: "${a.docTitle || a.docId || '카드'}" → "${a.newTitle || a.title || ''}"`;
     }
     if (op === 'update_task' || op === 'update_doc') {
       const target = a.projectName || a.areaName || a.resourceName || a.paraName;
       const ren = a.newTitle ? ` → "${a.newTitle}"` : '';
-      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${target ? ` → ${target}` : ''}`;
+      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${a.location ? ` (📍 ${a.location})` : ''}${target ? ` → ${target}` : ''}`;
     }
     if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
       return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.targetName || a.paraType || 'PARA'}`;
@@ -1917,6 +1998,11 @@
     }
     if (op === 'delete_routine' || op === 'remove_routine') {
       return `${a.deleteCard ? '🗑️ 루틴 카드 삭제' : '🔕 루틴 해제'}: ${a.docTitle || a.title || a.docId || '할일'}`;
+    }
+    if (op === 'set_today_route' || op === 'update_today_route' || op === 'set_route' || op === 'add_route_stops') {
+      const stops = Array.isArray(a.stops) ? a.stops : [];
+      const chain = stops.map((s) => `${s.time ? `${s.time} ` : ''}${s.title || s.address}(${s.address || ''})`).join(' → ');
+      return `🗺️ 오늘 일정 루트 입력 (${stops.length}곳): ${chain || '경유지 갱신'}`;
     }
     if (op === 'sync_google_calendar' || op === 'sync_calendar' || op === 'sync_gcal') {
       return '📅 Google Calendar 양방향 동기화 (일정 + 루틴 1개월)';

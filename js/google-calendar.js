@@ -244,6 +244,7 @@
           if (!startDate) return;
 
           const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
+          const remoteLoc = String(ev.location || '').trim();
           const existing = byGoogleId.get(ev.id);
           if (existing) {
             const localUpdatedMs = Number(existing.updatedAt || 0);
@@ -253,9 +254,12 @@
               existing.startTime = startTime;
               existing.endTime = endTime;
               if (startTime) existing.coreTime = startTime;
+              existing.location = remoteLoc;
               existing.link = ev.htmlLink || existing.link || '';
               Store.touchNode(existing);
               pulledUpdated++;
+            } else if (!existing.location && remoteLoc) {
+              existing.location = remoteLoc;
             }
           } else {
             const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
@@ -276,10 +280,11 @@
               startTime,
               endTime,
               coreTime: startTime,
+              location: remoteLoc,
               googleEventId: ev.id,
               googleEventLink: ev.htmlLink || '',
               link: ev.htmlLink || '',
-              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${ev.location ? `- 장소: ${ev.location}\n` : ''}- Google Calendar에서 동기화됨`,
+              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${remoteLoc ? `- 장소: ${remoteLoc}\n` : ''}- Google Calendar에서 동기화됨`,
               dailyDate: startDate
             });
             folder.children.unshift(newDoc);
@@ -370,12 +375,22 @@
             endObj = { date: nextEnd };
           }
 
+          const docLoc = (() => {
+            if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
+            const sum = String(doc.summary || '');
+            const m1 = sum.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
+            if (m1 && m1[1].trim()) return m1[1].trim();
+            const m2 = sum.match(/📍\s*([^\n,|]+)/);
+            return (m2 && m2[1].trim()) ? m2[1].trim() : '';
+          })();
+
           const bodyObj = {
             summary: cleanName,
             description: descLines.join('\n'),
             start: startObj,
             end: endObj
           };
+          if (docLoc) bodyObj.location = docLoc;
 
           const createRemoteEvent = async () => {
             const created = await gcalFetch(GCAL_API_BASE, token, {
@@ -1215,6 +1230,11 @@
               <label>종료 시간 <input type="time" id="gcal-qa-etime" value="${esc(quickAddState.endTime || '')}"></label>
             </div>
             <div class="gcal-qa-row">
+              <label style="flex:1; width:100%;">📍 장소 (구글 캘린더 · 오늘 일정 루트 연동)
+                <input type="text" id="gcal-qa-location" placeholder="예: 서울역, 강남역, 도로명 주소 (입력 시 오늘 루트 자동 반영)">
+              </label>
+            </div>
+            <div class="gcal-qa-row">
               <label>유형
                 <select id="gcal-qa-role">
                   <option value="T" selected>T 할일</option>
@@ -1719,6 +1739,7 @@
         const endDate = canvas.querySelector('#gcal-qa-end')?.value || startDate;
         const startTime = canvas.querySelector('#gcal-qa-stime')?.value || '';
         const endTime = canvas.querySelector('#gcal-qa-etime')?.value || '';
+        const location = String(canvas.querySelector('#gcal-qa-location')?.value || '').trim();
         const role = canvas.querySelector('#gcal-qa-role')?.value || 'T';
         const projId = canvas.querySelector('#gcal-qa-proj')?.value || '';
         const isCore = Boolean(canvas.querySelector('#gcal-qa-core')?.checked);
@@ -1743,8 +1764,9 @@
           endDate: endDate >= startDate ? endDate : startDate,
           startTime,
           endTime,
+          location,
           completed: false,
-          summary: `# ${title}\n\n`,
+          summary: `# ${title}\n\n${location ? `- 장소: ${location}\n` : ''}`,
           link: '',
           dailyDate: startDate
         });
@@ -1754,8 +1776,9 @@
         }
         hooks.syncDocAfterSave?.(newDoc);
         hooks.saveAndRender();
+        global.BrainRouteWidget?.refreshMounted?.();
         quickAddState = null;
-        hooks.showToast(`📅 "${title}" 일정이 캘린더에 추가되었습니다.`);
+        hooks.showToast(`📅 "${title}" 일정이 캘린더에 추가되었습니다.${location ? ` (📍 ${location})` : ''}`);
         renderCalendarView(canvas);
       });
     }

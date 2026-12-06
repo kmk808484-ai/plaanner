@@ -1454,6 +1454,10 @@
                 <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
               </label>
             </div>
+            <label class="sb-cpm-field" style="margin-top:8px;">
+              <span>📍 장소 (구글 캘린더 · 오늘 일정 루트 연동)</span>
+              <input type="text" id="cpm-location" class="edit-input" placeholder="예: 서울역, 강남역, 도로명 주소 (입력 시 오늘 일정 루트에 자동 반영)" value="${esc(doc.location || '')}">
+            </label>
             ${(() => {
               const rObj = doc.routine || {};
               const rOn = Boolean(rObj.enabled && Array.isArray(rObj.days) && rObj.days.length > 0);
@@ -2472,8 +2476,10 @@
       }
       const stTimeEl = bodyEl.querySelector('#cpm-start-time');
       const enTimeEl = bodyEl.querySelector('#cpm-end-time');
+      const locEl = bodyEl.querySelector('#cpm-location');
       if (!isResourceRole && stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
       if (!isResourceRole && enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
+      if (!isResourceRole && locEl) doc.location = String(locEl.value || '').trim();
       const rEnableEl = bodyEl.querySelector('#cpm-routine-enabled');
       if (!isResourceRole && rEnableEl) {
         const checkedDays = Array.from(bodyEl.querySelectorAll('[data-cpm-routine-day]:checked'))

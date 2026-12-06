@@ -4062,16 +4062,38 @@
       };
       const todayMs = parseYmd(todayStr) || Date.now();
       const DAY_MS = 86400000;
-      const defaultStartYmd = fmtUtcYmd(todayMs - 7 * DAY_MS);
-      const defaultEndYmd = fmtUtcYmd(todayMs + 21 * DAY_MS);
-      let activeStartYmd = ganttColCfg.startDate || defaultStartYmd;
-      let activeEndYmd = ganttColCfg.endDate || defaultEndYmd;
+      const activeUnit = ['day', '3day', 'week', 'month', 'quarter'].includes(ganttColCfg.unit) ? ganttColCfg.unit : '3day';
+      const getUnitDefaultRange = (unit) => {
+        const nowD = new Date(todayMs);
+        const y = nowD.getUTCFullYear();
+        const m = nowD.getUTCMonth();
+        if (unit === 'day') {
+          return { start: fmtUtcYmd(todayMs - 2 * DAY_MS), end: fmtUtcYmd(todayMs + 7 * DAY_MS) };
+        }
+        if (unit === 'week') {
+          return { start: fmtUtcYmd(todayMs - 7 * DAY_MS), end: fmtUtcYmd(todayMs + 48 * DAY_MS) };
+        }
+        if (unit === 'month') {
+          const s = Date.UTC(y, m - 1, 1);
+          const e = Date.UTC(y, m + 5, 0);
+          return { start: fmtUtcYmd(s), end: fmtUtcYmd(e) };
+        }
+        if (unit === 'quarter') {
+          const s = Date.UTC(y, 0, 1);
+          const e = Date.UTC(y, 12, 0);
+          return { start: fmtUtcYmd(s), end: fmtUtcYmd(e) };
+        }
+        // '3day' default: ~1달 (1주 전 ~ 3주 후)
+        return { start: fmtUtcYmd(todayMs - 7 * DAY_MS), end: fmtUtcYmd(todayMs + 22 * DAY_MS) };
+      };
+      const unitDef = getUnitDefaultRange(activeUnit);
+      let activeStartYmd = ganttColCfg.startDate || unitDef.start;
+      let activeEndYmd = ganttColCfg.endDate || unitDef.end;
       if (parseYmd(activeEndYmd) < parseYmd(activeStartYmd)) {
         activeEndYmd = fmtUtcYmd(parseYmd(activeStartYmd) + 28 * DAY_MS);
       }
       const minCutoffMs = parseYmd(activeStartYmd);
       const maxCutoffMs = parseYmd(activeEndYmd);
-      const dayPxCfg = Math.max(12, Math.min(90, Number(ganttColCfg.dayPx || 32)));
 
       const toolbarHtml = `
         <div class="sb-card-head sb-gantt-unified-head" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
@@ -4129,17 +4151,22 @@
               <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
               <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
             </select>
-            <div class="sb-gantt-date-range" title="간트차트 표시 기간 지정 (기본: 1주 전 ~ 3주 후)">
+            <div class="sb-gantt-unit-group" role="group" aria-label="간트 칸 단위" title="간트차트 1칸 기준 단위 선택 (좌우 스크롤 없이 화면에 100% 맞춤)">
+              ${[
+                { k: 'day', l: '일' },
+                { k: '3day', l: '3일' },
+                { k: 'week', l: '주' },
+                { k: 'month', l: '달' },
+                { k: 'quarter', l: '분기' }
+              ].map((u) => `<button type="button" class="sb-gantt-unit-btn${activeUnit === u.k ? ' is-active' : ''}" data-gantt-unit="${u.k}">${u.l}</button>`).join('')}
+            </div>
+            <div class="sb-gantt-date-range" title="간트차트 표시 기간 직접 지정">
               <input type="date" class="sb-select-sm sb-gantt-date-inp" data-gantt-start-inp value="${esc(activeStartYmd)}">
               <span class="sb-gantt-date-tilde">~</span>
               <input type="date" class="sb-select-sm sb-gantt-date-inp" data-gantt-end-inp value="${esc(activeEndYmd)}">
-              <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-date-reset title="기본 기간(1주 전 ~ 3주 후)으로 초기화">기본</button>
+              <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-date-reset title="선택 단위의 기본 기간으로 초기화">기본</button>
             </div>
             <button type="button" class="sb-select-sm sb-gantt-act-btn${ganttColCfg.hideNa ? ' is-active' : ''}" data-gantt-toggle-na title="당장 다음 행동 컬럼 숨기기/표시">${ganttColCfg.hideNa ? '👁 다음행동 보기' : '🙈 다음행동 숨김'}</button>
-            <label class="sb-gantt-zoom-ctrl" title="하루(1칸)의 가로 넓이 조절">
-              <span>칸 넓이</span>
-              <input type="range" data-gantt-dayw-range min="12" max="90" step="2" value="${dayPxCfg}">
-            </label>
             <label class="sb-gantt-zoom-ctrl" title="간트 각 칸과 막대의 높이 조절">
               <span>칸 높이</span>
               <input type="range" data-gantt-rowh-range min="38" max="120" step="4" value="${ganttColCfg.rowH || 56}">
@@ -4357,47 +4384,85 @@
         r.isL2End = hasLv3 && lv >= 2 && (!nextRow || nextLv <= 2);
       });
 
-      // 지정 기간(기본: 1주 전 ~ 3주 후) 및 사용자 지정 1칸(1일) 넓이 적용
+      // 지정 기간 및 단위(일 / 3일 / 주 / 달 / 분기)를 좌우 스크롤 없이 100% 화면 폭에 맞춤
       const totalDays = Math.max(1, Math.round((maxCutoffMs - minCutoffMs) / DAY_MS) + 1);
       const minMs = minCutoffMs;
+      const maxEndMs = maxCutoffMs + DAY_MS;
+      const spanMs = Math.max(DAY_MS, maxEndMs - minMs);
 
       const hideNa = Boolean(ganttColCfg.hideNa);
       const nameW = ganttColCfg.nameW;
       const naW = hideNa ? 0 : ganttColCfg.naW;
       const rowH = Math.max(38, Math.min(120, Number(ganttColCfg.rowH || 56)));
       const bodyH = Math.max(240, Math.min(1600, Number(ganttColCfg.bodyH || 640)));
-      const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - (hideNa ? 18 : 28));
-      const dayPx = dayPxCfg;
-      const timelinePx = Math.max(availTimelineW, Math.round(totalDays * dayPx));
-      const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
-      const todayPx = toPx(todayMs);
+      const toPct = (ms) => Math.max(0, Math.min(100, ((ms - minMs) / spanMs) * 100));
+      const todayPct = toPct(todayMs);
 
-      const fmtShortDate = (ms) => {
-        const d = new Date(ms);
-        const wds = ['일', '월', '화', '수', '목', '금', '토'];
-        return dayPx >= 36
-          ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${wds[d.getUTCDay()]})`
-          : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-      };
-      const tickStepDays = dayPx >= 36 ? 1 : (dayPx >= 22 ? 2 : (dayPx >= 14 ? 4 : 7));
-      const ticks = [];
-      for (let d = 0; d < totalDays; d += tickStepDays) {
-        ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
+      // 단위별(일 / 3일 / 주 / 달 / 분기) 헤더 칸 목록 생성 (각 칸은 left%, width%로 100% 꽉 채움)
+      const wds = ['일', '월', '화', '수', '목', '금', '토'];
+      const unitCols = [];
+      if (activeUnit === 'month') {
+        let cur = new Date(minMs);
+        let y = cur.getUTCFullYear();
+        let m = cur.getUTCMonth();
+        while (Date.UTC(y, m, 1) < maxEndMs && unitCols.length < 36) {
+          const cStart = Math.max(minMs, Date.UTC(y, m, 1));
+          const cEnd = Math.min(maxEndMs, Date.UTC(y, m + 1, 1));
+          const lp = toPct(cStart);
+          const wp = Math.max(0, toPct(cEnd) - lp);
+          if (wp > 0.2) {
+            unitCols.push({ leftPct: lp, widthPct: wp, lbl: `${y !== new Date(todayMs).getUTCFullYear() ? `${String(y).slice(2)}.` : ''}${m + 1}월` });
+          }
+          m += 1;
+          if (m >= 12) { m = 0; y += 1; }
+        }
+      } else if (activeUnit === 'quarter') {
+        let cur = new Date(minMs);
+        let y = cur.getUTCFullYear();
+        let q = Math.floor(cur.getUTCMonth() / 3);
+        while (Date.UTC(y, q * 3, 1) < maxEndMs && unitCols.length < 24) {
+          const cStart = Math.max(minMs, Date.UTC(y, q * 3, 1));
+          const cEnd = Math.min(maxEndMs, Date.UTC(y, (q + 1) * 3, 1));
+          const lp = toPct(cStart);
+          const wp = Math.max(0, toPct(cEnd) - lp);
+          if (wp > 0.2) {
+            unitCols.push({ leftPct: lp, widthPct: wp, lbl: `${String(y).slice(2)}년 ${q + 1}분기` });
+          }
+          q += 1;
+          if (q >= 4) { q = 0; y += 1; }
+        }
+      } else {
+        const stepDays = activeUnit === 'day' ? 1 : (activeUnit === '3day' ? 3 : 7);
+        for (let d = 0; d < totalDays; d += stepDays) {
+          const cStart = minMs + d * DAY_MS;
+          const cEnd = Math.min(maxEndMs, cStart + stepDays * DAY_MS);
+          const lp = toPct(cStart);
+          const wp = Math.max(0, toPct(cEnd) - lp);
+          const dt = new Date(cStart);
+          let lbl = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
+          if (activeUnit === 'day') {
+            lbl = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}(${wds[dt.getUTCDay()]})`;
+          } else if (activeUnit === 'week') {
+            lbl = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}주`;
+          }
+          unitCols.push({ leftPct: lp, widthPct: wp, lbl, isTodayCol: cStart <= todayMs && todayMs < cEnd });
+        }
       }
 
-      // Pre-calculate overlap lanes per row so overlapping schedules never cover each other's text
+      // Pre-calculate overlap lanes per row (in normalized % space) so overlapping schedules never cover each other's text
       const computeRowLayout = (r) => {
         if (r.kind === 'project' && Array.isArray(r.segments) && r.segments.length > 0) {
           const items = r.segments.map((seg, si) => {
-            const sl = toPx(seg.startMs);
-            const sw = Math.max(52, toPx(seg.endMs + DAY_MS) - sl);
+            const sl = toPct(seg.startMs);
+            const rawW = toPct(seg.endMs + DAY_MS) - sl;
+            const sw = Math.max(6, Math.min(100 - sl, rawW));
             return { seg, si, sl, sw, sr: sl + sw };
           }).sort((a, b) => a.sl - b.sl || a.sr - b.sr);
           const laneEnds = [];
           items.forEach((it) => {
             let assigned = -1;
             for (let li = 0; li < laneEnds.length; li++) {
-              if (laneEnds[li] <= it.sl - 3) {
+              if (laneEnds[li] <= it.sl - 0.4) {
                 assigned = li;
                 break;
               }
@@ -4431,11 +4496,14 @@
         `--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; --gantt-l2-color:${esc(r.l2Color || r.l1Color || '#64748b')};`;
 
       const l1GapHtml = (r, idx) => (r.isL1End && idx < rows.length - 1) ? `<div class="sb-gantt-l1-gap"></div>` : '';
+      const gridLinesHtml = unitCols.map((uc) =>
+        `<div class="sb-gantt-grid-col${uc.isTodayCol ? ' is-today-col' : ''}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;"></div>`
+      ).join('');
 
       container.innerHTML = `
         ${toolbarHtml}
-        <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout${hideNa ? ' is-na-hidden' : ''}${opts.inWindow ? ' is-in-window' : ''}" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
-          <!-- 상단 고정 헤더 (세로 스크롤 시 항상 상단 고정, 가로 스크롤 동기화) -->
+        <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout sb-gantt-fit-100${hideNa ? ' is-na-hidden' : ''}${opts.inWindow ? ' is-in-window' : ''}" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
+          <!-- 상단 고정 헤더 (세로 스크롤 시 항상 상단 고정, 가로 100% 맞춤) -->
           <div class="sb-gantt-sticky-top">
             <div class="sb-gantt-head-cell sb-gantt-col-name" style="width:${nameW}px;">계층 항목 (상위 → 하위)</div>
             <div class="sb-gantt-resizer" data-gantt-resize="nameW" title="드래그하여 계층 항목 너비 조절"></div>
@@ -4444,8 +4512,8 @@
               <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
             `}
             <div class="sb-gantt-head-timeline-vp">
-              <div class="sb-gantt-pane-head sb-gantt-ticks-head" style="width:${timelinePx}px;">
-                ${ticks.map((tk) => `<span class="sb-gantt-tick-lbl" style="left:${tk.left}px;">${tk.lbl}</span>`).join('')}
+              <div class="sb-gantt-pane-head sb-gantt-ticks-head" style="width:100%;">
+                ${unitCols.map((uc) => `<span class="sb-gantt-tick-col${uc.isTodayCol ? ' is-today-col' : ''}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;">${uc.lbl}</span>`).join('')}
               </div>
             </div>
           </div>
@@ -4493,9 +4561,9 @@
               <div class="sb-gantt-resizer" data-gantt-resize="naW" title="드래그하여 다음 행동 너비 조절"></div>
             `}
 
-            <!-- Pane 3: 기간 타임라인 (가로 스크롤) -->
+            <!-- Pane 3: 기간 타임라인 (좌우 스크롤 없이 100% 폭 맞춤) -->
             <div class="sb-gantt-pane sb-gantt-pane-timeline">
-              <div class="sb-gantt-timeline-inner" style="width:${timelinePx}px;">
+              <div class="sb-gantt-timeline-inner" style="width:100%;">
                 <div class="sb-gantt-pane-rows">
                   ${rows.map((r, idx) => {
                     const lay = rowLayouts[idx];
@@ -4503,13 +4571,13 @@
                     const singleBarTop = Math.max(4, Math.floor((lay.actualH - singleBarH) / 2));
                     let barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
                     if (r.kind === 'milestone' && (r.endMs || r.startMs)) {
-                      const pos = toPx(r.endMs || r.startMs);
+                      const posPct = toPct(r.endMs || r.startMs);
                       barHtml =
-                        `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${pos.toFixed(1)}px;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
-                        `<span class="sb-gantt-ms-lbl" style="left:${(pos + 12).toFixed(1)}px;">◆ ${esc(r.title)}</span>`;
+                        `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${posPct.toFixed(2)}%;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
+                        `<span class="sb-gantt-ms-lbl" style="left:calc(${posPct.toFixed(2)}% + 12px);">◆ ${esc(r.title)}</span>`;
                     } else if (r.kind === 'project' && lay.segLayouts.length > 0) {
-                      const bgL = toPx(r.startMs || todayMs);
-                      const bgW = Math.max(24, toPx((r.endMs || todayMs) + DAY_MS) - bgL);
+                      const bgL = toPct(r.startMs || todayMs);
+                      const bgW = Math.max(3, Math.min(100 - bgL, toPct((r.endMs || todayMs) + DAY_MS) - bgL));
                       const isMultiLane = lay.laneCount > 1;
                       const laneH = isMultiLane
                         ? Math.max(24, Math.floor((lay.actualH - 10 - (lay.laneCount - 1) * 4) / lay.laneCount))
@@ -4518,19 +4586,21 @@
                         const seg = it.seg;
                         const segCls = seg.completed ? 'is-done' : 'is-clean-seg';
                         const topPx = isMultiLane ? (5 + it.lane * (laneH + 4)) : singleBarTop;
-                        return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(1)}px; width:${it.sw.toFixed(1)}px; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
+                        return `<div class="sb-gantt-bar-seg ${segCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(2)}%; width:${it.sw.toFixed(2)}%; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)}"><span class="sb-gantt-bar-lbl">${esc(seg.label)}</span></div>`;
                       }).join('');
-                      barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(1)}px; width:${bgW.toFixed(1)}px; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
+                      barHtml = `<div class="sb-gantt-proj-span" style="left:${bgL.toFixed(2)}%; width:${bgW.toFixed(2)}%; top:3px; bottom:3px; height:auto;"></div>${segsHtml}`;
                     } else if (r.startMs && r.endMs) {
-                      const left = toPx(r.startMs);
-                      const width = Math.max(56, toPx(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - left);
+                      const leftPct = toPct(r.startMs);
+                      const rawW = toPct(Math.max(r.startMs + DAY_MS, r.endMs + DAY_MS)) - leftPct;
+                      const widthPct = Math.max(6, Math.min(100 - leftPct, rawW));
                       const cls = r.kind === 'project' ? 'is-proj' : (r.completed ? 'is-done' : 'is-task');
                       const barLbl = r.title;
-                      barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${left.toFixed(1)}px; width:${width.toFixed(1)}px; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
+                      barHtml = `<div class="sb-gantt-bar ${cls}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})"><span class="sb-gantt-bar-lbl">${esc(barLbl)}</span></div>`;
                     }
                     return `
                       <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
-                        <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
+                        ${gridLinesHtml}
+                        ${todayPct >= 0 && todayPct <= 100 ? `<div class="sb-gantt-today-line" style="left:${todayPct.toFixed(2)}%;" title="오늘 (${todayStr})"></div>` : ''}
                         ${barHtml}
                       </div>${l1GapHtml(r, idx)}
                     `;
@@ -4667,11 +4737,16 @@
         saveGanttColCfg();
         rerenderSelf();
       });
-      container.querySelector('[data-gantt-dayw-range]')?.addEventListener('input', (e) => {
-        const nextDayPx = Math.max(12, Math.min(90, Number(e.target.value) || 32));
-        ganttColCfg.dayPx = nextDayPx;
-        saveGanttColCfg();
-        rerenderSelf();
+      container.querySelectorAll('[data-gantt-unit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextUnit = String(btn.dataset.ganttUnit || '3day');
+          ganttColCfg.unit = nextUnit;
+          // 단위 변경 시 해당 단위에 맞는 기본 표시 기간으로 자동 전환
+          ganttColCfg.startDate = '';
+          ganttColCfg.endDate = '';
+          saveGanttColCfg();
+          rerenderSelf();
+        });
       });
       container.querySelector('[data-gantt-rowh-range]')?.addEventListener('input', (e) => {
         const nextH = Math.max(38, Math.min(120, Number(e.target.value) || 56));

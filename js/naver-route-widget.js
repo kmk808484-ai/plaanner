@@ -166,14 +166,22 @@ export default {
       const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
       const todayDocs = Engine?.getTodayDocs ? Engine.getTodayDocs(allDocs, todayYmd) : [];
       const coreDocs = Engine?.getCoreDocs ? Engine.getCoreDocs(allDocs, todayYmd) : [];
-      [...coreDocs, ...todayDocs].forEach((doc) => {
-        if (!doc || seenDocIds.has(doc.id)) return;
+      const datedTodayDocs = allDocs.filter((d) => {
+        if (!d || d.completed) return false;
+        const s = String(d.startDate || d.dailyDate || '').slice(0, 10);
+        const e = String(d.endDate || s || '').slice(0, 10);
+        if (!s) return false;
+        return s <= todayYmd && (e >= todayYmd || s === todayYmd);
+      });
+      [...coreDocs, ...todayDocs, ...datedTodayDocs].forEach((doc) => {
+        if (!doc || doc.completed || seenDocIds.has(doc.id)) return;
         seenDocIds.add(doc.id);
         const loc = extractLocationFromDoc(doc);
         if (!loc) return;
         scheduleStops.push({
           id: doc.id,
           isOrigin: false,
+          isGcal: Boolean(doc.sourceGoogleCalendar || doc.googleEventId),
           time: String(doc.startTime || doc.coreTime || '').trim(),
           title: String(doc.name || '').replace(/\.md$/i, ''),
           address: loc,
@@ -690,16 +698,58 @@ export default {
     })();
   }
 
+  let lastMountedContainer = null;
+  let lastMountedOpts = {};
+
   function triggerResize(container) {
     if (container?._naverMapInstance && global.naver?.maps?.Event) {
       global.naver.maps.Event.trigger(container._naverMapInstance, 'resize');
     }
   }
 
+  function refreshMounted() {
+    if (lastMountedContainer && document.body.contains(lastMountedContainer)) {
+      renderRouteWidget(lastMountedContainer, lastMountedOpts);
+      return true;
+    }
+    return false;
+  }
+
+  function setManualStops(stops, { replace = true } = {}) {
+    const cleanList = (Array.isArray(stops) ? stops : [])
+      .map((s, idx) => ({
+        id: s.id || `mstop_ai_${Date.now()}_${idx}`,
+        time: String(s.time || '').trim(),
+        title: String(s.title || s.name || s.address || '경유지').trim(),
+        address: String(s.address || s.location || '').trim()
+      }))
+      .filter((s) => s.address);
+    const next = replace ? cleanList : [...loadManualStops(), ...cleanList];
+    saveManualStops(next);
+    refreshMounted();
+    return next;
+  }
+
+  function addManualStop(stop) {
+    return setManualStops([stop], { replace: false });
+  }
+
+  const _origRenderRouteWidget = renderRouteWidget;
+  function renderRouteWidgetTracked(container, opts = {}) {
+    lastMountedContainer = container;
+    lastMountedOpts = opts || {};
+    return _origRenderRouteWidget(container, opts);
+  }
+
   global.BrainRouteWidget = {
-    renderRouteWidget,
+    renderRouteWidget: renderRouteWidgetTracked,
     triggerResize,
+    refreshMounted,
     loadCfg,
-    saveCfg
+    saveCfg,
+    getManualStops: loadManualStops,
+    setManualStops,
+    addManualStop,
+    extractLocationFromDoc
   };
 })(window);

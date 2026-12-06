@@ -26793,8 +26793,71 @@ body.is-mobile-view .aim-pill-btn {
 .sb-gantt-scroll-body .sb-gantt-pane-timeline {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto !important;
+  overflow-x: hidden !important;
   overflow-y: hidden !important;
+}
+.sb-gantt-unit-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.35));
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg-soft, rgba(148, 163, 184, 0.08));
+}
+.sb-gantt-unit-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-sub, #475569);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  cursor: pointer;
+  line-height: 1.2;
+  border-right: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  transition: background 0.12s, color 0.12s;
+}
+.sb-gantt-unit-btn:last-child {
+  border-right: none;
+}
+.sb-gantt-unit-btn:hover {
+  background: rgba(79, 70, 229, 0.1);
+  color: var(--accent, #4f46e5);
+}
+.sb-gantt-unit-btn.is-active {
+  background: var(--accent, #4f46e5);
+  color: #ffffff;
+}
+.sb-gantt-tick-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-sub, #475569);
+  border-right: 1px solid rgba(148, 163, 184, 0.26);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 3px;
+  box-sizing: border-box;
+}
+.sb-gantt-tick-col.is-today-col {
+  background: rgba(239, 68, 68, 0.09);
+  color: #dc2626;
+}
+.sb-gantt-grid-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-right: 1px dashed rgba(148, 163, 184, 0.22);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.sb-gantt-grid-col.is-today-col {
+  background: rgba(239, 68, 68, 0.035);
 }
 
 /* L1 Border Separation across all 3 Gantt panes */
