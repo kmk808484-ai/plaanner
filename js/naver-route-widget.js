@@ -1,0 +1,675 @@
+/* ============================================================
+   Second Brain OS — Naver Maps Today Route Widget (Hybrid A + B)
+   - Mode B (Client ID only): Naver Dynamic Map + Geocoder + Numbered
+     Markers + Directional Route + 1-Click Naver Map Transit/Car Links
+   - Mode A (Client ID + Cloudflare Worker Proxy): Real Directions 5
+     Road Polyline + Live Driving Duration & Distance per Leg
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const CFG_KEY = 'brainOS_naver_route_cfg_v1';
+  const GEOCACHE_KEY = 'brainOS_naver_geocache_v1';
+  const MANUAL_STOPS_KEY = 'brainOS_naver_manual_stops_v1';
+
+  const WORKER_SOURCE_SNIPPET = `const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Content-Type': 'application/json; charset=utf-8'
+};
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+    const h = { 'x-ncp-apigw-api-key-id': env.NCP_KEY_ID || '', 'x-ncp-apigw-api-key': env.NCP_KEY_SECRET || '', Accept: 'application/json' };
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\\/+$/, '');
+    if (path === '/geocode') {
+      const q = url.searchParams.get('query') || '';
+      const r = await fetch('https://maps.apigw.ntruss.com/map-geocode/v2/geocode?query=' + encodeURIComponent(q), { headers: h });
+      return new Response(await r.text(), { status: r.status, headers: CORS_HEADERS });
+    }
+    if (path === '/directions') {
+      const qs = new URLSearchParams({ start: url.searchParams.get('start') || '', goal: url.searchParams.get('goal') || '', option: url.searchParams.get('option') || 'traoptimal' });
+      const wp = url.searchParams.get('waypoints') || '';
+      if (wp) qs.set('waypoints', wp);
+      const r = await fetch('https://maps.apigw.ntruss.com/map-direction/v1/driving?' + qs.toString(), { headers: h });
+      return new Response(await r.text(), { status: r.status, headers: CORS_HEADERS });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: CORS_HEADERS });
+  }
+};`;
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getTodayYmd() {
+    if (global.BrainViewEngine?.toLocalYmd) return global.BrainViewEngine.toLocalYmd();
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function loadCfg() {
+    try {
+      const raw = localStorage.getItem(CFG_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          clientId: String(p.clientId || '').trim(),
+          proxyUrl: String(p.proxyUrl || '').trim().replace(/\/+$/, ''),
+          originName: String(p.originName || '출발지').trim(),
+          originAddress: String(p.originAddress || '').trim(),
+          useGpsOrigin: Boolean(p.useGpsOrigin)
+        };
+      }
+    } catch (_) {}
+    return { clientId: '', proxyUrl: '', originName: '집', originAddress: '', useGpsOrigin: false };
+  }
+
+  function saveCfg(cfg) {
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+  }
+
+  function loadGeoCache() {
+    try {
+      const raw = localStorage.getItem(GEOCACHE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) { return {}; }
+  }
+
+  function saveGeoCache(cache) {
+    try {
+      const keys = Object.keys(cache);
+      if (keys.length > 200) {
+        keys.slice(0, keys.length - 200).forEach((k) => delete cache[k]);
+      }
+      localStorage.setItem(GEOCACHE_KEY, JSON.stringify(cache));
+    } catch (_) {}
+  }
+
+  function loadManualStops() {
+    try {
+      const raw = localStorage.getItem(MANUAL_STOPS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.ymd === getTodayYmd() && Array.isArray(parsed.stops)) {
+        return parsed.stops;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveManualStops(stops) {
+    try {
+      localStorage.setItem(MANUAL_STOPS_KEY, JSON.stringify({ ymd: getTodayYmd(), stops: stops || [] }));
+    } catch (_) {}
+  }
+
+  // Extract location from doc.location or summary ("- 장소: ...", "장소: ...", "📍...")
+  function extractLocationFromDoc(doc) {
+    if (!doc) return '';
+    if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
+    const summary = String(doc.summary || '');
+    const m1 = summary.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
+    if (m1 && m1[1].trim()) return m1[1].trim();
+    const m2 = summary.match(/📍\s*([^\n,|]+)/);
+    if (m2 && m2[1].trim()) return m2[1].trim();
+    const title = String(doc.name || '');
+    const m3 = title.match(/📍\s*([^\n,|]+)/);
+    if (m3 && m3[1].trim()) return m3[1].trim();
+    return '';
+  }
+
+  function collectTodayScheduleStops(cfg) {
+    const Store = global.BrainStore;
+    const Engine = global.BrainViewEngine;
+    const todayYmd = getTodayYmd();
+    const stops = [];
+
+    if (cfg.useGpsOrigin) {
+      stops.push({
+        id: '__origin_gps__',
+        isOrigin: true,
+        isGps: true,
+        time: '',
+        title: cfg.originName || '현재 위치',
+        address: '현재 위치 (GPS)',
+        docId: ''
+      });
+    } else if (cfg.originAddress) {
+      stops.push({
+        id: '__origin__',
+        isOrigin: true,
+        isGps: false,
+        time: '',
+        title: cfg.originName || '출발지',
+        address: cfg.originAddress,
+        docId: ''
+      });
+    }
+
+    const scheduleStops = [];
+    const seenDocIds = new Set();
+    if (Store) {
+      const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      const todayDocs = Engine?.getTodayDocs ? Engine.getTodayDocs(allDocs, todayYmd) : [];
+      const coreDocs = Engine?.getCoreDocs ? Engine.getCoreDocs(allDocs, todayYmd) : [];
+      [...coreDocs, ...todayDocs].forEach((doc) => {
+        if (!doc || seenDocIds.has(doc.id)) return;
+        seenDocIds.add(doc.id);
+        const loc = extractLocationFromDoc(doc);
+        if (!loc) return;
+        scheduleStops.push({
+          id: doc.id,
+          isOrigin: false,
+          time: String(doc.startTime || doc.coreTime || '').trim(),
+          title: String(doc.name || '').replace(/\.md$/i, ''),
+          address: loc,
+          docId: doc.id
+        });
+      });
+    }
+
+    const manualStops = loadManualStops();
+    manualStops.forEach((ms) => {
+      scheduleStops.push({
+        id: ms.id,
+        isOrigin: false,
+        isManual: true,
+        time: String(ms.time || '').trim(),
+        title: String(ms.title || ms.address || '경유지'),
+        address: String(ms.address || '').trim(),
+        docId: ''
+      });
+    });
+
+    scheduleStops.sort((a, b) => {
+      const ta = a.time || '99:99';
+      const tb = b.time || '99:99';
+      return ta.localeCompare(tb);
+    });
+
+    return [...stops, ...scheduleStops];
+  }
+
+  // Dynamic Naver Maps JS v3 loader
+  let sdkLoadedClientId = '';
+  let sdkLoadingPromise = null;
+
+  function ensureNaverMapsSdk(clientId) {
+    if (!clientId) return Promise.reject(new Error('Client ID가 필요합니다.'));
+    if (global.naver?.maps?.Map && sdkLoadedClientId === clientId) {
+      return Promise.resolve(global.naver.maps);
+    }
+    if (sdkLoadingPromise && sdkLoadedClientId === clientId) {
+      return sdkLoadingPromise;
+    }
+    sdkLoadedClientId = clientId;
+    sdkLoadingPromise = new Promise((resolve, reject) => {
+      const old = document.getElementById('sb-naver-maps-sdk');
+      if (old) old.remove();
+      const s = document.createElement('script');
+      s.id = 'sb-naver-maps-sdk';
+      s.async = true;
+      s.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(clientId)}&submodules=geocoder`;
+      s.onload = () => {
+        if (global.naver?.maps?.Map) resolve(global.naver.maps);
+        else reject(new Error('네이버 지도 SDK 초기화 실패 (Client ID 및 도메인 등록을 확인하세요)'));
+      };
+      s.onerror = () => reject(new Error('네이버 지도 SDK 로드 실패 (네트워크 또는 Client ID 확인)'));
+      document.head.appendChild(s);
+    });
+    return sdkLoadingPromise;
+  }
+
+  function getCurrentGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('브라우저에서 GPS 위치 정보를 지원하지 않습니다.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, roadAddress: '현재 위치 (GPS)' }),
+        (err) => reject(new Error(`위치 권한 오류: ${err.message}`)),
+        { enableHighAccuracy: false, timeout: 7000, maximumAge: 300000 }
+      );
+    });
+  }
+
+  async function geocodeAddress(query, cfg) {
+    const clean = String(query || '').trim();
+    if (!clean) return null;
+    const cache = loadGeoCache();
+    if (cache[clean] && Number.isFinite(cache[clean].lat) && Number.isFinite(cache[clean].lng)) {
+      return cache[clean];
+    }
+
+    // Mode A: Proxy Geocoding
+    if (cfg.proxyUrl) {
+      try {
+        const resp = await fetch(`${cfg.proxyUrl}/geocode?query=${encodeURIComponent(clean)}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const first = data?.addresses?.[0];
+          if (first && first.y && first.x) {
+            const res = {
+              lat: Number(first.y),
+              lng: Number(first.x),
+              roadAddress: first.roadAddress || first.jibunAddress || clean
+            };
+            cache[clean] = res;
+            saveGeoCache(cache);
+            return res;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Mode B: Browser Naver Maps Geocoder Submodule
+    if (global.naver?.maps?.Service?.geocode) {
+      return new Promise((resolve) => {
+        global.naver.maps.Service.geocode({ query: clean }, (status, response) => {
+          if (status !== global.naver.maps.Service.Status.OK) {
+            resolve(null);
+            return;
+          }
+          const first = response?.v2?.addresses?.[0];
+          if (first && first.y && first.x) {
+            const res = {
+              lat: Number(first.y),
+              lng: Number(first.x),
+              roadAddress: first.roadAddress || first.jibunAddress || clean
+            };
+            cache[clean] = res;
+            saveGeoCache(cache);
+            resolve(res);
+          } else {
+            resolve(null);
+          }
+        });
+      });
+    }
+    return null;
+  }
+
+  async function fetchDirectionsModeA(coordsList, cfg) {
+    if (!cfg.proxyUrl || coordsList.length < 2) return null;
+    const start = `${coordsList[0].lng},${coordsList[0].lat}`;
+    const goal = `${coordsList[coordsList.length - 1].lng},${coordsList[coordsList.length - 1].lat}`;
+    const waypoints = coordsList.slice(1, -1).slice(0, 5).map((c) => `${c.lng},${c.lat}`).join('|');
+    const qs = new URLSearchParams({ start, goal, option: 'traoptimal' });
+    if (waypoints) qs.set('waypoints', waypoints);
+    try {
+      const resp = await fetch(`${cfg.proxyUrl}/directions?${qs.toString()}`);
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const route = data?.route?.traoptimal?.[0];
+      if (!route || !Array.isArray(route.path)) return null;
+      return {
+        path: route.path, // [[lng, lat], ...]
+        durationMs: Number(route.summary?.duration || 0),
+        distanceM: Number(route.summary?.distance || 0),
+        taxiFare: Number(route.summary?.taxiFare || 0)
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function formatDuration(ms) {
+    const mins = Math.max(1, Math.round(ms / 60000));
+    if (mins < 60) return `${mins}분`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
+  }
+
+  function formatDistance(m) {
+    if (m < 1000) return `${Math.round(m)}m`;
+    return `${(m / 1000).toFixed(1)}km`;
+  }
+
+  function buildNaverDirectionsUrl(fromStop, toStop, mode = 'transit') {
+    // Web URL works on both desktop and mobile Safari (prompts Naver Map app on iOS)
+    const sLng = fromStop.geo?.lng ?? '';
+    const sLat = fromStop.geo?.lat ?? '';
+    const sName = encodeURIComponent(fromStop.title || fromStop.address || '출발');
+    const eLng = toStop.geo?.lng ?? '';
+    const eLat = toStop.geo?.lat ?? '';
+    const eName = encodeURIComponent(toStop.title || toStop.address || '도착');
+    const navType = mode === 'car' ? 'car' : 'transit';
+    if (sLng && sLat && eLng && eLat) {
+      return `https://map.naver.com/p/directions/${sLng},${sLat},${sName},,/${eLng},${eLat},${eName},,/-/${navType}?c=13.00,0,0,0,dh`;
+    }
+    return `https://map.naver.com/p/search/${eName}`;
+  }
+
+  function renderRouteWidget(container, opts = {}) {
+    if (!container) return;
+    const cfg = loadCfg();
+    const showSettings = Boolean(container._routeShowSettings);
+    const showAddStop = Boolean(container._routeShowAddStop);
+    const isModeA = Boolean(cfg.clientId && cfg.proxyUrl);
+    const stops = collectTodayScheduleStops(cfg);
+    const modeBadge = isModeA
+      ? `<span class="sb-route-mode-pill is-mode-a" title="Cloudflare Worker 프록시 연결됨 — 실제 도로 경로·소요시간 계산">Mode A · 실제경로</span>`
+      : (cfg.clientId
+        ? `<span class="sb-route-mode-pill is-mode-b" title="Client ID 연결됨 — 지도·마커·원클릭 길찾기">Mode B · 기본지도</span>`
+        : `<span class="sb-route-mode-pill is-unset">API 미설정</span>`);
+
+    container.innerHTML = `
+      <div class="sb-card-head sb-route-head">
+        <div class="sb-card-title-wrap">
+          <span class="sb-card-ico">🗺️</span>
+          <h2 class="sb-card-title">오늘 일정 루트</h2>
+          ${modeBadge}
+        </div>
+        <div class="sb-card-head-actions" style="gap:5px;">
+          <button type="button" class="sb-link-btn" data-route-add-toggle title="오늘 경유지/장소 직접 추가">＋ 장소</button>
+          <button type="button" class="sb-link-btn" data-route-refresh title="경로 다시 그리기">↻ 새로고침</button>
+          <button type="button" class="sb-link-btn${showSettings ? ' is-active' : ''}" data-route-cfg-toggle title="네이버 API 키 및 출발지 설정">⚙️ 설정</button>
+        </div>
+      </div>
+
+      ${showSettings ? `
+        <div class="sb-route-cfg-panel">
+          <div class="sb-route-cfg-grid">
+            <label class="sb-route-field">
+              <span>네이버 Maps Client ID (ncpKeyId · 필수)</span>
+              <input type="text" class="sb-field-input" data-rcfg="clientId" value="${esc(cfg.clientId)}" placeholder="예: abc123def4">
+            </label>
+            <label class="sb-route-field">
+              <span>Cloudflare Worker 프록시 URL (선택 · Mode A 실제 도로 경로)</span>
+              <input type="text" class="sb-field-input" data-rcfg="proxyUrl" value="${esc(cfg.proxyUrl)}" placeholder="예: https://naver-route-proxy.xxx.workers.dev">
+            </label>
+            <label class="sb-route-field">
+              <span>기본 출발지 이름</span>
+              <input type="text" class="sb-field-input" data-rcfg="originName" value="${esc(cfg.originName)}" placeholder="예: 집 / 회사">
+            </label>
+            <label class="sb-route-field">
+              <span>기본 출발지 주소</span>
+              <input type="text" class="sb-field-input" data-rcfg="originAddress" value="${esc(cfg.originAddress)}" placeholder="예: 서울특별시 강남구 테헤란로 152">
+            </label>
+          </div>
+          <div class="sb-route-cfg-foot">
+            <label class="sb-check-inline">
+              <input type="checkbox" data-rcfg="useGpsOrigin"${cfg.useGpsOrigin ? ' checked' : ''}>
+              <span>📍 현재 위치(GPS)를 출발지로 사용</span>
+            </label>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="sb-btn-soft-sm" data-route-copy-worker title="Cloudflare Workers에 바로 붙여넣을 무료 프록시 코드 복사">📋 Worker 코드 복사</button>
+              <button type="button" class="sb-btn-primary-sm" data-route-cfg-save>저장</button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      ${showAddStop ? `
+        <form class="sb-route-add-form" data-route-add-form>
+          <input type="time" class="sb-time-mini-input" data-rstop-time title="시간 (선택)">
+          <input type="text" class="sb-inline-input" data-rstop-title placeholder="일정명 (예: 미팅)" style="max-width:130px;">
+          <input type="text" class="sb-inline-input" data-rstop-addr placeholder="주소 입력 (예: 서울역, 판교역로 235)" required>
+          <button type="submit" class="sb-btn-primary-sm">추가</button>
+        </form>
+      ` : ''}
+
+      <div class="sb-route-body">
+        <div class="sb-route-map-wrap">
+          <div class="sb-route-map-canvas" data-route-map></div>
+          <div class="sb-route-summary-bar" data-route-summary></div>
+        </div>
+        <div class="sb-route-stops-col" data-route-stops></div>
+      </div>
+    `;
+
+    const rerender = () => renderRouteWidget(container, opts);
+
+    container.querySelector('[data-route-cfg-toggle]')?.addEventListener('click', () => {
+      container._routeShowSettings = !container._routeShowSettings;
+      rerender();
+    });
+    container.querySelector('[data-route-add-toggle]')?.addEventListener('click', () => {
+      container._routeShowAddStop = !container._routeShowAddStop;
+      rerender();
+    });
+    container.querySelector('[data-route-refresh]')?.addEventListener('click', () => rerender());
+
+    container.querySelector('[data-route-copy-worker]')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(WORKER_SOURCE_SNIPPET);
+        opts.showToast?.('📋 Cloudflare Worker 코드가 복사되었습니다! (repo 내 cloudflare-worker/naver-maps-proxy.js와 동일)');
+      } catch (_) {
+        opts.showToast?.('복사 권한이 없어 cloudflare-worker/naver-maps-proxy.js 파일을 참고해 주세요.');
+      }
+    });
+
+    container.querySelector('[data-route-cfg-save]')?.addEventListener('click', () => {
+      const next = {
+        clientId: String(container.querySelector('[data-rcfg="clientId"]')?.value || '').trim(),
+        proxyUrl: String(container.querySelector('[data-rcfg="proxyUrl"]')?.value || '').trim().replace(/\/+$/, ''),
+        originName: String(container.querySelector('[data-rcfg="originName"]')?.value || '집').trim(),
+        originAddress: String(container.querySelector('[data-rcfg="originAddress"]')?.value || '').trim(),
+        useGpsOrigin: Boolean(container.querySelector('[data-rcfg="useGpsOrigin"]')?.checked)
+      };
+      saveCfg(next);
+      container._routeShowSettings = false;
+      opts.showToast?.('🗺️ 네이버 루트 위젯 설정이 저장되었습니다.');
+      rerender();
+    });
+
+    container.querySelector('[data-route-add-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const time = String(container.querySelector('[data-rstop-time]')?.value || '').trim();
+      const title = String(container.querySelector('[data-rstop-title]')?.value || '').trim();
+      const address = String(container.querySelector('[data-rstop-addr]')?.value || '').trim();
+      if (!address) return;
+      const list = loadManualStops();
+      list.push({ id: `mstop_${Date.now()}`, time, title: title || address, address });
+      saveManualStops(list);
+      container._routeShowAddStop = false;
+      opts.showToast?.(`📍 "${title || address}" 경유지가 추가되었습니다.`);
+      rerender();
+    });
+
+    const mapEl = container.querySelector('[data-route-map]');
+    const summaryEl = container.querySelector('[data-route-summary]');
+    const stopsEl = container.querySelector('[data-route-stops]');
+
+    const renderStopsList = (resolvedStops) => {
+      if (!stopsEl) return;
+      if (resolvedStops.length === 0) {
+        stopsEl.innerHTML = `
+          <div class="sb-empty-line" style="padding:12px;">
+            <span>오늘 장소가 등록된 일정이 없습니다.<br>일정 본문에 <code>- 장소: 서울역</code>을 적거나 상단 <b>＋ 장소</b>로 추가해 보세요.</span>
+          </div>`;
+        return;
+      }
+      stopsEl.innerHTML = resolvedStops.map((st, idx) => {
+        const badge = st.isOrigin ? '출발' : String(cfg.originAddress || cfg.useGpsOrigin ? idx : idx + 1);
+        const prev = idx > 0 ? resolvedStops[idx - 1] : null;
+        const navBtns = prev ? `
+          <div class="sb-route-leg-acts">
+            <a class="sb-route-nav-link" href="${esc(buildNaverDirectionsUrl(prev, st, 'transit'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 대중교통 길찾기">🚇 대중교통</a>
+            <a class="sb-route-nav-link" href="${esc(buildNaverDirectionsUrl(prev, st, 'car'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 자동차 길찾기">🚗 자동차</a>
+          </div>
+        ` : '';
+        const geoStatus = st.geoFailed ? `<span class="sb-route-geo-err" title="주소를 도로명 주소로 더 정확히 입력해 보세요">⚠️ 좌표미인식</span>` : '';
+        return `
+          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ''}" data-stop-idx="${idx}">
+            <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}">${esc(badge)}</span>
+            <div class="sb-route-stop-info">
+              <div class="sb-route-stop-top">
+                ${st.time ? `<span class="sb-route-time">${esc(st.time)}</span>` : ''}
+                <span class="sb-route-title">${esc(st.title)}</span>
+                ${geoStatus}
+              </div>
+              <div class="sb-route-addr">${esc(st.geo?.roadAddress || st.address)}</div>
+              ${navBtns}
+            </div>
+            ${st.isManual ? `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" title="경유지 삭제">✕</button>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      stopsEl.querySelectorAll('[data-rstop-del]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = loadManualStops().filter((x) => x.id !== btn.dataset.rstopDel);
+          saveManualStops(next);
+          rerender();
+        });
+      });
+    };
+
+    renderStopsList(stops);
+
+    if (!cfg.clientId) {
+      if (mapEl) {
+        mapEl.innerHTML = `
+          <div class="sb-route-placeholder">
+            <div style="font-size:1.5rem; margin-bottom:6px;">🗺️</div>
+            <div style="font-weight:700; margin-bottom:4px;">네이버 지도 Client ID를 입력하면 오늘 동선이 그려집니다</div>
+            <div class="sb-muted-sm" style="margin-bottom:10px;">개인용 월 600만 건 무료 · 우측 상단 <b>⚙️ 설정</b>에서 Client ID만 넣으면 바로 시작됩니다.</div>
+            <button type="button" class="sb-btn-primary-sm" data-route-open-cfg-cta>⚙️ 지금 설정하기</button>
+          </div>
+        `;
+        mapEl.querySelector('[data-route-open-cfg-cta]')?.addEventListener('click', () => {
+          container._routeShowSettings = true;
+          rerender();
+        });
+      }
+      return;
+    }
+
+    // Load SDK & Render Map
+    (async () => {
+      try {
+        if (summaryEl) summaryEl.textContent = '지도 및 위치 좌표 불러오는 중...';
+        const nmaps = await ensureNaverMapsSdk(cfg.clientId);
+        if (!document.body.contains(mapEl)) return;
+
+        // Geocode all stops
+        const resolved = [];
+        for (const st of stops) {
+          let geo = null;
+          if (st.isGps) {
+            try { geo = await getCurrentGpsPosition(); } catch (_) { geo = null; }
+          } else {
+            geo = await geocodeAddress(st.address, cfg);
+          }
+          resolved.push({ ...st, geo, geoFailed: !geo });
+        }
+        renderStopsList(resolved);
+
+        const validStops = resolved.filter((s) => s.geo && Number.isFinite(s.geo.lat) && Number.isFinite(s.geo.lng));
+        const defaultCenter = validStops[0]
+          ? new nmaps.LatLng(validStops[0].geo.lat, validStops[0].geo.lng)
+          : new nmaps.LatLng(37.5665, 126.9780); // Seoul City Hall
+
+        const map = new nmaps.Map(mapEl, {
+          center: defaultCenter,
+          zoom: 12,
+          zoomControl: true,
+          zoomControlOptions: { position: nmaps.Position.TOP_RIGHT }
+        });
+        container._naverMapInstance = map;
+
+        const bounds = new nmaps.LatLngBounds();
+        const openInfo = { current: null };
+
+        validStops.forEach((st, idx) => {
+          const pos = new nmaps.LatLng(st.geo.lat, st.geo.lng);
+          bounds.extend(pos);
+          const lbl = st.isOrigin ? '출발' : String(cfg.originAddress || cfg.useGpsOrigin ? idx : idx + 1);
+          const bg = st.isOrigin ? '#059669' : '#4f46e5';
+          const marker = new nmaps.Marker({
+            position: pos,
+            map,
+            title: st.title,
+            icon: {
+              content: `<div class="sb-nmap-pin" style="background:${bg};">${esc(lbl)}</div>`,
+              anchor: new nmaps.Point(16, 16)
+            }
+          });
+          const infoWin = new nmaps.InfoWindow({
+            content: `<div style="padding:8px 10px; font-size:12px; line-height:1.4; max-width:210px;"><b>${esc(st.title)}</b>${st.time ? ` <span style="color:#4f46e5;">(${esc(st.time)})</span>` : ''}<br><span style="color:#64748b;">${esc(st.geo.roadAddress || st.address)}</span></div>`
+          });
+          nmaps.Event.addListener(marker, 'click', () => {
+            if (openInfo.current) openInfo.current.close();
+            infoWin.open(map, marker);
+            openInfo.current = infoWin;
+          });
+        });
+
+        // Draw route: Mode A (real Directions 5 road polyline) or Mode B (directional dashed line)
+        let routeDrawn = false;
+        if (validStops.length >= 2 && cfg.proxyUrl) {
+          const dir = await fetchDirectionsModeA(validStops.map((s) => s.geo), cfg);
+          if (dir && dir.path.length > 1) {
+            const roadPath = dir.path.map(([lng, lat]) => new nmaps.LatLng(lat, lng));
+            new nmaps.Polyline({
+              map,
+              path: roadPath,
+              strokeColor: '#03c75a',
+              strokeWeight: 5,
+              strokeOpacity: 0.9,
+              strokeLineJoin: 'round',
+              strokeLineCap: 'round'
+            });
+            roadPath.forEach((pt) => bounds.extend(pt));
+            routeDrawn = true;
+            if (summaryEl) {
+              summaryEl.innerHTML = `🚗 실제 도로 경로 · 총 <b>${formatDuration(dir.durationMs)}</b> · <b>${formatDistance(dir.distanceM)}</b>${dir.taxiFare ? ` · 택시 약 ${dir.taxiFare.toLocaleString()}원` : ''}`;
+            }
+          }
+        }
+
+        if (!routeDrawn && validStops.length >= 2) {
+          const directPath = validStops.map((s) => new nmaps.LatLng(s.geo.lat, s.geo.lng));
+          new nmaps.Polyline({
+            map,
+            path: directPath,
+            strokeColor: '#4f46e5',
+            strokeWeight: 3.5,
+            strokeOpacity: 0.85,
+            strokeStyle: 'shortdash'
+          });
+          if (summaryEl) {
+            summaryEl.innerHTML = `📍 오늘 경유지 <b>${validStops.length}곳</b> 동선 표시 중 · 각 항목의 <b>🚇 대중교통 / 🚗 자동차</b> 버튼으로 네이버 길찾기 바로 실행`;
+          }
+        } else if (validStops.length <= 1 && summaryEl) {
+          summaryEl.innerHTML = validStops.length === 1
+            ? `📍 위치 1곳 표시됨 · 경유지가 2곳 이상이면 경로선이 그려집니다.`
+            : `📍 일정 본문에 <code>- 장소: 도로명주소</code>를 넣거나 <b>＋ 장소</b>로 추가하세요.`;
+        }
+
+        if (validStops.length >= 2) {
+          map.fitBounds(bounds, { top: 36, right: 36, bottom: 36, left: 36 });
+        }
+      } catch (err) {
+        if (mapEl) {
+          mapEl.innerHTML = `<div class="sb-route-placeholder"><div style="color:#dc2626; font-weight:700;">⚠️ ${esc(err?.message || '지도를 불러오지 못했습니다.')}</div><div class="sb-muted-sm" style="margin-top:6px;">네이버 클라우드 콘솔의 Web 서비스 URL에 현재 사이트 주소가 등록되어 있는지 확인해 주세요.</div></div>`;
+        }
+        if (summaryEl) summaryEl.textContent = '';
+      }
+    })();
+  }
+
+  function triggerResize(container) {
+    if (container?._naverMapInstance && global.naver?.maps?.Event) {
+      global.naver.maps.Event.trigger(container._naverMapInstance, 'resize');
+    }
+  }
+
+  global.BrainRouteWidget = {
+    renderRouteWidget,
+    triggerResize,
+    loadCfg,
+    saveCfg
+  };
+})(window);

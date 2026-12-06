@@ -2796,6 +2796,13 @@
             </div>
           `, true);
         }
+        if (w.id === 'route-widget') {
+          return wrap('route-widget', `
+            <div class="sb-card sb-route-widget-card">
+              <div id="sb-home-route-widget-host" class="sb-route-widget-host"></div>
+            </div>
+          `);
+        }
         if (w.id === 'gantt-widget') {
           return wrap('gantt-widget', `
             <div class="sb-card sb-gantt-widget-card">
@@ -3121,6 +3128,7 @@
           { id: 'life-goals', icon: '🎯', name: '인생 중요 목표' },
           { id: 'kpi-strip', icon: '📊', name: '요약 KPI 4종' },
           { id: 'calendar-widget', icon: '📅', name: '구글 캘린더 (실시간 시간표)' },
+          { id: 'route-widget', icon: '🗺️', name: '오늘 일정 루트 (네이버 지도 · A+B)' },
           { id: 'gantt-widget', icon: '📊', name: '간트차트 (계층·마일스톤·다음행동)' },
           { id: 'wiki-graph', icon: '🕸️', name: '나무위키 상호참조 그래프' },
           { id: 'project-graph', icon: '🔀', name: '프로젝트 관계·절차 그래프' },
@@ -3143,7 +3151,7 @@
                 cur.push({
                   id: wid,
                   cols: (wid === 'life' || wid === 'gantt-widget') ? 12 : 6,
-                  heightPx: (wid === 'calendar-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 360 : 0
+                  heightPx: (wid === 'calendar-widget' || wid === 'route-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 420 : 0
                 });
               }
             } else {
@@ -3277,6 +3285,10 @@
             if (wid === 'gantt-widget') {
               const gHost = $('sb-home-gantt-widget-host');
               if (gHost) renderUnifiedGantt(gHost, { mode: 'dashboard' });
+            }
+            if (wid === 'route-widget') {
+              const rHost = $('sb-home-route-widget-host');
+              if (rHost) global.BrainRouteWidget?.triggerResize?.(rHost);
             }
             hooks.showToast(`📐 위젯 크기 저장 (${latestCols}/12폭 · ${latestH}px)`);
           };
@@ -3686,6 +3698,14 @@
           onOpenFullCalendar: () => {
             openGoogleCalendarWindow();
           }
+        });
+      }
+
+      // Fill Naver Maps Today Route Widget (Hybrid A+B)
+      const routeWidgetHost = $('sb-home-route-widget-host');
+      if (routeWidgetHost && global.BrainRouteWidget?.renderRouteWidget) {
+        global.BrainRouteWidget.renderRouteWidget(routeWidgetHost, {
+          showToast: hooks.showToast
         });
       }
 
