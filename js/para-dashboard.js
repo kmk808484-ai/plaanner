@@ -1071,6 +1071,24 @@
     function saveTodayProjGroupCollapsed() {
       try { localStorage.setItem(TODAY_GROUP_COLLAPSED_KEY, JSON.stringify(Array.from(todayProjGroupCollapsed))); } catch (_) {}
     }
+    const TODAY_MEMO_GROUP_MODE_KEY = 'brainOS_today_memo_group_mode_v1';
+    const TODAY_MEMO_GROUP_COLLAPSED_KEY = 'brainOS_today_memo_group_collapsed_v1';
+    let todayMemoGroupMode = (() => {
+      try { return localStorage.getItem(TODAY_MEMO_GROUP_MODE_KEY) === '1'; } catch (_) { return false; }
+    })();
+    function saveTodayMemoGroupMode() {
+      try { localStorage.setItem(TODAY_MEMO_GROUP_MODE_KEY, todayMemoGroupMode ? '1' : '0'); } catch (_) {}
+    }
+    const todayMemoGroupCollapsed = new Set((() => {
+      try {
+        const raw = localStorage.getItem(TODAY_MEMO_GROUP_COLLAPSED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : [];
+      } catch (_) { return []; }
+    })());
+    function saveTodayMemoGroupCollapsed() {
+      try { localStorage.setItem(TODAY_MEMO_GROUP_COLLAPSED_KEY, JSON.stringify(Array.from(todayMemoGroupCollapsed))); } catch (_) {}
+    }
 
     function buildTodayProjTreeData(todayDocs = []) {
       const allProjs = getActiveProjects();
@@ -2910,6 +2928,7 @@
                 <div class="sb-today-sub-head">
                   <span>📝 오늘 메모</span>
                   <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="sb-link-btn sb-tpf-trigger${todayMemoGroupMode ? ' is-active' : ''}" id="sb-today-memo-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
                     <span class="sb-muted-sm">${(periodBuckets.todayMemoDocs || []).length}건</span>
                   </div>
                 </div>
@@ -3409,11 +3428,17 @@
         chk.addEventListener('change', () => { todayTaskMetaOpts[chk.dataset.todayOpt] = chk.checked; saveTodayTaskMetaOpts(); renderAll(); });
       });
 
-      // Bind Today Tasks hierarchical project grouping toggle
+      // Bind Today Tasks & Today Memos hierarchical project grouping toggles
       $('sb-today-group-toggle-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         todayProjGroupMode = !todayProjGroupMode;
         saveTodayProjGroupMode();
+        renderAll();
+      });
+      $('sb-today-memo-group-toggle-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        todayMemoGroupMode = !todayMemoGroupMode;
+        saveTodayMemoGroupMode();
         renderAll();
       });
 
@@ -3764,24 +3789,27 @@
       bindCardDropZone(canvas.querySelector('.sb-today-sub-sec'), 'task');
       bindCardDropZone(canvas.querySelector('.sb-today-memo-sec'), 'memo');
 
-      // Fill Today Memos List (오늘 메모)
+      // Fill Today Memos List (오늘 메모 — 프로젝트 계층 묶음 지원)
       const todayMemoListEl = $('sb-home-today-memos-list');
       if (todayMemoListEl) {
         const memos = periodBuckets.todayMemoDocs || [];
         if (memos.length === 0) {
           todayMemoListEl.innerHTML = `<div class="sb-empty-line sb-today-memo-empty"><span>오늘 메모가 없습니다 · 미분류함에서 카드를 드래그하거나 아래에서 바로 입력하세요</span></div>`;
         } else {
-          todayMemoListEl.innerHTML = memos.map((doc) => {
+          const renderOneMemoRow = (doc, l1Meta = null, { grouped = false } = {}) => {
             const title = String(doc.name || '').replace(/\.md$/i, '');
             const rels = Store.getRelationsForNode(doc.id);
             const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
             const res = (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node || null;
-            const badgeHtml = proj
+            const badgeHtml = (!grouped && proj)
               ? `<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`
               : (res ? `<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>` : '');
             const snippet = String(doc.summary || '').replace(/^#[^\n]*\n?/, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+            const rowStyle = l1Meta?.l1Color
+              ? ` style="border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)};"`
+              : '';
             return `
-              <div class="sb-today-memo-row" draggable="true" data-memo-doc-id="${esc(doc.id)}" title="클릭하여 카드 속성 편집 · 더블클릭하여 문서 열기">
+              <div class="sb-today-memo-row" draggable="true" data-memo-doc-id="${esc(doc.id)}"${rowStyle} title="클릭하여 카드 속성 편집 · 더블클릭하여 문서 열기 · 우클릭하여 분류">
                 <span class="sb-role-pill-xs is-role-n">메모</span>
                 <div class="sb-today-memo-body">
                   <div class="sb-today-memo-title">${esc(title)}</div>
@@ -3790,7 +3818,72 @@
                 <button type="button" class="sb-mini-icon-act" data-memo-open-doc="1" title="문서 바로 열기">↗</button>
               </div>
             `;
-          }).join('');
+          };
+
+          if (todayMemoGroupMode && global.BrainViewEngine?.buildTodayTasksProjectTree) {
+            const tree = global.BrainViewEngine.buildTodayTasksProjectTree(memos, getActiveProjects());
+            const renderMemoGroupNode = (node) => {
+              const isCollapsed = todayMemoGroupCollapsed.has(node.id);
+              const lv = Math.min(node.level, 3);
+              const l1Color = node.l1Color || '#4f46e5';
+              const headStyle = lv === 1
+                ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 10%, var(--bg-surface, transparent));"`
+                : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
+              const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
+              return `
+                <div class="sb-tg-node is-lv-${lv}${isCollapsed ? ' is-collapsed' : ''}" data-tm-gid="${esc(node.id)}">
+                  <div class="sb-tg-head"${headStyle}>
+                    <button type="button" class="sb-tg-fold-btn" data-tm-fold="${esc(node.id)}" title="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
+                    <span class="sb-tg-lv-tag is-lv-${lv}">L${lv}</span>
+                    <button type="button" class="sb-tg-proj-name" data-tm-open-proj="${esc(node.id)}" title="프로젝트 상세 열기">${esc(node.proj.name)}</button>
+                    <span class="sb-tg-cnt">${node.totalCount}건</span>
+                  </div>
+                  ${isCollapsed ? '' : `
+                    <div class="sb-tg-body"${bodyStyle}>
+                      ${(node.directDocs || []).map((d) => renderOneMemoRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('')}
+                      ${(node.children || []).map(renderMemoGroupNode).join('')}
+                    </div>
+                  `}
+                </div>
+              `;
+            };
+            const unassCollapsed = todayMemoGroupCollapsed.has('__UNASSIGNED_MEMO__');
+            const unassHtml = tree.unassignedDocs.length > 0 ? `
+              <div class="sb-tg-node is-lv-1 is-unassigned${unassCollapsed ? ' is-collapsed' : ''}" data-tm-gid="__UNASSIGNED_MEMO__">
+                <div class="sb-tg-head">
+                  <button type="button" class="sb-tg-fold-btn" data-tm-fold="__UNASSIGNED_MEMO__" title="${unassCollapsed ? '펼치기' : '접기'}">${unassCollapsed ? '+' : '−'}</button>
+                  <span class="sb-tg-lv-tag is-unass">일반</span>
+                  <span class="sb-tg-proj-name">프로젝트 미지정 · 자료 메모</span>
+                  <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
+                </div>
+                ${unassCollapsed ? '' : `
+                  <div class="sb-tg-body">
+                    ${tree.unassignedDocs.map((d) => renderOneMemoRow(d, null, { grouped: true })).join('')}
+                  </div>
+                `}
+              </div>
+            ` : '';
+            todayMemoListEl.innerHTML = `<div class="sb-tg-tree">${tree.roots.map(renderMemoGroupNode).join('')}${unassHtml}</div>`;
+            todayMemoListEl.querySelectorAll('[data-tm-fold]').forEach((btn) => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const gid = btn.dataset.tmFold;
+                if (!gid) return;
+                if (todayMemoGroupCollapsed.has(gid)) todayMemoGroupCollapsed.delete(gid);
+                else todayMemoGroupCollapsed.add(gid);
+                saveTodayMemoGroupCollapsed();
+                renderAll();
+              });
+            });
+            todayMemoListEl.querySelectorAll('[data-tm-open-proj]').forEach((btn) => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (btn.dataset.tmOpenProj) openProjectDetail(btn.dataset.tmOpenProj);
+              });
+            });
+          } else {
+            todayMemoListEl.innerHTML = memos.map((doc) => renderOneMemoRow(doc)).join('');
+          }
           todayMemoListEl.querySelectorAll('.sb-today-memo-row[data-memo-doc-id]').forEach((row) => {
             const doc = Store.findNodeAndParent(row.dataset.memoDocId)?.node;
             if (!doc) return;

@@ -545,10 +545,10 @@
         .split(/[,\s]+/)
         .map((t) => t.trim().replace(/^#+/, ''))
         .filter(Boolean);
-      const roleVal = ['T', 'S', 'R', 'M'].includes(role) ? role : 'T';
+      const roleVal = ['T', 'N', 'S', 'R', 'M'].includes(role) ? role : 'T';
       const kindVal = roleVal === 'M'
         ? 'milestone'
-        : (roleVal === 'R' ? 'deliverable' : (startDate || endDate ? 'event' : (roleVal === 'T' ? 'task' : 'note')));
+        : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : (startDate || endDate ? 'event' : (roleVal === 'T' ? 'task' : 'note'))));
       const cleanTaskKind = String(taskKind || 'general').trim() || 'general';
       const defaultSummary = (roleVal === 'T' && Store.renderTaskTypeTemplate)
         ? Store.renderTaskTypeTemplate(cleanTaskKind, {
@@ -571,14 +571,13 @@
         id: Store.genId(),
         type: 'doc',
         name: fileName,
-        icon: roleVal === 'M' ? '◆' : (roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : '📄')),
-        tag: parsedTags.map((t) => `#${t}`).join(' ') || (roleVal === 'M' ? '#마일스톤' : (roleVal === 'T' ? '#할일' : (roleVal === 'R' ? '#산출물' : '#자료'))),
+        icon: roleVal === 'M' ? '◆' : (roleVal === 'T' ? '☑️' : (roleVal === 'N' ? '📝' : '📄')),
+        tag: parsedTags.map((t) => `#${t}`).join(' ') || (roleVal === 'M' ? '#마일스톤' : (roleVal === 'T' ? '#할일' : (roleVal === 'N' ? '#메모' : '#자료'))),
         customTags: parsedTags,
         cardRole: roleVal,
         cardKind: kindVal,
         taskKind: roleVal === 'T' ? cleanTaskKind : undefined,
         lifeGoalId: String(lifeGoalId || '').trim(),
-        resultSubtype: roleVal === 'R' ? 'output' : undefined,
         difficulty: roleVal === 'T' ? (['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium') : undefined,
         extractStage: roleVal === 'S' ? 1 : undefined,
         isTodayCore: finalCore,
@@ -1566,13 +1565,13 @@
       container.innerHTML = `
         <!-- Top Quick Add Form -->
         <form class="sb-pd-add-event-box sb-pd-add-top" id="sb-pd-add-card-form">
-          <div class="sb-pd-add-head">＋ 하위 할일 · 항목 추가</div>
+          <div class="sb-pd-add-head">＋ 하위 할일 · 메모 · 항목 추가</div>
           <div class="sb-pd-add-grid sb-pd-add-grid-4">
             <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 항목 추가 지정 가능)" required>
             <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
               <option value="T">할일</option>
-              <option value="S">자료</option>
               <option value="N">메모</option>
+              <option value="S">자료</option>
               <option value="M">마일스톤</option>
             </select>
             <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
@@ -1586,7 +1585,10 @@
             <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-sameday"><span>당일처리</span></label>
             <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-core"><span>오늘의 핵심</span></label>
             <label class="sb-check-inline"><input type="checkbox" id="sb-pd-new-urgent"><span>긴급</span></label>
-            <button type="submit" class="sb-btn-primary-sm">추가</button>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="submit" class="sb-btn-primary-sm">추가</button>
+              <button type="button" id="sb-pd-add-memo-btn" class="sb-btn-soft-sm" title="입력한 제목을 이 프로젝트의 메모(N)로 바로 추가">📝 메모 추가</button>
+            </div>
           </div>
         </form>
 
@@ -2146,6 +2148,37 @@
           Store.persistRelations?.();
         }
         hooks.showToast(`"${title.trim()}" 추가되었습니다.`);
+        rerender();
+      });
+
+      $('sb-pd-add-memo-btn')?.addEventListener('click', () => {
+        const titleInp = $('sb-pd-new-title');
+        const rawTitle = String(titleInp?.value || '').trim();
+        if (!rawTitle) {
+          if ($('sb-pd-new-role')) $('sb-pd-new-role').value = 'N';
+          titleInp?.focus();
+          hooks.showToast('📝 메모 제목을 입력한 뒤 [메모 추가] 또는 Enter를 누르세요.');
+          return;
+        }
+        const mentionRes = global.BrainProjectMention?.extractProjectMentionsAndStrip
+          ? global.BrainProjectMention.extractProjectMentionsAndStrip(rawTitle)
+          : { cleanText: rawTitle, matchedProjects: [] };
+        const title = mentionRes.cleanText || rawTitle;
+        const tagsRaw = $('sb-pd-new-tags')?.value || '';
+        const isSameDay = Boolean($('sb-pd-new-sameday')?.checked);
+        const today = getTodayYmd();
+        const startDate = isSameDay ? today : ($('sb-pd-new-start')?.value || '');
+        const endDate = isSameDay ? today : ($('sb-pd-new-end')?.value || '');
+        const createdDoc = createProjectCard(proj, { title, role: 'N', tagsRaw, startDate, endDate });
+        if (createdDoc && mentionRes.matchedProjects.length > 0) {
+          mentionRes.matchedProjects.forEach((mp) => {
+            if (mp && mp.id !== proj.id) {
+              Store.addRelation({ sourceId: createdDoc.id, targetId: mp.id, type: 'project', label: mp.name });
+            }
+          });
+          Store.persistRelations?.();
+        }
+        hooks.showToast(`📝 "${title.trim()}" 메모가 프로젝트에 추가되었습니다.`);
         rerender();
       });
     }
