@@ -2187,7 +2187,7 @@
 
       const titleMention = extractProjectMentionsAndStrip(rawTitleIn);
       const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
-      const bangLocRe = /(?:^|\s)!(?![\[\s])([^\n,#|]+)/;
+      const bangLocRe = /!\[([^\]]+)\](?!\()/;
       const titleBangM = titleMention.cleanText.match(bangLocRe);
       const bodyBangM = !titleBangM ? bodyMention.cleanText.match(bangLocRe) : null;
       const parsedLocation = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();

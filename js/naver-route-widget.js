@@ -73,11 +73,13 @@ export default {
           proxyUrl: normalizeProxyUrl(p.proxyUrl),
           originName: String(p.originName || '출발지').trim(),
           originAddress: String(p.originAddress || '').trim(),
-          useGpsOrigin: Boolean(p.useGpsOrigin)
+          includeOrigin: Boolean(p.includeOrigin),
+          useGpsOrigin: Boolean(p.useGpsOrigin),
+          travelMode: ['car', 'transit', 'walk'].includes(p.travelMode) ? p.travelMode : 'car'
         };
       }
     } catch (_) {}
-    return { clientId: '', proxyUrl: '', originName: '집', originAddress: '', useGpsOrigin: false };
+    return { clientId: '', proxyUrl: '', originName: '집', originAddress: '', includeOrigin: false, useGpsOrigin: false, travelMode: 'car' };
   }
 
   function saveCfg(cfg) {
@@ -135,10 +137,10 @@ export default {
     } catch (_) {}
   }
 
-  // Extract location from doc.location, "!장소" syntax, or summary ("- 장소: ...", "📍...")
+  // Extract location from doc.location, "![장소]" bracket syntax, or summary ("- 장소: ...", "📍...")
   function extractBangLocation(text) {
     const clean = String(text || '').replace(/\.md$/i, '');
-    const m = clean.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+    const m = clean.match(/!\[([^\]]+)\](?!\()/);
     return m && m[1].trim() ? m[1].trim() : '';
   }
 
@@ -152,11 +154,32 @@ export default {
     if (m1 && m1[1].trim()) return m1[1].trim();
     const m2 = summary.match(/📍\s*([^\n,|]+)/);
     if (m2 && m2[1].trim()) return m2[1].trim();
-    // 3순위: 제목에 명시적으로 적힌 "!장소" 문법 (예: "미팅 !서울역")
+    // 3순위: 제목/본문에 명시적으로 적힌 "![장소]" 문법 (예: "미팅 ![테라로사 서종점]")
     const title = String(doc.name || '');
     const fromTitleBang = extractBangLocation(title);
     if (fromTitleBang) return fromTitleBang;
+    const fromSumBang = extractBangLocation(summary);
+    if (fromSumBang) return fromSumBang;
     return '';
+  }
+
+  function extractCardMemoPreview(doc, cleanTitle) {
+    const lines = String(doc?.summary || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => {
+        if (!l) return false;
+        if (/^#+\s*/.test(l)) {
+          const h = l.replace(/^#+\s*/, '').replace(/!\[([^\]]+)\](?!\()/g, '').trim();
+          return h && h !== cleanTitle;
+        }
+        if (/^[-*•]?\s*장소\s*[:：]/i.test(l)) return false;
+        if (/Google Calendar에서 동기화됨/i.test(l)) return false;
+        return true;
+      })
+      .map((l) => l.replace(/!\[([^\]]+)\](?!\()/g, '').replace(/^[-*•]\s*/, '').trim())
+      .filter(Boolean);
+    return lines.slice(0, 2).join(' · ').slice(0, 120);
   }
 
   function collectTodayScheduleStops(cfg) {
@@ -172,16 +195,18 @@ export default {
         isGps: true,
         time: '',
         title: cfg.originName || '현재 위치',
+        memo: '',
         address: '현재 위치 (GPS)',
         docId: ''
       });
-    } else if (cfg.originAddress) {
+    } else if (cfg.includeOrigin && cfg.originAddress) {
       stops.push({
         id: '__origin__',
         isOrigin: true,
         isGps: false,
         time: '',
         title: cfg.originName || '출발지',
+        memo: '',
         address: cfg.originAddress,
         docId: ''
       });
@@ -207,7 +232,8 @@ export default {
         if (!loc) return;
         const cleanTitle = String(doc.name || '')
           .replace(/\.md$/i, '')
-          .replace(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/, '')
+          .replace(/!\[([^\]]+)\](?!\()/g, '')
+          .replace(/\s{2,}/g, ' ')
           .trim() || loc;
         scheduleStops.push({
           id: doc.id,
@@ -215,6 +241,7 @@ export default {
           isGcal: Boolean(doc.sourceGoogleCalendar || doc.googleEventId),
           time: String(doc.startTime || doc.coreTime || '').trim(),
           title: cleanTitle,
+          memo: extractCardMemoPreview(doc, cleanTitle),
           address: loc,
           docId: doc.id
         });
@@ -437,7 +464,7 @@ export default {
     const eLng = toStop.geo?.lng ?? '';
     const eLat = toStop.geo?.lat ?? '';
     const eName = encodeURIComponent(toStop.title || toStop.address || '도착');
-    const navType = mode === 'car' ? 'car' : 'transit';
+    const navType = mode === 'car' ? 'car' : (mode === 'walk' ? 'walk' : 'transit');
     if (sLng && sLat && eLng && eLat) {
       return `https://map.naver.com/p/directions/${sLng},${sLat},${sName},,/${eLng},${eLat},${eName},,/-/${navType}?c=13.00,0,0,0,dh`;
     }
@@ -493,10 +520,16 @@ export default {
             </label>
           </div>
           <div class="sb-route-cfg-foot">
-            <label class="sb-check-inline">
-              <input type="checkbox" data-rcfg="useGpsOrigin"${cfg.useGpsOrigin ? ' checked' : ''}>
-              <span>📍 현재 위치(GPS)를 출발지로 사용</span>
-            </label>
+            <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+              <label class="sb-check-inline">
+                <input type="checkbox" data-rcfg="includeOrigin"${cfg.includeOrigin ? ' checked' : ''}>
+                <span>🏠 기본 출발지(집)를 첫머리에 포함</span>
+              </label>
+              <label class="sb-check-inline">
+                <input type="checkbox" data-rcfg="useGpsOrigin"${cfg.useGpsOrigin ? ' checked' : ''}>
+                <span>📍 현재 위치(GPS)를 출발지로 사용</span>
+              </label>
+            </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               <button type="button" class="sb-btn-soft-sm" data-route-copy-worker title="Cloudflare Workers에 바로 붙여넣을 무료 프록시 코드 복사">📋 Worker 코드 복사</button>
               <button type="button" class="sb-btn-primary-sm" data-route-cfg-save>저장</button>
@@ -509,21 +542,45 @@ export default {
         <form class="sb-route-add-form" data-route-add-form>
           <input type="time" class="sb-time-mini-input" data-rstop-time title="시간 (선택)">
           <input type="text" class="sb-inline-input" data-rstop-title placeholder="일정명 (예: 미팅)" style="max-width:130px;">
-          <input type="text" class="sb-inline-input" data-rstop-addr placeholder="주소 입력 (예: 서울역, 판교역로 235)" required>
+          <input type="text" class="sb-inline-input" data-rstop-addr placeholder="장소/주소 (예: 테라로사 서종점, 서울역)" required>
           <button type="submit" class="sb-btn-primary-sm">추가</button>
         </form>
       ` : ''}
 
       <div class="sb-route-body">
-        <div class="sb-route-map-wrap">
-          <div class="sb-route-map-canvas" data-route-map></div>
+        <div class="sb-route-map-wrap" draggable="false">
+          <div class="sb-route-map-canvas" data-route-map draggable="false"></div>
           <div class="sb-route-summary-bar" data-route-summary></div>
+        </div>
+        <div class="sb-route-mode-bar" role="radiogroup" aria-label="이동 수단 선택">
+          <span class="sb-route-mode-lbl">이동 수단:</span>
+          <label class="sb-route-mode-opt${cfg.travelMode === 'car' ? ' is-selected' : ''}">
+            <input type="radio" name="sb_route_mode_${esc(container.id || 'main')}" value="car" data-route-mode="car"${cfg.travelMode === 'car' ? ' checked' : ''}>
+            <span>🚗 자동차</span>
+          </label>
+          <label class="sb-route-mode-opt${cfg.travelMode === 'transit' ? ' is-selected' : ''}">
+            <input type="radio" name="sb_route_mode_${esc(container.id || 'main')}" value="transit" data-route-mode="transit"${cfg.travelMode === 'transit' ? ' checked' : ''}>
+            <span>🚇 대중교통</span>
+          </label>
+          <label class="sb-route-mode-opt${cfg.travelMode === 'walk' ? ' is-selected' : ''}">
+            <input type="radio" name="sb_route_mode_${esc(container.id || 'main')}" value="walk" data-route-mode="walk"${cfg.travelMode === 'walk' ? ' checked' : ''}>
+            <span>🚶 도보</span>
+          </label>
         </div>
         <div class="sb-route-stops-col" data-route-stops></div>
       </div>
     `;
 
     const rerender = () => renderRouteWidget(container, opts);
+
+    container.querySelectorAll('[data-route-mode]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        if (!inp.checked) return;
+        const nextMode = inp.dataset.routeMode || 'car';
+        saveCfg({ ...loadCfg(), travelMode: nextMode });
+        rerender();
+      });
+    });
 
     container.querySelector('[data-route-origin-focus]')?.addEventListener('click', () => {
       const mapInst = container._naverMapInstance;
@@ -535,7 +592,7 @@ export default {
           mapInst.setZoom(14);
         }
       } else {
-        opts.showToast?.('출발지 좌표가 아직 설정되지 않았습니다. ⚙️ 설정에서 기본 출발지 주소를 입력해 주세요.');
+        opts.showToast?.('표시할 시작 지점 좌표가 아직 없습니다.');
       }
     });
     container.querySelector('[data-route-cfg-toggle]')?.addEventListener('click', () => {
@@ -558,12 +615,15 @@ export default {
     });
 
     container.querySelector('[data-route-cfg-save]')?.addEventListener('click', () => {
+      const prev = loadCfg();
       const next = {
         clientId: String(container.querySelector('[data-rcfg="clientId"]')?.value || '').trim(),
         proxyUrl: normalizeProxyUrl(container.querySelector('[data-rcfg="proxyUrl"]')?.value),
         originName: String(container.querySelector('[data-rcfg="originName"]')?.value || '집').trim(),
         originAddress: String(container.querySelector('[data-rcfg="originAddress"]')?.value || '').trim(),
-        useGpsOrigin: Boolean(container.querySelector('[data-rcfg="useGpsOrigin"]')?.checked)
+        includeOrigin: Boolean(container.querySelector('[data-rcfg="includeOrigin"]')?.checked),
+        useGpsOrigin: Boolean(container.querySelector('[data-rcfg="useGpsOrigin"]')?.checked),
+        travelMode: prev.travelMode || 'car'
       };
       saveCfg(next);
       container._routeShowSettings = false;
@@ -663,13 +723,16 @@ export default {
           </div>`;
         return;
       }
+      const hasOrigin = resolvedStops.some((s) => s.isOrigin);
+      const tMode = cfg.travelMode || 'car';
       stopsEl.innerHTML = resolvedStops.map((st, idx) => {
-        const badge = st.isOrigin ? '출발' : String(cfg.originAddress || cfg.useGpsOrigin ? idx : idx + 1);
+        const badge = st.isOrigin ? '출발' : String(hasOrigin ? idx : idx + 1);
         const prev = idx > 0 ? resolvedStops[idx - 1] : null;
         const navBtns = prev ? `
           <div class="sb-route-leg-acts">
-            <a class="sb-route-nav-link" href="${esc(buildNaverDirectionsUrl(prev, st, 'transit'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 대중교통 길찾기">🚇 대중교통</a>
-            <a class="sb-route-nav-link" href="${esc(buildNaverDirectionsUrl(prev, st, 'car'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 자동차 길찾기">🚗 자동차</a>
+            <a class="sb-route-nav-link${tMode === 'car' ? ' is-primary-mode' : ''}" href="${esc(buildNaverDirectionsUrl(prev, st, 'car'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 자동차 길찾기">🚗 자동차</a>
+            <a class="sb-route-nav-link${tMode === 'transit' ? ' is-primary-mode' : ''}" href="${esc(buildNaverDirectionsUrl(prev, st, 'transit'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 대중교통 길찾기">🚇 대중교통</a>
+            <a class="sb-route-nav-link${tMode === 'walk' ? ' is-primary-mode' : ''}" href="${esc(buildNaverDirectionsUrl(prev, st, 'walk'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 도보 길찾기">🚶 도보</a>
           </div>
         ` : '';
         const geoStatus = st.geoFailed
@@ -685,7 +748,8 @@ export default {
                 <span class="sb-route-title">${esc(st.title)}</span>
                 ${geoStatus}
               </div>
-              <div class="sb-route-addr">${esc(st.geo?.roadAddress || st.address)}</div>
+              ${st.memo ? `<div class="sb-route-memo">${esc(st.memo)}</div>` : ''}
+              <div class="sb-route-addr">📍 ${esc(st.geo?.roadAddress || st.address)}</div>
               ${navBtns}
             </div>
             ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="오늘 일정 루트에서 삭제">✕</button>`}
@@ -857,10 +921,11 @@ export default {
         const bounds = new nmaps.LatLngBounds();
         const openInfo = { current: null };
 
+        const hasOriginValid = validStops.some((s) => s.isOrigin);
         validStops.forEach((st, idx) => {
           const pos = new nmaps.LatLng(st.geo.lat, st.geo.lng);
           bounds.extend(pos);
-          const lbl = st.isOrigin ? '출발' : String(cfg.originAddress || cfg.useGpsOrigin ? idx : idx + 1);
+          const lbl = st.isOrigin ? '출발' : String(hasOriginValid ? idx : idx + 1);
           const bg = st.isOrigin ? '#059669' : '#4f46e5';
           const marker = new nmaps.Marker({
             position: pos,
@@ -872,7 +937,7 @@ export default {
             }
           });
           const infoWin = new nmaps.InfoWindow({
-            content: `<div style="padding:8px 10px; font-size:12px; line-height:1.4; max-width:210px;"><b>${esc(st.title)}</b>${st.time ? ` <span style="color:#4f46e5;">(${esc(st.time)})</span>` : ''}<br><span style="color:#64748b;">${esc(st.geo.roadAddress || st.address)}</span></div>`
+            content: `<div style="padding:8px 10px; font-size:12px; line-height:1.4; max-width:220px;"><b>${esc(st.title)}</b>${st.time ? ` <span style="color:#4f46e5;">(${esc(st.time)})</span>` : ''}${st.memo ? `<div style="color:#334155; margin-top:2px;">${esc(st.memo)}</div>` : ''}<div style="color:#64748b; margin-top:2px;">📍 ${esc(st.geo.roadAddress || st.address)}</div></div>`
           });
           nmaps.Event.addListener(marker, 'click', () => {
             if (openInfo.current) openInfo.current.close();
@@ -882,24 +947,34 @@ export default {
         });
 
         // Draw route: Mode A (real Directions 5 road polyline) or Mode B (directional dashed line)
+        const tMode = cfg.travelMode || 'car';
         let routeDrawn = false;
         if (validStops.length >= 2 && cfg.proxyUrl) {
           const dir = await fetchDirectionsModeA(validStops.map((s) => s.geo), cfg);
           if (dir && dir.path.length > 1) {
             const roadPath = dir.path.map(([lng, lat]) => new nmaps.LatLng(lat, lng));
+            const lineColor = tMode === 'transit' ? '#2563eb' : (tMode === 'walk' ? '#059669' : '#03c75a');
             new nmaps.Polyline({
               map,
               path: roadPath,
-              strokeColor: '#03c75a',
+              strokeColor: lineColor,
               strokeWeight: 5,
               strokeOpacity: 0.9,
+              strokeStyle: tMode === 'walk' ? 'shortdash' : 'solid',
               strokeLineJoin: 'round',
               strokeLineCap: 'round'
             });
             roadPath.forEach((pt) => bounds.extend(pt));
             routeDrawn = true;
             if (summaryEl) {
-              summaryEl.innerHTML = `🚗 실제 도로 경로 · 총 <b>${formatDuration(dir.durationMs)}</b> · <b>${formatDistance(dir.distanceM)}</b>${dir.taxiFare ? ` · 택시 약 ${dir.taxiFare.toLocaleString()}원` : ''}`;
+              if (tMode === 'walk') {
+                const walkMs = Math.max(60000, Math.round((dir.distanceM / 67) * 60000));
+                summaryEl.innerHTML = `🚶 도보 예상 · 약 <b>${formatDuration(walkMs)}</b> · <b>${formatDistance(dir.distanceM)}</b> · 하단 <b>🚶 도보</b> 버튼으로 상세 길안내`;
+              } else if (tMode === 'transit') {
+                summaryEl.innerHTML = `🚇 대중교통 모드 · 이동거리 <b>${formatDistance(dir.distanceM)}</b> (차량 기준 ${formatDuration(dir.durationMs)}) · 하단 <b>🚇 대중교통</b> 버튼으로 실시간 환승 경로 보기`;
+              } else {
+                summaryEl.innerHTML = `🚗 자동차 실제 경로 · 총 <b>${formatDuration(dir.durationMs)}</b> · <b>${formatDistance(dir.distanceM)}</b>${dir.taxiFare ? ` · 택시 약 ${dir.taxiFare.toLocaleString()}원` : ''}`;
+              }
             }
           }
         }

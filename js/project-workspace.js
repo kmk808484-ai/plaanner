@@ -540,10 +540,11 @@
     }) {
       const rawTitle = String(title || '').trim();
       if (!rawTitle) return null;
-      const bangLocMatch = rawTitle.match(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/);
+      const bangLocRe = /!\[([^\]]+)\](?!\()/;
+      const bangLocMatch = rawTitle.match(bangLocRe);
       const parsedLocation = bangLocMatch && bangLocMatch[1].trim() ? bangLocMatch[1].trim() : '';
       const strippedTitle = parsedLocation
-        ? rawTitle.replace(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/, '').replace(/\s{2,}/g, ' ').trim()
+        ? rawTitle.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim()
         : rawTitle;
       const cleanTitle = strippedTitle || parsedLocation || rawTitle;
       Store.saveStateForUndo();
