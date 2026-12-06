@@ -2596,15 +2596,16 @@
           return {
             nameW: Math.max(120, Math.min(420, Number(p.nameW) || 210)),
             naW: Math.max(110, Math.min(380, Number(p.naW) || 190)),
-            dayPx: Math.max(14, Math.min(54, Number(p.dayPx) || 24)),
+            dayPx: Math.max(12, Math.min(90, Number(p.dayPx) || 32)),
             rowH: Math.max(38, Math.min(120, Number(p.rowH) || 56)),
             bodyH: Math.max(240, Math.min(1600, Number(p.bodyH) || 640)),
             hideNa: Boolean(p.hideNa),
-            pastDays: [0, 3, 7, 28, 90].includes(Number(p.pastDays)) ? Number(p.pastDays) : 0
+            startDate: typeof p.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.startDate) ? p.startDate : '',
+            endDate: typeof p.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.endDate) ? p.endDate : ''
           };
         }
       } catch (_) {}
-      return { nameW: 210, naW: 190, dayPx: 24, rowH: 56, bodyH: 640, hideNa: false, pastDays: 0 };
+      return { nameW: 210, naW: 190, dayPx: 32, rowH: 56, bodyH: 640, hideNa: false, startDate: '', endDate: '' };
     })();
     function saveGanttColCfg() { try { localStorage.setItem(GANTT_COLS_KEY, JSON.stringify(ganttColCfg)); } catch (_) {} }
 
@@ -2932,7 +2933,7 @@
                     <span class="sb-muted-sm">${(periodBuckets.todayMemoDocs || []).length}건</span>
                   </div>
                 </div>
-                <div class="sb-today-memo-list" id="sb-home-today-memos-list"></div>
+                <div class="sb-today-sub-list sb-today-memo-list" id="sb-home-today-memos-list"></div>
                 <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-memo-quick-form">
                   <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="오늘 메모 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
                   <button type="submit" class="sb-btn-subtle">추가</button>
@@ -3789,45 +3790,54 @@
       bindCardDropZone(canvas.querySelector('.sb-today-sub-sec'), 'task');
       bindCardDropZone(canvas.querySelector('.sb-today-memo-sec'), 'memo');
 
-      // Fill Today Memos List (오늘 메모 — 프로젝트 계층 묶음 지원)
+      // Fill Today Memos List (오늘 메모 — 오늘 할일과 동일한 카드·L1컬러·묶음 인터페이스 + 통합 우클릭 메뉴)
       const todayMemoListEl = $('sb-home-today-memos-list');
       if (todayMemoListEl) {
         const memos = periodBuckets.todayMemoDocs || [];
         if (memos.length === 0) {
           todayMemoListEl.innerHTML = `<div class="sb-empty-line sb-today-memo-empty"><span>오늘 메모가 없습니다 · 미분류함에서 카드를 드래그하거나 아래에서 바로 입력하세요</span></div>`;
         } else {
+          const activeProjs = getActiveProjects();
           const renderOneMemoRow = (doc, l1Meta = null, { grouped = false } = {}) => {
             const title = String(doc.name || '').replace(/\.md$/i, '');
             const rels = Store.getRelationsForNode(doc.id);
             const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
             const res = (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node || null;
-            const badgeHtml = (!grouped && proj)
-              ? `<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`
-              : (res ? `<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>` : '');
+            const pills = [];
+            if (!grouped && proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
+            if (res) pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>`);
             const snippet = String(doc.summary || '').replace(/^#[^\n]*\n?/, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+            if (snippet) pills.push(`<span class="sb-inbox-snip-inline">${esc(snippet)}</span>`);
+            const metaHtml = pills.length ? `<div class="sb-inbox-gtd-meta">${pills.join('')}</div>` : '';
+            const isCompact = !metaHtml;
             const rowStyle = l1Meta?.l1Color
-              ? ` style="border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)};"`
+              ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
               : '';
             return `
-              <div class="sb-today-memo-row" draggable="true" data-memo-doc-id="${esc(doc.id)}"${rowStyle} title="클릭하여 카드 속성 편집 · 더블클릭하여 문서 열기 · 우클릭하여 분류">
-                <span class="sb-role-pill-xs is-role-n">메모</span>
-                <div class="sb-today-memo-body">
-                  <div class="sb-today-memo-title">${esc(title)}</div>
-                  ${(badgeHtml || snippet) ? `<div class="sb-today-memo-meta">${badgeHtml}${snippet ? `<span class="sb-today-memo-snip">${esc(snippet)}</span>` : ''}</div>` : ''}
+              <div class="sb-today-sub-row sb-today-memo-item${isCompact ? ' is-compact-row' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-doc-id="${esc(doc.id)}" data-memo-doc-id="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭: 카드 속성 · 더블클릭: 문서 열기 · 우클릭: 분류/지정">
+                <div class="sb-today-sub-headrow">
+                  <span class="sb-role-pill-xs is-role-n">메모</span>
+                  <div class="sb-today-sub-main" data-memo-open-props="1">
+                    <div class="sb-today-sub-top">
+                      ${(!grouped && l1Meta?.l1Color) ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
+                      <span class="sb-today-sub-title">${esc(title)}</span>
+                    </div>
+                    ${metaHtml}
+                  </div>
+                  <button type="button" class="sb-mini-icon-act" data-memo-open-doc="1" title="문서 바로 열기">↗</button>
                 </div>
-                <button type="button" class="sb-mini-icon-act" data-memo-open-doc="1" title="문서 바로 열기">↗</button>
               </div>
             `;
           };
 
           if (todayMemoGroupMode && global.BrainViewEngine?.buildTodayTasksProjectTree) {
-            const tree = global.BrainViewEngine.buildTodayTasksProjectTree(memos, getActiveProjects());
+            const tree = global.BrainViewEngine.buildTodayTasksProjectTree(memos, activeProjs);
             const renderMemoGroupNode = (node) => {
               const isCollapsed = todayMemoGroupCollapsed.has(node.id);
               const lv = Math.min(node.level, 3);
               const l1Color = node.l1Color || '#4f46e5';
               const headStyle = lv === 1
-                ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 10%, var(--bg-surface, transparent));"`
+                ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 11%, var(--bg-surface, transparent));"`
                 : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
               const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
               return `
@@ -3853,7 +3863,7 @@
                 <div class="sb-tg-head">
                   <button type="button" class="sb-tg-fold-btn" data-tm-fold="__UNASSIGNED_MEMO__" title="${unassCollapsed ? '펼치기' : '접기'}">${unassCollapsed ? '+' : '−'}</button>
                   <span class="sb-tg-lv-tag is-unass">일반</span>
-                  <span class="sb-tg-proj-name">프로젝트 미지정 · 자료 메모</span>
+                  <span class="sb-tg-proj-name">프로젝트 미지정</span>
                   <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
                 </div>
                 ${unassCollapsed ? '' : `
@@ -3882,9 +3892,15 @@
               });
             });
           } else {
-            todayMemoListEl.innerHTML = memos.map((doc) => renderOneMemoRow(doc)).join('');
+            const sortedInfo = global.BrainViewEngine?.sortTodayDocsByL1
+              ? global.BrainViewEngine.sortTodayDocsByL1(memos, activeProjs)
+              : { sortedDocs: memos, l1MetaByDocId: new Map() };
+            todayMemoListEl.innerHTML = sortedInfo.sortedDocs
+              .map((doc) => renderOneMemoRow(doc, sortedInfo.l1MetaByDocId.get(doc.id) || null, { grouped: false }))
+              .join('');
           }
-          todayMemoListEl.querySelectorAll('.sb-today-memo-row[data-memo-doc-id]').forEach((row) => {
+
+          todayMemoListEl.querySelectorAll('[data-memo-doc-id]').forEach((row) => {
             const doc = Store.findNodeAndParent(row.dataset.memoDocId)?.node;
             if (!doc) return;
             row.addEventListener('dragstart', (e) => {
@@ -3907,128 +3923,6 @@
             });
             row.addEventListener('click', () => openCardProps(doc));
             row.addEventListener('dblclick', () => hooks.openNode(doc));
-            row.addEventListener('contextmenu', (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              document.querySelectorAll('.sb-today-memo-ctx').forEach((el) => el.remove());
-              const menu = document.createElement('div');
-              menu.className = 'sb-today-memo-ctx';
-              const activeProjs = getActiveProjects().slice(0, 14);
-              const activeRes = (Store.getParaEntities?.('resource', { onlyActive: true }) || []).slice(0, 10);
-              const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-              menu.innerHTML = `
-                <div class="sb-ctx-head">📝 ${esc(cleanTitle.slice(0, 26))}</div>
-                <button type="button" class="sb-ctx-btn" data-mctx="to-task">☑️ 오늘 할일(T)로 전환</button>
-                <button type="button" class="sb-ctx-btn" data-mctx="to-core">⭐ 오늘의 핵심(Top 3) 승격</button>
-                <button type="button" class="sb-ctx-btn" data-mctx="to-resource">📚 자료(나무위키·S)로 승격</button>
-                <button type="button" class="sb-ctx-btn" data-mctx="to-unclassified">📥 미분류함으로 되돌리기</button>
-                ${activeProjs.length > 0 ? `
-                  <div class="sb-ctx-sep"></div>
-                  <div class="sb-ctx-sub">📁 프로젝트에 바로 연결</div>
-                  <div class="sb-ctx-proj-scroll">
-                    ${activeProjs.map((p) => `<button type="button" class="sb-ctx-btn sb-ctx-btn-sm" data-mctx-proj="${esc(p.id)}">${esc(Store.getParaCode(p))} ${esc(p.name)}</button>`).join('')}
-                  </div>
-                ` : ''}
-                ${activeRes.length > 0 ? `
-                  <div class="sb-ctx-sep"></div>
-                  <div class="sb-ctx-sub">📚 나무위키 자료 분류 연결</div>
-                  <div class="sb-ctx-proj-scroll">
-                    ${activeRes.map((r) => `<button type="button" class="sb-ctx-btn sb-ctx-btn-sm" data-mctx-res="${esc(r.id)}">📚 ${esc(r.name)}</button>`).join('')}
-                  </div>
-                ` : ''}
-                <div class="sb-ctx-sep"></div>
-                <button type="button" class="sb-ctx-btn" data-mctx="props">⚙️ 카드 세부 속성 편집</button>
-                <button type="button" class="sb-ctx-btn" data-mctx="open">📄 문서 바로 열기</button>
-                <button type="button" class="sb-ctx-btn is-danger" data-mctx="delete">🗑️ 삭제</button>
-              `;
-              document.body.appendChild(menu);
-              const mw = menu.offsetWidth || 230;
-              const mh = menu.offsetHeight || 300;
-              const left = Math.min(window.innerWidth - mw - 10, Math.max(8, e.clientX));
-              const top = Math.min(window.innerHeight - mh - 10, Math.max(8, e.clientY));
-              menu.style.left = `${left}px`;
-              menu.style.top = `${top}px`;
-
-              const closeMenu = () => {
-                menu.remove();
-                document.removeEventListener('click', onDocClick);
-                document.removeEventListener('keydown', onEsc);
-              };
-              const onDocClick = (ev) => { if (!menu.contains(ev.target)) closeMenu(); };
-              const onEsc = (ev) => { if (ev.key === 'Escape') closeMenu(); };
-              setTimeout(() => {
-                document.addEventListener('click', onDocClick);
-                document.addEventListener('keydown', onEsc);
-              }, 0);
-
-              menu.addEventListener('click', (ev) => {
-                const btn = ev.target.closest('button');
-                if (!btn) return;
-                const act = btn.dataset.mctx;
-                const pid = btn.dataset.mctxProj;
-                const rid = btn.dataset.mctxRes;
-                const todayYmd = hooks.getTodayYMD();
-                if (pid) {
-                  const pEnt = Store.getParaEntityById(pid);
-                  doc.isQuickMemo = false;
-                  Store.addRelation({ sourceId: doc.id, targetId: pid, type: 'project', label: pEnt?.name || '프로젝트 연결' });
-                  Store.touchNode(doc);
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`📁 "${cleanTitle}" → [${pEnt?.name || '프로젝트'}]에 연결됨`);
-                } else if (rid) {
-                  const rEnt = Store.getParaEntityById(rid);
-                  doc.isQuickMemo = false;
-                  Store.addRelation({ sourceId: doc.id, targetId: rid, type: 'resource', label: '위키 분류' });
-                  Store.touchNode(doc);
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`📚 "${cleanTitle}" → 나무위키 [${rEnt?.name || '자료'}]에 연결됨`);
-                } else if (act === 'to-task') {
-                  doc.isQuickMemo = false;
-                  Store.setCardRole(doc, 'T');
-                  Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`☑️ "${cleanTitle}" → 오늘 할일(T)로 전환됨`);
-                } else if (act === 'to-core') {
-                  doc.isQuickMemo = false;
-                  Store.setCardRole(doc, 'T');
-                  Store.updateCardSchedule(doc, { startDate: todayYmd, endDate: todayYmd });
-                  if (getTodayCoreCards().length < 3) Store.setCardTodayCore(doc, true);
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`⭐ "${cleanTitle}" → 오늘의 핵심으로 승격됨`);
-                } else if (act === 'to-resource') {
-                  doc.isQuickMemo = false;
-                  Store.setCardRole(doc, 'S');
-                  Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`📚 "${cleanTitle}" → 정제된 자료(나무위키·S)로 승격됨`);
-                } else if (act === 'to-unclassified') {
-                  doc.isQuickMemo = true;
-                  Store.setCardRole(doc, 'N');
-                  Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
-                  hooks.saveAndRender();
-                  renderAll();
-                  hooks.showToast(`📥 "${cleanTitle}" → 미분류함으로 이동됨`);
-                } else if (act === 'props') {
-                  openCardProps(doc);
-                } else if (act === 'open') {
-                  hooks.openNode(doc);
-                } else if (act === 'delete') {
-                  if (confirm(`"${cleanTitle}" 메모를 삭제할까요?`)) {
-                    Store.saveStateForUndo();
-                    Store.deleteNodeById(doc.id);
-                    hooks.saveAndRender();
-                    renderAll();
-                    hooks.showToast(`🗑️ "${cleanTitle}" 삭제됨`);
-                  }
-                }
-                closeMenu();
-              });
-            });
           });
         }
       }
@@ -4141,6 +4035,29 @@
       const showPicker = mode !== 'project' || pickerItems.length > 1;
       const isPickerOpen = Boolean(container._ganttPickerOpen);
 
+      const todayStr = hooks.getTodayYMD();
+      const parseYmd = (s) => {
+        if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+        const [y, m, d] = s.split('-').map(Number);
+        return Date.UTC(y, m - 1, d);
+      };
+      const fmtUtcYmd = (ms) => {
+        const dt = new Date(ms);
+        return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+      };
+      const todayMs = parseYmd(todayStr) || Date.now();
+      const DAY_MS = 86400000;
+      const defaultStartYmd = fmtUtcYmd(todayMs - 7 * DAY_MS);
+      const defaultEndYmd = fmtUtcYmd(todayMs + 21 * DAY_MS);
+      let activeStartYmd = ganttColCfg.startDate || defaultStartYmd;
+      let activeEndYmd = ganttColCfg.endDate || defaultEndYmd;
+      if (parseYmd(activeEndYmd) < parseYmd(activeStartYmd)) {
+        activeEndYmd = fmtUtcYmd(parseYmd(activeStartYmd) + 28 * DAY_MS);
+      }
+      const minCutoffMs = parseYmd(activeStartYmd);
+      const maxCutoffMs = parseYmd(activeEndYmd);
+      const dayPxCfg = Math.max(12, Math.min(90, Number(ganttColCfg.dayPx || 32)));
+
       const toolbarHtml = `
         <div class="sb-card-head sb-gantt-unified-head" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
           <div class="sb-card-title-wrap">
@@ -4197,21 +4114,17 @@
               <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
               <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
             </select>
-            <select class="sb-select-sm" data-gantt-past-sel title="과거 일정 표시 기간 선택">
-              <option value="0"${(ganttColCfg.pastDays || 0) === 0 ? ' selected' : ''}>과거 숨김</option>
-              <option value="3"${ganttColCfg.pastDays === 3 ? ' selected' : ''}>과거 3일</option>
-              <option value="7"${ganttColCfg.pastDays === 7 ? ' selected' : ''}>과거 1주</option>
-              <option value="28"${ganttColCfg.pastDays === 28 ? ' selected' : ''}>과거 4주</option>
-              <option value="90"${ganttColCfg.pastDays === 90 ? ' selected' : ''}>과거 3달</option>
-            </select>
-            <select class="sb-select-sm" data-gantt-range-sel title="오늘 이후 표시할 미래 기간 범위 선택">
-              <option value="3"${ganttRangeMonths === 3 ? ' selected' : ''}>미래 3일</option>
-              <option value="7"${ganttRangeMonths === 7 ? ' selected' : ''}>미래 1주</option>
-              <option value="14"${ganttRangeMonths === 14 ? ' selected' : ''}>미래 2주</option>
-              <option value="28"${(ganttRangeMonths === 28 || ganttRangeMonths === 1) ? ' selected' : ''}>미래 4주</option>
-              <option value="90"${ganttRangeMonths === 90 ? ' selected' : ''}>미래 3달</option>
-            </select>
+            <div class="sb-gantt-date-range" title="간트차트 표시 기간 지정 (기본: 1주 전 ~ 3주 후)">
+              <input type="date" class="sb-select-sm sb-gantt-date-inp" data-gantt-start-inp value="${esc(activeStartYmd)}">
+              <span class="sb-gantt-date-tilde">~</span>
+              <input type="date" class="sb-select-sm sb-gantt-date-inp" data-gantt-end-inp value="${esc(activeEndYmd)}">
+              <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-date-reset title="기본 기간(1주 전 ~ 3주 후)으로 초기화">기본</button>
+            </div>
             <button type="button" class="sb-select-sm sb-gantt-act-btn${ganttColCfg.hideNa ? ' is-active' : ''}" data-gantt-toggle-na title="당장 다음 행동 컬럼 숨기기/표시">${ganttColCfg.hideNa ? '👁 다음행동 보기' : '🙈 다음행동 숨김'}</button>
+            <label class="sb-gantt-zoom-ctrl" title="하루(1칸)의 가로 넓이 조절">
+              <span>칸 넓이</span>
+              <input type="range" data-gantt-dayw-range min="12" max="90" step="2" value="${dayPxCfg}">
+            </label>
             <label class="sb-gantt-zoom-ctrl" title="간트 각 칸과 막대의 높이 조절">
               <span>칸 높이</span>
               <input type="range" data-gantt-rowh-range min="38" max="120" step="4" value="${ganttColCfg.rowH || 56}">
@@ -4226,16 +4139,6 @@
         return;
       }
 
-      const todayStr = hooks.getTodayYMD();
-      const parseYmd = (s) => {
-        if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-        const [y, m, d] = s.split('-').map(Number);
-        return Date.UTC(y, m - 1, d);
-      };
-      const todayMs = parseYmd(todayStr) || Date.now();
-      const DAY_MS = 86400000;
-      const pastDays = [0, 3, 7, 28, 90].includes(Number(ganttColCfg.pastDays)) ? Number(ganttColCfg.pastDays) : 0;
-      const minCutoffMs = todayMs - pastDays * DAY_MS;
       const maxLevel = ganttWidgetMaxLevel;
 
       const rows = [];
@@ -4439,10 +4342,8 @@
         r.isL2End = hasLv3 && lv >= 2 && (!nextRow || nextLv <= 2);
       });
 
-      // 현재 화면 단위 맞춤 기간 범위 (과거 pastDays + 미래 futureDays)
-      const validRanges = [3, 7, 14, 28, 90];
-      const futureDays = validRanges.includes(ganttRangeMonths) ? ganttRangeMonths : 28;
-      const totalDays = pastDays + futureDays;
+      // 지정 기간(기본: 1주 전 ~ 3주 후) 및 사용자 지정 1칸(1일) 넓이 적용
+      const totalDays = Math.max(1, Math.round((maxCutoffMs - minCutoffMs) / DAY_MS) + 1);
       const minMs = minCutoffMs;
 
       const hideNa = Boolean(ganttColCfg.hideNa);
@@ -4451,8 +4352,7 @@
       const rowH = Math.max(38, Math.min(120, Number(ganttColCfg.rowH || 56)));
       const bodyH = Math.max(240, Math.min(1600, Number(ganttColCfg.bodyH || 640)));
       const availTimelineW = Math.max(460, (container.clientWidth || 960) - nameW - naW - (hideNa ? 18 : 28));
-      const minDayPx = totalDays >= 90 ? 4.5 : (totalDays >= 28 ? 14 : (totalDays >= 14 ? 28 : 48));
-      const dayPx = Math.max(minDayPx, availTimelineW / Math.max(1, totalDays));
+      const dayPx = dayPxCfg;
       const timelinePx = Math.max(availTimelineW, Math.round(totalDays * dayPx));
       const toPx = (ms) => Math.max(0, Math.min(timelinePx, ((ms - minMs) / DAY_MS) * dayPx));
       const todayPx = toPx(todayMs);
@@ -4460,13 +4360,13 @@
       const fmtShortDate = (ms) => {
         const d = new Date(ms);
         const wds = ['일', '월', '화', '수', '목', '금', '토'];
-        return totalDays <= 14
+        return dayPx >= 36
           ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${wds[d.getUTCDay()]})`
           : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
       };
-      const tickStepDays = totalDays <= 7 ? 1 : (totalDays <= 14 ? 2 : (totalDays <= 35 ? 4 : 10));
+      const tickStepDays = dayPx >= 36 ? 1 : (dayPx >= 22 ? 2 : (dayPx >= 14 ? 4 : 7));
       const ticks = [];
-      for (let d = 0; d <= totalDays; d += tickStepDays) {
+      for (let d = 0; d < totalDays; d += tickStepDays) {
         ticks.push({ left: d * dayPx, lbl: fmtShortDate(minMs + d * DAY_MS) });
       }
 
@@ -4515,6 +4415,8 @@
       const rowStyleVars = (r) =>
         `--gantt-l1-color:${esc(r.l1Color || '#4f46e5')}; --gantt-l2-color:${esc(r.l2Color || r.l1Color || '#64748b')};`;
 
+      const l1GapHtml = (r, idx) => (r.isL1End && idx < rows.length - 1) ? `<div class="sb-gantt-l1-gap"></div>` : '';
+
       container.innerHTML = `
         ${toolbarHtml}
         <div class="sb-gantt-split sb-gantt-clean sb-gantt-pinned-layout${hideNa ? ' is-na-hidden' : ''}${opts.inWindow ? ' is-in-window' : ''}" style="--gantt-row-h:${rowH}px; ${splitHeightStyle}">
@@ -4550,7 +4452,7 @@
                       <span class="sb-gantt-lv-pill is-lv-${Math.min(4, r.level)}">${r.kind === 'milestone' ? '◆' : `L${r.level}`}</span>
                       <span class="sb-gantt-name-txt" title="${esc(r.title)}">${r.code ? `<b>${esc(r.code)}</b> ` : ''}${esc(r.title)}</span>
                       ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
-                    </div>
+                    </div>${l1GapHtml(r, idx)}
                   `;
                 }).join('')}
               </div>
@@ -4567,7 +4469,7 @@
                     return `
                       <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
                         ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
-                      </div>
+                      </div>${l1GapHtml(r, idx)}
                     `;
                   }).join('')}
                 </div>
@@ -4615,7 +4517,7 @@
                       <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
                         <div class="sb-gantt-today-line" style="left:${todayPx.toFixed(1)}px;" title="오늘 (${todayStr})"></div>
                         ${barHtml}
-                      </div>
+                      </div>${l1GapHtml(r, idx)}
                     `;
                   }).join('')}
                 </div>
@@ -4717,25 +4619,42 @@
         });
       });
 
-      // Bind Level / Past / Range / Hide-NA / Zoom / New Window controls
+      // Bind Level / Custom Date Range / Hide-NA / Day Width / Row Height / New Window controls
       container.querySelector('[data-gantt-level-sel]')?.addEventListener('change', (e) => {
         ganttWidgetMaxLevel = Number(e.target.value || 99);
         try { localStorage.setItem(GANTT_MAX_LV_KEY, String(ganttWidgetMaxLevel)); } catch (_) {}
         rerenderSelf();
       });
-      container.querySelector('[data-gantt-past-sel]')?.addEventListener('change', (e) => {
-        const val = Number(e.target.value || 0);
-        ganttColCfg.pastDays = [0, 3, 7, 28, 90].includes(val) ? val : 0;
-        saveGanttColCfg();
-        rerenderSelf();
+      container.querySelector('[data-gantt-start-inp]')?.addEventListener('change', (e) => {
+        const val = String(e.target.value || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          ganttColCfg.startDate = val;
+          saveGanttColCfg();
+          rerenderSelf();
+        }
       });
-      container.querySelector('[data-gantt-range-sel]')?.addEventListener('change', (e) => {
-        ganttRangeMonths = Number(e.target.value || 28);
-        try { localStorage.setItem(GANTT_RANGE_KEY, String(ganttRangeMonths)); } catch (_) {}
+      container.querySelector('[data-gantt-end-inp]')?.addEventListener('change', (e) => {
+        const val = String(e.target.value || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          ganttColCfg.endDate = val;
+          saveGanttColCfg();
+          rerenderSelf();
+        }
+      });
+      container.querySelector('[data-gantt-date-reset]')?.addEventListener('click', () => {
+        ganttColCfg.startDate = '';
+        ganttColCfg.endDate = '';
+        saveGanttColCfg();
         rerenderSelf();
       });
       container.querySelector('[data-gantt-toggle-na]')?.addEventListener('click', () => {
         ganttColCfg.hideNa = !ganttColCfg.hideNa;
+        saveGanttColCfg();
+        rerenderSelf();
+      });
+      container.querySelector('[data-gantt-dayw-range]')?.addEventListener('input', (e) => {
+        const nextDayPx = Math.max(12, Math.min(90, Number(e.target.value) || 32));
+        ganttColCfg.dayPx = nextDayPx;
         saveGanttColCfg();
         rerenderSelf();
       });
@@ -6383,10 +6302,11 @@
           <div class="sb-composer-grid sb-composer-grid-4">
             <input type="text" id="sb-inbox-title" class="sb-field-input" placeholder="메모 / 할일 / 마일스톤 제목 (선택)">
             <select id="sb-inbox-role-select" class="sb-field-select" title="카드 유형">
-              <option value="T">T 할일 (Todo)</option>
-              <option value="S" selected>S 자료 (Source)</option>
-              <option value="N">N 메모 (Memo)</option>
-              <option value="M">◆ M 마일스톤</option>
+              <option value="T">T 할일</option>
+              <option value="S">S 소스</option>
+              <option value="R">R 자료</option>
+              <option value="M">M 마일</option>
+              <option value="N" selected>N 메모</option>
             </select>
             <select id="sb-inbox-para-select" class="sb-field-select">${paraOptionsHtml}</select>
             <div class="sb-qm-period-row">
@@ -8191,9 +8111,9 @@
       if (relEl && relEl.dataset.openRelDoc) {
         return { id: relEl.dataset.openRelDoc, el: relEl };
       }
-      const el = target?.closest?.('[data-doc-id], [data-inbox-id], [data-card-id], [data-td-id], [data-top3-id], [data-tdoc], [data-core-doc]');
+      const el = target?.closest?.('[data-doc-id], [data-memo-doc-id], [data-inbox-id], [data-card-id], [data-td-id], [data-top3-id], [data-tdoc], [data-core-doc]');
       if (!el) return { id: '', el: null };
-      const id = el.dataset.docId || el.dataset.inboxId || el.dataset.cardId || el.dataset.tdId || el.dataset.top3Id || el.dataset.tdoc || el.dataset.coreDoc || '';
+      const id = el.dataset.docId || el.dataset.memoDocId || el.dataset.inboxId || el.dataset.cardId || el.dataset.tdId || el.dataset.top3Id || el.dataset.tdoc || el.dataset.coreDoc || '';
       return { id, el };
     }
 
@@ -8316,7 +8236,8 @@
         { k: 'T', lbl: '할일' },
         { k: 'S', lbl: '소스' },
         { k: 'R', lbl: '자료' },
-        { k: 'M', lbl: '마일' }
+        { k: 'M', lbl: '마일' },
+        { k: 'N', lbl: '메모' }
       ];
 
       const tagSwatches = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#64748b'];

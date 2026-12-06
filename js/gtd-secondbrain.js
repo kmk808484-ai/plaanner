@@ -1347,9 +1347,10 @@
             <div class="sb-cpm-role-pills">
               ${[
                 { code: 'T', lbl: '할일' },
-                { code: 'N', lbl: '메모' },
-                { code: 'S', lbl: '자료' },
-                { code: 'M', lbl: '마일스톤' }
+                { code: 'S', lbl: '소스' },
+                { code: 'R', lbl: '자료' },
+                { code: 'M', lbl: '마일' },
+                { code: 'N', lbl: '메모' }
               ].map((r) => `
                 <button type="button" class="sb-cpm-role-pill ${role === r.code ? 'active' : ''}" data-cpm-role="${r.code}">${r.lbl}</button>
               `).join('')}

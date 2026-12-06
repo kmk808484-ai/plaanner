@@ -27121,22 +27121,49 @@ body.is-mobile-view .aim-pill-btn {
   overflow-y: auto !important;
 }
 
-/* --- 3. Gantt: Seamless L1 + Nested L2 Borders, Proportional Bars & Text Visibility, Floating Window --- */
+/* --- 3. Gantt: Custom Date Range, Continuous L1 + Solid Non-Overlapping L2 Borders, Proportional Bars & Floating Window --- */
+.sb-gantt-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sb-gantt-date-inp {
+  height: 28px;
+  padding: 0 6px !important;
+  font-size: 0.72rem !important;
+  width: 118px;
+}
+.sb-gantt-date-tilde {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 700;
+}
 .sb-gantt-os-window-host .sb-gantt-split.is-in-window {
   flex: 1 1 auto !important;
   height: auto !important;
   min-height: 0 !important;
 }
 .sb-gantt-scroll-body .sb-gantt-resizer {
-  width: 2px !important;
-  flex: 0 0 2px !important;
+  width: 1px !important;
+  flex: 0 0 1px !important;
   background: rgba(148, 163, 184, 0.22);
 }
 .sb-gantt-sticky-top .sb-gantt-resizer {
-  width: 2px !important;
-  flex: 0 0 2px !important;
+  width: 1px !important;
+  flex: 0 0 1px !important;
 }
-/* Seamless L1 outer borders (no margin gap breaking border continuity) */
+/* Synchronized gap between L1 groups across all panes */
+.sb-gantt-l1-gap {
+  height: 6px;
+  min-height: 6px;
+  background: var(--bg-canvas, #f1f5f9);
+  pointer-events: none;
+}
+[data-theme="dark"] .sb-gantt-l1-gap {
+  background: rgba(2, 6, 23, 0.45);
+}
+
+/* Continuous L1 outer solid borders */
 .sb-gantt-clean .sb-gantt-cell-row.is-l1-group-start {
   border-top: 2px solid var(--gantt-l1-color, #475569) !important;
 }
@@ -27147,15 +27174,55 @@ body.is-mobile-view .aim-pill-btn {
 .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row {
   border-left: 3.5px solid var(--gantt-l1-color, #475569) !important;
 }
-/* Nested L2 borders inside L1 when Lv.3+ is expanded */
+
+/* Solid nested L2 borders inside L1 — cleanly inset so L2 NEVER overlaps L1 */
 .sb-gantt-clean .sb-gantt-cell-row.is-l2-group-start {
-  border-top: 1.5px dashed var(--gantt-l2-color, #64748b) !important;
+  box-shadow: inset 0 2px 0 var(--gantt-l2-color, #64748b);
 }
-.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-end:not(.is-l1-group-end) {
-  border-bottom: 1.5px dashed var(--gantt-l2-color, #64748b) !important;
+.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-end {
+  box-shadow: inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+}
+.sb-gantt-clean .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
+  box-shadow: inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
 }
 .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-in-l2-group {
-  box-shadow: inset 3px 0 0 var(--gantt-l2-color, #64748b);
+  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b);
+}
+.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start {
+  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b);
+}
+.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-end {
+  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+}
+.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
+  box-shadow: inset 4px 0 0 var(--bg-surface, #ffffff), inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+}
+[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-in-l2-group {
+  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b);
+}
+[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start {
+  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b);
+}
+[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-end {
+  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+}
+[data-theme="dark"] .sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row.is-l2-group-start.is-l2-group-end {
+  box-shadow: inset 4px 0 0 #0f172a, inset 6.5px 0 0 var(--gantt-l2-color, #64748b), inset 0 2px 0 var(--gantt-l2-color, #64748b), inset 0 -2px 0 var(--gantt-l2-color, #64748b);
+}
+
+/* 5-item Role Bar in Unified Right-Click Context Menu */
+.sb-ctx-role-bar {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 3px !important;
+}
+.sb-ctx-role-btn.is-role-N.is-active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #d97706;
+  color: #b45309;
+}
+[data-theme="dark"] .sb-ctx-role-btn.is-role-N.is-active {
+  color: #fcd34d;
 }
 
 /* Proportional Gantt bars & high-contrast readable text */

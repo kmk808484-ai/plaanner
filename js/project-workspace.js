@@ -40,16 +40,19 @@
   }
 
   function getRoleMeta(role) {
-    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (Todo) — 클릭하여 유형 변경 (T → N → S → M)' };
-    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (Memo) — 클릭하여 유형 변경 (N → S → M → T)' };
-    if (role === 'M') return { code: 'M', label: '마일스톤', cls: 'is-role-m', title: '마일스톤 (Milestone) — 클릭하여 유형 변경 (M → T → N → S)' };
-    return { code: 'S', label: '자료', cls: 'is-role-s', title: '자료 (Source) — 클릭하여 유형 변경 (S → M → T → N)' };
+    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (T) — 클릭하여 유형 변경 (할일 → 소스 → 자료 → 마일 → 메모)' };
+    if (role === 'S') return { code: 'S', label: '소스', cls: 'is-role-s', title: '소스 (S) — 클릭하여 유형 변경 (소스 → 자료 → 마일 → 메모 → 할일)' };
+    if (role === 'R') return { code: 'R', label: '자료', cls: 'is-role-r', title: '자료 (R) — 클릭하여 유형 변경 (자료 → 마일 → 메모 → 할일 → 소스)' };
+    if (role === 'M') return { code: 'M', label: '마일', cls: 'is-role-m', title: '마일 (M) — 클릭하여 유형 변경 (마일 → 메모 → 할일 → 소스 → 자료)' };
+    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (N) — 클릭하여 유형 변경 (메모 → 할일 → 소스 → 자료 → 마일)' };
+    return { code: 'S', label: '소스', cls: 'is-role-s', title: '소스 (S)' };
   }
 
   function nextRoleCode(role) {
-    if (role === 'T') return 'N';
-    if (role === 'N') return 'S';
-    if (role === 'S') return 'M';
+    if (role === 'T') return 'S';
+    if (role === 'S') return 'R';
+    if (role === 'R') return 'M';
+    if (role === 'M') return 'N';
     return 'T';
   }
 
@@ -1458,9 +1461,10 @@
               <input type="text" class="sb-field-input sb-sub-title-inp" placeholder="하위 할일 제목" required>
               <select class="sb-field-select sb-sub-role-sel">
                 <option value="T">할일</option>
-                <option value="S">자료</option>
+                <option value="S">소스</option>
+                <option value="R">자료</option>
+                <option value="M">마일</option>
                 <option value="N">메모</option>
-                <option value="M">마일스톤</option>
               </select>
               <label class="sb-check-inline"><input type="checkbox" class="sb-sub-core-chk"><span>핵심</span></label>
               <label class="sb-check-inline"><input type="checkbox" class="sb-sub-urgent-chk"><span>긴급</span></label>
@@ -1570,9 +1574,10 @@
             <input type="text" id="sb-pd-new-title" class="sb-field-input" placeholder="제목 (@로 다른 항목 추가 지정 가능)" required>
             <select id="sb-pd-new-role" class="sb-field-select" title="항목 역할">
               <option value="T">할일</option>
+              <option value="S">소스</option>
+              <option value="R">자료</option>
+              <option value="M">마일</option>
               <option value="N">메모</option>
-              <option value="S">자료</option>
-              <option value="M">마일스톤</option>
             </select>
             <select id="sb-pd-new-kind" class="sb-field-select" title="할일 종류 (선택한 기본 MD 템플릿 자동 적용)">
               ${taskTypesList.map((t) => `<option value="${esc(t.id)}">${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
@@ -1597,9 +1602,10 @@
             ${[
               { k: 'all', lbl: '전체' },
               { k: 'T', lbl: '할일' },
+              { k: 'S', lbl: '소스' },
+              { k: 'R', lbl: '자료' },
+              { k: 'M', lbl: '마일' },
               { k: 'N', lbl: '메모' },
-              { k: 'S', lbl: '자료' },
-              { k: 'M', lbl: '마일스톤' },
               { k: 'open', lbl: '미완료' },
               { k: 'done', lbl: '완료' }
             ].map((f) => `<button type="button" class="sb-filter-chip${cardRoleFilter === f.k ? ' active' : ''}" data-role-filter="${f.k}">${f.lbl}</button>`).join('')}
@@ -1655,9 +1661,10 @@
             if (cardSortMode === 'type') {
               const buckets = [
                 { k: 'T', cls: 'is-active', lbl: '할일', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'T') },
-                { k: 'N', cls: 'is-pending', lbl: '메모', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'N') },
-                { k: 'M', cls: 'is-important', lbl: '마일스톤', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'M') },
-                { k: 'S', cls: 'is-pending', lbl: '자료', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'S') }
+                { k: 'S', cls: 'is-pending', lbl: '소스', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'S') },
+                { k: 'R', cls: 'is-done', lbl: '자료', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'R') },
+                { k: 'M', cls: 'is-important', lbl: '마일', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'M') },
+                { k: 'N', cls: 'is-pending', lbl: '메모', items: visibleRoots.filter((d) => Store.getCardRole(d) === 'N') }
               ].filter((b) => b.items.length > 0);
               if (buckets.length <= 1) return renderGroupWithArrows(visibleRoots);
               return buckets.map((b) => `<div class="sb-proj-grp-divider ${b.cls}"><span class="sb-grp-dot"></span><span>${b.lbl}</span><span class="sb-grp-cnt">${b.items.length}</span></div>` + renderGroupWithArrows(b.items)).join('');
