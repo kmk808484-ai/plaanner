@@ -28447,9 +28447,35 @@ body.is-mobile-view .aim-pill-btn {
   margin-right: 6px;
   flex-shrink: 0;
 }
+.sb-gantt-slim .sb-gantt-sticky-top {
+  flex: 0 0 40px;
+  height: 40px;
+  box-sizing: border-box;
+}
+.sb-gantt-slim .sb-gantt-head-cell,
+.sb-gantt-slim .sb-gantt-head-timeline-vp .sb-gantt-ticks-head {
+  height: 40px;
+}
+.sb-gantt-slim .sb-gantt-cell-row {
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  border-top: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  margin: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
 .sb-gantt-slim .sb-gantt-cell-row.is-project {
   background: #f8fafc !important;
   font-weight: 750;
+}
+.sb-gantt-slim .sb-gantt-cell-row .sb-gantt-name-txt,
+.sb-gantt-slim .sb-gantt-cell-row .sb-gantt-na-txt {
+  display: block !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  line-height: 1.25 !important;
 }
 .sb-gantt-slim .sb-gantt-today-line {
   width: 2px !important;
@@ -28466,6 +28492,7 @@ body.is-mobile-view .aim-pill-btn {
   align-items: center;
   justify-content: center;
   line-height: 1.15;
+  box-sizing: border-box;
 }
 .sb-gantt-day-wd {
   font-size: 0.66rem;

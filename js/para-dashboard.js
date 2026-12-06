@@ -4921,9 +4921,17 @@
         openGanttWindow(opts);
       });
 
-      // Sync horizontal scroll between pinned date header and timeline body
+      // Sync horizontal scroll & vertical scrollbar gutter between pinned date header and timeline body
       const timelineBodyPane = container.querySelector('.sb-gantt-pane-timeline');
       const timelineHeadVp = container.querySelector('.sb-gantt-head-timeline-vp');
+      const stickyTopEl = container.querySelector('.sb-gantt-sticky-top');
+      const scrollBodyEl = container.querySelector('.sb-gantt-scroll-body');
+      const syncGanttHeaderGutter = () => {
+        if (!stickyTopEl || !scrollBodyEl) return;
+        const sbw = Math.max(0, scrollBodyEl.offsetWidth - scrollBodyEl.clientWidth);
+        stickyTopEl.style.paddingRight = `${sbw}px`;
+      };
+      requestAnimationFrame(syncGanttHeaderGutter);
       if (timelineBodyPane && timelineHeadVp) {
         timelineBodyPane.addEventListener('scroll', () => {
           timelineHeadVp.scrollLeft = timelineBodyPane.scrollLeft;
