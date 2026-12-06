@@ -11,6 +11,7 @@
   const CFG_KEY = 'brainOS_naver_route_cfg_v1';
   const GEOCACHE_KEY = 'brainOS_naver_geocache_v1';
   const MANUAL_STOPS_KEY = 'brainOS_naver_manual_stops_v1';
+  const ROUTE_ORDER_KEY = 'brainOS_naver_route_order_v1';
 
   const WORKER_SOURCE_SNIPPET = `const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -111,6 +112,23 @@ export default {
     return [];
   }
 
+  function loadRouteOrder() {
+    try {
+      const raw = localStorage.getItem(ROUTE_ORDER_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.ymd === getTodayYmd() && Array.isArray(parsed.ids)) {
+        return parsed.ids;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveRouteOrder(ids) {
+    try {
+      localStorage.setItem(ROUTE_ORDER_KEY, JSON.stringify({ ymd: getTodayYmd(), ids: Array.isArray(ids) ? ids : [] }));
+    } catch (_) {}
+  }
+
   function saveManualStops(stops) {
     try {
       localStorage.setItem(MANUAL_STOPS_KEY, JSON.stringify({ ymd: getTodayYmd(), stops: stops || [] }));
@@ -183,7 +201,7 @@ export default {
         return s <= todayYmd && (e >= todayYmd || s === todayYmd);
       });
       [...coreDocs, ...todayDocs, ...datedTodayDocs].forEach((doc) => {
-        if (!doc || doc.completed || seenDocIds.has(doc.id)) return;
+        if (!doc || doc.completed || doc.routeHiddenDate === todayYmd || seenDocIds.has(doc.id)) return;
         seenDocIds.add(doc.id);
         const loc = extractLocationFromDoc(doc);
         if (!loc) return;
@@ -216,7 +234,12 @@ export default {
       });
     });
 
+    const savedOrder = loadRouteOrder();
+    const orderMap = new Map(savedOrder.map((id, i) => [id, i]));
     scheduleStops.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+      if (ia !== ib) return ia - ib;
       const ta = a.time || '99:99';
       const tb = b.time || '99:99';
       return ta.localeCompare(tb);
@@ -554,11 +577,54 @@ export default {
       const title = String(container.querySelector('[data-rstop-title]')?.value || '').trim();
       const address = String(container.querySelector('[data-rstop-addr]')?.value || '').trim();
       if (!address) return;
+      const Store = global.BrainStore;
+      const todayYmd = getTodayYmd();
+      const cleanTitle = title || address;
+      // 3방향 연동: 오늘 일정 루트에서 추가 → 오늘 할일 + 구글 캘린더 + 일정 루트에 동시 등록
+      if (Store && Store.state?.fileSystem) {
+        const folder = opts.getOrCreateDailyMemoFolder?.() || Store.state.fileSystem;
+        if (!Array.isArray(folder.children)) folder.children = [];
+        const fileName = opts.getUniqueNameInFolder
+          ? opts.getUniqueNameInFolder(folder, cleanTitle, '.md')
+          : `${cleanTitle.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+        const newDoc = Store.touchNode({
+          id: Store.genId(),
+          type: 'doc',
+          name: fileName,
+          icon: '📅',
+          tag: `#일정 #${todayYmd}`,
+          customTags: ['일정'],
+          cardRole: 'T',
+          cardKind: 'task',
+          isSchedule: true,
+          travelMins: 30,
+          bufferMins: 10,
+          isTodayCore: false,
+          coreTime: time,
+          startDate: todayYmd,
+          endDate: todayYmd,
+          startTime: time,
+          endTime: '',
+          location: address,
+          completed: false,
+          summary: `# ${cleanTitle}\n\n- 장소: ${address}\n`,
+          link: '',
+          dailyDate: todayYmd
+        });
+        folder.children.unshift(newDoc);
+        Store.persistFS?.();
+        opts.syncDocAfterSave?.(newDoc);
+        container._routeShowAddStop = false;
+        opts.showToast?.(`🗺️ "${cleanTitle}" 일정이 루트 · 오늘 할일 · 캘린더에 동시 추가되었습니다.`);
+        if (typeof opts.saveAndRender === 'function') opts.saveAndRender();
+        else rerender();
+        return;
+      }
       const list = loadManualStops();
-      list.push({ id: `mstop_${Date.now()}`, time, title: title || address, address });
+      list.push({ id: `mstop_${Date.now()}`, time, title: cleanTitle, address });
       saveManualStops(list);
       container._routeShowAddStop = false;
-      opts.showToast?.(`📍 "${title || address}" 경유지가 추가되었습니다.`);
+      opts.showToast?.(`📍 "${cleanTitle}" 경유지가 추가되었습니다.`);
       rerender();
     });
 
@@ -610,7 +676,8 @@ export default {
           ? `<span class="sb-route-geo-err" title="네이버 Geocoding은 도로명/지번 주소 전용입니다. 상호명은 도로명 주소를 넣거나 Worker에 카카오/네이버 검색 키를 등록하세요.">⚠️ 좌표미인식</span> <a class="sb-route-nav-link" href="https://map.naver.com/p/search/${encodeURIComponent(st.address || st.title)}" target="_blank" rel="noopener noreferrer" title="네이버 지도에서 도로명 주소 확인">🔍 주소찾기</a>`
           : '';
         return `
-          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ''}" data-stop-idx="${idx}">
+          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.isOrigin ? '' : ' draggable="true" title="드래그하여 방문 순서 변경"'}>
+            ${st.isOrigin ? '' : '<span class="sb-route-drag-handle" title="드래그하여 순서 변경">⋮⋮</span>'}
             <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}">${esc(badge)}</span>
             <div class="sb-route-stop-info">
               <div class="sb-route-stop-top">
@@ -621,7 +688,7 @@ export default {
               <div class="sb-route-addr">${esc(st.geo?.roadAddress || st.address)}</div>
               ${navBtns}
             </div>
-            ${st.isManual ? `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" title="경유지 삭제">✕</button>` : ''}
+            ${st.isOrigin ? '' : `<button type="button" class="sb-mini-icon-act is-del" data-rstop-del="${esc(st.id)}" data-rstop-doc="${esc(st.docId || '')}" data-rstop-manual="${st.isManual ? '1' : '0'}" title="오늘 일정 루트에서 삭제">✕</button>`}
           </div>
         `;
       }).join('');
@@ -629,9 +696,88 @@ export default {
       stopsEl.querySelectorAll('[data-rstop-del]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const next = loadManualStops().filter((x) => x.id !== btn.dataset.rstopDel);
-          saveManualStops(next);
+          const delId = btn.dataset.rstopDel;
+          const docId = btn.dataset.rstopDoc;
+          const isManual = btn.dataset.rstopManual === '1';
+          if (isManual) {
+            saveManualStops(loadManualStops().filter((x) => x.id !== delId));
+          } else if (docId && global.BrainStore) {
+            const doc = global.BrainStore.findNodeById?.(docId);
+            if (doc) {
+              doc.location = '';
+              doc.routeHiddenDate = getTodayYmd();
+              global.BrainStore.touchNode?.(doc);
+              global.BrainStore.persistFS?.();
+            }
+          }
+          saveRouteOrder(loadRouteOrder().filter((id) => id !== delId));
+          opts.showToast?.('🗑️ 오늘 일정 루트에서 삭제되었습니다.');
           rerender();
+        });
+      });
+
+      // 드래그 앤 드랍으로 경유지 방문 순서 변경 → 지도 마커/도로 경로 즉시 재계산
+      let dragStopId = null;
+      const nonOriginIds = resolvedStops.filter((s) => !s.isOrigin).map((s) => s.id);
+      stopsEl.querySelectorAll('.sb-route-stop-row.is-draggable-stop').forEach((row) => {
+        row.addEventListener('dragstart', (e) => {
+          e.stopPropagation();
+          dragStopId = row.dataset.stopId || '';
+          const outerW = container.closest('.sb-dash-widget');
+          if (outerW) outerW.setAttribute('draggable', 'false');
+          row.classList.add('is-dragging-stop');
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', dragStopId); } catch (_) {}
+        });
+        row.addEventListener('dragover', (e) => {
+          if (!dragStopId || dragStopId === row.dataset.stopId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = row.getBoundingClientRect();
+          const isBefore = (e.clientY - rect.top) < rect.height / 2;
+          row.classList.toggle('is-drop-before', isBefore);
+          row.classList.toggle('is-drop-after', !isBefore);
+        });
+        row.addEventListener('dragleave', () => {
+          row.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        row.addEventListener('drop', (e) => {
+          if (!dragStopId || dragStopId === row.dataset.stopId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const targetId = row.dataset.stopId;
+          const rect = row.getBoundingClientRect();
+          const isBefore = (e.clientY - rect.top) < rect.height / 2;
+          row.classList.remove('is-drop-before', 'is-drop-after');
+          const nextOrder = nonOriginIds.filter((id) => id !== dragStopId);
+          let targetIdx = nextOrder.indexOf(targetId);
+          if (targetIdx < 0) targetIdx = nextOrder.length;
+          if (!isBefore) targetIdx += 1;
+          nextOrder.splice(targetIdx, 0, dragStopId);
+          saveRouteOrder(nextOrder);
+          dragStopId = null;
+          const outerW = container.closest('.sb-dash-widget');
+          if (outerW) outerW.setAttribute('draggable', 'true');
+          opts.showToast?.('↕️ 경유지 순서가 변경되었습니다.');
+          rerender();
+        });
+        row.addEventListener('dragend', () => {
+          dragStopId = null;
+          row.classList.remove('is-dragging-stop', 'is-drop-before', 'is-drop-after');
+          stopsEl.querySelectorAll('.sb-route-stop-row').forEach((r) => r.classList.remove('is-drop-before', 'is-drop-after'));
+          const outerW = container.closest('.sb-dash-widget');
+          if (outerW) outerW.setAttribute('draggable', 'true');
+        });
+      });
+
+      stopsEl.querySelectorAll('.sb-route-stop-row').forEach((row) => {
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('a, button')) return;
+          const idx = Number(row.dataset.stopIdx);
+          const st = resolvedStops[idx];
+          if (st?.geo && container._naverMapInstance && global.naver?.maps) {
+            container._naverMapInstance.panTo(new global.naver.maps.LatLng(st.geo.lat, st.geo.lng));
+          }
         });
       });
     };

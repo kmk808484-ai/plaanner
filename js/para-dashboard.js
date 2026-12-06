@@ -2233,6 +2233,8 @@
         isTodayCore: coreFlag,
         coreAssignedDate: coreFlag ? todayStr : '',
         coreTime: String(coreTime || '').trim(),
+        startTime: String(coreTime || '').trim(),
+        isSchedule: Boolean(String(coreTime || '').trim() || parsedLocation),
         location: parsedLocation,
         completed: false,
         parentCardId: parentDoc ? parentDoc.id : '',
@@ -3318,7 +3320,7 @@
             e.preventDefault();
             return;
           }
-          if (e.target.closest('input, textarea, select, button, .sb-dash-resize-handle, .sb-inbox-item-wrap, .sb-today-sub-row, .sb-top3-card-block, .sb-proj-row')) {
+          if (e.target.closest('input, textarea, select, button, .sb-dash-resize-handle, .sb-inbox-item-wrap, .sb-today-sub-row, .sb-top3-card-block, .sb-proj-row, .sb-route-stop-row')) {
             return;
           }
           dragDashWidgetId = wEl.dataset.wid;
@@ -3717,7 +3719,14 @@
       const routeWidgetHost = $('sb-home-route-widget-host');
       if (routeWidgetHost && global.BrainRouteWidget?.renderRouteWidget) {
         global.BrainRouteWidget.renderRouteWidget(routeWidgetHost, {
-          showToast: hooks.showToast
+          showToast: hooks.showToast,
+          getOrCreateDailyMemoFolder: hooks.getOrCreateDailyMemoFolder,
+          getUniqueNameInFolder: hooks.getUniqueNameInFolder,
+          syncDocAfterSave: hooks.syncDocAfterSave,
+          saveAndRender: () => {
+            hooks.saveAndRender?.();
+            renderAll();
+          }
         });
       }
 

@@ -465,6 +465,7 @@
         lastGcalSyncAt = Date.now();
         Store.persistFS();
         hooks.saveAndRender?.();
+        global.BrainRouteWidget?.refreshMounted?.();
         return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg, routineSynced };
       };
 
