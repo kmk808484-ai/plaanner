@@ -55,6 +55,13 @@ export default {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  function normalizeProxyUrl(raw) {
+    let u = String(raw || '').trim().replace(/\/+$/, '');
+    if (!u) return '';
+    if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+    return u;
+  }
+
   function loadCfg() {
     try {
       const raw = localStorage.getItem(CFG_KEY);
@@ -62,7 +69,7 @@ export default {
         const p = JSON.parse(raw);
         return {
           clientId: String(p.clientId || '').trim(),
-          proxyUrl: String(p.proxyUrl || '').trim().replace(/\/+$/, ''),
+          proxyUrl: normalizeProxyUrl(p.proxyUrl),
           originName: String(p.originName || '출발지').trim(),
           originAddress: String(p.originAddress || '').trim(),
           useGpsOrigin: Boolean(p.useGpsOrigin)
@@ -270,9 +277,9 @@ export default {
       } catch (_) {}
     }
 
-    // Mode B: Browser Naver Maps Geocoder Submodule
+    // Mode B: Browser Naver Maps Geocoder Submodule (addresses)
     if (global.naver?.maps?.Service?.geocode) {
-      return new Promise((resolve) => {
+      const naverRes = await new Promise((resolve) => {
         global.naver.maps.Service.geocode({ query: clean }, (status, response) => {
           if (status !== global.naver.maps.Service.Status.OK) {
             resolve(null);
@@ -280,20 +287,43 @@ export default {
           }
           const first = response?.v2?.addresses?.[0];
           if (first && first.y && first.x) {
-            const res = {
+            resolve({
               lat: Number(first.y),
               lng: Number(first.x),
               roadAddress: first.roadAddress || first.jibunAddress || clean
-            };
-            cache[clean] = res;
-            saveGeoCache(cache);
-            resolve(res);
+            });
           } else {
             resolve(null);
           }
         });
       });
+      if (naverRes) {
+        cache[clean] = naverRes;
+        saveGeoCache(cache);
+        return naverRes;
+      }
     }
+
+    // Step 3 Fallback: OpenStreetMap Nominatim (resolves place/station/landmark names like "서울역", "강남역")
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=1&accept-language=ko&q=${encodeURIComponent(clean)}`;
+      const resp = await fetch(nomUrl, { headers: { Accept: 'application/json' } });
+      if (resp.ok) {
+        const list = await resp.json();
+        const item = Array.isArray(list) ? list[0] : null;
+        if (item && item.lat && item.lon) {
+          const res = {
+            lat: Number(item.lat),
+            lng: Number(item.lon),
+            roadAddress: clean
+          };
+          cache[clean] = res;
+          saveGeoCache(cache);
+          return res;
+        }
+      }
+    } catch (_) {}
+
     return null;
   }
 
@@ -451,7 +481,7 @@ export default {
     container.querySelector('[data-route-cfg-save]')?.addEventListener('click', () => {
       const next = {
         clientId: String(container.querySelector('[data-rcfg="clientId"]')?.value || '').trim(),
-        proxyUrl: String(container.querySelector('[data-rcfg="proxyUrl"]')?.value || '').trim().replace(/\/+$/, ''),
+        proxyUrl: normalizeProxyUrl(container.querySelector('[data-rcfg="proxyUrl"]')?.value),
         originName: String(container.querySelector('[data-rcfg="originName"]')?.value || '집').trim(),
         originAddress: String(container.querySelector('[data-rcfg="originAddress"]')?.value || '').trim(),
         useGpsOrigin: Boolean(container.querySelector('[data-rcfg="useGpsOrigin"]')?.checked)
