@@ -788,25 +788,29 @@
               if (!days.includes(cur.getDay())) continue;
               const dYmd = ymdFromDate(cur);
               const isDoneDay = global.BrainViewEngine.isRoutineCheckedOnDate(doc, dYmd);
+              if (isDoneDay) continue;
               events.push({
                 id: `routine:${doc.id}:${dYmd}`,
                 kind: 'doc',
                 doc,
-                title: `🔁 ${isDoneDay ? '✓ ' : ''}${cleanName}`,
+                title: `🔁 ${cleanName}`,
                 startYmd: dYmd,
                 endYmd: dYmd,
                 isAllDay: !isTimed,
                 startMin,
                 endMin,
-                color: isDoneDay ? '#64748b' : rColor,
+                color: isTimed ? '#dc2626' : rColor,
                 isOverdue: false,
-                completed: isDoneDay,
+                completed: false,
                 projLabel: l1Proj ? `🔁 ${l1Proj.name}` : '🔁 루틴'
               });
             }
           }
           return;
         }
+
+        // 완료된 일은 캘린더에서 숨김
+        if (doc.completed) return;
 
         const s = doc.startDate || doc.endDate || '';
         const e = doc.endDate || doc.startDate || '';
@@ -826,16 +830,17 @@
 
         if (hiddenLayers.has(layerKey)) return;
 
+        const startMin = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
+        const endMinRaw = parseHHMMToMinutes(doc.endTime || '');
+        const isTimed = startMin !== null && startYmd === endYmd;
+        const isScheduled = Boolean(isTimed || doc.isSchedule || doc.sourceGoogleCalendar || doc.googleEventId);
+
         let color = '#1a73e8';
-        if (doc.completed) color = '#64748b';
+        if (isScheduled) color = '#dc2626'; // 일정 입력된 항목: 빨간색
         else if (isOverdue) color = '#d93025'; // Google Calendar Tomato Red
         else if (role === 'M') color = '#e37400'; // Milestone Amber
         else if (l1Proj) color = l1ColorById.get(l1Proj.id) || getProjectColor(primaryProj.id);
         else if (primaryProj) color = getProjectColor(primaryProj.id);
-
-        const startMin = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
-        const endMinRaw = parseHHMMToMinutes(doc.endTime || '');
-        const isTimed = startMin !== null && startYmd === endYmd;
         const endMin = isTimed
           ? (endMinRaw !== null && endMinRaw > startMin ? endMinRaw : Math.min(24 * 60, startMin + 60))
           : null;

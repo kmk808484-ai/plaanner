@@ -281,9 +281,9 @@
       if (!d || d.completed || !isInboxAllowedDoc(d)) return false;
       // 루틴은 오늘 할일에 넣지 않고 별도 [루틴함]에서 관리
       if (isRoutineEnabled(d)) return false;
-      // 메모(N)는 별도 [오늘 메모] 섹션에서 관리
+      // 오늘 할일은 할일(T) 카드만 표시 (메모·자료·소스·마일스톤 제외)
       const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
-      if (r === 'N') return false;
+      if (r !== 'T') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;

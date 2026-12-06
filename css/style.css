@@ -27632,6 +27632,15 @@ body.is-mobile-view .aim-pill-btn {
   cursor: grab;
   user-select: none;
 }
+.sb-today-sub-row.is-scheduled-red .sb-today-sub-title {
+  color: #dc2626 !important;
+  font-weight: 700;
+}
+.sb-today-sub-row.is-scheduled-red .sb-top3-time.is-sched-time-red {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, 0.28);
+}
 .sb-route-num {
   flex: 0 0 auto;
   min-width: 24px;
