@@ -2187,7 +2187,13 @@
 
       const titleMention = extractProjectMentionsAndStrip(rawTitleIn);
       const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
-      const rawTitle = titleMention.cleanText;
+      const bangLocRe = /(?:^|\s)!(?![\[\s])([^\n,#|]+)/;
+      const titleBangM = titleMention.cleanText.match(bangLocRe);
+      const bodyBangM = !titleBangM ? bodyMention.cleanText.match(bangLocRe) : null;
+      const parsedLocation = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();
+      const rawTitle = parsedLocation && titleBangM
+        ? (titleMention.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || parsedLocation)
+        : titleMention.cleanText;
       const rawBody = bodyMention.cleanText;
       const mentionedProjs = new Map();
       [...titleMention.matchedProjects, ...bodyMention.matchedProjects].forEach((p) => mentionedProjs.set(p.id, p));
@@ -2227,9 +2233,11 @@
         isTodayCore: coreFlag,
         coreAssignedDate: coreFlag ? todayStr : '',
         coreTime: String(coreTime || '').trim(),
+        location: parsedLocation,
         completed: false,
         parentCardId: parentDoc ? parentDoc.id : '',
-        summary: rawBody ? (rawTitle ? `# ${rawTitle}\n\n${rawBody}` : rawBody) : `# ${firstLine}`,
+        summary: (rawBody ? (rawTitle ? `# ${rawTitle}\n\n${rawBody}` : rawBody) : `# ${firstLine}`)
+          + (parsedLocation && !rawBody.includes(parsedLocation) ? `\n\n- 장소: ${parsedLocation}\n` : ''),
         link: '',
         dailyDate: todayStr,
         createdAt: now,
@@ -3306,6 +3314,10 @@
       };
       canvas.querySelectorAll('.sb-dash-widget[data-wid]').forEach((wEl) => {
         wEl.addEventListener('dragstart', (e) => {
+          if (e.target.closest('.sb-route-map-wrap, .sb-route-map-canvas')) {
+            e.preventDefault();
+            return;
+          }
           if (e.target.closest('input, textarea, select, button, .sb-dash-resize-handle, .sb-inbox-item-wrap, .sb-today-sub-row, .sb-top3-card-block, .sb-proj-row')) {
             return;
           }

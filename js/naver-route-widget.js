@@ -126,19 +126,18 @@ export default {
 
   function extractLocationFromDoc(doc) {
     if (!doc) return '';
+    // 1순위: 카드의 명시적 장소 속성 (doc.location)
     if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
-    const title = String(doc.name || '');
-    const fromTitleBang = extractBangLocation(title);
-    if (fromTitleBang) return fromTitleBang;
+    // 2순위: 본문의 "- 장소: ..." 또는 "📍 ..." 메타 라인
     const summary = String(doc.summary || '');
     const m1 = summary.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
     if (m1 && m1[1].trim()) return m1[1].trim();
     const m2 = summary.match(/📍\s*([^\n,|]+)/);
     if (m2 && m2[1].trim()) return m2[1].trim();
-    const m3 = title.match(/📍\s*([^\n,|]+)/);
-    if (m3 && m3[1].trim()) return m3[1].trim();
-    const fromSumBang = extractBangLocation(summary);
-    if (fromSumBang) return fromSumBang;
+    // 3순위: 제목에 명시적으로 적힌 "!장소" 문법 (예: "미팅 !서울역")
+    const title = String(doc.name || '');
+    const fromTitleBang = extractBangLocation(title);
+    if (fromTitleBang) return fromTitleBang;
     return '';
   }
 
@@ -188,12 +187,16 @@ export default {
         seenDocIds.add(doc.id);
         const loc = extractLocationFromDoc(doc);
         if (!loc) return;
+        const cleanTitle = String(doc.name || '')
+          .replace(/\.md$/i, '')
+          .replace(/(?:^|\s)!(?![\[\s])([^\n,#|]+)/, '')
+          .trim() || loc;
         scheduleStops.push({
           id: doc.id,
           isOrigin: false,
           isGcal: Boolean(doc.sourceGoogleCalendar || doc.googleEventId),
           time: String(doc.startTime || doc.coreTime || '').trim(),
-          title: String(doc.name || '').replace(/\.md$/i, ''),
+          title: cleanTitle,
           address: loc,
           docId: doc.id
         });
@@ -342,6 +345,27 @@ export default {
       }
     } catch (_) {}
 
+    // Step 4 Fallback: Photon Komoot OSM POI search (Korea bounding box)
+    try {
+      const phUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=1&bbox=124.5,33.0,131.0,38.9`;
+      const resp = await fetch(phUrl, { headers: { Accept: 'application/json' } });
+      if (resp.ok) {
+        const data = await resp.json();
+        const feat = data?.features?.[0];
+        const coords = feat?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          const res = {
+            lat: Number(coords[1]),
+            lng: Number(coords[0]),
+            roadAddress: clean
+          };
+          cache[clean] = res;
+          saveGeoCache(cache);
+          return res;
+        }
+      }
+    } catch (_) {}
+
     return null;
   }
 
@@ -418,6 +442,7 @@ export default {
           ${modeBadge}
         </div>
         <div class="sb-card-head-actions" style="gap:5px;">
+          <button type="button" class="sb-link-btn" data-route-origin-focus title="지도를 출발지 위치로 이동">🏠 시작점으로</button>
           <button type="button" class="sb-link-btn" data-route-add-toggle title="오늘 경유지/장소 직접 추가">＋ 장소</button>
           <button type="button" class="sb-link-btn" data-route-refresh title="경로 다시 그리기">↻ 새로고침</button>
           <button type="button" class="sb-link-btn${showSettings ? ' is-active' : ''}" data-route-cfg-toggle title="네이버 API 키 및 출발지 설정">⚙️ 설정</button>
@@ -477,6 +502,19 @@ export default {
 
     const rerender = () => renderRouteWidget(container, opts);
 
+    container.querySelector('[data-route-origin-focus]')?.addEventListener('click', () => {
+      const mapInst = container._naverMapInstance;
+      const originPos = container._routeOriginLatLng;
+      if (mapInst && originPos) {
+        if (typeof mapInst.morph === 'function') mapInst.morph(originPos, 14);
+        else {
+          mapInst.setCenter(originPos);
+          mapInst.setZoom(14);
+        }
+      } else {
+        opts.showToast?.('출발지 좌표가 아직 설정되지 않았습니다. ⚙️ 설정에서 기본 출발지 주소를 입력해 주세요.');
+      }
+    });
     container.querySelector('[data-route-cfg-toggle]')?.addEventListener('click', () => {
       container._routeShowSettings = !container._routeShowSettings;
       rerender();
@@ -524,16 +562,38 @@ export default {
       rerender();
     });
 
+    const mapWrapEl = container.querySelector('.sb-route-map-wrap');
     const mapEl = container.querySelector('[data-route-map]');
     const summaryEl = container.querySelector('[data-route-summary]');
     const stopsEl = container.querySelector('[data-route-stops]');
+
+    // 바깥 대시보드 위젯(draggable="true")이 지도 드래그를 가로채지 않도록 지도 영역 진입/클릭 시 draggable="false" 잠금
+    if (mapWrapEl) {
+      const lockOuterDrag = () => {
+        const outerW = container.closest('.sb-dash-widget');
+        if (outerW) outerW.setAttribute('draggable', 'false');
+      };
+      const unlockOuterDrag = () => {
+        const outerW = container.closest('.sb-dash-widget');
+        if (outerW) outerW.setAttribute('draggable', 'true');
+      };
+      mapWrapEl.addEventListener('mouseenter', lockOuterDrag);
+      mapWrapEl.addEventListener('mousedown', lockOuterDrag, true);
+      mapWrapEl.addEventListener('pointerdown', lockOuterDrag, true);
+      mapWrapEl.addEventListener('touchstart', lockOuterDrag, { passive: true, capture: true });
+      mapWrapEl.addEventListener('mouseleave', unlockOuterDrag);
+      mapWrapEl.addEventListener('dragstart', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }, true);
+    }
 
     const renderStopsList = (resolvedStops) => {
       if (!stopsEl) return;
       if (resolvedStops.length === 0) {
         stopsEl.innerHTML = `
           <div class="sb-empty-line" style="padding:12px;">
-            <span>오늘 장소가 등록된 일정이 없습니다.<br>일정 본문에 <code>- 장소: 서울역</code>을 적거나 상단 <b>＋ 장소</b>로 추가해 보세요.</span>
+            <span>오늘 장소가 등록된 일정이 없습니다.<br>카드에 <code>!장소</code>를 적거나 카드 속성 <b>📍 장소</b>를 입력해 보세요.</span>
           </div>`;
         return;
       }
@@ -546,7 +606,9 @@ export default {
             <a class="sb-route-nav-link" href="${esc(buildNaverDirectionsUrl(prev, st, 'car'))}" target="_blank" rel="noopener noreferrer" title="네이버 지도 자동차 길찾기">🚗 자동차</a>
           </div>
         ` : '';
-        const geoStatus = st.geoFailed ? `<span class="sb-route-geo-err" title="주소를 도로명 주소로 더 정확히 입력해 보세요">⚠️ 좌표미인식</span>` : '';
+        const geoStatus = st.geoFailed
+          ? `<span class="sb-route-geo-err" title="네이버 Geocoding은 도로명/지번 주소 전용입니다. 상호명은 도로명 주소를 넣거나 Worker에 카카오/네이버 검색 키를 등록하세요.">⚠️ 좌표미인식</span> <a class="sb-route-nav-link" href="https://map.naver.com/p/search/${encodeURIComponent(st.address || st.title)}" target="_blank" rel="noopener noreferrer" title="네이버 지도에서 도로명 주소 확인">🔍 주소찾기</a>`
+          : '';
         return `
           <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ''}" data-stop-idx="${idx}">
             <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}">${esc(badge)}</span>
@@ -615,9 +677,11 @@ export default {
         renderStopsList(resolved);
 
         const validStops = resolved.filter((s) => s.geo && Number.isFinite(s.geo.lat) && Number.isFinite(s.geo.lng));
-        const defaultCenter = validStops[0]
-          ? new nmaps.LatLng(validStops[0].geo.lat, validStops[0].geo.lng)
+        const originStop = validStops.find((s) => s.isOrigin) || validStops[0] || null;
+        const defaultCenter = originStop
+          ? new nmaps.LatLng(originStop.geo.lat, originStop.geo.lng)
           : new nmaps.LatLng(37.5665, 126.9780); // Seoul City Hall
+        container._routeOriginLatLng = originStop ? defaultCenter : null;
 
         if (mapEl) {
           mapEl.setAttribute('draggable', 'false');
