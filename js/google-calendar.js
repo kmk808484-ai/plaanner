@@ -258,8 +258,12 @@
               existing.link = ev.htmlLink || existing.link || '';
               Store.touchNode(existing);
               pulledUpdated++;
-            } else if (!existing.location && remoteLoc) {
-              existing.location = remoteLoc;
+            } else {
+              if (remoteLoc && existing.location !== remoteLoc) existing.location = remoteLoc;
+              if (startTime && !existing.startTime) {
+                existing.startTime = startTime;
+                if (!existing.coreTime) existing.coreTime = startTime;
+              }
             }
           } else {
             const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
@@ -2263,12 +2267,69 @@
       });
     }
 
+    let liveTodayCache = { ymd: '', at: 0, items: [] };
+    async function fetchTodayEventsLive({ force = false } = {}) {
+      const todayYmd = hooks.getTodayYMD();
+      if (!force && liveTodayCache.ymd === todayYmd && (Date.now() - liveTodayCache.at) < 30000) {
+        return liveTodayCache.items;
+      }
+      const token = global.BrainAuth?.getDriveAccessToken?.();
+      if (!token) return [];
+      try {
+        const now = new Date();
+        const timeMin = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).toISOString();
+        const timeMax = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59).toISOString();
+        const listUrl = `${GCAL_API_BASE}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=100`;
+        const listData = await gcalFetch(listUrl, token, { method: 'GET' });
+        const rawItems = Array.isArray(listData?.items) ? listData.items : [];
+        const parsed = [];
+        rawItems.forEach((ev) => {
+          if (!ev || ev.status === 'cancelled' || !ev.id) return;
+          const rawTitle = String(ev.summary || '(제목 없는 일정)').trim();
+          const desc = String(ev.description || '').trim();
+          const bangM = (rawTitle + '\n' + desc).match(/!\[([^\]]+)\](?!\()/);
+          const location = String(ev.location || (bangM?.[1] || '')).trim();
+          if (!location) return;
+          let time = '';
+          let endTime = '';
+          if (ev.start?.dateTime) {
+            const sd = new Date(ev.start.dateTime);
+            time = `${String(sd.getHours()).padStart(2, '0')}:${String(sd.getMinutes()).padStart(2, '0')}`;
+          }
+          if (ev.end?.dateTime) {
+            const ed = new Date(ev.end.dateTime);
+            endTime = `${String(ed.getHours()).padStart(2, '0')}:${String(ed.getMinutes()).padStart(2, '0')}`;
+          }
+          const cleanTitle = rawTitle.replace(/!\[([^\]]+)\](?!\()/g, '').replace(/\s{2,}/g, ' ').trim() || location;
+          const cleanMemo = desc
+            .replace(/\[Second Brain OS 동기화 일정\]/g, '')
+            .replace(/!\[([^\]]+)\](?!\()/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120);
+          parsed.push({
+            googleEventId: ev.id,
+            title: cleanTitle,
+            memo: cleanMemo,
+            time,
+            endTime,
+            location
+          });
+        });
+        liveTodayCache = { ymd: todayYmd, at: Date.now(), items: parsed };
+        return parsed;
+      } catch (_) {
+        return liveTodayCache.ymd === todayYmd ? liveTodayCache.items : [];
+      }
+    }
+
     const api = {
       renderCalendarView,
       renderDashboardCalendarWidget,
       syncTwoWayGoogleCalendar,
       syncRoutinesToGoogleCalendar,
       removeRoutineFromGoogleCalendar,
+      fetchTodayEventsLive,
       setViewMode(m) { viewMode = m; }
     };
     activeCalendarInstance = api;
@@ -2296,6 +2357,7 @@
     renderDashboardCalendarWidget: (container, opts) => resolveCalendarInstance()?.renderDashboardCalendarWidget?.(container, opts),
     syncTwoWayGoogleCalendar: (opts) => resolveCalendarInstance()?.syncTwoWayGoogleCalendar?.(opts),
     syncRoutinesToGoogleCalendar: (opts) => resolveCalendarInstance()?.syncRoutinesToGoogleCalendar?.(opts),
-    removeRoutineFromGoogleCalendar: (doc) => resolveCalendarInstance()?.removeRoutineFromGoogleCalendar?.(doc)
+    removeRoutineFromGoogleCalendar: (doc) => resolveCalendarInstance()?.removeRoutineFromGoogleCalendar?.(doc),
+    fetchTodayEventsLive: (opts) => resolveCalendarInstance()?.fetchTodayEventsLive?.(opts)
   };
 })(window);

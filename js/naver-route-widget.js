@@ -125,6 +125,25 @@ export default {
     return [];
   }
 
+  const HIDDEN_GCAL_KEY = 'brainOS_naver_route_hidden_gcal_v1';
+
+  function loadHiddenGcalIds() {
+    try {
+      const raw = localStorage.getItem(HIDDEN_GCAL_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.ymd === getTodayYmd() && Array.isArray(parsed.ids)) {
+        return new Set(parsed.ids);
+      }
+    } catch (_) {}
+    return new Set();
+  }
+
+  function saveHiddenGcalIds(idSet) {
+    try {
+      localStorage.setItem(HIDDEN_GCAL_KEY, JSON.stringify({ ymd: getTodayYmd(), ids: Array.from(idSet || []) }));
+    } catch (_) {}
+  }
+
   function saveRouteOrder(ids) {
     try {
       localStorage.setItem(ROUTE_ORDER_KEY, JSON.stringify({ ymd: getTodayYmd(), ids: Array.isArray(ids) ? ids : [] }));
@@ -603,7 +622,10 @@ export default {
       container._routeShowAddStop = !container._routeShowAddStop;
       rerender();
     });
-    container.querySelector('[data-route-refresh]')?.addEventListener('click', () => rerender());
+    container.querySelector('[data-route-refresh]')?.addEventListener('click', () => {
+      container._routeForceLiveGcal = true;
+      rerender();
+    });
 
     container.querySelector('[data-route-copy-worker]')?.addEventListener('click', async () => {
       try {
@@ -765,6 +787,14 @@ export default {
           const docId = btn.dataset.rstopDoc;
           const isManual = btn.dataset.rstopManual === '1';
           saveRouteOrder(loadRouteOrder().filter((id) => id !== delId));
+          if (delId && delId.startsWith('gcal_live_')) {
+            const hidden = loadHiddenGcalIds();
+            hidden.add(delId);
+            saveHiddenGcalIds(hidden);
+            opts.showToast?.('🗑️ 오늘 일정 루트에서 제외되었습니다.');
+            rerender();
+            return;
+          }
           if (isManual) {
             saveManualStops(loadManualStops().filter((x) => x.id !== delId));
             opts.showToast?.('🗑️ 경유지가 삭제되었습니다.');
@@ -887,9 +917,62 @@ export default {
         const nmaps = await ensureNaverMapsSdk(cfg.clientId);
         if (!document.body.contains(mapEl)) return;
 
+        // 구글 캘린더에서 오늘 등록된 일정(시간·장소 포함) 실시간 병합
+        const forceGcal = Boolean(container._routeForceLiveGcal);
+        container._routeForceLiveGcal = false;
+        let activeStops = [...stops];
+        if (global.BrainGoogleCalendar?.fetchTodayEventsLive) {
+          try {
+            const liveGcal = await global.BrainGoogleCalendar.fetchTodayEventsLive({ force: forceGcal });
+            if (Array.isArray(liveGcal) && liveGcal.length > 0) {
+              const hiddenGcal = loadHiddenGcalIds();
+              const Store = global.BrainStore;
+              const existingGcalIds = new Set();
+              const existingKeys = new Set();
+              activeStops.forEach((s) => {
+                if (s.googleEventId) existingGcalIds.add(s.googleEventId);
+                if (s.docId && Store) {
+                  const d = Store.findNodeById?.(s.docId);
+                  if (d?.googleEventId) existingGcalIds.add(d.googleEventId);
+                }
+                existingKeys.add(`${String(s.title || '').trim()}|${String(s.address || '').trim()}`);
+              });
+              const origins = activeStops.filter((s) => s.isOrigin);
+              const nonOrigins = activeStops.filter((s) => !s.isOrigin);
+              liveGcal.forEach((ev) => {
+                const liveId = `gcal_live_${ev.googleEventId}`;
+                if (hiddenGcal.has(liveId) || existingGcalIds.has(ev.googleEventId)) return;
+                const key = `${ev.title}|${ev.location}`;
+                if (existingKeys.has(key)) return;
+                existingKeys.add(key);
+                nonOrigins.push({
+                  id: liveId,
+                  googleEventId: ev.googleEventId,
+                  isOrigin: false,
+                  isGcalLive: true,
+                  time: ev.time || '',
+                  title: ev.title,
+                  memo: ev.memo || '',
+                  address: ev.location,
+                  docId: ''
+                });
+              });
+              const savedOrder = loadRouteOrder();
+              const orderMap = new Map(savedOrder.map((id, i) => [id, i]));
+              nonOrigins.sort((a, b) => {
+                const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+                const ib = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+                if (ia !== ib) return ia - ib;
+                return (a.time || '99:99').localeCompare(b.time || '99:99');
+              });
+              activeStops = [...origins, ...nonOrigins];
+            }
+          } catch (_) {}
+        }
+
         // Geocode all stops
         const resolved = [];
-        for (const st of stops) {
+        for (const st of activeStops) {
           let geo = null;
           if (st.isGps) {
             try { geo = await getCurrentGpsPosition(); } catch (_) { geo = null; }
