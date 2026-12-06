@@ -1209,13 +1209,95 @@
     // 이전 버전(폴더형 PARA) → 가상 PARA 엔티티 구조로 자동 마이그레이션 & 고유 넘버링 보장
     const migrated = normalizeParaWorkspace();
     const numbered = ensureParaNumbers();
-    if (migrated || numbered) {
+    const statusMigrated = normalizeAllDocStatuses();
+    if (migrated || numbered || statusMigrated) {
       try {
         localStorage.setItem(keys.db, JSON.stringify(state.fileSystem));
         localStorage.setItem(keys.relations, JSON.stringify(state.relations));
         localStorage.setItem(keys.paraEntities, JSON.stringify(state.paraEntities));
       } catch (_) {}
     }
+  }
+
+  const VALID_DOC_STATUSES = ['todo', 'doing', 'blocked', 'done'];
+
+  function inferDocStatus(doc) {
+    if (!doc) return 'todo';
+    if (doc.completed === true) return 'done';
+    if (Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) return 'doing';
+    return 'todo';
+  }
+
+  function normalizeDocStatus(doc) {
+    if (!doc || doc.type !== 'doc') return false;
+    let changed = false;
+    if (!VALID_DOC_STATUSES.includes(doc.status)) {
+      doc.status = inferDocStatus(doc);
+      changed = true;
+    }
+    if (doc.completed === true && doc.status !== 'done') {
+      doc.status = 'done';
+      if (!doc.completedAt) doc.completedAt = Date.now();
+      changed = true;
+    } else if (doc.status === 'done' && doc.completed === undefined) {
+      doc.completed = true;
+      if (!doc.completedAt) doc.completedAt = Date.now();
+      changed = true;
+    } else if (doc.completed === false && doc.status === 'done') {
+      doc.status = inferDocStatus(doc);
+      changed = true;
+    }
+    if (doc.blockedReason !== undefined && typeof doc.blockedReason !== 'string') {
+      doc.blockedReason = String(doc.blockedReason || '');
+      changed = true;
+    }
+    return changed;
+  }
+
+  function normalizeAllDocStatuses() {
+    let changed = false;
+    collectAllNodes(state.fileSystem).forEach((n) => {
+      if (n && n.type === 'doc' && normalizeDocStatus(n)) changed = true;
+    });
+    return changed;
+  }
+
+  function getDocStatus(doc) {
+    if (!doc) return 'todo';
+    if (doc.completed === true) return 'done';
+    if (VALID_DOC_STATUSES.includes(doc.status) && doc.status !== 'done') return doc.status;
+    return inferDocStatus(doc);
+  }
+
+  function setDocStatus(doc, nextStatus, opts = {}) {
+    if (!doc || !VALID_DOC_STATUSES.includes(nextStatus)) return false;
+    const prevStatus = getDocStatus(doc);
+    doc.status = nextStatus;
+    if (nextStatus === 'done') {
+      doc.completed = true;
+      if (!doc.completedAt) doc.completedAt = Date.now();
+    } else {
+      doc.completed = false;
+      doc.completedAt = 0;
+    }
+    if (opts.blockedReason !== undefined) {
+      doc.blockedReason = String(opts.blockedReason || '').trim();
+    }
+    touchNode(doc);
+    if (!opts.silent) {
+      persistFS();
+    }
+    if (prevStatus !== nextStatus && !opts.silentLog) {
+      const labelMap = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' };
+      const rels = getRelationsForNode(doc.id);
+      const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+      logChange({
+        category: 'task',
+        projectName: proj?.name || '',
+        message: `진행 상태 변경 ("${String(doc.name || '').replace(/\.md$/i, '')}"): ${labelMap[prevStatus] || prevStatus} → ${labelMap[nextStatus] || nextStatus}${nextStatus === 'blocked' && doc.blockedReason ? ` (${doc.blockedReason})` : ''}`
+      });
+    }
+    return true;
   }
 
   function clearActiveWorkspace() {
@@ -1268,6 +1350,7 @@
 
   function persistFS(options = {}) {
     if (!activeUserEmail) return;
+    normalizeAllDocStatuses();
     try {
       localStorage.setItem(getUserKeys(activeUserEmail).db, JSON.stringify(state.fileSystem));
     } catch (_) {}
@@ -2208,6 +2291,9 @@
     const item = doc.nextActions.find((x) => x.id === naId);
     if (!item) return false;
     item.done = !item.done;
+    if (item.done && !doc.completed && getDocStatus(doc) === 'todo') {
+      doc.status = 'doing';
+    }
     touchNode(doc);
     persistFS();
     return true;
@@ -2327,6 +2413,11 @@
         gtdTime: n.gtdTime || undefined,
         gtdEnergy: n.gtdEnergy || undefined,
         nextActions: Array.isArray(n.nextActions) && n.nextActions.length ? n.nextActions : undefined,
+        status: n.status || undefined,
+        blockedReason: n.blockedReason || undefined,
+        assignedAgent: n.assignedAgent || undefined,
+        completed: n.completed !== undefined ? Boolean(n.completed) : undefined,
+        completedAt: n.completedAt || undefined,
         extractStage: n.extractStage || undefined,
         reuseCount: n.reuseCount || undefined
       };
@@ -2423,8 +2514,14 @@
       if (fm.gtdTime) node.gtdTime = fm.gtdTime;
       if (fm.gtdEnergy) node.gtdEnergy = fm.gtdEnergy;
       if (Array.isArray(fm.nextActions)) node.nextActions = fm.nextActions;
+      if (fm.status && VALID_DOC_STATUSES.includes(fm.status)) node.status = fm.status;
+      if (fm.blockedReason !== undefined) node.blockedReason = String(fm.blockedReason || '');
+      if (fm.assignedAgent !== undefined) node.assignedAgent = String(fm.assignedAgent || '');
+      if (fm.completed !== undefined) node.completed = Boolean(fm.completed);
+      if (fm.completedAt) node.completedAt = Number(fm.completedAt) || 0;
       if (fm.extractStage) node.extractStage = fm.extractStage;
       if (fm.reuseCount) node.reuseCount = fm.reuseCount;
+      normalizeDocStatus(node);
       metaApplied++;
     });
 
@@ -5658,6 +5755,9 @@
     addNextActionToDoc,
     toggleNextActionOnDoc,
     deleteNextActionOnDoc,
+    getDocStatus,
+    setDocStatus,
+    normalizeAllDocStatuses,
     syncOverdueTasksToWaiting,
     getProjectOverdueMissedTasks,
     getProjectNextActionEntries,

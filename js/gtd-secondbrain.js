@@ -1413,6 +1413,21 @@
               <input type="checkbox" id="cpm-completed" ${doc.completed ? 'checked' : ''}>
               <span>${(role === 'R' || role === 'S') ? '☑️ 보완 완료 (계획미지정 제외)' : '☑️ 완료 처리'}</span>
             </label>
+            <label class="sb-check-inline" title="진행 상태 보드 상태">
+              <span>📌 상태:</span>
+              <select id="cpm-doc-status" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
+                ${(() => {
+                  const st = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
+                  return `
+                    <option value="todo"${st === 'todo' ? ' selected' : ''}>할 일</option>
+                    <option value="doing"${st === 'doing' ? ' selected' : ''}>진행 중</option>
+                    <option value="blocked"${st === 'blocked' ? ' selected' : ''}>막힘</option>
+                    <option value="done"${st === 'done' ? ' selected' : ''}>완료</option>
+                  `;
+                })()}
+              </select>
+            </label>
+            <input type="text" id="cpm-assigned-agent" class="edit-input input-sm" style="width:110px;" value="${esc(doc.assignedAgent || '')}" placeholder="담당 에이전트">
             <label class="sb-check-inline" title="${esc((Store.getEffectiveDocAiVisibility?.(doc)?.reason) || 'AI 전송 시 이 할일의 공개 등급')}">
               <span>🛡️ AI 공개:</span>
               <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
@@ -1421,6 +1436,10 @@
                 <option value="hidden"${doc.aiVisibility === 'hidden' ? ' selected' : ''}>🔒 차단 (hidden)</option>
               </select>
             </label>
+          </div>
+          <div id="cpm-blocked-row" style="display:${(Store.getDocStatus ? Store.getDocStatus(doc) : '') === 'blocked' ? 'flex' : 'none'}; align-items:center; gap:8px; margin-top:6px;">
+            <span class="sb-muted-sm" style="color:#dc2626; font-weight:600; white-space:nowrap;">🚫 막힌 이유:</span>
+            <input type="text" id="cpm-blocked-reason" class="edit-input input-sm" style="flex:1;" value="${esc(doc.blockedReason || '')}" placeholder="예: 참고할 실기 영상이 아직 없음">
           </div>
           <div class="sb-cpm-sched-extra" id="cpm-sched-extra" style="display:${(doc.isSchedule || Store.getCardTags(doc).some((t) => /^(일정|스케줄|schedule)$/i.test(t))) ? 'flex' : 'none'};">
             <span class="sb-muted-sm">🚦 5시간 이내 시작 시 일정 신호등 자동 연동:</span>
@@ -2295,6 +2314,24 @@
         }
       });
 
+      bodyEl.querySelector('#cpm-doc-status')?.addEventListener('change', (e) => {
+        const val = String(e.target.value || 'todo');
+        const compEl = bodyEl.querySelector('#cpm-completed');
+        if (compEl) compEl.checked = val === 'done';
+        const blkRow = bodyEl.querySelector('#cpm-blocked-row');
+        if (blkRow) blkRow.style.display = val === 'blocked' ? 'flex' : 'none';
+      });
+      bodyEl.querySelector('#cpm-completed')?.addEventListener('change', (e) => {
+        const checked = Boolean(e.target.checked);
+        const stEl = bodyEl.querySelector('#cpm-doc-status');
+        if (stEl) {
+          if (checked) stEl.value = 'done';
+          else if (stEl.value === 'done') stEl.value = (Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) ? 'doing' : 'todo';
+        }
+        const blkRow = bodyEl.querySelector('#cpm-blocked-row');
+        if (blkRow && stEl) blkRow.style.display = stEl.value === 'blocked' ? 'flex' : 'none';
+      });
+
       bodyEl.querySelectorAll('[data-cpm-role]').forEach((btn) => {
         btn.addEventListener('click', () => {
           syncDraftFieldsToDoc(doc);
@@ -2455,10 +2492,30 @@
       const timeEl = bodyEl.querySelector('#cpm-core-time');
       if (timeEl) doc.coreTime = String(timeEl.value || '').trim();
       const compEl = bodyEl.querySelector('#cpm-completed');
-      if (compEl) {
+      const statusEl = bodyEl.querySelector('#cpm-doc-status');
+      const blockedReasonEl = bodyEl.querySelector('#cpm-blocked-reason');
+      const agentEl = bodyEl.querySelector('#cpm-assigned-agent');
+      if (agentEl) {
+        doc.assignedAgent = String(agentEl.value || '').trim();
+      }
+      if (blockedReasonEl) {
+        doc.blockedReason = String(blockedReasonEl.value || '').trim();
+      }
+      if (statusEl) {
+        const nextSt = String(statusEl.value || 'todo');
+        if (Store.setDocStatus) {
+          Store.setDocStatus(doc, nextSt, { blockedReason: doc.blockedReason, silent: true, silentLog: true });
+        } else {
+          doc.status = nextSt;
+          doc.completed = nextSt === 'done';
+          if (doc.completed && !doc.completedAt) doc.completedAt = Date.now();
+          if (!doc.completed) doc.completedAt = 0;
+        }
+      } else if (compEl) {
         doc.completed = compEl.checked;
         if (doc.completed && !doc.completedAt) doc.completedAt = Date.now();
         if (!doc.completed) doc.completedAt = 0;
+        doc.status = doc.completed ? 'done' : ((Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) ? 'doing' : 'todo');
       }
       const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S';
       const startEl = bodyEl.querySelector('#cpm-start');

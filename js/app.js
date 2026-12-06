@@ -5230,6 +5230,7 @@
       applySyncedUiPrefs(data.uiPrefs);
     }
     normalizeParaWorkspace();
+    BrainStore.normalizeAllDocStatuses?.();
     persistParaEntities({ silent: true });
     persistRelations({ silent: true });
 
