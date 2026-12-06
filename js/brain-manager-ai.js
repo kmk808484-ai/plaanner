@@ -1248,6 +1248,26 @@
 
     const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs) : '';
 
+    // 보안/비공개(hidden / title-only / isLocalOnly) 문서는 본문 없이 제목·ID만 제공하여 AI가 일시 열람 승인 요청 가능하도록 지원
+    const allRawDocs = Store?.collectAllNodes
+      ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
+      : [];
+    const restrictedDocs = allRawDocs.filter((d) => d.isLocalOnly || getDocAiVis(d) === 'hidden' || getDocAiVis(d) === 'title-only');
+    const qTokens = String(userPrompt || '').toLowerCase().split(/[\s,./?!·()\[\]]+/).filter((t) => t.length >= 2);
+    const rankedRestricted = [...restrictedDocs].sort((a, b) => {
+      const score = (d) => {
+        const hay = `${d.name || ''} ${d.tag || ''}`.toLowerCase();
+        return qTokens.reduce((acc, tk) => acc + (hay.includes(tk) ? 1 : 0), 0);
+      };
+      return score(b) - score(a);
+    }).slice(0, 35);
+    const restrictedBlock = rankedRestricted.length > 0
+      ? [
+          '=== 🔒 보안/비공개 문서 제목 목록 (본문 미공개 · 필요 시 request_temp_read로 1회 일시 열람 요청 가능) ===',
+          ...rankedRestricted.map((d) => `- [${d.id}] ${String(d.name || '').replace(/\.md$/i, '')} (${d.isLocalOnly ? '로컬전용' : getDocAiVis(d)})`)
+        ].join('\n')
+      : '';
+
     // 오늘 일정(구글 캘린더 동기화 포함) + 현재 오늘 일정 루트 현황을 항상 AI 컨텍스트에 제공
     const todayYmdNow = getTodayYMD(0);
     const todayScheduleDocs = allDocs.filter((d) => {
@@ -1280,13 +1300,15 @@
           `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
           `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`,
           '',
-          todayScheduleBlock
+          todayScheduleBlock,
+          restrictedBlock ? `\n${restrictedBlock}` : ''
         ].join('\n')
       : [
           '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
           getOrUpdateIndexDoc({ force: false }).content,
           '',
           todayScheduleBlock,
+          restrictedBlock ? `\n${restrictedBlock}` : '',
           matchedCardsDetail ? `\n${matchedCardsDetail}` : ''
         ].join('\n');
 
@@ -1307,6 +1329,7 @@
       '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
       '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `location`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등·🗺️ 오늘 일정 루트와 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
       '- **🗺️ 오늘 일정 루트 입력/동기화 요청 시**: 사용자가 "내 일정 참조해서 오늘 일정 루트 입력해줘", "오늘 동선 짜줘", "오늘 루트 추가해줘" 등으로 요청하면, 위 `[오늘 일정 및 장소 현황]`(구글 캘린더 + 오늘 할일)을 모두 참조해 장소가 명시됐거나 제목·메모에서 장소/역/건물명을 파악할 수 있는 일정들을 시간순으로 모아 **`set_today_route`** 액션에 담아 실행 계획을 제시하세요. (기존 카드의 `docId`가 있으면 함께 넣어 카드의 `location` 속성도 자동 업데이트되도록 하세요.)',
+      '- **🔍 정보 조회·요약 및 🔒 보안 문서 일시 열람 요청 규칙**: 사용자가 특정 주제(예: "API 관련 문서들 조회해서 요약해줘")의 정보 요약을 요청하면, 공개된 본문으로 충분할 때는 `proposals: []`로 두고 `reply`에 핵심 내용을 구조화해 요약하세요. 만약 필요한 문서가 `🔒 보안/비공개 문서 제목 목록`에 있거나 본문이 제공되지 않아 읽어야 한다면, 절대 내용을 추측하지 말고 **`request_temp_read`** 액션에 열람할 문서 `docIds`·`docTitles`와 `reason`·`summaryPrompt`를 담아 일시 열람 승인을 요청하세요.',
       '- **🔄 자료(S/R) → 할일(T) 전환 및 본문 기반 제목·다음행동·일정 작성 요청 시**: 앱 UI에서 "자료"로 표시되는 카드는 `cardRole: "S"`(자료/소스) 또는 `"R"`(산출물)입니다. [요청과 직접 일치하는 대상 카드 상세 전문] 또는 [오늘 추가된 카드]에서 해당 카드를 모두 찾아, 새 카드를 중복 `create_task` 하지 말고 **각 기존 카드마다 `update_task`** 액션에 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "사용자 규칙을 반영한 새 제목"`, `"nextAction": "본문 기반 구체적 첫 행동"`, `"startDate": "YYYY-MM-DD"`, `"endDate": "YYYY-MM-DD"`, `"startTime": "HH:MM"`을 빠짐없이 지정하세요. (소속 프로젝트가 있으면 `"projectId"`/`"projectName"`도 함께 유지·연결 가능)',
       '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
       '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
@@ -1331,6 +1354,7 @@
       '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" } — 지정한 일시에 사용자 컨펌 없이 AI가 자동 수행하도록 예약 등록',
       '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" } — 기존 카드/할일/메모/자료의 제목을 변경하는 초안 제시 (사용자가 초안에서 제목을 직접 수정한 뒤 컨펌 가능)',
       '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택·변경시에만)", "originAddress": "출발지주소(선택·변경시에만)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] } — 네이버 지도 [오늘 일정 루트] 위젯에 오늘 경유지들을 입력하고 지도를 즉시 갱신',
+      '19) { "op": "request_temp_read", "docIds": ["카드ID1", "카드ID2"], "docTitles": ["문서제목1", "문서제목2"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" } — 보안/비공개 문서를 사용자 승인 후 1회 일시 열람하여 내용 요약 답변 생성',
       '',
       '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
       '{',
@@ -1390,10 +1414,11 @@
 
   function executeActions(actions) {
     const Store = global.BrainStore;
-    if (!Store || !Array.isArray(actions)) return { ok: false, logs: [] };
+    if (!Store || !Array.isArray(actions)) return { ok: false, logs: [], tempReadRequests: [] };
     Store.saveStateForUndo?.();
 
     const logs = [];
+    const tempReadRequests = [];
     const createdProjByName = new Map();
     const createdDocByTitle = new Map();
 
@@ -1891,6 +1916,17 @@
           }
           logs.push(`🗺️ 오늘 일정 루트 반영 완료 (${appliedLabels.length}곳): ${appliedLabels.join(' → ') || '출발지 갱신'}`);
         }
+      } else if (op === 'request_temp_read' || op === 'temp_read' || op === 'read_docs') {
+        const ids = Array.isArray(act.docIds) ? act.docIds : (act.docId ? [act.docId] : []);
+        const titles = Array.isArray(act.docTitles) ? act.docTitles : (act.docTitle ? [act.docTitle] : []);
+        tempReadRequests.push({
+          docIds: ids.map((x) => String(x || '').trim()).filter(Boolean),
+          docTitles: titles.map((x) => String(x || '').trim()).filter(Boolean),
+          reason: String(act.reason || '요약 요청').trim(),
+          summaryPrompt: String(act.summaryPrompt || act.prompt || '승인된 문서들의 핵심 내용을 구조화하여 요약해 주세요.').trim()
+        });
+        const labelStr = (titles.length > 0 ? titles : ids).slice(0, 5).join(', ');
+        logs.push(`🔓 일시 열람 승인 완료 (${Math.max(ids.length, titles.length)}건): ${labelStr || '지정 문서'} — 1회 열람 후 요약 생성을 시작합니다.`);
       } else if (op === 'sync_google_calendar' || op === 'sync_calendar' || op === 'sync_gcal') {
         if (global.BrainGoogleCalendar?.syncTwoWayGoogleCalendar) {
           global.BrainGoogleCalendar.syncTwoWayGoogleCalendar({
@@ -1957,19 +1993,25 @@
       }
     });
 
-    Store.persistFS();
-    Store.persistRelations?.();
-    Store.persistParaEntities?.();
-    // 실행 후 DB 인덱스 문서 자동 갱신 (사용자 학습 메모는 유지)
-    getOrUpdateIndexDoc({ force: true });
-    global.BrainParaDashboard?.renderAll?.();
-    global.BrainRouteWidget?.refreshMounted?.();
-    if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
-    return { ok: true, logs };
+    if (tempReadRequests.length === 0 || actions.some((a) => !['request_temp_read', 'temp_read', 'read_docs'].includes(String(a?.op || '').toLowerCase()))) {
+      Store.persistFS();
+      Store.persistRelations?.();
+      Store.persistParaEntities?.();
+      // 실행 후 DB 인덱스 문서 자동 갱신 (사용자 학습 메모는 유지)
+      getOrUpdateIndexDoc({ force: true });
+      global.BrainParaDashboard?.renderAll?.();
+      global.BrainRouteWidget?.refreshMounted?.();
+      if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+    }
+    return { ok: true, logs, tempReadRequests };
   }
 
   function formatActionPill(a) {
     const op = String(a?.op || '').trim().toLowerCase();
+    if (op === 'request_temp_read' || op === 'temp_read' || op === 'read_docs') {
+      const list = Array.isArray(a.docTitles) && a.docTitles.length > 0 ? a.docTitles : (Array.isArray(a.docIds) ? a.docIds : []);
+      return `🔓 일시 열람 요청 (${list.length}건): ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` 외 ${list.length - 4}건` : ''}`;
+    }
     if (op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
     if (op === 'update_project') return `🛠️ 프로젝트 수정`;
     if (op === 'create_task') return `☑️ ${a.title}${a.location ? ` (📍 ${a.location})` : ''}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
@@ -3020,9 +3062,9 @@
         if (histEntries.length > 0) {
           execRes.logs.push(`🧠 사용자 분류 수정 이력 ${histEntries.length}건 학습 메모에 자동 기록됨`);
         }
-        // AI 작업 수행 후 Google Drive 동기화 확인(비교 미리보기)창 자동 연계 → 사용자가 컨펌하면 드라이브 반영
-        const driveOps = new Set(['drive_export', 'drive_import', 'drive_daily_backup', 'drive_weekly_backup', 'export_backup_json']);
-        const hasNonDriveChange = selectedActions.some((a) => a && !driveOps.has(String(a.op || '').trim().toLowerCase()));
+        // AI 작업 수행 후 Google Drive 동기화 확인(비교 미리보기)창 자동 연계 (단, 읽기 전용 일시열람 요청은 제외)
+        const nonMutatingOps = new Set(['drive_export', 'drive_import', 'drive_daily_backup', 'drive_weekly_backup', 'export_backup_json', 'request_temp_read', 'temp_read', 'read_docs']);
+        const hasNonDriveChange = selectedActions.some((a) => a && !nonMutatingOps.has(String(a.op || '').trim().toLowerCase()));
         if (hasNonDriveChange && global.BrainAppAuth?.exportDrive) {
           if (global.BrainAppAuth.isDriveConnected?.()) {
             execRes.logs.push('☁️ Google Drive 동기화(내보내기) 비교·컨펌 창을 열었습니다. 확인 후 컨펌하시면 드라이브에 반영됩니다.');
@@ -3037,6 +3079,76 @@
         prop.logs = execRes.logs;
         apiHistory.push({ role: 'user', content: `[사용자 컨펌] "${prop.title}"에서 선택한 ${selectedActions.length}건을 실행하고 DB에 반영했습니다.` });
         renderModalUi();
+
+        // 일시 열람 승인된 문서들을 1회만 읽어 AI 요약 생성 (보안 설정은 그대로 유지)
+        if (Array.isArray(execRes.tempReadRequests) && execRes.tempReadRequests.length > 0) {
+          (async () => {
+            const Store = global.BrainStore;
+            const curPref = loadManagerPref();
+            const isLocal = curPref.provider === 'local';
+            const apiKey = isLocal ? '' : getApiKeyForProvider(curPref.provider);
+            if (!isLocal && !apiKey) {
+              thread.push({ id: `a_${Date.now()}`, role: 'ai', text: '⚠️ API 키가 설정되지 않아 일시 열람 요약을 진행할 수 없습니다.' });
+              renderModalUi();
+              return;
+            }
+            const allRaw = Store?.collectAllNodes ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc') : [];
+            const approvedDocs = [];
+            const seen = new Set();
+            const prompts = [];
+            execRes.tempReadRequests.forEach((req) => {
+              if (req.summaryPrompt) prompts.push(req.summaryPrompt);
+              (req.docIds || []).forEach((id) => {
+                const d = Store?.findNodeAndParent?.(id)?.node;
+                if (d && !seen.has(d.id)) { seen.add(d.id); approvedDocs.push(d); }
+              });
+              (req.docTitles || []).forEach((t) => {
+                const norm = String(t || '').replace(/\.md$/i, '').trim().toLowerCase();
+                const d = allRaw.find((x) => String(x.name || '').replace(/\.md$/i, '').trim().toLowerCase() === norm || String(x.name || '').toLowerCase().includes(norm));
+                if (d && !seen.has(d.id)) { seen.add(d.id); approvedDocs.push(d); }
+              });
+            });
+            if (approvedDocs.length === 0) {
+              thread.push({ id: `a_${Date.now()}`, role: 'ai', text: '⚠️ 승인된 문서를 찾지 못했습니다.' });
+              renderModalUi();
+              return;
+            }
+            isBusy = true;
+            busyStatusText = `🔓 승인된 문서 ${approvedDocs.length}건 일시 열람 및 요약 중...`;
+            renderModalUi();
+            try {
+              const docsText = approvedDocs.slice(0, 12).map((d, i) => {
+                const t = String(d.name || '').replace(/\.md$/i, '');
+                const body = String(d.summary || '(내용 없음)').slice(0, 4000);
+                return `### [${i + 1}] ${t}\n${body}`;
+              }).join('\n\n---\n\n');
+              const sysP = '당신은 Second Brain OS의 전략적 AI비서입니다. 사용자가 1회 일시 열람을 승인한 문서들을 정확히 읽고, 핵심 정보만 구조화해서 한국어 마크다운으로 깔끔하게 요약해 주세요. 문서에 없는 내용은 지어내지 마세요.';
+              const userMsg = `요청: ${prompts.join(' / ') || '아래 승인된 문서들의 핵심 내용을 요약해 주세요.'}\n\n=== 🔓 1회 일시 열람 승인 문서 (${approvedDocs.length}건) ===\n\n${docsText}`;
+              const summaryReply = await callSmartLLM({
+                provider: curPref.provider,
+                model: curPref.model,
+                apiKey,
+                systemPrompt: sysP,
+                messages: [{ role: 'user', content: userMsg }]
+              });
+              const modelLabel = SMART_PROVIDERS[curPref.provider]?.models.find((m) => m.id === curPref.model)?.label || curPref.model;
+              const readListLbl = approvedDocs.map((d) => String(d.name || '').replace(/\.md$/i, '')).join(', ');
+              thread.push({
+                id: `a_${Date.now()}`,
+                role: 'ai',
+                model: `${modelLabel} · 🔓 일시열람 요약`,
+                text: `🔓 **일시 열람 요약 완료** (${approvedDocs.length}건: ${readListLbl})\n*(보안 설정은 변경되지 않았으며 1회만 참조했습니다)*\n\n${summaryReply}`
+              });
+              apiHistory.push({ role: 'assistant', content: String(summaryReply || '').slice(0, 1500) });
+            } catch (err) {
+              thread.push({ id: `a_${Date.now()}`, role: 'ai', text: `❌ 일시 열람 요약 실패: ${err?.message || err}` });
+            } finally {
+              isBusy = false;
+              busyStatusText = '';
+              renderModalUi();
+            }
+          })();
+        }
       });
     });
     modalEl.querySelectorAll('[data-aim-reject]').forEach((b) => {

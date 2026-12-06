@@ -56,6 +56,23 @@ export default {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  function shiftYmd(ymd, deltaDays) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+    d.setDate(d.getDate() + Number(deltaDays || 0));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function formatDateBadge(ymd) {
+    const todayYmd = getTodayYmd();
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return ymd;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const wds = ['일', '월', '화', '수', '목', '금', '토'];
+    const base = `${Number(m[2])}/${Number(m[3])}(${wds[d.getDay()]})`;
+    return ymd === todayYmd ? `${base} · 오늘` : base;
+  }
+
   function normalizeProxyUrl(raw) {
     let u = String(raw || '').trim().replace(/\/+$/, '');
     if (!u) return '';
@@ -222,13 +239,14 @@ export default {
     return lines.slice(0, 2).join(' · ').slice(0, 120);
   }
 
-  function collectTodayScheduleStops(cfg) {
+  function collectTodayScheduleStops(cfg, targetYmd = getTodayYmd()) {
     const Store = global.BrainStore;
     const Engine = global.BrainViewEngine;
     const todayYmd = getTodayYmd();
+    const isTodayView = targetYmd === todayYmd;
     const stops = [];
 
-    if (cfg.useGpsOrigin) {
+    if (cfg.useGpsOrigin && isTodayView) {
       stops.push({
         id: '__origin_gps__',
         isOrigin: true,
@@ -256,17 +274,18 @@ export default {
     const seenDocIds = new Set();
     if (Store) {
       const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
-      const todayDocs = Engine?.getTodayDocs ? Engine.getTodayDocs(allDocs, todayYmd) : [];
-      const coreDocs = Engine?.getCoreDocs ? Engine.getCoreDocs(allDocs, todayYmd) : [];
-      const datedTodayDocs = allDocs.filter((d) => {
-        if (!d || d.completed) return false;
+      const todayDocs = isTodayView && Engine?.getTodayDocs ? Engine.getTodayDocs(allDocs, todayYmd) : [];
+      const coreDocs = isTodayView && Engine?.getCoreDocs ? Engine.getCoreDocs(allDocs, todayYmd) : [];
+      // 완료된 일정도 숨기지 않고 유지 (일자별 이동 이력 확인 가능)
+      const datedDocs = allDocs.filter((d) => {
+        if (!d) return false;
         const s = String(d.startDate || d.dailyDate || '').slice(0, 10);
         const e = String(d.endDate || s || '').slice(0, 10);
         if (!s) return false;
-        return s <= todayYmd && (e >= todayYmd || s === todayYmd);
+        return s <= targetYmd && (e >= targetYmd || s === targetYmd);
       });
-      [...coreDocs, ...todayDocs, ...datedTodayDocs].forEach((doc) => {
-        if (!doc || doc.completed || doc.routeHiddenDate === todayYmd || seenDocIds.has(doc.id)) return;
+      [...coreDocs, ...todayDocs, ...datedDocs].forEach((doc) => {
+        if (!doc || doc.routeHiddenDate === targetYmd || seenDocIds.has(doc.id)) return;
         seenDocIds.add(doc.id);
         const loc = extractLocationFromDoc(doc);
         if (!loc) return;
@@ -279,6 +298,7 @@ export default {
           id: doc.id,
           isOrigin: false,
           isGcal: Boolean(doc.sourceGoogleCalendar || doc.googleEventId),
+          completed: Boolean(doc.completed),
           time: String(doc.startTime || doc.coreTime || '').trim(),
           title: cleanTitle,
           memo: extractCardMemoPreview(doc, cleanTitle),
@@ -288,20 +308,24 @@ export default {
       });
     }
 
-    const manualStops = loadManualStops();
-    manualStops.forEach((ms) => {
-      scheduleStops.push({
-        id: ms.id,
-        isOrigin: false,
-        isManual: true,
-        time: String(ms.time || '').trim(),
-        title: String(ms.title || ms.address || '경유지'),
-        address: String(ms.address || '').trim(),
-        docId: ''
+    if (isTodayView) {
+      const manualStops = loadManualStops();
+      manualStops.forEach((ms) => {
+        scheduleStops.push({
+          id: ms.id,
+          isOrigin: false,
+          isManual: true,
+          completed: false,
+          time: String(ms.time || '').trim(),
+          title: String(ms.title || ms.address || '경유지'),
+          memo: '',
+          address: String(ms.address || '').trim(),
+          docId: ''
+        });
       });
-    });
+    }
 
-    const savedOrder = loadRouteOrder();
+    const savedOrder = isTodayView ? loadRouteOrder() : [];
     const orderMap = new Map(savedOrder.map((id, i) => [id, i]));
     scheduleStops.sort((a, b) => {
       const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
@@ -514,10 +538,15 @@ export default {
   function renderRouteWidget(container, opts = {}) {
     if (!container) return;
     const cfg = loadCfg();
+    const todayYmd = getTodayYmd();
+    const viewYmd = /^\d{4}-\d{2}-\d{2}$/.test(String(container._routeViewYmd || ''))
+      ? String(container._routeViewYmd)
+      : todayYmd;
+    const isTodayView = viewYmd === todayYmd;
     const showSettings = Boolean(container._routeShowSettings);
     const showAddStop = Boolean(container._routeShowAddStop);
     const isModeA = Boolean(cfg.clientId && cfg.proxyUrl);
-    const stops = collectTodayScheduleStops(cfg);
+    const stops = collectTodayScheduleStops(cfg, viewYmd);
     const modeBadge = isModeA
       ? `<span class="sb-route-mode-pill is-mode-a" title="Cloudflare Worker 프록시 연결됨 — 실제 도로 경로·소요시간 계산">Mode A · 실제경로</span>`
       : (cfg.clientId
@@ -528,12 +557,18 @@ export default {
       <div class="sb-card-head sb-route-head">
         <div class="sb-card-title-wrap">
           <span class="sb-card-ico">🗺️</span>
-          <h2 class="sb-card-title">오늘 일정 루트</h2>
+          <h2 class="sb-card-title">일정 루트</h2>
           ${modeBadge}
+          <div class="sb-route-date-stepper" title="일자별 이동 경로 조회">
+            <button type="button" class="sb-route-date-btn" data-route-day-prev title="이전 날짜 (어제)">◀</button>
+            <span class="sb-route-date-lbl">${esc(formatDateBadge(viewYmd))}</span>
+            <button type="button" class="sb-route-date-btn" data-route-day-next title="다음 날짜 (내일)">▶</button>
+            ${isTodayView ? '' : `<button type="button" class="sb-route-date-today" data-route-day-today title="오늘 날짜로 돌아가기">오늘</button>`}
+          </div>
         </div>
         <div class="sb-card-head-actions" style="gap:5px;">
           <button type="button" class="sb-link-btn" data-route-origin-focus title="지도를 출발지 위치로 이동">🏠 시작점으로</button>
-          <button type="button" class="sb-link-btn" data-route-add-toggle title="오늘 경유지/장소 직접 추가">＋ 장소</button>
+          <button type="button" class="sb-link-btn" data-route-add-toggle title="경유지/장소 직접 추가">＋ 장소</button>
           <button type="button" class="sb-link-btn" data-route-refresh title="경로 다시 그리기">↻ 새로고침</button>
           <button type="button" class="sb-link-btn${showSettings ? ' is-active' : ''}" data-route-cfg-toggle title="네이버 API 키 및 출발지 설정">⚙️ 설정</button>
         </div>
@@ -667,6 +702,19 @@ export default {
         window.addEventListener('mouseup', onUp);
       });
     };
+
+    container.querySelector('[data-route-day-prev]')?.addEventListener('click', () => {
+      container._routeViewYmd = shiftYmd(viewYmd, -1);
+      rerender();
+    });
+    container.querySelector('[data-route-day-next]')?.addEventListener('click', () => {
+      container._routeViewYmd = shiftYmd(viewYmd, 1);
+      rerender();
+    });
+    container.querySelector('[data-route-day-today]')?.addEventListener('click', () => {
+      container._routeViewYmd = getTodayYmd();
+      rerender();
+    });
 
     container.querySelectorAll('[data-route-mode]').forEach((inp) => {
       inp.addEventListener('change', () => {
@@ -862,8 +910,10 @@ export default {
         const routeTagHtml = (totalRoutes > 1 && st.isNewRoute)
           ? `<span class="sb-route-group-tag" style="background:${st.routeColor}1a; color:${st.routeColor}; border-color:${st.routeColor}55;">루트 ${st.routeIdx + 1}</span>`
           : '';
+        const doneBgStyle = st.completed ? ` background:${st.routeColor}24;` : '';
+        const donePillHtml = st.completed ? `<span class="sb-route-done-pill" style="color:${st.routeColor}; border-color:${st.routeColor}55;">✓ 완료</span>` : '';
         return `
-          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}${st.isNewRoute && idx > 0 ? ' is-route-split' : ''}" style="border-left:4px solid ${st.routeColor};" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.docId ? ` data-doc-id="${esc(st.docId)}"` : ''}${st.isOrigin ? '' : ' draggable="true" title="클릭: 지도 이동 · 우클릭: 카드 속성/분류 · 드래그: 순서 변경"'}>
+          <div class="sb-route-stop-row${st.isOrigin ? ' is-origin' : ' is-draggable-stop'}${st.isNewRoute && idx > 0 ? ' is-route-split' : ''}${st.completed ? ' is-done-stop' : ''}" style="border-left:4px solid ${st.routeColor};${doneBgStyle}" data-stop-idx="${idx}" data-stop-id="${esc(st.id)}"${st.docId ? ` data-doc-id="${esc(st.docId)}"` : ''}${st.isOrigin ? '' : ' draggable="true" title="클릭: 지도 이동 · 우클릭: 카드 속성/분류 · 드래그: 순서 변경"'}>
             ${st.isOrigin ? '' : '<span class="sb-route-drag-handle" title="드래그하여 순서 변경">⋮⋮</span>'}
             <span class="sb-route-num${st.isOrigin ? ' is-origin' : ''}" style="background:${st.routeColor};">${esc(badge)}</span>
             <div class="sb-route-stop-info">
@@ -871,6 +921,7 @@ export default {
                 ${routeTagHtml}
                 ${st.time ? `<span class="sb-route-time">${esc(st.time)}</span>` : ''}
                 <span class="sb-route-title">${esc(st.title)}</span>
+                ${donePillHtml}
                 ${breakToggleHtml}
                 ${geoStatus}
               </div>
@@ -1050,7 +1101,7 @@ export default {
         let activeStops = [...stops];
         if (global.BrainGoogleCalendar?.fetchTodayEventsLive) {
           try {
-            const liveGcal = await global.BrainGoogleCalendar.fetchTodayEventsLive({ force: forceGcal });
+            const liveGcal = await global.BrainGoogleCalendar.fetchTodayEventsLive({ force: forceGcal, dateYmd: viewYmd });
             if (Array.isArray(liveGcal) && liveGcal.length > 0) {
               const hiddenGcal = loadHiddenGcalIds();
               const Store = global.BrainStore;

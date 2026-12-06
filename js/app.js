@@ -5810,10 +5810,10 @@
           }
           applyCloudPayload(cloud.data, cloud.fileId);
           loadedFromCloudDb = true;
-        } else {
+        } else if (mode !== 'initial') {
           needPushDb = true;
         }
-      } else {
+      } else if (mode !== 'initial') {
         needPushDb = true;
       }
 
@@ -5827,11 +5827,12 @@
       const scanResult = await syncDriveFolderContents(token, userEmail, {
         removeDefaultWelcomeIfImported: !hadPriorCloudDb && !localMeta.hasUserEdits
       });
-      if (scanResult.changed) {
+      if (scanResult.changed && mode !== 'initial') {
         needPushDb = true;
       }
 
-      if (needPushDb) {
+      // 로그인 직후(initial)에는 절대 서버로 자동 업로드하지 않음 (다른 기기에서 초기 데이터가 서버를 덮어쓰는 사고 방지)
+      if (needPushDb && mode !== 'initial') {
         if (cloud.exists && cloud.data?.fileSystem && typeof BrainDrive.savePreExportBackup === 'function') {
           try {
             await BrainDrive.savePreExportBackup(token, cloud.data, userEmail);
@@ -5849,10 +5850,12 @@
 
       setLastSyncAccount(userEmail);
 
-      // 하루 1회 자동 일일 백업(SecondBrainOS/backups, 7일 보관) + 주 1회 장기기억 DB 영구 백업(long-term-weekly)
-      const latestPayload = buildCloudPayload();
-      await runDailyDriveBackupSafe(token, latestPayload, userEmail, { force: false });
-      await runWeeklyLongTermBackupSafe(token, latestPayload, userEmail, { force: false });
+      // 하루 1회 자동 일일 백업 + 주 1회 장기기억 백업 (초기 로그인 시 클라우드 로드 완료된 경우 또는 수동 동기화 시에만 실행)
+      if (mode !== 'initial' || loadedFromCloudDb) {
+        const latestPayload = buildCloudPayload();
+        await runDailyDriveBackupSafe(token, latestPayload, userEmail, { force: false });
+        await runWeeklyLongTermBackupSafe(token, latestPayload, userEmail, { force: false });
+      }
 
       hasSyncedDriveThisSession = true;
       driveSyncStatus = 'synced';

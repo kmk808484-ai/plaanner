@@ -792,20 +792,19 @@
               if (!days.includes(cur.getDay())) continue;
               const dYmd = ymdFromDate(cur);
               const isDoneDay = global.BrainViewEngine.isRoutineCheckedOnDate(doc, dYmd);
-              if (isDoneDay) continue;
               events.push({
                 id: `routine:${doc.id}:${dYmd}`,
                 kind: 'doc',
                 doc,
-                title: `🔁 ${cleanName}`,
+                title: `🔁 ${isDoneDay ? '✓ ' : ''}${cleanName}`,
                 startYmd: dYmd,
                 endYmd: dYmd,
                 isAllDay: !isTimed,
                 startMin,
                 endMin,
-                color: rColor,
+                color: isDoneDay ? '#64748b' : rColor,
                 isOverdue: false,
-                completed: false,
+                completed: isDoneDay,
                 projLabel: l1Proj ? `🔁 ${l1Proj.name}` : '🔁 루틴'
               });
             }
@@ -813,8 +812,7 @@
           return;
         }
 
-        // 완료된 일 및 메모(N)는 캘린더에서 숨김
-        if (doc.completed) return;
+        // 메모(N)는 캘린더에서 숨김 (완료된 일정은 취소선+완료 표시로 유지)
         const role = Store.getCardRole(doc);
         if (role === 'N') return;
 
@@ -845,7 +843,8 @@
         );
 
         let color = '#1a73e8';
-        if (hasLocation) color = '#dc2626'; // 장소 태그가 있는 할일/일정: 빨간색
+        if (doc.completed) color = '#64748b';
+        else if (hasLocation) color = '#dc2626'; // 장소 태그가 있는 할일/일정: 빨간색
         else if (isOverdue) color = '#d93025'; // Google Calendar Tomato Red
         else if (role === 'M') color = '#e37400'; // Milestone Amber
         else if (l1Proj) color = l1ColorById.get(l1Proj.id) || getProjectColor(primaryProj.id);
@@ -1927,14 +1926,25 @@
         };
 
         const hasTodayInView = days.some((d) => ymdFromDate(d) === todayYmd);
+        const ALLDAY_DONE_KEY = 'brainOS_gcal_show_done_allday_v1';
+        let showDoneAllDay = false;
+        try { showDoneAllDay = localStorage.getItem(ALLDAY_DONE_KEY) === '1'; } catch (_) {}
+        const visibleAllDayEvs = showDoneAllDay ? allDayEvs : allDayEvs.filter((ev) => !ev.completed);
+        const hiddenDoneAllDayCnt = allDayEvs.filter((ev) => ev.completed).length;
 
         bodyHtml = `
           ${(allDayEvs.length > 0 || extraTodayChips.length > 0) ? `
             <div class="gcal-w-allday">
-              <span class="gcal-w-ad-lbl">오늘·종일</span>
+              <div class="gcal-w-ad-headcol">
+                <span class="gcal-w-ad-lbl">오늘·종일</span>
+                <label class="gcal-ad-done-toggle" title="오늘·종일 할일 중 완료된 항목 표시/숨기기">
+                  <input type="checkbox" data-gw-toggle-done-allday${showDoneAllDay ? ' checked' : ''}>
+                  <span>완료 보기${hiddenDoneAllDayCnt > 0 ? `(${hiddenDoneAllDayCnt})` : ''}</span>
+                </label>
+              </div>
               <div class="gcal-w-ad-chips">
-                ${allDayEvs.slice(0, 40).map((ev) => `
-                  <div role="button" tabindex="0" class="gcal-w-ad-chip"
+                ${visibleAllDayEvs.slice(0, 40).map((ev) => `
+                  <div role="button" tabindex="0" class="gcal-w-ad-chip${ev.completed ? ' is-done' : ''}"
                     ${ev.kind === 'doc' ? `draggable="true" data-gw-drag-doc="${esc(ev.doc.id)}"` : ''}
                     data-gw-ev="${esc(ev.id)}"
                     style="background:${esc(ev.color)};"
@@ -1973,6 +1983,8 @@
                   const { placed, laneCount } = packDayLanes(dTimed);
                   const minLanes = numDays === 1 ? Math.max(2, laneCount) : laneCount;
                   const rowH = minLanes * laneH + 12;
+                  const effLaneCount = Math.max(1, laneCount);
+                  const blockSlotH = Math.max(34, Math.floor((rowH - 8) / effLaneCount));
                   return `
                     <div class="gcal-wh-day-row${isToday ? ' is-today' : ''}" style="height:${rowH}px;">
                       <div class="gcal-wh-day-lbl${isToday ? ' is-today' : ''}">
@@ -1986,7 +1998,8 @@
                         ${placed.map(({ ev, lane, clampedStart, clampedEnd }) => {
                           const leftPx = ((clampedStart - startHour * 60) / 60) * hourW;
                           const wPx = Math.max(78, ((clampedEnd - clampedStart) / 60) * hourW - 3);
-                          const topPx = 6 + lane * laneH;
+                          const topPx = 4 + lane * blockSlotH;
+                          const blkH = Math.max(30, blockSlotH - 3);
                           const sH = minutesToHHMM(ev.startMin);
                           const eH = minutesToHHMM(ev.endMin);
                           return `
@@ -1995,7 +2008,7 @@
                               data-gw-ev="${esc(ev.id)}"
                               data-start-min="${ev.startMin}"
                               data-end-min="${ev.endMin}"
-                              style="left:${leftPx}px; width:${wPx}px; top:${topPx}px; height:${laneH - 6}px; background:${esc(ev.color)};"
+                              style="left:${leftPx}px; width:${wPx}px; top:${topPx}px; height:${blkH}px; background:${esc(ev.color)};"
                               title="${esc(ev.title)} (${sH}–${eH}) — 드래그 이동 · 오른쪽 경계 드래그로 시간 길이 조절">
                               <span class="gcal-w-btime">${sH}–${eH}</span>
                               <span class="gcal-w-btitle">${esc(ev.title)}</span>
@@ -2250,6 +2263,10 @@
           }
         });
       });
+      container.querySelector('[data-gw-toggle-done-allday]')?.addEventListener('change', (e) => {
+        try { localStorage.setItem('brainOS_gcal_show_done_allday_v1', e.target.checked ? '1' : '0'); } catch (_) {}
+        renderDashboardCalendarWidget(container, { onOpenFullCalendar });
+      });
       container.querySelectorAll('[data-gw-add-date]').forEach((cell) => {
         cell.addEventListener('click', () => {
           if (suppressWidgetClick) return;
@@ -2267,18 +2284,19 @@
       });
     }
 
-    let liveTodayCache = { ymd: '', at: 0, items: [] };
-    async function fetchTodayEventsLive({ force = false } = {}) {
-      const todayYmd = hooks.getTodayYMD();
-      if (!force && liveTodayCache.ymd === todayYmd && (Date.now() - liveTodayCache.at) < 30000) {
-        return liveTodayCache.items;
+    const liveDateCache = new Map();
+    async function fetchTodayEventsLive({ force = false, dateYmd = '' } = {}) {
+      const targetYmd = /^\d{4}-\d{2}-\d{2}$/.test(String(dateYmd || '')) ? String(dateYmd) : hooks.getTodayYMD();
+      const cached = liveDateCache.get(targetYmd);
+      if (!force && cached && (Date.now() - cached.at) < 30000) {
+        return cached.items;
       }
       const token = global.BrainAuth?.getDriveAccessToken?.();
       if (!token) return [];
       try {
-        const now = new Date();
-        const timeMin = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).toISOString();
-        const timeMax = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59).toISOString();
+        const [yy, mm, dd] = targetYmd.split('-').map(Number);
+        const timeMin = new Date(yy, mm - 1, dd, 0, 0, 0).toISOString();
+        const timeMax = new Date(yy, mm - 1, dd, 23, 59, 59).toISOString();
         const listUrl = `${GCAL_API_BASE}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=100`;
         const listData = await gcalFetch(listUrl, token, { method: 'GET' });
         const rawItems = Array.isArray(listData?.items) ? listData.items : [];
@@ -2316,10 +2334,10 @@
             location
           });
         });
-        liveTodayCache = { ymd: todayYmd, at: Date.now(), items: parsed };
+        liveDateCache.set(targetYmd, { at: Date.now(), items: parsed });
         return parsed;
       } catch (_) {
-        return liveTodayCache.ymd === todayYmd ? liveTodayCache.items : [];
+        return cached ? cached.items : [];
       }
     }
 
