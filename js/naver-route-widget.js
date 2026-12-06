@@ -992,10 +992,10 @@ export default {
           let totalDistM = 0;
           let totalTaxiFare = 0;
 
-          // 출발시간 기준 체인 계산 (이전 경유지 시각이 있으면 그 시각 출발, 없으면 현재시각/이전 도착예상시각 기준)
+          // 각 구간은 해당 일정(curStop)의 시작 시각을 출발 기준으로 계산 (미지정 시 이전 일정 시각 → 이전 도착예상/현재시각 순 폴백)
           let cursorDepartMs = parseHHMMToTodayMs(validStops[0].time) ?? Date.now();
-          const firstDepartMs = cursorDepartMs;
-          let lastArrivalMs = cursorDepartMs;
+          let firstDepartMs = null;
+          let lastArrivalMs = null;
 
           for (let i = 1; i < validStops.length; i++) {
             const leg = legResults[i - 1];
@@ -1007,12 +1007,12 @@ export default {
 
             const prevStop = validStops[i - 1];
             const curStop = validStops[i];
-            const explicitPrevMs = parseHHMMToTodayMs(prevStop.time);
-            const departMs = (i === 1)
-              ? (explicitPrevMs ?? cursorDepartMs)
-              : (explicitPrevMs && explicitPrevMs > cursorDepartMs ? explicitPrevMs : cursorDepartMs);
+            const curStartMs = parseHHMMToTodayMs(curStop.time);
+            const prevStartMs = parseHHMMToTodayMs(prevStop.time);
+            const departMs = curStartMs ?? (i === 1 ? (prevStartMs ?? cursorDepartMs) : cursorDepartMs);
             const legDurMs = calcModeDurationMs(leg.durationMs, leg.distanceM, tMode);
             const etaMs = departMs + legDurMs;
+            if (firstDepartMs === null) firstDepartMs = departMs;
             lastArrivalMs = etaMs;
             cursorDepartMs = etaMs;
 
@@ -1020,6 +1020,8 @@ export default {
             const approxPrefix = tMode === 'car' ? '' : '약 ';
             curStop.legEtaHtml = `<div class="sb-route-eta-pill">${modeIco} <b>${fmtHHMM(departMs)} 출발</b> → <b>${fmtHHMM(etaMs)} 도착예상</b> <span>(${approxPrefix}${formatDuration(legDurMs)} · ${formatDistance(leg.distanceM)})</span></div>`;
           }
+          if (firstDepartMs === null) firstDepartMs = cursorDepartMs;
+          if (lastArrivalMs === null) lastArrivalMs = cursorDepartMs;
 
           if (allRoadPts.length > 1) {
             const lineColor = tMode === 'transit' ? '#2563eb' : (tMode === 'walk' ? '#059669' : '#03c75a');
