@@ -3826,7 +3826,8 @@
             const pills = [];
             if (!grouped && proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
             if (res) pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>`);
-            const snippet = String(doc.summary || '').replace(/^#[^\n]*\n?/, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+            const rawSnippet = String(doc.summary || '').replace(/^#+\s*[^\n]*\n?/, '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim();
+            const snippet = (rawSnippet && rawSnippet !== title) ? rawSnippet.slice(0, 56) : '';
             if (snippet) pills.push(`<span class="sb-inbox-snip-inline">${esc(snippet)}</span>`);
             const metaHtml = pills.length ? `<div class="sb-inbox-gtd-meta">${pills.join('')}</div>` : '';
             const isCompact = !metaHtml;
@@ -3861,54 +3862,48 @@
                 : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
               const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
               return `
-                <div class="sb-tg-node is-lv-${lv}${isCollapsed ? ' is-collapsed' : ''}" data-tm-gid="${esc(node.id)}">
-                  <div class="sb-tg-head"${headStyle}>
-                    <button type="button" class="sb-tg-fold-btn" data-tm-fold="${esc(node.id)}" title="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
-                    <span class="sb-tg-lv-tag is-lv-${lv}">L${lv}</span>
-                    <button type="button" class="sb-tg-proj-name" data-tm-open-proj="${esc(node.id)}" title="프로젝트 상세 열기">${esc(node.proj.name)}</button>
+                <div class="sb-tg-node sb-tg-lv${lv}${isCollapsed ? ' is-collapsed' : ''}">
+                  <div class="sb-tg-head"${headStyle} data-tm-fold="${esc(node.id)}" title="${isCollapsed ? '클릭하여 펼치기' : '클릭하여 접기'}">
+                    <button type="button" class="sb-tg-exp-btn" data-tm-fold="${esc(node.id)}" aria-label="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
+                    <span class="sb-tg-lv-pill" style="background:${esc(l1Color)}22; color:${esc(l1Color)};">L${node.level}</span>
+                    <span class="sb-tg-name">${esc(node.proj.name)}</span>
                     <span class="sb-tg-cnt">${node.totalCount}건</span>
                   </div>
-                  ${isCollapsed ? '' : `
+                  ${!isCollapsed ? `
                     <div class="sb-tg-body"${bodyStyle}>
                       ${(node.directDocs || []).map((d) => renderOneMemoRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('')}
                       ${(node.children || []).map(renderMemoGroupNode).join('')}
                     </div>
-                  `}
+                  ` : ''}
                 </div>
               `;
             };
             const unassCollapsed = todayMemoGroupCollapsed.has('__UNASSIGNED_MEMO__');
             const unassHtml = tree.unassignedDocs.length > 0 ? `
-              <div class="sb-tg-node is-lv-1 is-unassigned${unassCollapsed ? ' is-collapsed' : ''}" data-tm-gid="__UNASSIGNED_MEMO__">
-                <div class="sb-tg-head">
-                  <button type="button" class="sb-tg-fold-btn" data-tm-fold="__UNASSIGNED_MEMO__" title="${unassCollapsed ? '펼치기' : '접기'}">${unassCollapsed ? '+' : '−'}</button>
-                  <span class="sb-tg-lv-tag is-unass">일반</span>
-                  <span class="sb-tg-proj-name">프로젝트 미지정</span>
+              <div class="sb-tg-node sb-tg-lv1 sb-tg-unassigned${unassCollapsed ? ' is-collapsed' : ''}">
+                <div class="sb-tg-head" data-tm-fold="__UNASSIGNED_MEMO__" title="${unassCollapsed ? '클릭하여 펼치기' : '클릭하여 접기'}">
+                  <button type="button" class="sb-tg-exp-btn" data-tm-fold="__UNASSIGNED_MEMO__" aria-label="${unassCollapsed ? '펼치기' : '접기'}">${unassCollapsed ? '+' : '−'}</button>
+                  <span class="sb-tg-lv-pill" style="background:rgba(148,163,184,0.18); color:var(--text-muted);">미지정</span>
+                  <span class="sb-tg-name">프로젝트 미지정</span>
                   <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
                 </div>
-                ${unassCollapsed ? '' : `
+                ${!unassCollapsed ? `
                   <div class="sb-tg-body">
                     ${tree.unassignedDocs.map((d) => renderOneMemoRow(d, null, { grouped: true })).join('')}
                   </div>
-                `}
+                ` : ''}
               </div>
             ` : '';
             todayMemoListEl.innerHTML = `<div class="sb-tg-tree">${tree.roots.map(renderMemoGroupNode).join('')}${unassHtml}</div>`;
-            todayMemoListEl.querySelectorAll('[data-tm-fold]').forEach((btn) => {
-              btn.addEventListener('click', (e) => {
+            todayMemoListEl.querySelectorAll('.sb-tg-head[data-tm-fold]').forEach((headEl) => {
+              headEl.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const gid = btn.dataset.tmFold;
+                const gid = headEl.dataset.tmFold;
                 if (!gid) return;
                 if (todayMemoGroupCollapsed.has(gid)) todayMemoGroupCollapsed.delete(gid);
                 else todayMemoGroupCollapsed.add(gid);
                 saveTodayMemoGroupCollapsed();
                 renderAll();
-              });
-            });
-            todayMemoListEl.querySelectorAll('[data-tm-open-proj]').forEach((btn) => {
-              btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (btn.dataset.tmOpenProj) openProjectDetail(btn.dataset.tmOpenProj);
               });
             });
           } else {
