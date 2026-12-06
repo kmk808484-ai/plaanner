@@ -799,7 +799,7 @@
                 isAllDay: !isTimed,
                 startMin,
                 endMin,
-                color: isTimed ? '#dc2626' : rColor,
+                color: rColor,
                 isOverdue: false,
                 completed: false,
                 projLabel: l1Proj ? `🔁 ${l1Proj.name}` : '🔁 루틴'
@@ -809,8 +809,10 @@
           return;
         }
 
-        // 완료된 일은 캘린더에서 숨김
+        // 완료된 일 및 메모(N)는 캘린더에서 숨김
         if (doc.completed) return;
+        const role = Store.getCardRole(doc);
+        if (role === 'N') return;
 
         const s = doc.startDate || doc.endDate || '';
         const e = doc.endDate || doc.startDate || '';
@@ -819,7 +821,6 @@
         const endYmd = s <= e ? e : s;
         if (endYmd < rangeStartYmd || startYmd > rangeEndYmd) return;
 
-        const role = Store.getCardRole(doc);
         const isOverdue = !doc.completed && endYmd < todayYmd;
 
         const layerKey = isOverdue
@@ -833,10 +834,14 @@
         const startMin = parseHHMMToMinutes(doc.startTime || doc.coreTime || '');
         const endMinRaw = parseHHMMToMinutes(doc.endTime || '');
         const isTimed = startMin !== null && startYmd === endYmd;
-        const isScheduled = Boolean(isTimed || doc.isSchedule || doc.sourceGoogleCalendar || doc.googleEventId);
+        const hasLocation = Boolean(
+          global.BrainRouteWidget?.extractLocationFromDoc
+            ? global.BrainRouteWidget.extractLocationFromDoc(doc)
+            : (doc.location || /!\[([^\]]+)\](?!\()/.test(String(doc.name || '') + '\n' + String(doc.summary || '')))
+        );
 
         let color = '#1a73e8';
-        if (isScheduled) color = '#dc2626'; // 일정 입력된 항목: 빨간색
+        if (hasLocation) color = '#dc2626'; // 장소 태그가 있는 할일/일정: 빨간색
         else if (isOverdue) color = '#d93025'; // Google Calendar Tomato Red
         else if (role === 'M') color = '#e37400'; // Milestone Amber
         else if (l1Proj) color = l1ColorById.get(l1Proj.id) || getProjectColor(primaryProj.id);

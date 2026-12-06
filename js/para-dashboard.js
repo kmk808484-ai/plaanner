@@ -5679,24 +5679,19 @@
         const metaHtml = renderTop3MetaLineHtml(doc, hooks.getTodayYMD(), todayTaskMetaOpts);
         const hierHtml = renderTop3HierarchyTextHtml(doc, todayTaskMetaOpts);
         const isCompact = !subNaText && !metaHtml && !hierHtml;
-        const isScheduled = Boolean(doc.isSchedule || doc.sourceGoogleCalendar || doc.googleEventId || doc.startTime || doc.coreTime);
-        const rowStyle = isScheduled
-          ? ` style="border-left:${grouped ? '3px' : '4px'} solid #dc2626; background:rgba(220, 38, 38, 0.08);"`
-          : (l1Meta?.l1Color
-            ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
-            : '');
+        const rowStyle = l1Meta?.l1Color
+          ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
+          : '';
         return `
-          <div class="sb-today-sub-row${isCompact ? ' is-compact-row' : ''}${hierHtml ? ' has-hier' : ''}${l1Meta ? ' has-l1-color' : ''}${isScheduled ? ' is-scheduled-red' : ''}"${rowStyle} draggable="true" data-tdoc="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭하여 카드 속성 보기 · 드래그하여 구글 캘린더 배치">
+          <div class="sb-today-sub-row${isCompact ? ' is-compact-row' : ''}${hierHtml ? ' has-hier' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-tdoc="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭하여 카드 속성 보기 · 드래그하여 구글 캘린더 배치">
             <div class="sb-today-sub-headrow">
               <button type="button" class="sb-checkbox-box sb-checkbox-xs${doc.completed ? ' is-checked' : ''}" data-tact="complete" title="완료 처리">${doc.completed ? svg('check', 10) : ''}</button>
               <div class="sb-today-sub-main" data-tact="open">
                 <div class="sb-today-sub-top">
-                  ${isScheduled
-                    ? `<span class="sb-today-l1-dot" style="background:#dc2626;" title="일정"></span>`
-                    : ((!grouped && l1Meta?.l1Color) ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : '')}
+                  ${(!grouped && l1Meta?.l1Color) ? `<span class="sb-today-l1-dot" style="background:${esc(l1Meta.l1Color)};" title="L1: ${esc(l1Meta.l1Name)}"></span>` : ''}
                   ${doc.isTodayCore ? `<span class="sb-core-dot-star">★</span>` : ''}
                   <span class="sb-today-sub-title">${esc(displayHeadline)}</span>
-                  ${todayTaskMetaOpts.time && (doc.startTime || doc.coreTime) ? `<span class="sb-top3-time${isScheduled ? ' is-sched-time-red' : ''}">${esc(formatKoreanTime(doc.startTime || doc.coreTime))}</span>` : ''}
+                  ${todayTaskMetaOpts.time && (doc.startTime || doc.coreTime) ? `<span class="sb-top3-time">${esc(formatKoreanTime(doc.startTime || doc.coreTime))}</span>` : ''}
                 </div>
                 ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${metaHtml}
