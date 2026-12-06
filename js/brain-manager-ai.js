@@ -906,13 +906,15 @@
       }
     }
 
-    // 일반 키워드 토큰 추출 (한국어 조사 제거)
-    const stopWords = new Set(['오늘', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로']);
+    // 일반 키워드 토큰 추출 (영문/숫자 서브토큰 + 한국어 조사·접미사 제거)
+    const stopWords = new Set(['오늘', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로', '관련', '관련된', '문서', '문서들', '요약', '요약해줘', '조회', '조회해서', '찾아서', '다찾아서', '알려줘', '전부', '모두']);
+    const engTokens = (promptStr.match(/[a-zA-Z0-9_-]{2,}/g) || []).map((w) => w.toLowerCase());
     const rawTokens = promptStr
       .split(/[\s,./?!:;()\[\]{}"'`~@#$%^&*+=<>|\\]+/)
-      .map((w) => w.trim().replace(/(으로|에서|에게|까지|부터|이랑|랑|하고|들을|들이|들의|들|은|는|이|가|을|를|의|로|와|과|도|만)$/, ''))
+      .map((w) => w.trim().replace(/(관련된|관련|문서들|문서|내용|요약해줘|요약|조회해서|조회|다찾아서|찾아서|알려줘|으로|에서|에게|까지|부터|이랑|랑|하고|들을|들이|들의|들|은|는|이|가|을|를|의|로|와|과|도|만)$/, ''))
       .filter((w) => w.length >= 2 && !stopWords.has(w));
-    const kwList = Array.from(new Set([...exactPhrases, ...rawTokens.map((w) => w.toLowerCase())]));
+    const kwList = Array.from(new Set([...exactPhrases, ...engTokens, ...rawTokens.map((w) => w.toLowerCase())]))
+      .filter((w) => w.length >= 2 && !stopWords.has(w));
 
     const scored = [];
     allDocs.forEach((d) => {
@@ -921,6 +923,8 @@
       if (vis === 'hidden') return;
       const cleanTitle = String(d.name || '').replace(/\.md$/i, '').trim();
       const titleL = cleanTitle.toLowerCase();
+      const tagL = String(d.tag || '').toLowerCase();
+      const sumL = vis === 'open' ? String(d.summary || '').toLowerCase() : '';
       const role = Store.getCardRole(d);
       const isCreatedToday = (d.createdAt && toYmdLocal(d.createdAt) === todayStr) || d.dailyDate === todayStr;
       const isUpdatedToday = d.updatedAt && toYmdLocal(d.updatedAt) === todayStr;
@@ -930,7 +934,10 @@
         if (ph && titleL.includes(ph)) score += 30;
       }
       for (const kw of kwList) {
-        if (kw && titleL.includes(kw)) score += 10;
+        if (!kw) continue;
+        if (titleL.includes(kw)) score += 14;
+        if (tagL.includes(kw)) score += 8;
+        if (sumL && sumL.includes(kw)) score += 6;
       }
       if (mentionsToday && isCreatedToday) {
         score += (mentionsResource && (role === 'S' || role === 'R')) ? 24 : 16;
@@ -1253,14 +1260,23 @@
       ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
       : [];
     const restrictedDocs = allRawDocs.filter((d) => d.isLocalOnly || getDocAiVis(d) === 'hidden' || getDocAiVis(d) === 'title-only');
-    const qTokens = String(userPrompt || '').toLowerCase().split(/[\s,./?!·()\[\]]+/).filter((t) => t.length >= 2);
-    const rankedRestricted = [...restrictedDocs].sort((a, b) => {
-      const score = (d) => {
-        const hay = `${d.name || ''} ${d.tag || ''}`.toLowerCase();
-        return qTokens.reduce((acc, tk) => acc + (hay.includes(tk) ? 1 : 0), 0);
-      };
-      return score(b) - score(a);
-    }).slice(0, 35);
+    const engPromptTokens = (String(userPrompt || '').match(/[a-zA-Z0-9_-]{2,}/g) || []).map((t) => t.toLowerCase());
+    const qTokens = Array.from(new Set([
+      ...engPromptTokens,
+      ...String(userPrompt || '').toLowerCase().split(/[\s,./?!·()\[\]]+/)
+        .map((t) => t.replace(/(관련된|관련|문서들|문서|내용|요약해줘|요약|조회해서|조회|다찾아서|찾아서|알려줘|은|는|이|가|을|를|의)$/, ''))
+        .filter((t) => t.length >= 2)
+    ]));
+    const scoreDocMatch = (d, includeBody = false) => {
+      const hay = `${d.name || ''} ${d.tag || ''}${includeBody ? ` ${String(d.summary || '').slice(0, 1500)}` : ''}`.toLowerCase();
+      return qTokens.reduce((acc, tk) => acc + (hay.includes(tk) ? 1 : 0), 0);
+    };
+    const matchedRestricted = restrictedDocs
+      .map((d) => ({ d, s: scoreDocMatch(d, false) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.d);
+    const rankedRestricted = [...restrictedDocs].sort((a, b) => scoreDocMatch(b, false) - scoreDocMatch(a, false)).slice(0, 35);
     const restrictedBlock = rankedRestricted.length > 0
       ? [
           '=== 🔒 보안/비공개 문서 제목 목록 (본문 미공개 · 필요 시 request_temp_read로 1회 일시 열람 요청 가능) ===',
@@ -1356,9 +1372,9 @@
       '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택·변경시에만)", "originAddress": "출발지주소(선택·변경시에만)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] } — 네이버 지도 [오늘 일정 루트] 위젯에 오늘 경유지들을 입력하고 지도를 즉시 갱신',
       '19) { "op": "request_temp_read", "docIds": ["카드ID1", "카드ID2"], "docTitles": ["문서제목1", "문서제목2"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" } — 보안/비공개 문서를 사용자 승인 후 1회 일시 열람하여 내용 요약 답변 생성',
       '',
-      '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문이면 빈 배열 []):',
+      '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문·요약 답변이면 빈 배열 []):',
       '{',
-      '  "reply": "사용자에게 전하는 분석 및 실행 요약 (한국어, 1~2문장)",',
+      '  "reply": "사용자에게 전하는 답변 (실행 계획이 있을 때는 1~2문장 안내, 정보 조회·요약·질문일 때는 실제 핵심 내용을 한국어 마크다운 불릿으로 상세히 작성. 절대 \'요약해 드립니다\' 같은 빈 안내문만 쓰지 말 것!)",',
       '  "memoryNote": "향후 참고할 사용자 분류 규칙 1줄 (선택, 없으면 빈 문자열)",',
       '  "proposals": [',
       '    {',
@@ -1394,7 +1410,7 @@
     if (parsed.memoryNote && String(parsed.memoryNote).trim()) {
       getOrUpdateIndexDoc({ force: false, appendMemory: String(parsed.memoryNote).trim() });
     }
-    const proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).slice(0, 1).map((p, idx) => ({
+    let proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).slice(0, 1).map((p, idx) => ({
       id: `prop_${Date.now()}_${idx}`,
       badge: '실행 계획',
       title: p.title || '실행 계획',
@@ -1405,11 +1421,57 @@
       logs: []
     }));
 
+    let finalReply = String(parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.').trim();
+    const isSummaryQuery = /(요약|조회|찾아|알려줘|정리해)/.test(String(userPrompt || ''));
+    const looksLikeEmptyStub = proposals.length === 0 && finalReply.length < 85 && /(요약해\s*드립니다|조회하여|확인해\s*드리|정리해\s*드리|알려\s*드리)/.test(finalReply);
+    if (isSummaryQuery && looksLikeEmptyStub) {
+      if (matchedRestricted.length > 0) {
+        const pick = matchedRestricted.slice(0, 8);
+        proposals = [{
+          id: `prop_${Date.now()}_read`,
+          badge: '일시 열람 요청',
+          title: `🔒 보안 문서 ${pick.length}건 일시 열람 및 요약`,
+          summary: `요청하신 내용과 관련된 보안/비공개 문서 ${pick.length}건을 1회만 일시 열람하여 요약합니다.`,
+          reason: '보안이 설정된 문서의 본문을 확인하기 위해 1회 일시 열람 승인이 필요합니다.',
+          actions: [{
+            op: 'request_temp_read',
+            docIds: pick.map((d) => d.id),
+            docTitles: pick.map((d) => String(d.name || '').replace(/\.md$/i, '')),
+            reason: '사용자 요약 요청에 따른 1회 일시 열람',
+            summaryPrompt: userPrompt,
+            _checked: true
+          }],
+          status: 'pending',
+          logs: []
+        }];
+        finalReply = `요청하신 주제와 관련된 보안/비공개 문서 ${pick.length}건을 찾았습니다. 아래에서 **일시 열람을 컨펌**해 주시면 본문을 1회만 확인해 바로 요약해 드리겠습니다.`;
+      } else {
+        const matchedOpen = allDocs
+          .map((d) => ({ d, s: scoreDocMatch(d, true) }))
+          .filter((x) => x.s > 0)
+          .sort((a, b) => b.s - a.s)
+          .slice(0, 10)
+          .map((x) => x.d);
+        if (matchedOpen.length > 0) {
+          const docsBody = matchedOpen.map((d, i) => `### [${i + 1}] ${String(d.name || '').replace(/\.md$/i, '')}\n${String(d.summary || '(내용 없음)').slice(0, 2500)}`).join('\n\n---\n\n');
+          finalReply = await callSmartLLM({
+            provider,
+            model,
+            apiKey,
+            systemPrompt: '당신은 Second Brain OS의 AI비서입니다. 아래 문서들의 핵심 내용을 한국어 마크다운 불릿으로 정확하고 깔끔하게 요약해 주세요.',
+            messages: [{ role: 'user', content: `요청: ${userPrompt}\n\n=== 검색된 관련 문서 (${matchedOpen.length}건) ===\n\n${docsBody}` }]
+          });
+        } else {
+          finalReply = `현재 DB에서 해당 키워드(${qTokens.slice(0, 4).join(', ') || '요청어'})와 일치하는 공개 문서를 찾지 못했습니다.`;
+        }
+      }
+    }
+
     apiHistory.push({ role: 'user', content: userPrompt });
-    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: parsed.reply || '', proposals: proposals.map((p) => ({ title: p.title, summary: p.summary })) }) });
+    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: finalReply.slice(0, 1200), proposals: proposals.map((p) => ({ title: p.title, summary: p.summary })) }) });
     if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
 
-    return { reply: parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.', proposals };
+    return { reply: finalReply, proposals };
   }
 
   function executeActions(actions) {

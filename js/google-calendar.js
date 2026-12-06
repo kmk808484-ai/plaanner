@@ -812,9 +812,19 @@
           return;
         }
 
-        // 메모(N)는 캘린더에서 숨김 (완료된 일정은 취소선+완료 표시로 유지)
+        // 보기 설정 (할일 / 노트 표시 여부) 적용
         const role = Store.getCardRole(doc);
-        if (role === 'N') return;
+        let roleVis = { showTask: true, showMemo: false };
+        try {
+          const rvRaw = localStorage.getItem('brainOS_gcal_view_roles_v1');
+          if (rvRaw) {
+            const rv = JSON.parse(rvRaw);
+            roleVis = { showTask: rv.showTask !== false, showMemo: Boolean(rv.showMemo) };
+          }
+        } catch (_) {}
+        const isNoteLike = role === 'N' || role === 'S' || role === 'R';
+        if (isNoteLike && !roleVis.showMemo) return;
+        if (!isNoteLike && !roleVis.showTask) return;
 
         const s = doc.startDate || doc.endDate || '';
         const e = doc.endDate || doc.startDate || '';
@@ -2037,6 +2047,20 @@
               <strong class="gcal-w-title">${esc(dateTitle)}</strong>
             </div>
             <div class="gcal-w-right">
+              ${(() => {
+                let rv = { showTask: true, showMemo: false };
+                try {
+                  const raw = localStorage.getItem('brainOS_gcal_view_roles_v1');
+                  if (raw) {
+                    const p = JSON.parse(raw);
+                    rv = { showTask: p.showTask !== false, showMemo: Boolean(p.showMemo) };
+                  }
+                } catch (_) {}
+                return `
+                  <label class="gcal-ad-done-toggle" title="캘린더에 할일(T/M) 표시"><input type="checkbox" data-gw-role-toggle="showTask"${rv.showTask ? ' checked' : ''}><span>할일</span></label>
+                  <label class="gcal-ad-done-toggle" title="캘린더에 노트/메모(N/S/R) 표시"><input type="checkbox" data-gw-role-toggle="showMemo"${rv.showMemo ? ' checked' : ''}><span>노트</span></label>
+                `;
+              })()}
               ${renderCalL1FilterSelectHtml('gcal-l1-filter-widget')}
               <button type="button" class="sb-mini-ghost" data-gw-act="sync-gcal" title="구글 캘린더 양방향 동기화 (받기 + 보내기)">🔄 동기화</button>
               <button type="button" class="sb-mini-ghost${widgetViewMode === '1' ? ' is-active' : ''}" data-gw-view="1">일간</button>
@@ -2266,6 +2290,18 @@
       container.querySelector('[data-gw-toggle-done-allday]')?.addEventListener('change', (e) => {
         try { localStorage.setItem('brainOS_gcal_show_done_allday_v1', e.target.checked ? '1' : '0'); } catch (_) {}
         renderDashboardCalendarWidget(container, { onOpenFullCalendar });
+      });
+      container.querySelectorAll('[data-gw-role-toggle]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          let cur = { showTask: true, showMemo: false };
+          try {
+            const raw = localStorage.getItem('brainOS_gcal_view_roles_v1');
+            if (raw) cur = { ...cur, ...JSON.parse(raw) };
+          } catch (_) {}
+          cur[chk.dataset.gwRoleToggle] = Boolean(chk.checked);
+          try { localStorage.setItem('brainOS_gcal_view_roles_v1', JSON.stringify(cur)); } catch (_) {}
+          renderDashboardCalendarWidget(container, { onOpenFullCalendar });
+        });
       });
       container.querySelectorAll('[data-gw-add-date]').forEach((cell) => {
         cell.addEventListener('click', () => {
