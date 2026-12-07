@@ -207,8 +207,22 @@
     } else if (force || doc.aiIndexSignature !== sig || appendMemory || hasHistAppend) {
       let memSec = extractMemorySection(doc.summary || '');
       let histSec = extractEditHistorySection(doc.summary || '');
-      if (appendMemory && !memSec.includes(appendMemory)) {
-        memSec = `${memSec}\n- ${appendMemory}`;
+      const incomingMems = (Array.isArray(appendMemory) ? appendMemory : [appendMemory])
+        .map((m) => String(m || '').trim())
+        .filter(Boolean);
+      if (incomingMems.length > 0) {
+        const curMemLines = memSec
+          .split('\n')
+          .slice(1)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('- ') && !l.includes('자주 쓰는 규칙을 자유롭게 적어두세요'));
+        incomingMems.forEach((m) => {
+          const line = `- ${m.replace(/^-\s*/, '')}`;
+          if (!curMemLines.some((ex) => ex.toLowerCase() === line.toLowerCase())) {
+            curMemLines.push(line);
+          }
+        });
+        memSec = `${MEMORY_HEADING}\n${curMemLines.slice(-60).join('\n')}`;
       }
       if (hasHistAppend) {
         const existingLines = histSec
@@ -229,6 +243,18 @@
     const content = String(doc.summary || '');
     const estTokens = Math.max(1, Math.round(content.length / 2.6));
     return { doc, content, estTokens, updated };
+  }
+
+  function getLongTermMemoryText() {
+    const doc = findIndexDoc();
+    if (!doc || !doc.summary) return '';
+    const sec = extractMemorySection(doc.summary);
+    const lines = sec
+      .split('\n')
+      .slice(1)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('- ') && !l.includes('자주 쓰는 규칙을 자유롭게 적어두세요'));
+    return lines.join('\n');
   }
 
   function esc(s) {
@@ -564,9 +590,73 @@
     throw new Error(`지원하지 않는 AI 제공자: ${provider}`);
   }
 
-  // Conversational thread: [{ id, role: 'user'|'ai', text, model?, proposals?: [{ id, badge, title, summary, reason, actions, status: 'pending'|'accepted'|'rejected', logs?: [] }] }]
+  // Persistent conversational thread + 40-turn memory + rolling digest across reloads & Drive sync
+  const CHAT_STATE_KEY = 'brainOS_ai_manager_chat_v2';
   let thread = [];
   let apiHistory = [];
+  let rollingMemo = [];
+
+  function loadPersistedChatState() {
+    try {
+      const raw = localStorage.getItem(CHAT_STATE_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (Array.isArray(p.thread)) thread = p.thread.slice(-40);
+      if (Array.isArray(p.apiHistory)) apiHistory = p.apiHistory.slice(-40);
+      if (Array.isArray(p.rollingMemo)) rollingMemo = p.rollingMemo.slice(-24);
+    } catch (_) {}
+  }
+
+  function savePersistedChatState() {
+    try {
+      const compactThread = thread.slice(-40).map((m) => ({
+        id: m.id,
+        role: m.role,
+        model: m.model,
+        text: String(m.text || '').slice(0, 6000),
+        learnedMemory: m.learnedMemory || '',
+        proposals: Array.isArray(m.proposals)
+          ? m.proposals.map((pr) => ({
+              id: pr.id,
+              badge: pr.badge,
+              title: pr.title,
+              summary: pr.summary,
+              reason: pr.reason,
+              status: pr.status,
+              logs: (pr.logs || []).slice(0, 20),
+              actions: pr.status === 'pending' ? pr.actions : []
+            }))
+          : undefined
+      }));
+      localStorage.setItem(CHAT_STATE_KEY, JSON.stringify({
+        updatedAt: Date.now(),
+        thread: compactThread,
+        apiHistory: apiHistory.slice(-40),
+        rollingMemo: rollingMemo.slice(-24)
+      }));
+    } catch (_) {}
+  }
+
+  function pushApiHistoryEntry(role, content) {
+    const clean = String(content || '').trim();
+    if (!clean) return;
+    apiHistory.push({ role, content: clean.slice(0, 2400) });
+    // 40개 초과 시 오래된 대화 핵심을 rollingMemo에 압축 보관하여 장기 문맥 유지
+    while (apiHistory.length > 40) {
+      const old1 = apiHistory.shift();
+      const old2 = apiHistory[0]?.role === 'assistant' ? apiHistory.shift() : null;
+      if (old1?.role === 'user') {
+        const uLine = String(old1.content || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+        const aLine = old2 ? String(old2.content || '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+        rollingMemo.push(`Q: ${uLine}${aLine ? ` → A: ${aLine}` : ''}`);
+        if (rollingMemo.length > 24) rollingMemo = rollingMemo.slice(-24);
+      }
+    }
+    savePersistedChatState();
+  }
+
+  loadPersistedChatState();
+
   let showSettingsBar = false;
   let showScheduleBar = false;
   let showInboxCleanBar = false;
@@ -874,55 +964,170 @@
     return hasInboxWord && hasActionWord;
   }
 
-  function extractTargetDateYmd(promptStr, historyList = []) {
+  function extractTargetDateRange(promptStr, historyList = []) {
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const shiftYmd = (baseYmd, deltaDays) => {
+      const [y, m, d] = baseYmd.split('-').map(Number);
+      const dt = new Date(y, m - 1, d + deltaDays);
+      return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+    };
     const parseOne = (text) => {
       const s = String(text || '').trim();
-      if (!s) return '';
-      const iso = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
-      if (iso) {
-        return `${iso[1]}-${String(Number(iso[2])).padStart(2, '0')}-${String(Number(iso[3])).padStart(2, '0')}`;
-      }
+      if (!s) return null;
       const todayYmd = getTodayYMD(0);
       const curYear = Number(todayYmd.slice(0, 4)) || new Date().getFullYear();
+
+      // 1) Explicit range: "12월 5일~7일", "12월 5일부터 6일까지", "12/5~12/7"
+      const koRange = s.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*(?:~|-|부터)\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2})\s*일/);
+      if (koRange) {
+        const m1 = Number(koRange[1]), d1 = Number(koRange[2]);
+        const m2 = koRange[3] ? Number(koRange[3]) : m1, d2 = Number(koRange[4]);
+        if (m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) {
+          const st = `${curYear}-${pad2(m1)}-${pad2(d1)}`;
+          const en = `${curYear}-${pad2(m2)}-${pad2(d2)}`;
+          return st <= en ? { start: st, end: en, label: `${st} ~ ${en}` } : { start: en, end: st, label: `${en} ~ ${st}` };
+        }
+      }
+      const slRange = s.match(/(\d{1,2})\/(\d{1,2})\s*(?:~|-|부터)\s*(?:(\d{1,2})\/)?(\d{1,2})/);
+      if (slRange) {
+        const m1 = Number(slRange[1]), d1 = Number(slRange[2]);
+        const m2 = slRange[3] ? Number(slRange[3]) : m1, d2 = Number(slRange[4]);
+        if (m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) {
+          const st = `${curYear}-${pad2(m1)}-${pad2(d1)}`;
+          const en = `${curYear}-${pad2(m2)}-${pad2(d2)}`;
+          return st <= en ? { start: st, end: en, label: `${st} ~ ${en}` } : { start: en, end: st, label: `${en} ~ ${st}` };
+        }
+      }
+
+      // 2) Relative ranges: 이번 주 / 지난 주 / 다음 주 / 최근 N일
+      const recentN = s.match(/최근\s*(\d{1,2})\s*일/);
+      if (recentN) {
+        const n = Math.max(1, Math.min(31, Number(recentN[1])));
+        const st = shiftYmd(todayYmd, -(n - 1));
+        return { start: st, end: todayYmd, label: `최근 ${n}일 (${st} ~ ${todayYmd})` };
+      }
+      if (/(이번\s*주|금주)/.test(s)) {
+        const nowD = new Date();
+        const dow = nowD.getDay();
+        const monOff = dow === 0 ? -6 : (1 - dow);
+        const st = shiftYmd(todayYmd, monOff);
+        const en = shiftYmd(st, 6);
+        return { start: st, end: en, label: `이번 주 (${st} ~ ${en})` };
+      }
+      if (/(지난\s*주|저번\s*주|전주)/.test(s)) {
+        const nowD = new Date();
+        const dow = nowD.getDay();
+        const monOff = (dow === 0 ? -6 : (1 - dow)) - 7;
+        const st = shiftYmd(todayYmd, monOff);
+        const en = shiftYmd(st, 6);
+        return { start: st, end: en, label: `지난 주 (${st} ~ ${en})` };
+      }
+      if (/(다음\s*주|차주)/.test(s)) {
+        const nowD = new Date();
+        const dow = nowD.getDay();
+        const monOff = (dow === 0 ? -6 : (1 - dow)) + 7;
+        const st = shiftYmd(todayYmd, monOff);
+        const en = shiftYmd(st, 6);
+        return { start: st, end: en, label: `다음 주 (${st} ~ ${en})` };
+      }
+
+      // 3) Single dates
+      const iso = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+      if (iso) {
+        const ymd = `${iso[1]}-${pad2(Number(iso[2]))}-${pad2(Number(iso[3]))}`;
+        return { start: ymd, end: ymd, label: ymd };
+      }
       const ko = s.match(/(?:^|[^\d])(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
       if (ko) {
-        const mo = Number(ko[1]);
-        const da = Number(ko[2]);
+        const mo = Number(ko[1]), da = Number(ko[2]);
         if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
-          return `${curYear}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+          const ymd = `${curYear}-${pad2(mo)}-${pad2(da)}`;
+          return { start: ymd, end: ymd, label: ymd };
         }
       }
       const slash = s.match(/(?:^|[\s(])(\d{1,2})\/(\d{1,2})(?:[\s)]|$)/);
       if (slash) {
-        const mo = Number(slash[1]);
-        const da = Number(slash[2]);
+        const mo = Number(slash[1]), da = Number(slash[2]);
         if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
-          return `${curYear}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+          const ymd = `${curYear}-${pad2(mo)}-${pad2(da)}`;
+          return { start: ymd, end: ymd, label: ymd };
         }
       }
-      if (/(오늘|금일|당일)/.test(s)) return getTodayYMD(0);
-      if (/(그저께|그제)/.test(s)) return getTodayYMD(-2);
-      if (/(어제|작일)/.test(s)) return getTodayYMD(-1);
-      if (/내일/.test(s)) return getTodayYMD(1);
-      return '';
+      if (/(오늘|금일|당일)/.test(s)) return { start: todayYmd, end: todayYmd, label: todayYmd };
+      if (/(그저께|그제)/.test(s)) { const y = getTodayYMD(-2); return { start: y, end: y, label: y }; }
+      if (/(어제|작일)/.test(s)) { const y = getTodayYMD(-1); return { start: y, end: y, label: y }; }
+      if (/내일/.test(s)) { const y = getTodayYMD(1); return { start: y, end: y, label: y }; }
+      return null;
     };
+
     const direct = parseOne(promptStr);
     if (direct) return direct;
-    // 짧은 후속 질문("카드는 그게 전부야?", "응" 등)이면 직전 사용자 질문의 날짜 유지
-    if (Array.isArray(historyList) && historyList.length > 0 && String(promptStr || '').length <= 36) {
-      for (let i = historyList.length - 1; i >= Math.max(0, historyList.length - 4); i--) {
+    // 후속 질문/정정("출발시간 기준", "시간순 정렬", "카드는 그게 전부야?", "응" 등)이면 최근 10개 대화에서 날짜 문맥 이어받기
+    const isShortOrFollowUp = String(promptStr || '').length <= 52 || /^(아니|그거|걔네|다시|기준|정렬|출발|시간|전부|더|자세|응|ㅇㅇ|네|그럼|그래서|맞아)/.test(String(promptStr || '').trim());
+    if (isShortOrFollowUp && Array.isArray(historyList) && historyList.length > 0) {
+      for (let i = historyList.length - 1; i >= Math.max(0, historyList.length - 10); i--) {
         if (historyList[i]?.role === 'user') {
-          const prevDate = parseOne(historyList[i].content);
-          if (prevDate) return prevDate;
+          const prevRange = parseOne(historyList[i].content);
+          if (prevRange) return prevRange;
         }
       }
     }
-    return '';
+    return null;
   }
 
-  function buildDateActivityBlock(targetYmd, allDocs = [], restrictedDocs = []) {
+  function buildContextualSearchQuery(userPrompt, historyList = []) {
+    const cur = String(userPrompt || '').trim();
+    if (!Array.isArray(historyList) || historyList.length === 0) return cur;
+    const isFollowUp = cur.length <= 48 || /(그거|걔네|이거|저거|다시|기준|정렬|전부|자세히|아니|말고|바꿔|추가|삭제|응|ㅇㅇ|왜|몇|뭐)/.test(cur);
+    if (!isFollowUp) return cur;
+    const prevUsers = [];
+    for (let i = historyList.length - 1; i >= 0 && prevUsers.length < 3; i--) {
+      if (historyList[i]?.role === 'user' && historyList[i].content) {
+        prevUsers.push(String(historyList[i].content).slice(0, 120));
+      }
+    }
+    return prevUsers.length ? `${cur} ${prevUsers.join(' ')}` : cur;
+  }
+
+  function buildStatusBoardSummaryBlock(allDocs = []) {
     const Store = global.BrainStore;
-    if (!Store || !targetYmd) return '';
+    if (!Store || !Array.isArray(allDocs)) return '';
+    const todayStr = getTodayYMD(0);
+    const doing = [];
+    const blocked = [];
+    const overdue = [];
+    allDocs.forEach((d) => {
+      if (!d || d.name === INDEX_DOC_NAME) return;
+      const role = Store.getCardRole(d);
+      if (role !== 'T' && role !== 'M') return;
+      const st = Store.getDocStatus ? Store.getDocStatus(d) : (d.completed ? 'done' : 'todo');
+      const title = String(d.name || '').replace(/\.md$/i, '');
+      const rels = Store.getRelationsForNode(d.id);
+      const proj = (rels.projects || []).find((x) => x?.node && getEntityAiVis(x.node) !== 'hidden')?.node?.name || '';
+      const nas = Array.isArray(d.nextActions) ? d.nextActions : [];
+      const doneNa = nas.filter((a) => a && a.done).length;
+      const prog = nas.length ? ` (${doneNa}/${nas.length})` : '';
+      const due = d.endDate || '';
+      const entry = `[${d.id}] "${title}"${proj ? ` [${proj}]` : ''}${due ? ` 마감:${due}` : ''}${prog}${d.assignedAgent ? ` 담당:${d.assignedAgent}` : ''}`;
+      if (st === 'doing') doing.push(entry);
+      else if (st === 'blocked') blocked.push(`${entry}${d.blockedReason ? ` | 막힌이유: ${d.blockedReason}` : ''}`);
+      if (st !== 'done' && due && due < todayStr) overdue.push(`${entry} (상태:${st})`);
+    });
+    if (doing.length === 0 && blocked.length === 0 && overdue.length === 0) return '';
+    return [
+      '=== 📌 진행 상태 보드 실시간 현황 ===',
+      `• 진행 중 (${doing.length}건): ${doing.slice(0, 18).join(' / ') || '없음'}`,
+      `• 막힘 (${blocked.length}건): ${blocked.slice(0, 15).join(' / ') || '없음'}`,
+      overdue.length ? `• 마감 지연 (${overdue.length}건): ${overdue.slice(0, 12).join(' / ')}` : ''
+    ].filter(Boolean).join('\n');
+  }
+
+  function buildDateActivityBlock(dateRange, allDocs = [], restrictedDocs = []) {
+    const Store = global.BrainStore;
+    if (!Store || !dateRange || !dateRange.start) return '';
+    const startYmd = dateRange.start;
+    const endYmd = dateRange.end || startYmd;
+    const inRange = (ymd) => Boolean(ymd && ymd >= startYmd && ymd <= endYmd);
     const toYmdLocal = (ts) => {
       if (!ts) return '';
       if (global.BrainViewEngine?.toLocalYmd) return global.BrainViewEngine.toLocalYmd(ts);
@@ -943,12 +1148,12 @@
       const doneYmd = d.completedAt ? toYmdLocal(d.completedAt) : '';
       const dYmd = String(d.dailyDate || '').slice(0, 10);
       const sYmd = String(d.startDate || '').slice(0, 10);
-      const eYmd = String(d.endDate || '').slice(0, 10);
-      if (cYmd === targetYmd || dYmd === targetYmd) tags.push(`생성${d.createdAt ? `(${fmtHm(d.createdAt)})` : ''}`);
-      if (uYmd === targetYmd && uYmd !== cYmd) tags.push(`수정(${fmtHm(d.updatedAt)})`);
-      if (doneYmd === targetYmd) tags.push(`완료(${fmtHm(d.completedAt)})`);
-      if (sYmd === targetYmd || eYmd === targetYmd || (sYmd && eYmd && sYmd <= targetYmd && eYmd >= targetYmd)) {
-        tags.push(`일정(${sYmd || eYmd}${eYmd && eYmd !== sYmd ? `~${eYmd}` : ''})`);
+      const eYmd = String(d.endDate || sYmd).slice(0, 10);
+      if (inRange(cYmd) || inRange(dYmd)) tags.push(`등록:${cYmd || dYmd}${d.createdAt ? ` ${fmtHm(d.createdAt)}` : ''}`);
+      if (inRange(uYmd) && uYmd !== cYmd) tags.push(`수정:${uYmd} ${fmtHm(d.updatedAt)}`);
+      if (inRange(doneYmd)) tags.push(`완료:${doneYmd} ${fmtHm(d.completedAt)}`);
+      if (sYmd && sYmd <= endYmd && (eYmd || sYmd) >= startYmd) {
+        tags.push(`일정:${sYmd}${eYmd && eYmd !== sYmd ? `~${eYmd}` : ''}`);
       }
       return tags;
     };
@@ -958,34 +1163,58 @@
       if (!d || d.name === INDEX_DOC_NAME) return;
       const tags = checkDocDateTags(d);
       if (tags.length > 0) {
-        matchedOpen.push({ doc: d, tags, sortTs: Number(d.updatedAt || d.createdAt || d.completedAt || 0) });
+        const schedStart = String(d.startTime || d.coreTime || '').trim();
+        const sortKey = `${String(d.startDate || d.dailyDate || startYmd).slice(0, 10)}_${schedStart || '99:99'}`;
+        matchedOpen.push({ doc: d, tags, schedStart, sortKey, sortTs: Number(d.updatedAt || d.createdAt || d.completedAt || 0) });
       }
     });
-    matchedOpen.sort((a, b) => b.sortTs - a.sortTs);
+    // 실제 일정 날짜·시각(⏰일정시간) 오름차순 우선 정렬, 미지정은 뒤쪽
+    matchedOpen.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || (b.sortTs - a.sortTs));
 
     const matchedLocked = [];
     restrictedDocs.forEach((d) => {
       if (!d || d.name === INDEX_DOC_NAME) return;
-      if (getDocAiVis(d) !== 'hidden' && !d.isLocalOnly) return; // title-only는 allDocs에 이미 포함
+      if (getDocAiVis(d) !== 'hidden' && !d.isLocalOnly) return;
       const tags = checkDocDateTags(d);
       if (tags.length > 0) matchedLocked.push({ doc: d, tags });
     });
 
     const dayLogs = (Array.isArray(Store.state?.changeLogs) ? Store.state.changeLogs : [])
-      .filter((lg) => lg && (lg.ymd === targetYmd || (lg.ts && toYmdLocal(lg.ts) === targetYmd)))
-      .slice(0, 60);
+      .filter((lg) => {
+        if (!lg) return false;
+        const y = lg.ymd || (lg.ts ? toYmdLocal(lg.ts) : '');
+        return inRange(y);
+      })
+      .slice(0, 70);
 
-    if (matchedOpen.length === 0 && matchedLocked.length === 0 && dayLogs.length === 0) {
-      return `=== 📅 ${targetYmd} 전체 활동 및 등록 카드 조회 결과 ===\n- 해당 날짜에 생성·수정·완료·일정 등록된 공개 카드 및 변경 이력이 없습니다.`;
+    // 저장된 네이버 일정 루트 경유지(있을 경우)
+    let routeLines = [];
+    try {
+      const extraRaw = localStorage.getItem('brainOS_naver_route_extra_v1');
+      if (extraRaw) {
+        const extras = JSON.parse(extraRaw);
+        if (Array.isArray(extras)) {
+          extras.forEach((st) => {
+            const sy = String(st?.date || getTodayYMD(0)).slice(0, 10);
+            if (inRange(sy)) {
+              routeLines.push(`- ${sy} ⏰${st.time || '미지정'} "${st.title || st.address}" | 📍${st.address || ''}`);
+            }
+          });
+        }
+      }
+    } catch (_) {}
+
+    if (matchedOpen.length === 0 && matchedLocked.length === 0 && dayLogs.length === 0 && routeLines.length === 0) {
+      return `=== 📅 ${dateRange.label} 전체 활동 및 등록 카드 조회 결과 ===\n- 해당 기간에 생성·수정·완료·일정 등록된 공개 카드 및 변경 이력이 없습니다.`;
     }
 
     const lines = [
-      `=== 📅 ${targetYmd} 전체 활동 및 등록 카드 전수 목록 (공개 카드 ${matchedOpen.length}건${matchedLocked.length > 0 ? ` · 🔒비공개 ${matchedLocked.length}건` : ''} · 변경이력 ${dayLogs.length}건) ===`,
-      '(중요1: 사용자가 이 날짜에 한 일/등록한 카드를 물으면 아래 목록의 항목들을 빠짐없이 카테고리·프로젝트별로 묶어 풍부하게 요약해 주세요.)',
-      '(중요2: "⏰일정시간"이 실제 출발·진행 시각이며, "생성(HH:MM)/수정(HH:MM)/완료(HH:MM)"는 카드를 시스템에 등록·수정한 시각입니다. 사용자가 출발시간·일정 시간순 정렬을 물으면 반드시 ⏰일정시간 기준으로 정렬해 답하고, ⏰일정시간이 없는 항목은 "시간 미지정"으로 구분하세요.)'
+      `=== 📅 ${dateRange.label} 전체 활동 및 등록 카드 전수 목록 (공개 카드 ${matchedOpen.length}건${matchedLocked.length > 0 ? ` · 🔒비공개 ${matchedLocked.length}건` : ''} · 변경이력 ${dayLogs.length}건) ===`,
+      '(핵심 규칙1: "⏰일정시간"이 실제 출발·진행 시각입니다. "등록/수정/완료"는 카드 기록 타임스탬프일 뿐이므로 절대 출발시간으로 착각하지 마세요! ⏰일정시간이 미지정이면 솔직히 "출발/일정 시간 미지정"이라고 알려주세요.)',
+      '(핵심 규칙2: 아래 목록은 이미 ⏰일정시간 오름차순으로 정렬되어 있습니다. 빠짐없이 프로젝트·주제별로 깔끔하게 요약해 주세요.)'
     ];
 
-    matchedOpen.slice(0, 120).forEach(({ doc, tags }) => {
+    matchedOpen.slice(0, 120).forEach(({ doc, tags, schedStart }) => {
       const title = String(doc.name || '').replace(/\.md$/i, '');
       const role = Store.getCardRole(doc);
       const vis = getDocAiVis(doc);
@@ -993,50 +1222,53 @@
       const rels = Store.getRelationsForNode(doc.id);
       const proj = (rels.projects || []).find((x) => x?.node && getEntityAiVis(x.node) !== 'hidden')?.node?.name || '';
       const area = (rels.areas || []).find((x) => x?.node && getEntityAiVis(x.node) !== 'hidden')?.node?.name || '';
-      const schedStart = String(doc.startTime || doc.coreTime || '').trim();
       const schedEnd = String(doc.endTime || '').trim();
-      const schedTimeStr = schedStart ? `${schedStart}${schedEnd ? `~${schedEnd}` : ''}` : '';
+      const schedTimeStr = schedStart ? `${schedStart}${schedEnd ? `~${schedEnd}` : ''}` : '미지정';
       const loc = global.BrainRouteWidget?.extractLocationFromDoc
         ? global.BrainRouteWidget.extractLocationFromDoc(doc)
         : String(doc.location || '').trim();
       const snippet = vis === 'title-only'
         ? '[제목만 공개]'
-        : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').replace(/\s+/g, ' ').trim().slice(0, 120);
+        : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').replace(/\s+/g, ' ').trim().slice(0, 140);
       lines.push(
-        `- [${doc.id}] "${title}"${schedTimeStr ? ` | ⏰일정시간:${schedTimeStr}` : ''}${loc ? ` | 📍장소:${loc}` : ''} | 역할:${role} | 상태:${st} | 기록:${tags.join(',')}${proj ? ` | 프로젝트:${proj}` : (area ? ` | 영역:${area}` : ' | 미분류')}${snippet ? ` | 내용:${snippet}` : ''}`
+        `- [${doc.id}] "${title}" | ⏰일정시간:${schedTimeStr}${loc ? ` | 📍장소:${loc}` : ''} | 역할:${role} | 상태:${st}${st === 'blocked' && doc.blockedReason ? `(${doc.blockedReason})` : ''} | ${tags.join(',')}${proj ? ` | 프로젝트:${proj}` : (area ? ` | 영역:${area}` : ' | 미분류')}${snippet ? ` | 내용:${snippet}` : ''}`
       );
     });
     if (matchedOpen.length > 120) {
       lines.push(`... 외 ${matchedOpen.length - 120}건 더 있음`);
     }
 
+    if (routeLines.length > 0) {
+      lines.push(`\n[🗺️ ${dateRange.label} 저장된 일정 루트 경유지 (${routeLines.length}건)]`, ...routeLines);
+    }
+
     if (matchedLocked.length > 0) {
-      lines.push(`\n[🔒 ${targetYmd} 보안/비공개 카드 ${matchedLocked.length}건 (본문 미공개 · 필요 시 request_temp_read 요청 가능)]`);
+      lines.push(`\n[🔒 ${dateRange.label} 보안/비공개 카드 ${matchedLocked.length}건 (본문 미공개 · 필요 시 request_temp_read 요청 가능)]`);
       matchedLocked.slice(0, 30).forEach(({ doc, tags }) => {
         lines.push(`- [${doc.id}] "${String(doc.name || '').replace(/\.md$/i, '')}" (${tags.join(',')})`);
       });
     }
 
     if (dayLogs.length > 0) {
-      lines.push(`\n[📝 ${targetYmd} 일별 변경 이력 (${dayLogs.length}건)]`);
+      lines.push(`\n[📝 ${dateRange.label} 일별 변경 이력 (${dayLogs.length}건)]`);
       dayLogs.forEach((lg) => {
         const hm = lg.ts ? fmtHm(lg.ts) : '';
-        lines.push(`- ${hm ? `${hm} ` : ''}[${lg.category || 'log'}${lg.projectName ? `/${lg.projectName}` : ''}] ${String(lg.message || '').slice(0, 140)}`);
+        lines.push(`- ${lg.ymd || ''} ${hm ? `${hm} ` : ''}[${lg.category || 'log'}${lg.projectName ? `/${lg.projectName}` : ''}] ${String(lg.message || '').slice(0, 140)}`);
       });
     }
 
     return lines.join('\n');
   }
 
-  // 사용자 질문에서 특정 접두어/키워드(예: "(결과)", "오늘 등록된", 프로젝트명 등)와 일치하는 카드를 찾아
-  // 카드 본문(summary)까지 AI가 직접 읽을 수 있도록 상세 컨텍스트 블록을 생성합니다.
-  function buildMatchedCardsDetailBlock(userPrompt, allDocs = [], targetDateYmd = '') {
+  // 사용자 질문(및 직전 대화 문맥)에서 프로젝트명·접두어·키워드와 일치하는 카드를 찾아 본문까지 상세 컨텍스트로 제공
+  function buildMatchedCardsDetailBlock(userPrompt, allDocs = [], targetDateRange = null, historyList = []) {
     const Store = global.BrainStore;
     if (!Store || !Array.isArray(allDocs) || allDocs.length === 0) return '';
-    const promptStr = String(userPrompt || '').trim();
+    const promptStr = buildContextualSearchQuery(userPrompt, historyList);
     if (!promptStr) return '';
 
-    const todayStr = targetDateYmd || getTodayYMD(0);
+    const startYmd = targetDateRange?.start || getTodayYMD(0);
+    const endYmd = targetDateRange?.end || startYmd;
     const toYmdLocal = (ts) => {
       if (!ts) return '';
       if (global.BrainViewEngine?.toLocalYmd) return global.BrainViewEngine.toLocalYmd(ts);
@@ -1045,10 +1277,25 @@
       return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
     };
 
-    const mentionsToday = Boolean(targetDateYmd) || /(오늘|금일|당일)/.test(promptStr);
+    const mentionsToday = Boolean(targetDateRange) || /(오늘|금일|당일)/.test(promptStr);
     const mentionsResource = /(자료|결과|산출물|메모|노트|숙제)/.test(promptStr);
+    const promptLower = promptStr.toLowerCase();
 
-    // 괄호·따옴표 안 핵심 키워드 추출 (예: "(결과)", "(12/3 숙제)", "받아쓰기")
+    // 질문/직전 대화에서 직접 언급된 프로젝트·영역 ID 자동 탐지
+    const mentionedParaIds = new Set();
+    const allParas = [
+      ...(Store.getParaEntities('project', { onlyActive: false }) || []),
+      ...(Store.getParaEntities('area', { onlyActive: false }) || [])
+    ].filter((e) => e && getEntityAiVis(e) !== 'hidden');
+    allParas.forEach((e) => {
+      const nm = String(e.name || '').trim().toLowerCase();
+      const code = String(Store.getParaCode(e) || '').trim().toLowerCase();
+      if ((nm.length >= 2 && promptLower.includes(nm)) || (code.length >= 3 && promptLower.includes(code))) {
+        mentionedParaIds.add(e.id);
+      }
+    });
+
+    // 괄호·따옴표 안 핵심 키워드 추출
     const exactPhrases = [];
     const parenRe = /\(([^()]{1,24})\)|"([^"]{1,30})"|'([^']{1,30})'|\[([^\[\]]{1,24})\]/g;
     let m;
@@ -1060,8 +1307,7 @@
       }
     }
 
-    // 일반 키워드 토큰 추출 (영문/숫자 서브토큰 + 한국어 조사·접미사 제거)
-    const stopWords = new Set(['오늘', '어제', '내일', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로', '관련', '관련된', '문서', '문서들', '요약', '요약해줘', '조회', '조회해서', '찾아서', '다찾아서', '알려줘', '전부', '모두', '전체', '뭐했지', '한일']);
+    const stopWords = new Set(['오늘', '어제', '내일', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로', '관련', '관련된', '문서', '문서들', '요약', '요약해줘', '조회', '조회해서', '찾아서', '다찾아서', '알려줘', '전부', '모두', '전체', '뭐했지', '한일', '기준', '정렬', '시간순', '출발시간']);
     const engTokens = (promptStr.match(/[a-zA-Z0-9_-]{2,}/g) || []).map((w) => w.toLowerCase());
     const rawTokens = promptStr
       .split(/[\s,./?!:;()\[\]{}"'`~@#$%^&*+=<>|\\]+/)
@@ -1080,10 +1326,17 @@
       const tagL = String(d.tag || '').toLowerCase();
       const sumL = vis === 'open' ? String(d.summary || '').toLowerCase() : '';
       const role = Store.getCardRole(d);
-      const isCreatedToday = (d.createdAt && toYmdLocal(d.createdAt) === todayStr) || d.dailyDate === todayStr;
-      const isUpdatedToday = (d.updatedAt && toYmdLocal(d.updatedAt) === todayStr) || (d.completedAt && toYmdLocal(d.completedAt) === todayStr);
+      const cYmd = d.createdAt ? toYmdLocal(d.createdAt) : '';
+      const uYmd = d.updatedAt ? toYmdLocal(d.updatedAt) : '';
+      const isCreatedTarget = (cYmd && cYmd >= startYmd && cYmd <= endYmd) || (d.dailyDate && d.dailyDate >= startYmd && d.dailyDate <= endYmd);
+      const isUpdatedTarget = (uYmd && uYmd >= startYmd && uYmd <= endYmd) || (d.completedAt && toYmdLocal(d.completedAt) >= startYmd && toYmdLocal(d.completedAt) <= endYmd);
 
       let score = 0;
+      if (mentionedParaIds.size > 0) {
+        const rels = Store.getRelationsForNode(d.id);
+        const linked = [...(rels.projects || []), ...(rels.areas || [])].some((x) => x?.node && mentionedParaIds.has(x.node.id));
+        if (linked) score += d.completed ? 14 : 26;
+      }
       for (const ph of exactPhrases) {
         if (ph && titleL.includes(ph)) score += 30;
       }
@@ -1093,24 +1346,24 @@
         if (tagL.includes(kw)) score += 8;
         if (sumL && sumL.includes(kw)) score += 6;
       }
-      if (mentionsToday && isCreatedToday) {
+      if (mentionsToday && isCreatedTarget) {
         score += (mentionsResource && (role === 'S' || role === 'R')) ? 24 : 16;
-      } else if (mentionsToday && isUpdatedToday) {
+      } else if (mentionsToday && isUpdatedTarget) {
         score += (mentionsResource && (role === 'S' || role === 'R')) ? 14 : 8;
       }
       if (promptStr.includes('결과') && titleL.includes('결과')) score += 40;
 
       if (score > 0) {
-        scored.push({ doc: d, score, cleanTitle, role, vis, isCreatedToday });
+        scored.push({ doc: d, score, cleanTitle, role, vis, isCreatedToday: isCreatedTarget });
       }
     });
 
     if (scored.length === 0) return '';
-    scored.sort((a, b) => (b.score - a.score) || (Number(b.doc.createdAt || b.doc.updatedAt || 0) - Number(a.doc.createdAt || a.doc.updatedAt || 0)));
+    scored.sort((a, b) => (b.score - a.score) || (Number(b.doc.updatedAt || b.doc.createdAt || 0) - Number(a.doc.updatedAt || a.doc.createdAt || 0)));
 
-    const picked = scored.slice(0, 35);
+    const picked = scored.slice(0, 45);
     const lines = [
-      `=== 요청과 직접 일치하는 대상 카드 상세 전문 (${picked.length}건 · 본문 포함) ===`,
+      `=== 요청·대화 문맥과 일치하는 대상 카드 상세 전문 (${picked.length}건 · 본문·시간·상태 포함) ===`,
       '(참고: UI의 "자료" 카드는 역할 S 또는 R이며, 할일로 바꾸려면 update_task에 "cardRole": "T"를 지정하세요)'
     ];
     picked.forEach(({ doc, cleanTitle, role, vis, isCreatedToday }) => {
@@ -1123,8 +1376,11 @@
         ? '[제목만 공개 설정 — 본문 비공개]'
         : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').trim().slice(0, 800);
       const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && a.text)?.text || '';
+      const st = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
+      const schedTime = String(doc.startTime || doc.coreTime || '').trim();
+      const loc = global.BrainRouteWidget?.extractLocationFromDoc ? global.BrainRouteWidget.extractLocationFromDoc(doc) : String(doc.location || '').trim();
       lines.push(
-        `--- [카드ID: ${doc.id}] 제목: "${cleanTitle}" | 현재역할: ${role} | 대상일등록: ${isCreatedToday ? 'Y' : 'N'} | 소속: ${paraParts.join(', ') || '미지정'}${openNa ? ` | 다음행동: ${openNa}` : ''} ---`,
+        `--- [카드ID: ${doc.id}] 제목: "${cleanTitle}" | 역할:${role} | 상태:${st}${st === 'blocked' && doc.blockedReason ? `(${doc.blockedReason})` : ''}${doc.startDate || doc.endDate ? ` | 기간:${doc.startDate || ''}~${doc.endDate || ''}` : ''}${schedTime ? ` | ⏰시간:${schedTime}` : ''}${loc ? ` | 📍장소:${loc}` : ''} | 소속:${paraParts.join(', ') || '미지정'}${openNa ? ` | 다음행동:${openNa}` : ''} ---`,
         rawBody || '(본문 없음)'
       );
     });
@@ -1377,9 +1633,8 @@
       logs: []
     };
 
-    apiHistory.push({ role: 'user', content: userPrompt });
-    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: summaryLine, proposals: [{ title: prop.title, summary: summaryLine }] }) });
-    if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
+    pushApiHistoryEntry('user', userPrompt);
+    pushApiHistoryEntry('assistant', summaryLine);
 
     return {
       reply: `총 ${allInbox.length}건(${scopeSummaryLabel})을 ${chunks.length}개 배치로 병렬 분석했습니다. 아래 초안에서 확인·수정 후 [선택 항목 실행 컨펌] 또는 [수정 내용으로 AI 재요청]을 눌러 주세요.`,
@@ -1406,19 +1661,21 @@
       ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME && getDocAiVis(n) !== 'hidden')
       : [];
 
-    const targetDateYmd = extractTargetDateYmd(userPrompt, apiHistory);
-    const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs, targetDateYmd) : '';
+    const targetDateRange = extractTargetDateRange(userPrompt, apiHistory);
+    const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs, targetDateRange, apiHistory) : '';
+    const statusBoardBlock = buildStatusBoardSummaryBlock(allDocs);
 
     // 보안/비공개(hidden / title-only / isLocalOnly) 문서는 본문 없이 제목·ID만 제공하여 AI가 일시 열람 승인 요청 가능하도록 지원
     const allRawDocs = Store?.collectAllNodes
       ? Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc' && n.name !== INDEX_DOC_NAME)
       : [];
     const restrictedDocs = allRawDocs.filter((d) => d.isLocalOnly || getDocAiVis(d) === 'hidden' || getDocAiVis(d) === 'title-only');
-    const dateActivityBlock = targetDateYmd ? buildDateActivityBlock(targetDateYmd, allDocs, restrictedDocs) : '';
-    const engPromptTokens = (String(userPrompt || '').match(/[a-zA-Z0-9_-]{2,}/g) || []).map((t) => t.toLowerCase());
+    const dateActivityBlock = targetDateRange ? buildDateActivityBlock(targetDateRange, allDocs, restrictedDocs) : '';
+    const ctxSearchText = buildContextualSearchQuery(userPrompt, apiHistory);
+    const engPromptTokens = (String(ctxSearchText || '').match(/[a-zA-Z0-9_-]{2,}/g) || []).map((t) => t.toLowerCase());
     const qTokens = Array.from(new Set([
       ...engPromptTokens,
-      ...String(userPrompt || '').toLowerCase().split(/[\s,./?!·()\[\]]+/)
+      ...String(ctxSearchText || '').toLowerCase().split(/[\s,./?!·()\[\]]+/)
         .map((t) => t.replace(/(관련된|관련|문서들|문서|내용|요약해줘|요약|조회해서|조회|다찾아서|찾아서|알려줘|은|는|이|가|을|를|의)$/, ''))
         .filter((t) => t.length >= 2)
     ]));
@@ -1465,89 +1722,95 @@
         : ['- 오늘 등록된 일정/할일 없음'])
     ].filter(Boolean).join('\n');
 
+    const longTermMem = getLongTermMemoryText();
+    const memoryTopBlock = longTermMem
+      ? `=== 🧠 사용자가 알려준 영구 기억 & 개인 규칙 (최우선 준수) ===\n${longTermMem}`
+      : '';
+    const rollingBlock = rollingMemo.length > 0
+      ? `=== 🧾 이전 대화 핵심 요약 (장기 문맥) ===\n${rollingMemo.map((l) => `- ${l}`).join('\n')}`
+      : '';
+
     const contextBlock = isStrict
       ? [
+          memoryTopBlock,
+          rollingBlock,
           '=== 활성 프로젝트·영역 ===',
           `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
           `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`,
-          '',
+          statusBoardBlock,
           todayScheduleBlock,
-          dateActivityBlock ? `\n${dateActivityBlock}` : '',
-          restrictedBlock ? `\n${restrictedBlock}` : ''
-        ].join('\n')
+          dateActivityBlock,
+          restrictedBlock
+        ].filter(Boolean).join('\n\n')
       : [
-          '=== 참조 문서: AI_매니저_DB_인덱스.md ===',
-          getOrUpdateIndexDoc({ force: false }).content,
-          '',
+          memoryTopBlock,
+          rollingBlock,
+          statusBoardBlock,
           todayScheduleBlock,
-          dateActivityBlock ? `\n${dateActivityBlock}` : '',
-          restrictedBlock ? `\n${restrictedBlock}` : '',
-          matchedCardsDetail ? `\n${matchedCardsDetail}` : ''
-        ].join('\n');
+          dateActivityBlock,
+          matchedCardsDetail,
+          restrictedBlock,
+          '=== 참조 문서: AI_매니저_DB_인덱스.md ===\n' + getOrUpdateIndexDoc({ force: false }).content
+        ].filter(Boolean).join('\n\n');
 
     const systemPrompt = [
-      '당신은 Second Brain OS(PARA + GTD 기반)의 전략적 AI비서입니다.',
-      isStrict
-        ? '아래 [활성 프로젝트·영역]과 보안 게이트웨이가 선별한 [승인된 관련 카드]를 참조해, 사용자 명령에 대해 **단 1개의 명확한 실행 계획(proposals 배열에 1개만)**을 제시하고 컨펌(실행 여부)을 받으세요.'
-        : '아래 [AI_매니저_DB_인덱스.md] 문서(프로젝트·영역·자료·할일·수신함·사용자 학습 메모)를 참조해, 사용자 명령에 대해 **단 1개의 명확한 실행 계획(proposals 배열에 1개만)**을 제시하고 컨펌(실행 여부)을 받으세요.',
-      '여러 대안을 나열하지 말고, 가장 정확하고 바로 실행 가능한 1개 계획만 간결하게 제시하세요. 사용자가 수정 의견을 주면 그 피드백을 반영해 수정된 1개 계획을 다시 제시하세요.',
+      `당신은 사용자의 세컨드 브레인 OS(PARA + GTD + 진행 상태 보드)를 총괄하는 똑똑하고 눈치 빠른 전담 AI 비서입니다. (오늘 날짜: ${todayYmdNow})`,
+      '',
+      '🔥 대화 이해 & 소통 핵심 원칙 (매우 중요):',
+      '1. **말귀를 정확히 알아듣기**: 사용자가 짧은 후속 말("출발시간 기준", "시간순으로", "전부", "아니 그거 말고", "막힘으로 바꿔", "응")을 하면 직전 대화 맥락과 아래 데이터를 끝까지 연결해 의도를 정확히 파악하세요. 사용자가 틀렸다고 정정하면 절대 이전 답을 반복하지 말고, 즉시 정정된 기준대로 다시 정리해 답하세요.',
+      '2. **질문·요약·분석 vs DB 변경 요청 명확히 구분**:',
+      '   - 정보 조회·요약·일정 확인·분석·대화 질문이면 `proposals`를 빈 배열 `[]`로 두고 `reply`에 바로 핵심을 깔끔하고 충실하게 한국어 마크다운 불릿으로 답하세요.',
+      '   - 할일/프로젝트 생성·수정·삭제·상태변경(`todo`/`doing`/`blocked`/`done`)·분류·루트입력·백업 등 실제 DB 변경 요청일 때만 `proposals`에 **단 1개의 최적 실행 계획**을 담아 컨펌을 받으세요.',
+      '3. **데이터 정직성 (절대 지어내지 않기)**:',
+      '   - 카드의 `⏰일정시간`만이 실제 출발·진행 시각입니다. `등록/수정/완료` 시각은 카드 저장 타임스탬프이므로 절대 출발시간으로 말하지 마세요. `⏰일정시간: 미지정`인 카드는 솔직히 "출발/일정 시간 미지정"으로 구분해서 답하세요.',
+      '   - 사용자에게 답할 때 내부 카드 ID(`mxbbw1t0-...`)를 괄호로 덕지덕지 붙이지 말고, 사람이 읽기 자연스러운 제목·시간·장소·프로젝트명 위주로 깔끔하게 정리하세요. (단, JSON `actions` 안의 `docId`에는 정확한 ID를 넣으세요.)',
+      '4. **적극적인 장기 기억 저장 (`memoryNote` / `memoryNotes`)**:',
+      '   - 사용자가 자신의 선호·습관·규칙·인물·사실을 알려주거나("기억해", "앞으로 ~해줘", "항상 ~", "내 기준은 ~") 틀린 점을 짚어주면, 앞으로도 잊지 않도록 핵심 1줄씩 `memoryNotes` 배열에 저장하세요(없으면 빈 배열 `[]`).',
       '',
       '실행 계획 작성 원칙:',
-      '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시에는 절대 `create_task`로 새 할일을 중복 생성하지 말고**, 반드시 `## 📥 수신함` 목록의 기존 카드 `id`를 `docId`에 넣어 `assign_para`(연관 프로젝트·영역·자료·보관함 연결) 또는 `delete_doc`(쓸모없는 테스트·임시·빈 파일 삭제)로 처리하세요.',
-      '- 하나의 실행 계획 `actions` 배열 안에 수신함 카드 여러 장의 `delete_doc`와 `assign_para`를 한꺼번에 담아 일괄 정리할 수 있습니다.',
-      '- **할일 제목(`title`) vs 다음 행동(`nextAction`) 중복 금지 원칙 (필수)**: 새로 할일(`create_task`)이나 루틴(`set_routine`)을 만들 때, `title`에는 달성해야 할 **최종 결과물·목표(명사/결과형, 예: "주간 실험 리포트 완성", "치과 정기검진 완료")**를 적고, `nextAction`에는 지금 5분 안에 바로 착수할 **구체적 첫 물리적 행동(동사형, 예: "실험 엑셀 열어 그래프 2개 캡처하기", "치과 전화번호 검색해 예약 전화 걸기")**을 적으세요. **절대 `title`과 `nextAction`에 같은 문장이나 중복 단어·표현을 반복 작성하지 마세요!**',
-      '- **⏰ 지각 방지 역산 스케줄링 규칙 (사용자 습관 반영)**: 사용자가 특정 일정의 **시간·장소·출발지**를 알려주거나 외출·약속 일정을 잡아 달라고 하면, 지각을 막기 위해 반드시 아래 순서로 시간을 역산해 `isSchedule: true` 일정 세트를 `actions`에 함께 구성하세요:',
-      '  1) 출발지→장소 예상 이동시간(`travelMins`) + 지각 방지 예비시간(`bufferMins`, 기본 15~20분)을 합산해 **출발 시각** 역산 → `create_task`로 "🚗 [장소] 출발 (예비시간 포함)" 등록',
-      '  2) 출발 시각에서 외출 준비시간(기본 40~60분)을 역산해 **준비 시작 시각** 계산 → `create_task`로 "🎒 [일정명] 외출 준비 시작" 등록',
-      '  3) 본 일정이 **아침(오전 11:00 이전)**이거나 기상 시각이 이른 경우, 준비 시작 시각에서 수면 7~7.5시간을 역산해 **전날(`startDate` = 일정 전날 YYYY-MM-DD) 취침 일정**("🌙 [일정명] 대비 취침")도 함께 등록',
-      '  4) 본 일정 `create_task`에도 `isSchedule: true`, `startTime`, `location`, `travelMins`, `bufferMins`를 채워 앱의 🚦 역산 신호등·🗺️ 오늘 일정 루트와 자동 연동되도록 구성 (단 1개의 최적 실행안으로 제시)',
-      '- **🗺️ 오늘 일정 루트 입력/동기화 요청 시**: 사용자가 "내 일정 참조해서 오늘 일정 루트 입력해줘", "오늘 동선 짜줘", "오늘 루트 추가해줘" 등으로 요청하면, 위 `[오늘 일정 및 장소 현황]`(구글 캘린더 + 오늘 할일)을 모두 참조해 장소가 명시됐거나 제목·메모에서 장소/역/건물명을 파악할 수 있는 일정들을 시간순으로 모아 **`set_today_route`** 액션에 담아 실행 계획을 제시하세요. (기존 카드의 `docId`가 있으면 함께 넣어 카드의 `location` 속성도 자동 업데이트되도록 하세요.)',
-      '- **🔍 정보 조회·요약 및 🔒 보안 문서 일시 열람 요청 규칙**: 사용자가 특정 주제(예: "API 관련 문서들 조회해서 요약해줘")의 정보 요약을 요청하면, 공개된 본문으로 충분할 때는 `proposals: []`로 두고 `reply`에 핵심 내용을 구조화해 요약하세요. 만약 필요한 문서가 `🔒 보안/비공개 문서 제목 목록`에 있거나 본문이 제공되지 않아 읽어야 한다면, 절대 내용을 추측하지 말고 **`request_temp_read`** 액션에 열람할 문서 `docIds`·`docTitles`와 `reason`·`summaryPrompt`를 담아 일시 열람 승인을 요청하세요.',
-      '- **🔄 자료(S/R) → 할일(T) 전환 및 본문 기반 제목·다음행동·일정 작성 요청 시**: 앱 UI에서 "자료"로 표시되는 카드는 `cardRole: "S"`(자료/소스) 또는 `"R"`(산출물)입니다. [요청과 직접 일치하는 대상 카드 상세 전문] 또는 [오늘 추가된 카드]에서 해당 카드를 모두 찾아, 새 카드를 중복 `create_task` 하지 말고 **각 기존 카드마다 `update_task`** 액션에 `"docId"`, `"docTitle"`, `"cardRole": "T"`, `"newTitle": "사용자 규칙을 반영한 새 제목"`, `"nextAction": "본문 기반 구체적 첫 행동"`, `"startDate": "YYYY-MM-DD"`, `"endDate": "YYYY-MM-DD"`, `"startTime": "HH:MM"`을 빠짐없이 지정하세요. (소속 프로젝트가 있으면 `"projectId"`/`"projectName"`도 함께 유지·연결 가능)',
-      '- **💾 백업·Google Drive 동기화 요청 시**: 사용자가 JSON 백업 파일 내보내기, Google Drive 일일 백업(7일 보관), 장기기억 주간 영구 백업, Drive 내보내기/받아오기를 요청하면 아래 백업/Drive 전용 액션을 담아 컨펌을 받으세요.',
-      '- 단순 질문/상담이면 proposals를 빈 배열 []로 두고 reply에 충실히 답하세요.',
-      '- 사용자가 향후에도 계속 적용할 만한 분류 기준/선호를 알려줬다면 memoryNote에 1줄 규칙으로 요약해 주세요(없으면 빈 문자열).',
+      '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시**: `create_task` 중복 생성 금지, 기존 카드 `id`를 `docId`에 넣어 `assign_para` 또는 `delete_doc`로 처리.',
+      '- **진행 상태 보드 변경**: "진행 중으로 바꿔", "막힘 처리해줘(이유: ~)", "할 일로 돌려놔", "완료해줘" 요청 시 `update_task`의 `"status": "todo|doing|blocked|done"`, `"blockedReason"`을 사용하세요.',
+      '- **할일 제목(`title`) vs 다음 행동(`nextAction`) 중복 금지**: `title`은 최종 결과물·목표(명사/결과형), `nextAction`은 5분 안에 착수할 구체적 첫 행동(동사형)으로 서로 다르게 작성.',
+      '- **⏰ 지각 방지 역산 스케줄링**: 외출·약속 일정 등록 요청 시 이동시간(`travelMins`)+예비시간(`bufferMins`) 역산 출발 일정 + 외출 준비 시작 일정 + 오전 11시 이전 일정이면 전날 취침 일정까지 함께 구성.',
+      '- **🗺️ 오늘 일정 루트**: 오늘 동선/루트 요청 시 `[오늘 일정 및 장소 현황]`을 참조해 시간순으로 `set_today_route` 액션 구성.',
+      '- **🔍 보안 문서 일시 열람**: 요약에 필요한 문서가 `🔒 보안/비공개 문서 제목 목록`에 있으면 추측하지 말고 `request_temp_read` 액션으로 1회 일시 열람 승인 요청.',
+      '- **🔄 자료(S/R) → 할일(T) 전환**: 새 카드를 중복 생성하지 말고 각 기존 카드에 `update_task`로 `"cardRole": "T"`와 제목·다음행동·기간을 지정.',
+      '- **💾 백업·Google Drive 동기화**: 백업/드라이브 요청 시 전용 액션(`export_backup_json`, `drive_daily_backup`, `drive_weekly_backup`, `drive_export`, `drive_import`) 사용.',
       '',
       '허용된 actions 스키마:',
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
-      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택·자료→할일 전환 시 T)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "completed": false }',
+      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM(선택)", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택)", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM(선택)", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "completed": false }',
       '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
-      '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유(예: 테스트파일)" }',
-      '8) { "op": "export_backup_json" } — 전체 DB를 로컬 JSON 백업 파일로 다운로드',
-      '9) { "op": "drive_daily_backup" } — Google Drive에 오늘자 일일 DB 백업 저장 (7일 경과분 자동 삭제)',
-      '10) { "op": "drive_weekly_backup" } — Google Drive(long-term-weekly 폴더)에 장기기억 주간 DB 영구 백업 저장',
-      '11) { "op": "drive_export" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive로 내보내기 진행',
-      '12) { "op": "drive_import" } — 로컬 vs 드라이브 비교 미리보기 창을 열어 Google Drive에서 받아오기 진행',
-      '13) { "op": "set_routine", "docId": "기존카드ID(신규면빈문자)", "title": "루틴 할일명", "days": ["월","수","금"], "time": "07:30", "nextAction": "첫 행동", "projectName": "", "areaName": "" } — 매주 지정 요일·시간에 반복되는 루틴 할일 생성 또는 기존 할일에 루틴 설정 (days는 ["월","화","수","목","금","토","일"] 또는 [1,2,3,4,5,6,0])',
-      '14) { "op": "delete_routine", "docId": "대상카드ID", "docTitle": "대상카드제목", "deleteCard": false } — 해당 할일의 반복 루틴 해제 (사용자가 루틴 카드 자체를 삭제해달라고 하면 deleteCard: true)',
-      '15) { "op": "sync_google_calendar" } — Google Calendar 양방향 동기화(일정 가져오기·내보내기 + 루틴 1개월 반영) 실행',
-      '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" } — 지정한 일시에 사용자 컨펌 없이 AI가 자동 수행하도록 예약 등록',
-      '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" } — 기존 카드/할일/메모/자료의 제목을 변경하는 초안 제시 (사용자가 초안에서 제목을 직접 수정한 뒤 컨펌 가능)',
-      '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택·변경시에만)", "originAddress": "출발지주소(선택·변경시에만)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] } — 네이버 지도 [오늘 일정 루트] 위젯에 오늘 경유지들을 입력하고 지도를 즉시 갱신',
-      '19) { "op": "request_temp_read", "docIds": ["카드ID1", "카드ID2"], "docTitles": ["문서제목1", "문서제목2"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" } — 보안/비공개 문서를 사용자 승인 후 1회 일시 열람하여 내용 요약 답변 생성',
+      '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유" }',
+      '8) { "op": "export_backup_json" }',
+      '9) { "op": "drive_daily_backup" }',
+      '10) { "op": "drive_weekly_backup" }',
+      '11) { "op": "drive_export" }',
+      '12) { "op": "drive_import" }',
+      '13) { "op": "set_routine", "docId": "기존카드ID(신규면빈문자)", "title": "루틴 할일명", "days": ["월","수","금"], "time": "07:30", "nextAction": "첫 행동", "projectName": "", "areaName": "" }',
+      '14) { "op": "delete_routine", "docId": "대상카드ID", "docTitle": "대상카드제목", "deleteCard": false }',
+      '15) { "op": "sync_google_calendar" }',
+      '16) { "op": "schedule_ai_task", "runAtDate": "YYYY-MM-DD", "runAtTime": "HH:MM", "repeat": "once|daily|weekly", "prompt": "예약 실행할 AI 명령" }',
+      '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" }',
+      '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택)", "originAddress": "출발지주소(선택)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] }',
+      '19) { "op": "request_temp_read", "docIds": ["카드ID1"], "docTitles": ["문서제목1"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" }',
       '',
-      '반드시 아래 순수 JSON 형식으로만 응답하세요 (proposals는 실행할 작업이 있을 때 정확히 1개만, 단순 질문·요약 답변이면 빈 배열 []):',
+      '반드시 아래 순수 JSON 형식으로만 응답하세요:',
       '{',
-      '  "reply": "사용자에게 전하는 답변 (실행 계획이 있을 때는 1~2문장 안내, 정보 조회·요약·질문일 때는 실제 핵심 내용을 한국어 마크다운 불릿으로 상세히 작성. 절대 \'요약해 드립니다\' 같은 빈 안내문만 쓰지 말 것!)",',
-      '  "memoryNote": "향후 참고할 사용자 분류 규칙 1줄 (선택, 없으면 빈 문자열)",',
-      '  "proposals": [',
-      '    {',
-      '      "badge": "실행 계획",',
-      '      "title": "실행 제목 (간결하게)",',
-      '      "summary": "컨펌 시 DB·백업에 적용되는 핵심 변경 내용 요약",',
-      '      "reason": "이대로 처리하는 핵심 이유 1문장",',
-      '      "actions": [ ... ]',
-      '    }',
-      '  ]',
+      '  "reply": "사용자에게 전하는 자연스럽고 정확한 한국어 답변 (질문/요약일 때는 실제 핵심 내용을 빠짐없이 마크다운 불릿으로 상세 작성. 빈 안내문 금지)",',
+      '  "memoryNote": "향후 영구 기억할 사용자 규칙/선호/사실 1줄 (없으면 빈 문자열)",',
+      '  "memoryNotes": ["추가 기억할 규칙이 여러 개면 배열로 (없으면 [])"],',
+      '  "proposals": []',
       '}',
       '',
       contextBlock
     ].join('\n');
 
-    const msgs = [...apiHistory.slice(-8), { role: 'user', content: userPrompt }];
+    // 최근 20개 메시지(10턴)까지 전송해 긴 대화 맥락도 또렷하게 기억
+    const msgs = [...apiHistory.slice(-20), { role: 'user', content: userPrompt }];
     const raw = global.AIGuard?.send
       ? await global.AIGuard.send({
           provider,
@@ -1557,16 +1820,41 @@
           systemPrompt,
           messages: msgs,
           candidateCards: isStrict ? allDocs : [],
-          maxCards: 10,
-          temperature: 0.3,
+          maxCards: 12,
+          temperature: 0.25,
           kind: 'ai'
         })
       : await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
-    const parsed = extractJsonBlock(raw);
-    if (!parsed || typeof parsed !== 'object') throw new Error('AI 응답 JSON을 해석하지 못했습니다.');
-    if (parsed.memoryNote && String(parsed.memoryNote).trim()) {
-      getOrUpdateIndexDoc({ force: false, appendMemory: String(parsed.memoryNote).trim() });
+
+    let parsed = null;
+    try {
+      parsed = extractJsonBlock(raw);
+    } catch (_) {
+      // 모델이 순수 한국어 텍스트로 답했으면 크래시 대신 그대로 친절한 답변으로 수용
+      const plain = String(raw || '').trim();
+      if (plain) {
+        parsed = { reply: plain, proposals: [], memoryNote: '', memoryNotes: [] };
+      }
     }
+    if (!parsed || typeof parsed !== 'object') throw new Error('AI 응답을 해석하지 못했습니다. 다시 시도해 주세요.');
+
+    const memList = [];
+    if (parsed.memoryNote && String(parsed.memoryNote).trim()) memList.push(String(parsed.memoryNote).trim());
+    if (Array.isArray(parsed.memoryNotes)) {
+      parsed.memoryNotes.forEach((m) => {
+        const s = String(m || '').trim();
+        if (s && !memList.includes(s)) memList.push(s);
+      });
+    }
+    // 사용자가 명시적으로 "기억해둬/외워둬/앞으로 ~해줘"라고 했는데 모델이 memoryNote를 비웠으면 자동 기록
+    if (memList.length === 0 && /(기억해|외워|잊지\s*마|잊지마|앞으로는|항상\s+.+해줘)/.test(String(userPrompt || ''))) {
+      const cleanedMem = String(userPrompt || '').replace(/^(기억해둬|기억해|외워둬|외워|잊지마|잊지\s*마)\s*[:：,-]?\s*/i, '').trim();
+      if (cleanedMem.length >= 4 && cleanedMem.length <= 160) memList.push(cleanedMem);
+    }
+    if (memList.length > 0) {
+      getOrUpdateIndexDoc({ force: false, appendMemory: memList });
+    }
+
     let proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).slice(0, 1).map((p, idx) => ({
       id: `prop_${Date.now()}_${idx}`,
       badge: '실행 계획',
@@ -1624,11 +1912,17 @@
       }
     }
 
-    apiHistory.push({ role: 'user', content: userPrompt });
-    apiHistory.push({ role: 'assistant', content: JSON.stringify({ reply: finalReply.slice(0, 1200), proposals: proposals.map((p) => ({ title: p.title, summary: p.summary })) }) });
-    if (apiHistory.length > 16) apiHistory = apiHistory.slice(-16);
+    pushApiHistoryEntry('user', userPrompt);
+    const assistantMemoText = proposals.length > 0
+      ? `${finalReply}\n[제안: ${proposals[0].title} — ${proposals[0].summary}]`
+      : finalReply;
+    pushApiHistoryEntry('assistant', assistantMemoText);
 
-    return { reply: finalReply, proposals };
+    return {
+      reply: finalReply,
+      proposals,
+      learnedMemory: memList.join(' · ')
+    };
   }
 
   function executeActions(actions) {
@@ -1842,10 +2136,15 @@
           isSchedule: Boolean(act.isSchedule || act.startTime),
           travelMins: Number.isFinite(Number(act.travelMins)) ? Number(act.travelMins) : undefined,
           bufferMins: Number.isFinite(Number(act.bufferMins)) ? Number(act.bufferMins) : undefined,
-          completed: false,
+          completed: act.status === 'done',
+          completedAt: act.status === 'done' ? Date.now() : 0,
+          status: ['todo', 'doing', 'blocked', 'done'].includes(act.status) ? act.status : 'todo',
+          blockedReason: String(act.blockedReason || '').trim(),
+          assignedAgent: String(act.assignedAgent || '').trim(),
           startDate,
           endDate,
           startTime: act.startTime || '',
+          endTime: act.endTime || '',
           coreTime: act.startTime || '',
           location: String(act.location || '').trim(),
           prevStepId: prevDoc ? prevDoc.id : '',
@@ -1914,9 +2213,23 @@
         }
         if (typeof act.isCore === 'boolean') doc.isTodayCore = act.isCore;
         if (typeof act.isUrgent === 'boolean') doc.isUrgent = act.isUrgent;
-        if (typeof act.completed === 'boolean') {
-          doc.completed = act.completed;
-          doc.completedAt = act.completed ? Date.now() : 0;
+        if (act.assignedAgent !== undefined) doc.assignedAgent = String(act.assignedAgent || '').trim();
+        if (act.blockedReason !== undefined) doc.blockedReason = String(act.blockedReason || '').trim();
+        if (act.status && ['todo', 'doing', 'blocked', 'done'].includes(act.status)) {
+          if (Store.setDocStatus) {
+            Store.setDocStatus(doc, act.status, { blockedReason: act.blockedReason, silent: true });
+          } else {
+            doc.status = act.status;
+            doc.completed = act.status === 'done';
+            doc.completedAt = act.status === 'done' ? Date.now() : 0;
+          }
+        } else if (typeof act.completed === 'boolean') {
+          if (Store.setDocStatus) {
+            Store.setDocStatus(doc, act.completed ? 'done' : 'todo', { silent: true });
+          } else {
+            doc.completed = act.completed;
+            doc.completedAt = act.completed ? Date.now() : 0;
+          }
         }
         if (act.startDate !== undefined) doc.startDate = act.startDate;
         if (act.endDate !== undefined) doc.endDate = act.endDate;
@@ -1924,6 +2237,7 @@
           Store.syncParentTaskPeriod?.(doc);
         }
         if (act.startTime !== undefined) { doc.startTime = act.startTime; doc.coreTime = act.startTime; }
+        if (act.endTime !== undefined) doc.endTime = act.endTime;
         if (act.location !== undefined) doc.location = String(act.location || '').trim();
         if (typeof act.isSchedule === 'boolean') doc.isSchedule = act.isSchedule;
         if (Number.isFinite(Number(act.travelMins))) doc.travelMins = Number(act.travelMins);
@@ -2793,6 +3107,7 @@
                 <div class="aim-bubble is-ai">
                   ${msg.model ? `<div class="aim-model-tag">✨ ${esc(msg.model)}</div>` : ''}
                   <div class="aim-reply-txt">${esc(msg.text)}</div>
+                  ${msg.learnedMemory ? `<div style="margin-top:6px; padding:4px 9px; border-radius:8px; background:rgba(79,70,229,0.09); color:#4f46e5; font-size:0.74rem; font-weight:700;">🧠 장기 기억 저장됨: ${esc(msg.learnedMemory)}</div>` : ''}
                   ${(msg.proposals && msg.proposals.length > 0) ? `
                     <div class="aim-proposals">
                       ${msg.proposals.map((p) => `
@@ -2960,7 +3275,13 @@
         renderModalUi();
       });
     });
-    modalEl.querySelector('#aim-reset-chat')?.addEventListener('click', () => { thread = []; apiHistory = []; renderModalUi(); });
+    modalEl.querySelector('#aim-reset-chat')?.addEventListener('click', () => {
+      thread = [];
+      apiHistory = [];
+      rollingMemo = [];
+      savePersistedChatState();
+      renderModalUi();
+    });
 
     modalEl.querySelector('#aim-provider')?.addEventListener('change', (e) => {
       const nextP = e.target.value;
@@ -2998,6 +3319,7 @@
       }
 
       thread.push({ id: `u_${Date.now()}`, role: 'user', text });
+      savePersistedChatState();
       isBusy = true;
       busyStatusText = '';
       renderModalUi();
@@ -3005,12 +3327,13 @@
       try {
         const res = await requestProposals(text, { provider: curPref.provider, model: curPref.model, apiKey, classifyScope });
         const modelLabel = SMART_PROVIDERS[curPref.provider]?.models.find((m) => m.id === curPref.model)?.label || curPref.model;
-        thread.push({ id: `a_${Date.now()}`, role: 'ai', model: modelLabel, text: res.reply, proposals: res.proposals });
+        thread.push({ id: `a_${Date.now()}`, role: 'ai', model: modelLabel, text: res.reply, learnedMemory: res.learnedMemory || '', proposals: res.proposals });
       } catch (err) {
         thread.push({ id: `e_${Date.now()}`, role: 'ai', text: `⚠️ API 오류: ${err?.message || String(err)}` });
       } finally {
         isBusy = false;
         busyStatusText = '';
+        savePersistedChatState();
         renderModalUi();
       }
     };
@@ -3296,7 +3619,8 @@
         }
         prop.status = 'accepted';
         prop.logs = execRes.logs;
-        apiHistory.push({ role: 'user', content: `[사용자 컨펌] "${prop.title}"에서 선택한 ${selectedActions.length}건을 실행하고 DB에 반영했습니다.` });
+        pushApiHistoryEntry('user', `[사용자 컨펌] "${prop.title}"에서 선택한 ${selectedActions.length}건을 실행하고 DB에 반영했습니다.`);
+        savePersistedChatState();
         renderModalUi();
 
         // 일시 열람 승인된 문서들을 1회만 읽어 AI 요약 생성 (보안 설정은 그대로 유지)
@@ -3308,6 +3632,7 @@
             const apiKey = isLocal ? '' : getApiKeyForProvider(curPref.provider);
             if (!isLocal && !apiKey) {
               thread.push({ id: `a_${Date.now()}`, role: 'ai', text: '⚠️ API 키가 설정되지 않아 일시 열람 요약을 진행할 수 없습니다.' });
+              savePersistedChatState();
               renderModalUi();
               return;
             }
@@ -3329,6 +3654,7 @@
             });
             if (approvedDocs.length === 0) {
               thread.push({ id: `a_${Date.now()}`, role: 'ai', text: '⚠️ 승인된 문서를 찾지 못했습니다.' });
+              savePersistedChatState();
               renderModalUi();
               return;
             }
@@ -3358,12 +3684,13 @@
                 model: `${modelLabel} · 🔓 일시열람 요약`,
                 text: `🔓 **일시 열람 요약 완료** (${approvedDocs.length}건: ${readListLbl})\n*(보안 설정은 변경되지 않았으며 1회만 참조했습니다)*\n\n${summaryReply}`
               });
-              apiHistory.push({ role: 'assistant', content: String(summaryReply || '').slice(0, 1500) });
+              pushApiHistoryEntry('assistant', String(summaryReply || ''));
             } catch (err) {
               thread.push({ id: `a_${Date.now()}`, role: 'ai', text: `❌ 일시 열람 요약 실패: ${err?.message || err}` });
             } finally {
               isBusy = false;
               busyStatusText = '';
+              savePersistedChatState();
               renderModalUi();
             }
           })();
@@ -3377,7 +3704,8 @@
         const prop = msg?.proposals?.find((p) => p.id === pid);
         if (!prop || prop.status !== 'pending') return;
         prop.status = 'rejected';
-        apiHistory.push({ role: 'user', content: `[사용자 선택] "${prop.title}" 제안을 거절했습니다.` });
+        pushApiHistoryEntry('user', `[사용자 선택] "${prop.title}" 제안을 거절했습니다.`);
+        savePersistedChatState();
         renderModalUi();
       });
     });
@@ -3393,6 +3721,7 @@
 
   function openManagerModal(opts = {}) {
     if (document.body.classList.contains('is-local-access')) return;
+    if (!isBusy) loadPersistedChatState();
     if (!modalEl) {
       modalEl = document.createElement('div');
       modalEl.id = 'sb-ai-manager-modal';

@@ -5168,6 +5168,7 @@
     'brainOS_naver_route_cfg_v1',
     'brainOS_naver_route_order_v1',
     'brainOS_naver_route_breaks_v1',
+    'brainOS_ai_manager_chat_v2',
     'theme'
   ];
 
