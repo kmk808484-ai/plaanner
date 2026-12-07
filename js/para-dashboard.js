@@ -362,6 +362,43 @@
       let curTokenStart = -1;
       let curCaret = -1;
 
+      let vvBound = false;
+      const positionPop = () => {
+        if (!projMentionPopEl || projMentionPopEl.style.display === 'none') return;
+        const isMobile = window.innerWidth <= 768 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        const vv = window.visualViewport;
+        const vvTop = vv ? vv.offsetTop : 0;
+        const vvLeft = vv ? vv.offsetLeft : 0;
+        const vvH = vv ? vv.height : window.innerHeight;
+        const vvW = vv ? vv.width : window.innerWidth;
+
+        if (isMobile) {
+          // 모바일: 가상 키보드 바로 위(visualViewport 하단)에 도킹하여 화면 위로 튀지 않고 엄지로 바로 탭 가능
+          projMentionPopEl.classList.add('is-mobile-dock');
+          const maxPopH = Math.min(185, Math.max(96, Math.floor(vvH * 0.42)));
+          projMentionPopEl.style.maxHeight = `${maxPopH}px`;
+          projMentionPopEl.style.width = `${Math.max(220, Math.floor(vvW - 16))}px`;
+          projMentionPopEl.style.minWidth = '0';
+          projMentionPopEl.style.left = `${Math.round(vvLeft + 8)}px`;
+          const actualH = Math.min(maxPopH, projMentionPopEl.offsetHeight || 130);
+          const dockTop = Math.max(vvTop + 8, Math.round(vvTop + vvH - actualH - 8));
+          projMentionPopEl.style.top = `${dockTop}px`;
+          return;
+        }
+
+        projMentionPopEl.classList.remove('is-mobile-dock');
+        projMentionPopEl.style.maxHeight = '240px';
+        projMentionPopEl.style.width = '';
+        const rect = inputEl.getBoundingClientRect();
+        const popH = projMentionPopEl.offsetHeight || 180;
+        const spaceBelow = (vvTop + vvH) - rect.bottom;
+        const top = spaceBelow >= popH + 10 ? rect.bottom + 4 : Math.max(vvTop + 8, rect.top - popH - 4);
+        const left = Math.min(vvLeft + vvW - 270, Math.max(vvLeft + 8, rect.left));
+        projMentionPopEl.style.left = `${Math.round(left)}px`;
+        projMentionPopEl.style.top = `${Math.round(top)}px`;
+        projMentionPopEl.style.minWidth = `${Math.min(320, Math.max(220, rect.width * 0.75))}px`;
+      };
+
       const ensurePop = () => {
         if (!projMentionPopEl) {
           projMentionPopEl = document.createElement('div');
@@ -369,10 +406,15 @@
           projMentionPopEl.className = 'sb-proj-mention-pop';
           document.body.appendChild(projMentionPopEl);
           document.addEventListener('click', (ev) => {
-            if (projMentionPopEl && projMentionPopEl.style.display !== 'none' && !projMentionPopEl.contains(ev.target)) {
+            if (projMentionPopEl && projMentionPopEl.style.display !== 'none' && !projMentionPopEl.contains(ev.target) && ev.target !== inputEl) {
               closeProjMentionPop();
             }
           });
+        }
+        if (!vvBound && window.visualViewport) {
+          vvBound = true;
+          window.visualViewport.addEventListener('resize', positionPop);
+          window.visualViewport.addEventListener('scroll', positionPop);
         }
         return projMentionPopEl;
       };
@@ -397,28 +439,40 @@
           closeProjMentionPop();
           return;
         }
-        const rect = inputEl.getBoundingClientRect();
+        const isMobile = window.innerWidth <= 768 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
         pop.innerHTML = `
-          <div class="sb-pm-head">🚀 @프로젝트 바로 지정 (Enter 선택)</div>
-          ${curMatches.map((p, idx) => `
-            <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
-              <span class="sb-pm-code">${esc(Store.getParaCode(p) || 'P')}</span>
-              <span class="sb-pm-name">${esc(p.name)}</span>
-            </button>
-          `).join('')}
+          <div class="sb-pm-head">
+            <span>🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}</span>
+            <button type="button" class="sb-pm-close" data-pm-close aria-label="닫기">✕</button>
+          </div>
+          <div class="sb-pm-list">
+            ${curMatches.map((p, idx) => `
+              <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
+                <span class="sb-pm-code">${esc(Store.getParaCode(p) || 'P')}</span>
+                <span class="sb-pm-name">${esc(p.name)}</span>
+              </button>
+            `).join('')}
+          </div>
         `;
         pop.style.display = 'block';
-        const popH = pop.offsetHeight || 180;
-        const spaceBelow = window.innerHeight - rect.bottom;
-        const top = spaceBelow >= popH + 10 ? rect.bottom + 4 : Math.max(8, rect.top - popH - 4);
-        const left = Math.min(window.innerWidth - 270, Math.max(8, rect.left));
-        pop.style.left = `${left}px`;
-        pop.style.top = `${top}px`;
-        pop.style.minWidth = `${Math.min(320, Math.max(220, rect.width * 0.75))}px`;
+        positionPop();
+        pop.querySelector('[data-pm-close]')?.addEventListener('pointerdown', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeProjMentionPop();
+        });
         pop.querySelectorAll('[data-pm-idx]').forEach((b) => {
+          const idxNum = Number(b.dataset.pmIdx);
           b.addEventListener('mousedown', (ev) => {
+            if (isMobile) return;
             ev.preventDefault();
-            applyPick(curMatches[Number(b.dataset.pmIdx)]);
+            applyPick(curMatches[idxNum]);
+          });
+          b.addEventListener('click', (ev) => {
+            if (!isMobile) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            applyPick(curMatches[idxNum]);
           });
         });
       };
@@ -445,12 +499,17 @@
             const code = String(Store.getParaCode(p) || '').toLowerCase();
             return n.includes(q) || code.includes(q);
           })
-          .slice(0, 10);
+          .slice(0, 12);
         activeIdx = 0;
         renderPop();
       };
 
       inputEl.addEventListener('input', updateMention);
+      inputEl.addEventListener('focus', () => {
+        if (projMentionPopEl && projMentionPopEl.style.display !== 'none') {
+          setTimeout(positionPop, 180);
+        }
+      });
       inputEl.addEventListener('keydown', (e) => {
         if (!projMentionPopEl || projMentionPopEl.style.display === 'none' || curMatches.length === 0) return;
         if (e.key === 'ArrowDown') {
@@ -4246,6 +4305,7 @@
                       <option value="1"${ganttWidgetMaxLevel === 1 ? ' selected' : ''}>Lv.1 까지</option>
                       <option value="2"${ganttWidgetMaxLevel === 2 ? ' selected' : ''}>Lv.2 까지 (기본)</option>
                       <option value="3"${ganttWidgetMaxLevel === 3 ? ' selected' : ''}>Lv.3 까지</option>
+                      <option value="4"${ganttWidgetMaxLevel === 4 ? ' selected' : ''}>Lv.4 까지</option>
                       <option value="99"${ganttWidgetMaxLevel >= 99 ? ' selected' : ''}>전체 레벨</option>
                     </select>
                   </div>
@@ -4686,8 +4746,12 @@
                           const topPx = isMultiLane ? (4 + it.lane * (laneH + 4)) : singleBarTop;
                           const spanDays = Math.max(1, Math.round((seg.endMs - seg.startMs) / DAY_MS) + 1);
                           const isShort = spanDays <= 1 || it.sw < 10;
-                          return `<div class="sb-gantt-bar-seg ${stCls}${isMultiLane ? ' is-stacked' : ''}" data-seg-doc="${esc(seg.id)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(2)}%; width:${it.sw.toFixed(2)}%; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)}">${isShort ? '' : `<span class="sb-gantt-bar-lbl">${esc(seg.label)}</span>`}</div>`
-                            + (isShort ? `<span class="sb-gantt-bar-ext-lbl" style="left:calc(${(it.sl + it.sw).toFixed(2)}% + 6px); top:${topPx}px; height:${laneH}px; line-height:${laneH}px;">${esc(seg.label)}</span>` : '');
+                          return `<div class="sb-gantt-bar-seg ${stCls}${isMultiLane ? ' is-stacked' : ''}${isShort ? ' is-ext-lbl' : ''}" data-seg-doc="${esc(seg.id)}" data-doc-id="${esc(seg.id)}" data-start-ms="${seg.startMs}" data-end-ms="${seg.endMs}" data-bar-title="${esc(seg.label)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(2)}%; width:${it.sw.toFixed(2)}%; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} (드래그하여 일정 이동·기간 조절 / 우클릭 상태 변경)">`
+                            + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
+                            + `<span class="sb-gantt-bar-lbl">${esc(seg.label)}</span>`
+                            + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
+                            + `</div>`
+                            + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(seg.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(it.sl + it.sw).toFixed(2)}% + 6px); top:${topPx}px; height:${laneH}px; line-height:${laneH}px;">${esc(seg.label)}</span>`;
                         }).join('');
                       }
                     } else if (r.startMs && r.endMs) {
@@ -4699,8 +4763,12 @@
                         const stCls = `is-status-${r.docStatus || (r.completed ? 'done' : 'todo')}`;
                         const spanDays = Math.max(1, Math.round((r.endMs - r.startMs) / DAY_MS) + 1);
                         const isShort = spanDays <= 1 || widthPct < 10;
-                        barHtml = `<div class="sb-gantt-bar ${stCls}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})">${isShort ? '' : `<span class="sb-gantt-bar-lbl">${esc(r.title)}</span>`}</div>`
-                          + (isShort ? `<span class="sb-gantt-bar-ext-lbl" style="left:calc(${(leftPct + widthPct).toFixed(2)}% + 6px); top:${singleBarTop}px; height:${singleBarH}px; line-height:${singleBarH}px;">${esc(r.title)}</span>` : '');
+                        barHtml = `<div class="sb-gantt-bar ${stCls}${isShort ? ' is-ext-lbl' : ''}" data-doc-id="${esc(r.id)}" data-start-ms="${r.startMs}" data-end-ms="${r.endMs}" data-bar-title="${esc(r.title)}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')}) · 드래그하여 기간 조정 / 우클릭 상태 변경">`
+                          + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
+                          + `<span class="sb-gantt-bar-lbl">${esc(r.title)}</span>`
+                          + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
+                          + `</div>`
+                          + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(r.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(leftPct + widthPct).toFixed(2)}% + 6px); top:${singleBarTop}px; height:${singleBarH}px; line-height:${singleBarH}px;">${esc(r.title)}</span>`;
                       }
                     } else {
                       barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
@@ -4921,15 +4989,46 @@
         openGanttWindow(opts);
       });
 
-      // Sync horizontal scroll & vertical scrollbar gutter between pinned date header and timeline body
+      // Sync horizontal scroll, vertical scrollbar gutter, and automatic overflow labels (Lv.1 ~ Lv.4+)
       const timelineBodyPane = container.querySelector('.sb-gantt-pane-timeline');
       const timelineHeadVp = container.querySelector('.sb-gantt-head-timeline-vp');
       const stickyTopEl = container.querySelector('.sb-gantt-sticky-top');
       const scrollBodyEl = container.querySelector('.sb-gantt-scroll-body');
+      const syncGanttBarOverflowLabels = () => {
+        const innerW = timelineBodyPane?.querySelector('.sb-gantt-timeline-inner')?.clientWidth || 0;
+        container.querySelectorAll('.sb-gantt-bar[data-doc-id], .sb-gantt-bar-seg[data-doc-id]').forEach((barEl) => {
+          const docId = barEl.dataset.docId;
+          const rowEl = barEl.closest('.sb-gantt-bar-row');
+          const extEl = rowEl?.querySelector(`.sb-gantt-bar-ext-lbl[data-ext-for="${CSS.escape(docId)}"]`);
+          const lblEl = barEl.querySelector('.sb-gantt-bar-lbl');
+          if (!extEl || !lblEl) return;
+          const barW = barEl.clientWidth || 0;
+          const textW = lblEl.scrollWidth || 0;
+          const overflows = barW < 52 || textW > (barW - 10);
+          barEl.classList.toggle('is-ext-lbl', overflows);
+          if (overflows) {
+            extEl.style.display = 'inline-block';
+            const leftVal = parseFloat(barEl.style.left || '0');
+            const widthVal = parseFloat(barEl.style.width || '0');
+            const rightPct = leftVal + widthVal;
+            if (innerW > 0 && rightPct > 84 && leftVal > 18) {
+              extEl.style.left = 'auto';
+              extEl.style.right = `calc(${(100 - leftVal).toFixed(2)}% + 6px)`;
+            } else {
+              extEl.style.right = 'auto';
+              extEl.style.left = `calc(${rightPct.toFixed(2)}% + 6px)`;
+            }
+          } else {
+            extEl.style.display = 'none';
+          }
+        });
+      };
       const syncGanttHeaderGutter = () => {
-        if (!stickyTopEl || !scrollBodyEl) return;
-        const sbw = Math.max(0, scrollBodyEl.offsetWidth - scrollBodyEl.clientWidth);
-        stickyTopEl.style.paddingRight = `${sbw}px`;
+        if (stickyTopEl && scrollBodyEl) {
+          const sbw = Math.max(0, scrollBodyEl.offsetWidth - scrollBodyEl.clientWidth);
+          stickyTopEl.style.paddingRight = `${sbw}px`;
+        }
+        syncGanttBarOverflowLabels();
       };
       requestAnimationFrame(syncGanttHeaderGutter);
       if (timelineBodyPane && timelineHeadVp) {
@@ -4954,12 +5053,14 @@
             const nextW = Math.max(110, Math.min(420, Math.round(startW + (mv.clientX - startX))));
             targets.forEach((el) => { el.style.width = `${nextW}px`; });
             ganttColCfg[key] = nextW;
+            syncGanttBarOverflowLabels();
           };
           const onUp = () => {
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
             resizer.classList.remove('is-dragging');
             saveGanttColCfg();
+            syncGanttBarOverflowLabels();
           };
           document.addEventListener('mousemove', onMove);
           document.addEventListener('mouseup', onUp);
@@ -5009,18 +5110,119 @@
         });
       }
 
+      // Bind bar drag-to-resize (left/right handles) & drag-to-move (bar body)
+      let suppressGanttClick = false;
+      container.querySelectorAll('.sb-gantt-bar[data-doc-id], .sb-gantt-bar-seg[data-doc-id]').forEach((barEl) => {
+        barEl.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          const docId = barEl.dataset.docId;
+          const origStartMs = Number(barEl.dataset.startMs || 0);
+          const origEndMs = Number(barEl.dataset.endMs || 0);
+          if (!docId || !origStartMs || !origEndMs) return;
+          const handleEl = e.target.closest('[data-gantt-bar-resize]');
+          const dragKind = handleEl ? handleEl.dataset.ganttBarResize : 'move';
+          const innerEl = timelineBodyPane?.querySelector('.sb-gantt-timeline-inner');
+          const trackW = innerEl?.getBoundingClientRect().width || 1;
+          const pxPerDay = trackW / Math.max(1, spanMs / DAY_MS);
+          const startX = e.clientX;
+          let moved = false;
+          let curStartMs = origStartMs;
+          let curEndMs = origEndMs;
+          let tipEl = null;
+
+          const fmtShort = (ms) => {
+            const dt = new Date(ms);
+            return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
+          };
+
+          const onMove = (mv) => {
+            const dx = mv.clientX - startX;
+            if (!moved && Math.abs(dx) < 4) return;
+            if (!moved) {
+              moved = true;
+              barEl.classList.add('is-bar-dragging');
+              tipEl = document.createElement('div');
+              tipEl.className = 'sb-gantt-drag-tip';
+              document.body.appendChild(tipEl);
+            }
+            const deltaDays = Math.round(dx / Math.max(4, pxPerDay));
+            if (dragKind === 'left') {
+              curStartMs = Math.min(origEndMs, origStartMs + deltaDays * DAY_MS);
+              curEndMs = origEndMs;
+            } else if (dragKind === 'right') {
+              curStartMs = origStartMs;
+              curEndMs = Math.max(origStartMs, origEndMs + deltaDays * DAY_MS);
+            } else {
+              curStartMs = origStartMs + deltaDays * DAY_MS;
+              curEndMs = origEndMs + deltaDays * DAY_MS;
+            }
+            const visStart = Math.max(minMs, curStartMs);
+            const visEnd = Math.min(maxEndMs, Math.max(curStartMs + DAY_MS, curEndMs + DAY_MS));
+            const lp = toPct(visStart);
+            const wp = Math.max(0.8, toPct(visEnd) - lp);
+            barEl.style.left = `${lp.toFixed(2)}%`;
+            barEl.style.width = `${wp.toFixed(2)}%`;
+            const rowEl = barEl.closest('.sb-gantt-bar-row');
+            const extEl = rowEl?.querySelector(`.sb-gantt-bar-ext-lbl[data-ext-for="${CSS.escape(docId)}"]`);
+            if (extEl && extEl.style.display !== 'none') {
+              extEl.style.right = 'auto';
+              extEl.style.left = `calc(${(lp + wp).toFixed(2)}% + 6px)`;
+            }
+            if (tipEl) {
+              const sTxt = fmtShort(curStartMs);
+              const eTxt = fmtShort(curEndMs);
+              tipEl.textContent = sTxt === eTxt ? sTxt : `${sTxt} ~ ${eTxt}`;
+              tipEl.style.left = `${mv.clientX + 10}px`;
+              tipEl.style.top = `${mv.clientY - 28}px`;
+            }
+          };
+
+          const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            barEl.classList.remove('is-bar-dragging');
+            if (tipEl) { tipEl.remove(); tipEl = null; }
+            if (!moved) return;
+            suppressGanttClick = true;
+            setTimeout(() => { suppressGanttClick = false; }, 120);
+            if (curStartMs === origStartMs && curEndMs === origEndMs) return;
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (!doc) return;
+            const nextStart = fmtUtcYmd(curStartMs);
+            const nextEnd = fmtUtcYmd(curEndMs);
+            Store.updateCardSchedule(doc, { startDate: nextStart, endDate: nextEnd });
+            Store.persistFS();
+            hooks.saveAndRender();
+            rerenderSelf();
+            hooks.showToast?.(`📅 "${String(doc.name || '').replace(/\.md$/i, '')}" 기간: ${nextStart.slice(5)} ~ ${nextEnd.slice(5)}`);
+          };
+
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        });
+
+        // Right-click bar -> open card context menu with quick status change (할 일 / 진행 중 / 막힘 / 완료)
+        barEl.addEventListener('contextmenu', (e) => {
+          const docId = barEl.dataset.docId;
+          if (!docId) return;
+          openCardContextMenu(e, docId);
+        });
+      });
+
       // Click bar segment -> open that specific task card!
       container.querySelectorAll('[data-seg-doc]').forEach((seg) => {
         seg.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (suppressGanttClick) return;
           const doc = Store.findNodeAndParent(seg.dataset.segDoc)?.node;
           if (doc) openCardProps(doc);
         });
       });
 
-      // Click row -> open project or card
+      // Click & Right-click row -> open project/card or quick status context menu
       container.querySelectorAll('.sb-gantt-cell-row[data-gantt-id]').forEach((row) => {
         row.addEventListener('click', () => {
+          if (suppressGanttClick) return;
           const kind = row.dataset.ganttKind;
           const id = row.dataset.ganttId;
           if (kind === 'project') {
@@ -5033,6 +5235,13 @@
           } else {
             const doc = Store.findNodeAndParent(id)?.node;
             if (doc) openCardProps(doc);
+          }
+        });
+        row.addEventListener('contextmenu', (e) => {
+          const kind = row.dataset.ganttKind;
+          const id = row.dataset.ganttId;
+          if (kind === 'task' || kind === 'milestone') {
+            openCardContextMenu(e, id);
           }
         });
       });
@@ -8232,6 +8441,15 @@
     }
 
     // ---- Status Board (New Default Main View & Dashboard Widget) + Slim Gantt Tab ----
+    const SBOARD_CARD_SIZE_KEY = 'brainOS_sboard_card_size_v1';
+    let statusBoardCardSize = (() => {
+      try {
+        const s = localStorage.getItem(SBOARD_CARD_SIZE_KEY);
+        if (['compact', 'normal', 'tall'].includes(s)) return s;
+      } catch (_) {}
+      return 'normal';
+    })();
+
     function renderStatusBoardView(canvas, opts = {}) {
       if (!canvas) return;
       const isCompact = Boolean(opts.compact);
@@ -8253,8 +8471,20 @@
       const weekEndMs = weekStartMs + 7 * DAY_MS;
 
       const isSlimGantt = !isCompact && statusBoardSubTab === 'slim-gantt';
+      const sizeCtrlHtml = `
+        <div class="sb-sboard-size-group" role="group" aria-label="카드 길이 조절" title="카드 길이(높이) 줄이기·늘리기">
+          <button type="button" class="sb-sboard-size-btn${statusBoardCardSize === 'compact' ? ' is-active' : ''}" data-sb-card-size="compact">좁게</button>
+          <button type="button" class="sb-sboard-size-btn${statusBoardCardSize === 'normal' ? ' is-active' : ''}" data-sb-card-size="normal">보통</button>
+          <button type="button" class="sb-sboard-size-btn${statusBoardCardSize === 'tall' ? ' is-active' : ''}" data-sb-card-size="tall">넓게</button>
+        </div>
+      `;
 
-      const headerHtml = isCompact ? '' : `
+      const headerHtml = isCompact ? `
+        <div class="sb-sboard-compact-bar">
+          <span class="sb-muted-sm">카드 길이</span>
+          ${sizeCtrlHtml}
+        </div>
+      ` : `
         <div class="sb-sboard-head">
           <div class="sb-sboard-head-left">
             <div class="sb-eyebrow sb-sboard-eyebrow">${isSlimGantt ? 'SLIM GANTT' : 'STATUS BOARD'}</div>
@@ -8266,9 +8496,12 @@
             </p>
           </div>
           <div class="sb-sboard-head-right">
-            <div class="sb-sboard-tabs" role="tablist" aria-label="진행 상태 및 슬림 간트 전환">
-              <button type="button" role="tab" aria-selected="${!isSlimGantt}" class="sb-sboard-tab${!isSlimGantt ? ' is-active' : ''}" data-sb-subtab="board">진행 상태</button>
-              <button type="button" role="tab" aria-selected="${isSlimGantt}" class="sb-sboard-tab${isSlimGantt ? ' is-active' : ''}" data-sb-subtab="slim-gantt">슬림 간트</button>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+              ${!isSlimGantt ? sizeCtrlHtml : ''}
+              <div class="sb-sboard-tabs" role="tablist" aria-label="진행 상태 및 슬림 간트 전환">
+                <button type="button" role="tab" aria-selected="${!isSlimGantt}" class="sb-sboard-tab${!isSlimGantt ? ' is-active' : ''}" data-sb-subtab="board">진행 상태</button>
+                <button type="button" role="tab" aria-selected="${isSlimGantt}" class="sb-sboard-tab${isSlimGantt ? ' is-active' : ''}" data-sb-subtab="slim-gantt">슬림 간트</button>
+              </div>
             </div>
             ${isSlimGantt ? `
               <div class="sb-sboard-gantt-legend">
@@ -8465,7 +8698,7 @@
         `;
 
       canvas.innerHTML = `
-        <div class="sb-sboard-shell${isCompact ? ' is-compact' : ''}">
+        <div class="sb-sboard-shell${isCompact ? ' is-compact' : ''} is-size-${statusBoardCardSize}">
           ${headerHtml}
           <div class="sb-sboard-summary">
             <div class="sb-sboard-stat">
@@ -8494,6 +8727,17 @@
           </div>
         </div>
       `;
+
+      // Card size toggle (좁게 / 보통 / 넓게)
+      canvas.querySelectorAll('[data-sb-card-size]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.sbCardSize;
+          if (!['compact', 'normal', 'tall'].includes(next)) return;
+          statusBoardCardSize = next;
+          try { localStorage.setItem(SBOARD_CARD_SIZE_KEY, next); } catch (_) {}
+          renderStatusBoardView(canvas, opts);
+        });
+      });
 
       // Tab switch
       canvas.querySelectorAll('[data-sb-subtab]').forEach((btn) => {
@@ -8842,7 +9086,22 @@
       const curPrimaryTag = curDocTags[0] || '';
       const curTagCol = doc.tagColor || (curPrimaryTag ? Store.getTagColor?.(curPrimaryTag) : '') || '';
 
+      const curDocStatus = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
+      const statusDefs = [
+        { k: 'todo', lbl: '할 일' },
+        { k: 'doing', lbl: '진행 중' },
+        { k: 'blocked', lbl: '막힘' },
+        { k: 'done', lbl: '완료' }
+      ];
+
       cardCtxMenuEl.innerHTML = `
+        <div class="sb-ctx-status-bar" role="group" aria-label="진행 상태 빠른 변경">
+          ${statusDefs.map((sd) => `
+            <button type="button" class="sb-ctx-status-btn is-${sd.k}${curDocStatus === sd.k ? ' is-active' : ''}" data-ctx-status="${sd.k}" title="진행 상태를 '${sd.lbl}'으로 변경">
+              <i class="sb-sboard-dot is-${sd.k}"></i><span>${sd.lbl}</span>
+            </button>
+          `).join('')}
+        </div>
         <div class="sb-ctx-role-bar" role="group" aria-label="카드 역할 빠른 변경">
           ${roleDefs.map((rd) => `
             <button type="button" class="sb-ctx-role-btn is-role-${rd.k}${role === rd.k ? ' is-active' : ''}" data-ctx-role="${rd.k}" title="${rd.k} (${rd.lbl})로 변경">
@@ -8959,6 +9218,40 @@
           applyTagAndColorToTargets(tagInputVal, col, true);
           closeCardCtxMenu();
           hooks.showToast(col ? '🎨 태그·테두리 색상이 적용되었습니다.' : '🎨 태그·테두리 색상이 초기화되었습니다.');
+        });
+      });
+
+      cardCtxMenuEl.querySelectorAll('[data-ctx-status]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextSt = b.dataset.ctxStatus;
+          closeCardCtxMenu();
+          if (!nextSt || !['todo', 'doing', 'blocked', 'done'].includes(nextSt)) return;
+          Store.saveStateForUndo?.();
+          let blockedReason;
+          if (nextSt === 'blocked') {
+            const existingReason = targetIds.length === 1 ? String(doc.blockedReason || '') : '';
+            const input = prompt('막힌 이유를 한 줄로 입력해 주세요 (생략하려면 취소):', existingReason);
+            if (input !== null) blockedReason = input.trim();
+          }
+          targetIds.forEach((did) => {
+            const d = Store.findNodeAndParent(did)?.node;
+            if (!d || d.type !== 'doc') return;
+            if (Store.setDocStatus) {
+              Store.setDocStatus(d, nextSt, blockedReason !== undefined ? { blockedReason, silent: true } : { silent: true });
+            } else {
+              d.status = nextSt;
+              d.completed = nextSt === 'done';
+              d.completedAt = nextSt === 'done' ? Date.now() : 0;
+              if (blockedReason !== undefined) d.blockedReason = blockedReason;
+            }
+          });
+          Store.persistFS();
+          hooks.saveAndRender();
+          renderAll();
+          const stLbl = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' }[nextSt] || nextSt;
+          hooks.showToast(targetIds.length > 1
+            ? `📌 선택한 ${targetIds.length}개 카드 → [${stLbl}]`
+            : `📌 "${cleanName}" → [${stLbl}]`);
         });
       });
 

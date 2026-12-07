@@ -3571,6 +3571,8 @@
     const btn = $('btn-google-auth');
     const iconEl = $('auth-btn-icon');
     const textEl = $('auth-btn-text');
+    const mobLblEl = $('auth-btn-mobile-lbl');
+    const moreBadgeEl = $('more-google-auth-badge');
     if (!btn || !iconEl || !textEl) return;
 
     const userSvg = BrainIcons ? BrainIcons.svg('user', 15) : '👤';
@@ -3581,6 +3583,8 @@
       btn.classList.remove('active');
       iconEl.innerHTML = userSvg;
       textEl.textContent = '게스트 (오프라인)';
+      if (mobLblEl) mobLblEl.textContent = 'G 로그인';
+      if (moreBadgeEl) moreBadgeEl.textContent = '게스트';
       btn.title = '오프라인 게스트 모드 — 클릭하여 Google 로그인 설정';
       return;
     }
@@ -3591,16 +3595,22 @@
         ? `<img src="${escapeHtml(user.picture)}" alt="" class="auth-avatar-mini" referrerpolicy="no-referrer">`
         : userSvg;
       textEl.textContent = user.email.split('@')[0];
+      if (mobLblEl) mobLblEl.textContent = '계정';
+      if (moreBadgeEl) moreBadgeEl.textContent = '연결됨';
       btn.title = `인증됨 (${user.email}) — 클릭하여 로그아웃/잠금`;
     } else if (user) {
       btn.classList.remove('active');
       iconEl.innerHTML = userSvg;
       textEl.textContent = '권한 없음';
+      if (mobLblEl) mobLblEl.textContent = 'G 로그인';
+      if (moreBadgeEl) moreBadgeEl.textContent = '권한없음';
       btn.title = `${user.email} 계정은 허용된 소유자 이메일과 다릅니다.`;
     } else {
       btn.classList.remove('active');
       iconEl.innerHTML = userSvg;
       textEl.textContent = 'Google 로그인';
+      if (mobLblEl) mobLblEl.textContent = 'G 로그인';
+      if (moreBadgeEl) moreBadgeEl.textContent = '로그인';
       btn.title = '내 구글 계정으로 로그인하여 저장한 로컬 항목 보기';
     }
   }
@@ -3819,6 +3829,11 @@
   });
 
   $('btn-google-auth').addEventListener('click', openAuthModal);
+  $('btn-more-google-auth')?.addEventListener('click', () => {
+    const moreMenu = $('os-more-menu');
+    if (moreMenu) moreMenu.style.display = 'none';
+    openAuthModal();
+  });
 
   // Physical Archive Folder Tree Depth − / + Controls (v0.9)
   $('btn-tree-depth-dec')?.addEventListener('click', () => {
