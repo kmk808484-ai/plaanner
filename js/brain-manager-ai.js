@@ -1270,12 +1270,64 @@
     return lines.join('\n');
   }
 
-  // 사용자 질문(및 직전 대화 문맥)에서 프로젝트명·접두어·키워드와 일치하는 카드를 찾아 본문까지 상세 컨텍스트로 제공
-  function buildMatchedCardsDetailBlock(userPrompt, allDocs = [], targetDateRange = null, historyList = []) {
+  // 한국어 복합어("밥신청카드들에" -> "밥신청") 및 조사/접미사를 반복 제거해 핵심 검색 키워드 추출
+  function extractCleanSearchKeywords(promptStr) {
+    const raw = String(promptStr || '');
+    const exactPhrases = [];
+    const parenRe = /\(([^()]{1,24})\)|"([^"]{1,30})"|'([^']{1,30})'|\[([^\[\]]{1,24})\]/g;
+    let m;
+    while ((m = parenRe.exec(raw)) !== null) {
+      const inner = String(m[1] || m[2] || m[3] || m[4] || '').trim();
+      if (inner) {
+        exactPhrases.push(inner.toLowerCase());
+        if (m[0].startsWith('(')) exactPhrases.push(`(${inner})`.toLowerCase());
+      }
+    }
+
+    const stopWords = new Set([
+      '오늘', '어제', '내일', '모레', '그제', '그저께', '이번주', '지난주', '저번주', '다음주',
+      '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '카드', '카드들',
+      '이름', '바꿔', '바꿔주고', '바꿔줘', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동',
+      '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된',
+      '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로',
+      '관련', '관련된', '문서', '문서들', '요약', '요약해줘', '조회', '조회해서', '찾아서', '다찾아서',
+      '알려줘', '전부', '모두', '전체', '뭐했지', '한일', '기준', '정렬', '시간순', '출발시간',
+      '대해', '대한', '완료', '완료처리', '완료처리해줘', '완료해줘', '완료해', '처리', '처리해줘',
+      '진행중', '진행', '막힘', '삭제', '삭제해줘', '지워줘', '없애줘', '체크', '체크해줘', '끝내줘',
+      '상태', '보드', '수신함', '있는', '있어', '보여줘', '목록', '리스트', '한번', '다같이', '일괄',
+      '메모', '메모들', '노트', '노트들', '일정', '일정들', '할일들', '항목', '항목들'
+    ]);
+
+    const suffixRe = /(완료처리해줘|완료처리|완료해줘|삭제해줘|바꿔줘|처리해줘|요약해줘|조회해서|다찾아서|찾아서|알려줘|관련된|관련|카드들에|카드들을|카드들이|카드들의|카드들은|카드들|카드에|카드를|카드가|카드는|카드|할일들에|할일들을|할일들|할일에|할일을|할일|일정들에|일정들|일정에|일정을|일정|메모들에|메모들|메모에|메모를|메모|노트들에|노트들|노트에|노트를|노트|문서들에|문서들을|문서들|문서에|문서를|문서|항목들에|항목들|항목|녀석들에|녀석들|녀석|애들에|애들|건들에|건들|내용|요약|조회|으로|에서|에게|한테|까지|부터|이랑|랑|하고|대해|대한|들을|들이|들의|들에|들은|들|은|는|이|가|을|를|의|로|와|과|도|만|에)$/;
+
+    const stripToken = (tok) => {
+      let cur = String(tok || '').trim().toLowerCase();
+      for (let i = 0; i < 4; i++) {
+        const next = cur.replace(suffixRe, '');
+        if (!next || next === cur || next.length < 2) break;
+        cur = next;
+      }
+      return cur;
+    };
+
+    const engTokens = (raw.match(/[a-zA-Z0-9_-]{2,}/g) || []).map((w) => w.toLowerCase());
+    const rawTokens = raw
+      .split(/[\s,./?!:;()\[\]{}"'`~@#$%^&*+=<>|\\]+/)
+      .map(stripToken)
+      .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+    const kwList = Array.from(new Set([...exactPhrases, ...engTokens, ...rawTokens]))
+      .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+    return { kwList, exactPhrases, stopWords };
+  }
+
+  // 사용자 질문(및 직전 대화 문맥)과 일치하는 카드를 정밀 스코어링 (복합어·띄어쓰기 무시·역방향 제목 매칭 포함)
+  function findMatchedCards(userPrompt, allDocs = [], targetDateRange = null, historyList = []) {
     const Store = global.BrainStore;
-    if (!Store || !Array.isArray(allDocs) || allDocs.length === 0) return '';
+    if (!Store || !Array.isArray(allDocs) || allDocs.length === 0) return { kwList: [], scored: [] };
     const promptStr = buildContextualSearchQuery(userPrompt, historyList);
-    if (!promptStr) return '';
+    if (!promptStr) return { kwList: [], scored: [] };
 
     const startYmd = targetDateRange?.start || getTodayYMD(0);
     const endYmd = targetDateRange?.end || startYmd;
@@ -1290,6 +1342,7 @@
     const mentionsToday = Boolean(targetDateRange) || /(오늘|금일|당일)/.test(promptStr);
     const mentionsResource = /(자료|결과|산출물|메모|노트|숙제)/.test(promptStr);
     const promptLower = promptStr.toLowerCase();
+    const promptNoSpace = promptLower.replace(/\s+/g, '');
 
     // 질문/직전 대화에서 직접 언급된 프로젝트·영역 ID 자동 탐지
     const mentionedParaIds = new Set();
@@ -1299,32 +1352,14 @@
     ].filter((e) => e && getEntityAiVis(e) !== 'hidden');
     allParas.forEach((e) => {
       const nm = String(e.name || '').trim().toLowerCase();
+      const nmNoSp = nm.replace(/\s+/g, '');
       const code = String(Store.getParaCode(e) || '').trim().toLowerCase();
-      if ((nm.length >= 2 && promptLower.includes(nm)) || (code.length >= 3 && promptLower.includes(code))) {
+      if ((nm.length >= 2 && (promptLower.includes(nm) || promptNoSpace.includes(nmNoSp))) || (code.length >= 3 && promptLower.includes(code))) {
         mentionedParaIds.add(e.id);
       }
     });
 
-    // 괄호·따옴표 안 핵심 키워드 추출
-    const exactPhrases = [];
-    const parenRe = /\(([^()]{1,24})\)|"([^"]{1,30})"|'([^']{1,30})'|\[([^\[\]]{1,24})\]/g;
-    let m;
-    while ((m = parenRe.exec(promptStr)) !== null) {
-      const inner = String(m[1] || m[2] || m[3] || m[4] || '').trim();
-      if (inner) {
-        exactPhrases.push(inner.toLowerCase());
-        if (m[0].startsWith('(')) exactPhrases.push(`(${inner})`.toLowerCase());
-      }
-    }
-
-    const stopWords = new Set(['오늘', '어제', '내일', '등록', '등록된', '추가', '추가된', '녀석', '녀석들', '애들', '애들에게', '이름', '바꿔', '바꿔주고', '내용', '읽어서', '적절한', '제목', '제목과', '다음행동', '날짜', '날짜랑', '시간', '입력', '입력해줘', '할일', '할일로', '분류', '분류해줘', '분류된', '변경', '수정', '해줘', '전환', '만들어줘', '정리', '정리해줘', '프로젝트', '영역', '자료', '자료로', '관련', '관련된', '문서', '문서들', '요약', '요약해줘', '조회', '조회해서', '찾아서', '다찾아서', '알려줘', '전부', '모두', '전체', '뭐했지', '한일', '기준', '정렬', '시간순', '출발시간']);
-    const engTokens = (promptStr.match(/[a-zA-Z0-9_-]{2,}/g) || []).map((w) => w.toLowerCase());
-    const rawTokens = promptStr
-      .split(/[\s,./?!:;()\[\]{}"'`~@#$%^&*+=<>|\\]+/)
-      .map((w) => w.trim().replace(/(관련된|관련|문서들|문서|내용|요약해줘|요약|조회해서|조회|다찾아서|찾아서|알려줘|으로|에서|에게|까지|부터|이랑|랑|하고|들을|들이|들의|들|은|는|이|가|을|를|의|로|와|과|도|만)$/, ''))
-      .filter((w) => w.length >= 2 && !stopWords.has(w));
-    const kwList = Array.from(new Set([...exactPhrases, ...engTokens, ...rawTokens.map((w) => w.toLowerCase())]))
-      .filter((w) => w.length >= 2 && !stopWords.has(w));
+    const { kwList, exactPhrases, stopWords } = extractCleanSearchKeywords(promptStr);
 
     const scored = [];
     allDocs.forEach((d) => {
@@ -1333,6 +1368,7 @@
       if (vis === 'hidden') return;
       const cleanTitle = String(d.name || '').replace(/\.md$/i, '').trim();
       const titleL = cleanTitle.toLowerCase();
+      const titleNoSpace = titleL.replace(/\s+/g, '');
       const tagL = String(d.tag || '').toLowerCase();
       const sumL = vis === 'open' ? String(d.summary || '').toLowerCase() : '';
       const role = Store.getCardRole(d);
@@ -1342,20 +1378,48 @@
       const isUpdatedTarget = (uYmd && uYmd >= startYmd && uYmd <= endYmd) || (d.completedAt && toYmdLocal(d.completedAt) >= startYmd && toYmdLocal(d.completedAt) <= endYmd);
 
       let score = 0;
+      let strongTitleMatch = false;
+
       if (mentionedParaIds.size > 0) {
         const rels = Store.getRelationsForNode(d.id);
         const linked = [...(rels.projects || []), ...(rels.areas || [])].some((x) => x?.node && mentionedParaIds.has(x.node.id));
         if (linked) score += d.completed ? 14 : 26;
       }
       for (const ph of exactPhrases) {
-        if (ph && titleL.includes(ph)) score += 30;
+        const phNoSp = ph.replace(/\s+/g, '');
+        if (ph && (titleL.includes(ph) || (phNoSp.length >= 2 && titleNoSpace.includes(phNoSp)))) {
+          score += 36;
+          strongTitleMatch = true;
+        }
       }
       for (const kw of kwList) {
         if (!kw) continue;
-        if (titleL.includes(kw)) score += 14;
-        if (tagL.includes(kw)) score += 8;
+        const kwNoSp = kw.replace(/\s+/g, '');
+        if (titleL.includes(kw) || (kwNoSp.length >= 2 && titleNoSpace.includes(kwNoSp))) {
+          score += 24;
+          strongTitleMatch = true;
+        }
+        if (tagL.includes(kw)) score += 10;
         if (sumL && sumL.includes(kw)) score += 6;
       }
+
+      // 역방향 제목 매칭: 카드 제목(예: "밥신청")이 공백 제거한 질문("밥신청카드들에대해...") 안에 통째로 포함될 때
+      if (!strongTitleMatch && titleNoSpace.length >= 2 && titleNoSpace.length <= 20 && !stopWords.has(titleNoSpace) && promptNoSpace.includes(titleNoSpace)) {
+        score += 30;
+        strongTitleMatch = true;
+      }
+      // 카드 제목의 핵심 단어(2글자 이상)가 공백 제거 질문에 포함될 때 (예: "[회사] 밥신청" -> "밥신청")
+      if (!strongTitleMatch) {
+        const titleWords = titleL.split(/[\s,./?!:;()\[\]{}_-]+/).filter((w) => w.length >= 2 && !stopWords.has(w));
+        for (const tw of titleWords) {
+          if (promptNoSpace.includes(tw)) {
+            score += 18;
+            strongTitleMatch = true;
+            break;
+          }
+        }
+      }
+
       if (mentionsToday && isCreatedTarget) {
         score += (mentionsResource && (role === 'S' || role === 'R')) ? 24 : 16;
       } else if (mentionsToday && isUpdatedTarget) {
@@ -1364,19 +1428,32 @@
       if (promptStr.includes('결과') && titleL.includes('결과')) score += 40;
 
       if (score > 0) {
-        scored.push({ doc: d, score, cleanTitle, role, vis, isCreatedToday: isCreatedTarget });
+        scored.push({ doc: d, score, strongTitleMatch, cleanTitle, role, vis, isCreatedToday: isCreatedTarget });
       }
     });
 
-    if (scored.length === 0) return '';
-    scored.sort((a, b) => (b.score - a.score) || (Number(b.doc.updatedAt || b.doc.createdAt || 0) - Number(a.doc.updatedAt || a.doc.createdAt || 0)));
+    scored.sort((a, b) => {
+      // 미완료 카드 우선 (단, 점수 차이가 크면 점수 우선)
+      if (b.score !== a.score) return b.score - a.score;
+      if (Boolean(a.doc.completed) !== Boolean(b.doc.completed)) return a.doc.completed ? 1 : -1;
+      return Number(b.doc.updatedAt || b.doc.createdAt || 0) - Number(a.doc.updatedAt || a.doc.createdAt || 0);
+    });
 
-    const picked = scored.slice(0, 45);
+    return { kwList, scored };
+  }
+
+  // 사용자 질문(및 직전 대화 문맥)에서 프로젝트명·접두어·키워드와 일치하는 카드를 찾아 본문까지 상세 컨텍스트로 제공
+  function buildMatchedCardsDetailBlock(userPrompt, allDocs = [], targetDateRange = null, historyList = []) {
+    const Store = global.BrainStore;
+    const { scored } = findMatchedCards(userPrompt, allDocs, targetDateRange, historyList);
+    if (!Store || scored.length === 0) return '';
+
+    const picked = scored.slice(0, 60);
     const lines = [
       `=== 요청·대화 문맥과 일치하는 대상 카드 상세 전문 (${picked.length}건 · 본문·시간·상태 포함) ===`,
-      '(참고: UI의 "자료" 카드는 역할 S 또는 R이며, 할일로 바꾸려면 update_task에 "cardRole": "T"를 지정하세요)'
+      '(참고: UI의 "자료" 카드는 역할 S 또는 R이며, 할일로 바꾸려면 update_task에 "cardRole": "T"를 지정하세요. 상태 변경·완료·삭제 요청 시 아래 일치하는 카드들의 정확한 카드ID를 빠짐없이 actions에 넣으세요!)'
     ];
-    picked.forEach(({ doc, cleanTitle, role, vis, isCreatedToday }) => {
+    picked.forEach(({ doc, cleanTitle, role, vis }) => {
       const rels = Store.getRelationsForNode(doc.id);
       const paraParts = [];
       (rels.projects || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') paraParts.push(`프로젝트:${x.node.name}(${x.node.id})`); });
@@ -1384,13 +1461,13 @@
       (rels.resources || []).forEach((x) => { if (x?.node && getEntityAiVis(x.node) !== 'hidden') paraParts.push(`자료:${x.node.name}(${x.node.id})`); });
       const rawBody = vis === 'title-only'
         ? '[제목만 공개 설정 — 본문 비공개]'
-        : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').trim().slice(0, 800);
+        : String(doc.summary || '').replace(/data:image\/[^)\s]+/gi, '[이미지]').trim().slice(0, 500);
       const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && a.text)?.text || '';
       const st = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
       const schedTime = String(doc.startTime || doc.coreTime || '').trim();
       const loc = global.BrainRouteWidget?.extractLocationFromDoc ? global.BrainRouteWidget.extractLocationFromDoc(doc) : String(doc.location || '').trim();
       lines.push(
-        `--- [카드ID: ${doc.id}] 제목: "${cleanTitle}" | 역할:${role} | 상태:${st}${st === 'blocked' && doc.blockedReason ? `(${doc.blockedReason})` : ''}${doc.startDate || doc.endDate ? ` | 기간:${doc.startDate || ''}~${doc.endDate || ''}` : ''}${schedTime ? ` | ⏰시간:${schedTime}` : ''}${loc ? ` | 📍장소:${loc}` : ''} | 소속:${paraParts.join(', ') || '미지정'}${openNa ? ` | 다음행동:${openNa}` : ''} ---`,
+        `--- [카드ID: ${doc.id}] 제목: "${cleanTitle}" | 역할:${role} | 상태:${st}${doc.completed ? '(완료됨)' : '(미완료)'}${st === 'blocked' && doc.blockedReason ? `(${doc.blockedReason})` : ''}${doc.startDate || doc.endDate ? ` | 기간:${doc.startDate || ''}~${doc.endDate || ''}` : ''}${schedTime ? ` | ⏰시간:${schedTime}` : ''}${loc ? ` | 📍장소:${loc}` : ''} | 소속:${paraParts.join(', ') || '미지정'}${openNa ? ` | 다음행동:${openNa}` : ''} ---`,
         rawBody || '(본문 없음)'
       );
     });
@@ -1672,6 +1749,7 @@
       : [];
 
     const targetDateRange = extractTargetDateRange(userPrompt, apiHistory);
+    const matchedSearch = !isStrict ? findMatchedCards(userPrompt, allDocs, targetDateRange, apiHistory) : { kwList: [], scored: [] };
     const matchedCardsDetail = !isStrict ? buildMatchedCardsDetailBlock(userPrompt, allDocs, targetDateRange, apiHistory) : '';
     const statusBoardBlock = buildStatusBoardSummaryBlock(allDocs);
 
@@ -1682,16 +1760,11 @@
     const restrictedDocs = allRawDocs.filter((d) => d.isLocalOnly || getDocAiVis(d) === 'hidden' || getDocAiVis(d) === 'title-only');
     const dateActivityBlock = targetDateRange ? buildDateActivityBlock(targetDateRange, allDocs, restrictedDocs) : '';
     const ctxSearchText = buildContextualSearchQuery(userPrompt, apiHistory);
-    const engPromptTokens = (String(ctxSearchText || '').match(/[a-zA-Z0-9_-]{2,}/g) || []).map((t) => t.toLowerCase());
-    const qTokens = Array.from(new Set([
-      ...engPromptTokens,
-      ...String(ctxSearchText || '').toLowerCase().split(/[\s,./?!·()\[\]]+/)
-        .map((t) => t.replace(/(관련된|관련|문서들|문서|내용|요약해줘|요약|조회해서|조회|다찾아서|찾아서|알려줘|은|는|이|가|을|를|의)$/, ''))
-        .filter((t) => t.length >= 2)
-    ]));
+    const qTokens = extractCleanSearchKeywords(ctxSearchText).kwList;
     const scoreDocMatch = (d, includeBody = false) => {
       const hay = `${d.name || ''} ${d.tag || ''}${includeBody ? ` ${String(d.summary || '').slice(0, 1500)}` : ''}`.toLowerCase();
-      return qTokens.reduce((acc, tk) => acc + (hay.includes(tk) ? 1 : 0), 0);
+      const hayNoSp = hay.replace(/\s+/g, '');
+      return qTokens.reduce((acc, tk) => acc + (hay.includes(tk) || hayNoSp.includes(tk.replace(/\s+/g, '')) ? 1 : 0), 0);
     };
     const matchedRestricted = restrictedDocs
       .map((d) => ({ d, s: scoreDocMatch(d, false) }))
@@ -1808,12 +1881,23 @@
       '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택)", "originAddress": "출발지주소(선택)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] }',
       '19) { "op": "request_temp_read", "docIds": ["카드ID1"], "docTitles": ["문서제목1"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" }',
       '',
-      '반드시 아래 순수 JSON 형식으로만 응답하세요:',
+      '반드시 아래 순수 JSON 형식으로만 응답하세요 (마크다운 설명문만 출력 금지):',
       '{',
-      '  "reply": "사용자에게 전하는 자연스럽고 정확한 한국어 답변 (질문/요약일 때는 실제 핵심 내용을 빠짐없이 마크다운 불릿으로 상세 작성. 빈 안내문 금지)",',
+      '  "reply": "사용자에게 전하는 자연스럽고 정확한 한국어 답변. ⚠️ 중요: DB 변경 요청일 때는 아직 반영 전이므로 절대 \'~완료 처리했습니다\'처럼 이미 끝난 것처럼 말하지 말고 \'OO 카드 N건을 완료 처리할 실행 계획을 준비했습니다. 아래 [실행 컨펌]을 눌러 반영해 주세요.\'라고 안내하세요!",',
       '  "memoryNote": "향후 영구 기억할 사용자 규칙/선호/사실 1줄 (없으면 빈 문자열)",',
       '  "memoryNotes": ["추가 기억할 규칙이 여러 개면 배열로 (없으면 [])"],',
-      '  "proposals": []',
+      '  "proposals": [',
+      '    // 단순 질문/요약/대화이면 proposals를 빈 배열 []로 두세요.',
+      '    // DB 변경(생성·수정·완료·상태변경·분류·삭제 등)이 필요할 때만 아래 구조의 객체 1개를 넣으세요:',
+      '    {',
+      '      "title": "실행 계획 제목 (예: 밥신청 카드 3건 완료 처리)",',
+      '      "summary": "변경 대상과 핵심 내용 1줄 요약",',
+      '      "reason": "변경 이유 1줄",',
+      '      "actions": [',
+      '        { "op": "update_task", "docId": "정확한카드ID", "docTitle": "카드제목", "status": "done", "completed": true }',
+      '      ]',
+      '    }',
+      '  ]',
       '}',
       '',
       contextBlock
@@ -1831,7 +1915,7 @@
           messages: msgs,
           candidateCards: isStrict ? allDocs : [],
           maxCards: 12,
-          temperature: 0.25,
+          temperature: 0.2,
           kind: 'ai'
         })
       : await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
@@ -1865,18 +1949,156 @@
       getOrUpdateIndexDoc({ force: false, appendMemory: memList });
     }
 
-    let proposals = (Array.isArray(parsed.proposals) ? parsed.proposals : []).slice(0, 1).map((p, idx) => ({
-      id: `prop_${Date.now()}_${idx}`,
-      badge: '실행 계획',
-      title: p.title || '실행 계획',
-      summary: p.summary || '',
-      reason: p.reason || '',
-      actions: (Array.isArray(p.actions) ? p.actions : []).map(normalizeActionForDraft),
-      status: 'pending',
-      logs: []
-    }));
+    // 경량 모델(Flash-Lite 등)이 action op 별칭을 쓰거나 proposals 안에 action을 직접 넣거나 root.actions에 넣어도 전부 복구
+    const normalizeRawAction = (a) => {
+      if (!a || typeof a !== 'object') return null;
+      const copy = { ...a };
+      const rawOp = String(copy.op || copy.action || copy.type || '').trim().toLowerCase();
+      if (!rawOp) return null;
+      if (['complete_task', 'complete_doc', 'complete_card', 'mark_done', 'done_task', 'finish_task'].includes(rawOp)) {
+        copy.op = 'update_task';
+        copy.status = 'done';
+        copy.completed = true;
+      } else if (['set_status', 'change_status', 'update_status'].includes(rawOp)) {
+        copy.op = 'update_task';
+      } else {
+        copy.op = rawOp;
+      }
+      if (!copy.docId && (copy.cardId || copy.id)) copy.docId = copy.cardId || copy.id;
+      if (!copy.docTitle && copy.title && copy.op !== 'create_task' && copy.op !== 'create_resource_doc') copy.docTitle = copy.title;
+      if (copy.op === 'update_task' && copy.docId && !copy.docTitle && Store?.findNodeAndParent) {
+        const found = Store.findNodeAndParent(copy.docId)?.node;
+        if (found?.name) copy.docTitle = String(found.name).replace(/\.md$/i, '');
+      }
+      return normalizeActionForDraft(copy);
+    };
+
+    const rawPropList = Array.isArray(parsed.proposals) ? parsed.proposals : [];
+    const unwrappedPropActions = rawPropList.filter((p) => p && typeof p === 'object' && !Array.isArray(p.actions) && (p.op || p.action));
+    const structuredProps = rawPropList.filter((p) => p && typeof p === 'object' && Array.isArray(p.actions));
+
+    let proposals = [];
+    if (structuredProps.length > 0) {
+      proposals = structuredProps.map((p, idx) => ({
+        id: `prop_${Date.now()}_${idx}`,
+        badge: '실행 계획',
+        title: p.title || '실행 계획',
+        summary: p.summary || '',
+        reason: p.reason || '',
+        actions: p.actions.map(normalizeRawAction).filter(Boolean),
+        status: 'pending',
+        logs: []
+      })).filter((p) => p.actions.length > 0).slice(0, 1);
+    } else if (unwrappedPropActions.length > 0) {
+      const fixedActs = unwrappedPropActions.map(normalizeRawAction).filter(Boolean);
+      if (fixedActs.length > 0) {
+        proposals = [{
+          id: `prop_${Date.now()}_0`,
+          badge: '실행 계획',
+          title: parsed.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
+          summary: parsed.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
+          reason: parsed.reason || '사용자 요청에 따른 실행 계획입니다.',
+          actions: fixedActs,
+          status: 'pending',
+          logs: []
+        }];
+      }
+    } else if (Array.isArray(parsed.actions) && parsed.actions.length > 0) {
+      const fixedActs = parsed.actions.map(normalizeRawAction).filter(Boolean);
+      if (fixedActs.length > 0) {
+        proposals = [{
+          id: `prop_${Date.now()}_0`,
+          badge: '실행 계획',
+          title: parsed.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
+          summary: parsed.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
+          reason: parsed.reason || '사용자 요청에 따른 실행 계획입니다.',
+          actions: fixedActs,
+          status: 'pending',
+          logs: []
+        }];
+      }
+    }
 
     let finalReply = String(parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.').trim();
+
+    // 안전망: 사용자가 명시적으로 일괄 상태 변경(완료/진행중/막힘/할일) 또는 일괄 삭제를 요청했는데
+    // 경량 모델이 actions를 비워버렸거나 이미 처리한 것처럼 허풍을 쳤을 때 실제 일치 카드로 정확한 실행 계획 자동 생성
+    const pText = String(userPrompt || '');
+    const bulkStatusTarget =
+      /(완료\s*처리|완료해|완료로|끝내|체크해|다\s*끝)/.test(pText) ? 'done'
+      : (/(진행\s*중(으로)?\s*(바꿔|변경|처리|옮겨|이동))/.test(pText) ? 'doing'
+      : (/(막힘(으로)?\s*(바꿔|변경|처리|옮겨|이동))/.test(pText) ? 'blocked'
+      : (/(할\s*일(로)?\s*(돌려|바꿔|변경|처리|옮겨|되돌))/.test(pText) ? 'todo' : '')));
+    const bulkDeleteIntent = /(모두|전부|다|일괄).*(삭제|지워|없애)|(삭제|지워|없애).*(모두|전부|다|일괄)/.test(pText);
+
+    if (proposals.length === 0 && (bulkStatusTarget || bulkDeleteIntent) && !isStrict) {
+      const strongMatches = (matchedSearch?.scored || []).filter((x) => x && x.doc && x.strongTitleMatch);
+      const kwLabel = (matchedSearch?.kwList || []).slice(0, 2).join(', ') || '요청 대상';
+      if (bulkStatusTarget) {
+        const targetDocs = strongMatches
+          .map((x) => x.doc)
+          .filter((d) => {
+            const curSt = Store?.getDocStatus ? Store.getDocStatus(d) : (d.completed ? 'done' : 'todo');
+            if (bulkStatusTarget === 'done') return !d.completed && curSt !== 'done';
+            return curSt !== bulkStatusTarget;
+          })
+          .slice(0, 40);
+        const stLabelMap = { done: '완료', doing: '진행 중', blocked: '막힘', todo: '할 일' };
+        const stLbl = stLabelMap[bulkStatusTarget] || bulkStatusTarget;
+        if (targetDocs.length > 0) {
+          proposals = [{
+            id: `prop_${Date.now()}_bulk`,
+            badge: '실행 계획',
+            title: `'${kwLabel}' 관련 카드 ${targetDocs.length}건 ${stLbl} 처리`,
+            summary: `검색된 '${kwLabel}' 관련 카드 ${targetDocs.length}건의 상태를 '${stLbl}'(으)로 일괄 변경합니다.`,
+            reason: '사용자 일괄 상태 변경 요청에 따라 일치하는 카드를 전수 수집했습니다.',
+            actions: targetDocs.map((d) => normalizeActionForDraft({
+              op: 'update_task',
+              docId: d.id,
+              docTitle: String(d.name || '').replace(/\.md$/i, ''),
+              status: bulkStatusTarget,
+              completed: bulkStatusTarget === 'done',
+              _checked: true
+            })),
+            status: 'pending',
+            logs: []
+          }];
+          finalReply = `'${kwLabel}' 관련 카드 **${targetDocs.length}건**을 찾았습니다. 아래 실행 계획에서 대상을 확인하신 뒤 **[실행 컨펌]**을 눌러 ${stLbl} 처리해 주세요.`;
+        } else {
+          const alreadyCount = strongMatches.length;
+          finalReply = alreadyCount > 0
+            ? `'${kwLabel}' 관련 카드 ${alreadyCount}건이 이미 모두 **${stLbl}** 상태입니다.`
+            : `현재 DB에서 '${kwLabel}'와 일치하는 미완료 카드를 찾지 못했습니다. 정확한 카드 제목을 알려주시면 다시 찾아드릴게요.`;
+        }
+      } else if (bulkDeleteIntent) {
+        const targetDocs = strongMatches.map((x) => x.doc).slice(0, 30);
+        if (targetDocs.length > 0) {
+          proposals = [{
+            id: `prop_${Date.now()}_bulkdel`,
+            badge: '실행 계획',
+            title: `'${kwLabel}' 관련 카드 ${targetDocs.length}건 일괄 삭제`,
+            summary: `검색된 '${kwLabel}' 관련 카드 ${targetDocs.length}건을 삭제합니다.`,
+            reason: '사용자 일괄 삭제 요청에 따라 일치하는 카드를 수집했습니다.',
+            actions: targetDocs.map((d) => normalizeActionForDraft({
+              op: 'delete_doc',
+              docId: d.id,
+              docTitle: String(d.name || '').replace(/\.md$/i, ''),
+              reason: `'${kwLabel}' 일괄 삭제 요청`,
+              _checked: true
+            })),
+            status: 'pending',
+            logs: []
+          }];
+          finalReply = `'${kwLabel}' 관련 카드 **${targetDocs.length}건**을 찾았습니다. 삭제할 대상을 확인하신 뒤 **[실행 컨펌]**을 눌러 주세요.`;
+        }
+      }
+    }
+
+    // 실행 계획이 있는데 AI가 "완료 처리했습니다"처럼 과거형으로 허풍쳤다면 컨펌 안내 문구로 교정
+    if (proposals.length > 0 && /(완료\s*처리했|반영했|삭제했|변경했|수정했|처리했습니다|적용했습니다)/.test(finalReply) && !/컨펌/.test(finalReply)) {
+      finalReply = `${finalReply}\n\n*(아직 DB에 반영되지 않았습니다. 아래 **[실행 컨펌]**을 눌러야 실제로 적용됩니다.)*`;
+    }
+
     const isSummaryQuery = /(요약|조회|찾아|알려줘|정리해)/.test(String(userPrompt || ''));
     const looksLikeEmptyStub = proposals.length === 0 && finalReply.length < 85 && /(요약해\s*드립니다|조회하여|확인해\s*드리|정리해\s*드리|알려\s*드리)/.test(finalReply);
     if (isSummaryQuery && looksLikeEmptyStub) {
@@ -2564,7 +2786,13 @@
     if (op === 'update_task' || op === 'update_doc') {
       const target = a.projectName || a.areaName || a.resourceName || a.paraName;
       const ren = a.newTitle ? ` → "${a.newTitle}"` : '';
-      return `✏️ 수정: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${a.location ? ` (📍 ${a.location})` : ''}${target ? ` → ${target}` : ''}`;
+      const stRaw = String(a.status || '').trim().toLowerCase();
+      const stBadge = (stRaw === 'done' || a.completed === true)
+        ? '✅ 완료 처리'
+        : (stRaw === 'doing' ? '🔵 진행 중'
+        : (stRaw === 'blocked' ? `🚧 막힘${a.blockedReason ? `(${a.blockedReason})` : ''}`
+        : (stRaw === 'todo' ? '📝 할 일' : '✏️ 수정')));
+      return `${stBadge}: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${a.location ? ` (📍 ${a.location})` : ''}${target ? ` → ${target}` : ''}`;
     }
     if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
       return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.targetName || a.paraType || 'PARA'}`;
