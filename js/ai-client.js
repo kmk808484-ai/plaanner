@@ -7,11 +7,11 @@
       label: 'Gemini',
       displayName: '✨ Gemini (Google)',
       models: [
-        { id: 'gemini-4-neon', label: 'Gemini Neon (최신·추천)' },
-        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen (고성능)' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (기본)' },
         { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
-        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
-        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' }
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen (고성능)' },
+        { id: 'gemini-4-neon', label: 'Gemini Neon' }
       ]
     },
     openai: {
@@ -159,7 +159,7 @@
     const cleanModel = rawModel.replace(/^models\//i, '') || PROVIDERS.gemini.models[0].id;
     if (!/^[a-zA-Z0-9._-]+$/.test(cleanModel)) {
       throw new Error(
-        `잘못된 Gemini 모델명입니다: "${rawModel}". ⚙️ API 설정의 [커스텀 모델명] 칸을 비우거나 영문 모델 ID(예: gemini-4-hydrogen)를 입력해 주세요.`
+        `잘못된 Gemini 모델명입니다: "${rawModel}". ⚙️ API 설정의 [커스텀 모델명] 칸을 비우거나 영문 모델 ID(예: gemini-3.5-flash-lite)를 입력해 주세요.`
       );
     }
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;

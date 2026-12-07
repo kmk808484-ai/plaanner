@@ -603,7 +603,7 @@
     }
 
     if (prov === 'gemini') {
-      const cleanModel = String(model || 'gemini-4-neon').replace(/^models\//i, '').trim();
+      const cleanModel = String(model || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim();
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(key)}`;
       const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },

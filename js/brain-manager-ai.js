@@ -5,11 +5,11 @@
     gemini: {
       label: 'Google Gemini',
       models: [
-        { id: 'gemini-4-neon', label: 'Gemini Neon (추천)' },
-        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (기본)' },
         { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
-        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
-        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' }
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+        { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen' },
+        { id: 'gemini-4-neon', label: 'Gemini Neon' }
       ]
     },
     openai: {
@@ -275,6 +275,16 @@
     const settings = global.BrainStore?.state?.settings || {};
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(MANAGER_PREF_KEY) || '{}') || {}; } catch (_) {}
+    try {
+      const migKey = 'brainOS_mgr_default_35fl_v1';
+      if (!localStorage.getItem(migKey)) {
+        localStorage.setItem(migKey, '1');
+        if (saved.model === 'gemini-4-neon') {
+          saved.model = 'gemini-3.5-flash-lite';
+          localStorage.setItem(MANAGER_PREF_KEY, JSON.stringify({ provider: saved.provider || 'gemini', model: saved.model }));
+        }
+      }
+    } catch (_) {}
     let provider = saved.provider || settings.lastProvider || 'gemini';
     if (!SMART_PROVIDERS[provider]) provider = 'gemini';
     const models = SMART_PROVIDERS[provider].models;
@@ -528,7 +538,7 @@
     }
 
     if (provider === 'gemini') {
-      const cleanModel = String(model || 'gemini-4-neon').replace(/^models\//i, '').trim();
+      const cleanModel = String(model || 'gemini-3.5-flash-lite').replace(/^models\//i, '').trim();
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const contents = messages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',

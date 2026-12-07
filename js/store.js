@@ -996,7 +996,7 @@
       keys: { ...emptyKeys, ...sessionKeys },
       customModels: { gemini: '', openai: '', anthropic: '', grok: '' },
       lastProvider: 'gemini',
-      lastModel: '',
+      lastModel: 'gemini-3.5-flash-lite',
       localBridgeUrl: 'http://127.0.0.1:4820',
       firebaseConfig: { ...DEFAULT_FIREBASE_CONFIG },
       ownerEmail: ''
@@ -1034,6 +1034,18 @@
           localStorage.setItem(SETTINGS_KEY, JSON.stringify(scrubbed));
         } catch (_) {}
       }
+
+      // 기본 모델 전환 1회 마이그레이션: 기존 기본값(gemini-4-neon) -> gemini-3.5-flash-lite
+      try {
+        const migKey = 'brainOS_lastModel_default_35fl_v1';
+        if (!localStorage.getItem(migKey)) {
+          localStorage.setItem(migKey, '1');
+          if (!parsed.lastModel || parsed.lastModel === 'gemini-4-neon') {
+            parsed.lastModel = 'gemini-3.5-flash-lite';
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...parsed, keys: emptyKeys }));
+          }
+        }
+      } catch (_) {}
 
       return {
         ...defaults,
