@@ -1240,6 +1240,11 @@
     return 'todo';
   }
 
+  function getLocalTodayYmdForStatus() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   function normalizeDocStatus(doc) {
     if (!doc || doc.type !== 'doc') return false;
     let changed = false;
@@ -1263,6 +1268,24 @@
       doc.blockedReason = String(doc.blockedReason || '');
       changed = true;
     }
+    // 마감 지연(endDate < 오늘) 미완료 할일은 자동으로 '막힘(blocked)' 상태로 이동
+    // (단, 사용자가 오늘 직접 할 일/진행 중으로 옮긴 카드(overdueUnblockedDate === 오늘)는 존중)
+    if (!doc.completed && ['T', 'M'].includes(getCardRole(doc))) {
+      const todayYmd = getLocalTodayYmdForStatus();
+      const due = String(doc.endDate || '').slice(0, 10);
+      if (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayYmd) {
+        if (doc.status !== 'blocked' && doc.overdueUnblockedDate !== todayYmd) {
+          doc.status = 'blocked';
+          if (!String(doc.blockedReason || '').trim()) {
+            doc.blockedReason = '마감 지연';
+          }
+          changed = true;
+        }
+      } else if (doc.overdueUnblockedDate) {
+        delete doc.overdueUnblockedDate;
+        changed = true;
+      }
+    }
     return changed;
   }
 
@@ -1284,13 +1307,24 @@
   function setDocStatus(doc, nextStatus, opts = {}) {
     if (!doc || !VALID_DOC_STATUSES.includes(nextStatus)) return false;
     const prevStatus = getDocStatus(doc);
+    const todayYmd = getLocalTodayYmdForStatus();
     doc.status = nextStatus;
     if (nextStatus === 'done') {
       doc.completed = true;
       if (!doc.completedAt) doc.completedAt = Date.now();
+      delete doc.overdueUnblockedDate;
     } else {
       doc.completed = false;
       doc.completedAt = 0;
+      const due = String(doc.endDate || '').slice(0, 10);
+      if (nextStatus === 'blocked') {
+        delete doc.overdueUnblockedDate;
+      } else if (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayYmd) {
+        doc.overdueUnblockedDate = todayYmd;
+        if (opts.blockedReason === undefined && doc.blockedReason === '마감 지연') {
+          doc.blockedReason = '';
+        }
+      }
     }
     if (opts.blockedReason !== undefined) {
       doc.blockedReason = String(opts.blockedReason || '').trim();

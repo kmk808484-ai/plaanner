@@ -8664,11 +8664,31 @@
       } catch (_) {}
       return 'normal';
     })();
+    const SBOARD_TODO_DDAY_KEY = 'brainOS_sboard_todo_dday_v1';
+    const SBOARD_DDAY_OPTS = [
+      { key: 'all', lbl: '전체' },
+      { key: '0', lbl: '오늘' },
+      { key: '1', lbl: 'D-1' },
+      { key: '2', lbl: 'D-2' },
+      { key: '3', lbl: 'D-3' },
+      { key: '7', lbl: 'D-7' },
+      { key: '14', lbl: 'D-14' },
+      { key: '30', lbl: 'D-30' }
+    ];
+    let statusBoardTodoDday = (() => {
+      try {
+        const s = localStorage.getItem(SBOARD_TODO_DDAY_KEY);
+        if (SBOARD_DDAY_OPTS.some((o) => o.key === s)) return s;
+      } catch (_) {}
+      return 'all';
+    })();
 
     function renderStatusBoardView(canvas, opts = {}) {
       if (!canvas) return;
       const isCompact = Boolean(opts.compact);
-      Store.normalizeAllDocStatuses?.();
+      if (Store.normalizeAllDocStatuses?.()) {
+        Store.persistFS?.();
+      }
       const todayStr = hooks.getTodayYMD();
       const parseLocalYmdMs = (ymd) => {
         if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
@@ -8840,7 +8860,7 @@
         const blockedReason = String(doc.blockedReason || '').trim();
 
         return `
-          <article class="sb-sboard-card is-${statusKey}" draggable="true" data-sb-card-id="${esc(doc.id)}" title="클릭하여 카드 속성 보기 · 드래그하여 상태 변경">
+          <article class="sb-sboard-card is-${statusKey}" draggable="true" data-sb-card-id="${esc(doc.id)}" title="클릭: 카드 속성 · 우클릭: 할 일/진행 중/막힘/완료 빠른 변경 · 드래그: 상태 이동">
             <div class="sb-sboard-card-title">${esc(title)}</div>
             <div class="sb-sboard-card-meta">
               <div class="sb-sboard-card-chips">
@@ -8864,18 +8884,38 @@
         `;
       };
 
-      const renderColHtml = (key, label, docs) => `
+      const maxDdayNum = statusBoardTodoDday === 'all' ? null : Number(statusBoardTodoDday);
+      const filteredTodoDocs = maxDdayNum === null
+        ? buckets.todo
+        : buckets.todo.filter((d) => {
+            const due = String(d.endDate || d.startDate || '').slice(0, 10);
+            const dueMs = parseLocalYmdMs(due);
+            if (dueMs === null) return false;
+            const diff = Math.round((dueMs - todayMs) / DAY_MS);
+            return diff <= maxDdayNum;
+          });
+
+      const todoDdayFilterHtml = `
+        <div class="sb-sboard-dday-bar" role="group" aria-label="할 일 D-day 마감 필터">
+          ${SBOARD_DDAY_OPTS.map((o) => `
+            <button type="button" class="sb-sboard-dday-btn${statusBoardTodoDday === o.key ? ' is-active' : ''}" data-sb-todo-dday="${o.key}" title="${o.key === 'all' ? '전체 할 일 보기' : (o.key === '0' ? '오늘 마감 할 일만 보기' : `마감 ${o.lbl} 이내 할 일만 보기`)}">${o.lbl}</button>
+          `).join('')}
+        </div>
+      `;
+
+      const renderColHtml = (key, label, docs, { extraHeadHtml = '', countText = '' } = {}) => `
         <section class="sb-sboard-col is-${key}" data-sb-drop-col="${key}">
           <header class="sb-sboard-col-head">
             <div class="sb-sboard-col-title">
               <span class="sb-sboard-dot is-${key}"></span>
               <span>${label}</span>
             </div>
-            <span class="sb-sboard-col-cnt">${docs.length}</span>
+            <span class="sb-sboard-col-cnt">${countText || docs.length}</span>
           </header>
+          ${extraHeadHtml}
           <div class="sb-sboard-col-body">
             ${docs.length === 0
-              ? `<div class="sb-sboard-empty">카드를 이곳으로 드래그하세요</div>`
+              ? `<div class="sb-sboard-empty">${key === 'todo' && maxDdayNum !== null ? '해당 마감 기간 내 할 일이 없습니다' : '카드를 이곳으로 드래그하세요'}</div>`
               : docs.map((d) => renderCardHtml(d, key)).join('')}
           </div>
         </section>
@@ -8935,13 +8975,28 @@
           </div>
 
           <div class="sb-sboard-grid${statusBoardDoneExpanded ? ' is-done-expanded' : ''}">
-            ${renderColHtml('todo', '할 일', buckets.todo)}
+            ${renderColHtml('todo', '할 일', filteredTodoDocs, {
+              extraHeadHtml: todoDdayFilterHtml,
+              countText: maxDdayNum !== null ? `${filteredTodoDocs.length}/${buckets.todo.length}` : String(buckets.todo.length)
+            })}
             ${renderColHtml('doing', '진행 중', buckets.doing)}
             ${renderColHtml('blocked', '막힘', buckets.blocked)}
             ${doneColHtml}
           </div>
         </div>
       `;
+
+      // Todo D-day filter pills (전체 / 오늘 / D-1 / D-2 / D-3 / D-7 / D-14 / D-30)
+      canvas.querySelectorAll('[data-sb-todo-dday]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = btn.dataset.sbTodoDday;
+          if (!SBOARD_DDAY_OPTS.some((o) => o.key === next)) return;
+          statusBoardTodoDday = next;
+          try { localStorage.setItem(SBOARD_TODO_DDAY_KEY, next); } catch (_) {}
+          renderStatusBoardView(canvas, opts);
+        });
+      });
 
       // Card size toggle (좁게 / 보통 / 넓게)
       canvas.querySelectorAll('[data-sb-card-size]').forEach((btn) => {
@@ -8958,7 +9013,7 @@
       canvas.querySelectorAll('[data-sb-subtab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           statusBoardSubTab = btn.dataset.sbSubtab === 'slim-gantt' ? 'slim-gantt' : 'board';
-          renderStatusBoardView(canvas, opts);
+          renderStatusBoardView(canvas);
         });
       });
 
@@ -8986,7 +9041,7 @@
         });
       });
 
-      // Card click / right-click -> Card Properties Modal
+      // Card click -> Card Properties Modal / Right-click -> Quick Status Context Menu (할 일 / 진행 중 / 막힘 / 완료)
       let draggedCardId = null;
       canvas.querySelectorAll('[data-sb-card-id]').forEach((cardEl) => {
         const docId = cardEl.dataset.sbCardId;
@@ -8995,9 +9050,7 @@
           if (doc) openCardProps(doc);
         });
         cardEl.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          const doc = Store.findNodeAndParent(docId)?.node;
-          if (doc) openCardProps(doc);
+          openCardContextMenu(e, docId);
         });
         cardEl.addEventListener('dragstart', (e) => {
           draggedCardId = docId;
