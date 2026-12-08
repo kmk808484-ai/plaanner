@@ -182,10 +182,16 @@
       return true;
     }
 
-    async function syncTwoWayGoogleCalendar({ onDone } = {}) {
-      if (isGcalSyncing) return { ok: false };
+    async function syncTwoWayGoogleCalendar({ onDone, interactive = true, silent = false, skipDriveSync = false } = {}) {
+      if (isGcalSyncing) return { ok: false, skipped: 'busy' };
+      const preToken = !interactive ? (global.BrainAuth?.getDriveAccessToken?.() || '') : '';
+      if (!interactive && !preToken) {
+        return { ok: false, skipped: 'no_token' };
+      }
       isGcalSyncing = true;
-      hooks.showToast?.('🔄 Google Calendar 양방향 동기화 중...');
+      if (!silent) {
+        hooks.showToast?.('🔄 Google Calendar 양방향 동기화 중...');
+      }
 
       const runWithToken = async (token) => {
         const now = new Date();
@@ -468,42 +474,105 @@
 
         lastGcalSyncAt = Date.now();
         Store.persistFS();
-        hooks.saveAndRender?.();
+        hooks.saveAndRender?.(skipDriveSync ? { skipDriveSync: true } : undefined);
         global.BrainRouteWidget?.refreshMounted?.();
         return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg, routineSynced };
       };
 
       try {
-        let token = await ensureCalendarToken(false);
+        let token = interactive ? await ensureCalendarToken(false) : preToken;
         let res;
         try {
           res = await runWithToken(token);
         } catch (err) {
-          if (err?.status === 401 || (err?.status === 403 && /insufficient|scope|permission/i.test(`${err.reason} ${err.message}`))) {
+          if (interactive && (err?.status === 401 || (err?.status === 403 && /insufficient|scope|permission/i.test(`${err.reason} ${err.message}`)))) {
             token = await ensureCalendarToken(true);
             res = await runWithToken(token);
           } else {
             throw err;
           }
         }
-        const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
-        const routinePart = res.routineSynced > 0 ? ` · 루틴 1개월 반영 ${res.routineSynced}건` : '';
-        const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
-        hooks.showToast?.(
-          `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
-        );
+        if (!silent) {
+          const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+          const routinePart = res.routineSynced > 0 ? ` · 루틴 1개월 반영 ${res.routineSynced}건` : '';
+          const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
+          hooks.showToast?.(
+            `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
+          );
+        }
         if (typeof onDone === 'function') onDone(res);
         return res;
       } catch (err) {
-        if (err?.status === 403 && (/accessNotConfigured|Calendar API has not been used|disabled/i.test(`${err.reason} ${err.message}`))) {
-          hooks.showToast?.('⚠️ Google Cloud Console에서 [Google Calendar API]를 먼저 사용 설정(Enable)해 주세요.');
-        } else {
-          hooks.showToast?.(`⚠️ 구글 캘린더 동기화 실패: ${err?.message || err}`);
+        if (!silent) {
+          if (err?.status === 403 && (/accessNotConfigured|Calendar API has not been used|disabled/i.test(`${err.reason} ${err.message}`))) {
+            hooks.showToast?.('⚠️ Google Cloud Console에서 [Google Calendar API]를 먼저 사용 설정(Enable)해 주세요.');
+          } else {
+            hooks.showToast?.(`⚠️ 구글 캘린더 동기화 실패: ${err?.message || err}`);
+          }
         }
         return { ok: false, error: err };
       } finally {
         isGcalSyncing = false;
       }
+    }
+
+    const AUTO_DAILY_SYNC_KEY = 'brainOS_auto_gcal_daily_sync_v1';
+
+    function isLocalHostEnv() {
+      try {
+        if (typeof document !== 'undefined' && document.body?.classList?.contains('is-local-access')) return true;
+        const proto = String(global.location?.protocol || '').toLowerCase();
+        const host = String(global.location?.hostname || '').toLowerCase();
+        if (proto === 'file:') return true;
+        if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return true;
+        if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return true;
+      } catch (_) {}
+      return false;
+    }
+
+    async function maybeAutoDailySync({ email = '', onDone } = {}) {
+      if (isLocalHostEnv()) return { ok: false, skipped: 'local' };
+      const cleanEmail = String(email || global.BrainAuth?.getUser?.()?.email || '').trim().toLowerCase();
+      if (!cleanEmail || cleanEmail === 'guest@local.offline') return { ok: false, skipped: 'no_user' };
+      const todayYmd = ymdFromDate(new Date());
+
+      let syncMap = {};
+      try {
+        const raw = localStorage.getItem(AUTO_DAILY_SYNC_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') syncMap = parsed;
+        }
+      } catch (_) {}
+
+      if (syncMap[cleanEmail] === todayYmd) {
+        return { ok: false, skipped: 'already_today' };
+      }
+      if (isGcalSyncing) {
+        return { ok: false, skipped: 'busy' };
+      }
+      if (!global.BrainAuth?.getDriveAccessToken?.()) {
+        return { ok: false, skipped: 'no_token' };
+      }
+
+      const res = await syncTwoWayGoogleCalendar({
+        onDone,
+        interactive: false,
+        silent: true,
+        skipDriveSync: true
+      });
+      if (res?.ok) {
+        try {
+          syncMap[cleanEmail] = todayYmd;
+          localStorage.setItem(AUTO_DAILY_SYNC_KEY, JSON.stringify(syncMap));
+        } catch (_) {}
+        const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const routinePart = res.routineSynced > 0 ? ` · 루틴 ${res.routineSynced}건` : '';
+        hooks.showToast?.(
+          `📅 오늘 첫 접속 · 구글 캘린더 자동 동기화 완료 (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart})`
+        );
+      }
+      return res;
     }
 
     const GCAL_BYDAY_MAP = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -2381,6 +2450,7 @@
       renderCalendarView,
       renderDashboardCalendarWidget,
       syncTwoWayGoogleCalendar,
+      maybeAutoDailySync,
       syncRoutinesToGoogleCalendar,
       removeRoutineFromGoogleCalendar,
       fetchTodayEventsLive,
@@ -2410,6 +2480,7 @@
     renderCalendarView: (container) => resolveCalendarInstance()?.renderCalendarView?.(container),
     renderDashboardCalendarWidget: (container, opts) => resolveCalendarInstance()?.renderDashboardCalendarWidget?.(container, opts),
     syncTwoWayGoogleCalendar: (opts) => resolveCalendarInstance()?.syncTwoWayGoogleCalendar?.(opts),
+    maybeAutoDailySync: (opts) => resolveCalendarInstance()?.maybeAutoDailySync?.(opts),
     syncRoutinesToGoogleCalendar: (opts) => resolveCalendarInstance()?.syncRoutinesToGoogleCalendar?.(opts),
     removeRoutineFromGoogleCalendar: (doc) => resolveCalendarInstance()?.removeRoutineFromGoogleCalendar?.(doc),
     fetchTodayEventsLive: (opts) => resolveCalendarInstance()?.fetchTodayEventsLive?.(opts)

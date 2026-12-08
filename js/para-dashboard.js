@@ -206,14 +206,24 @@
         const dt = new Date(n);
         return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
       };
-      // 지정/미지정 여부와 관계없이 오늘 추가된 모든 메모·문서 (최신순)
+      // 지정/미지정 여부와 관계없이 오늘 추가된 모든 메모·문서 (구글드라이브 오늘 추가/수정된 .md 포함 · 최신순)
+      const parseIsoMs = (iso) => {
+        if (!iso) return 0;
+        const ms = Date.parse(iso);
+        return Number.isFinite(ms) ? ms : 0;
+      };
       const todayAddedDocs = getAllVisibleDocs()
         .filter((d) => {
           if (!d || d.name === 'AI_매니저_DB_인덱스.md' || !isInboxAllowedDoc(d)) return false;
+          if (/\.md$/i.test(String(d.name || ''))) {
+            const cMs = parseIsoMs(d.driveCreatedTime);
+            const mMs = parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt);
+            if ((cMs && toLocalYmd(cMs) === todayYmd) || (mMs && toLocalYmd(mMs) === todayYmd)) return true;
+          }
           if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
           return d.dailyDate === todayYmd;
         })
-        .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+        .sort((a, b) => Math.max(Number(b.createdAt || 0), parseIsoMs(b.driveModifiedTime), Number(b.updatedAt || 0)) - Math.max(Number(a.createdAt || 0), parseIsoMs(a.driveModifiedTime), Number(a.updatedAt || 0)));
 
       // 진행 중 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목 (자료 R/S 제외)
       const activeProjIdSet = new Set(Store.getParaEntities('project', { onlyActive: true }).map((p) => p.id));

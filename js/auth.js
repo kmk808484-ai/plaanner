@@ -85,6 +85,11 @@
       sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
       sessionStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
       if (cleanEmail) markEmailConsented(cleanEmail);
+      try {
+        if (typeof global.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          global.dispatchEvent(new CustomEvent('brain-oauth-token-ready', { detail: { email: cleanEmail } }));
+        }
+      } catch (_) {}
     } catch (_) {}
   }
 

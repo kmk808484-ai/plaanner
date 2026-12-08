@@ -652,7 +652,7 @@
     let pageToken = '';
     do {
       const q = encodeURIComponent(`'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`);
-      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink)');
+      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink)');
       const url =
         `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=100&spaces=drive` +
         (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
@@ -700,6 +700,7 @@
           name: child.name,
           mimeType: child.mimeType || guessMimeType({ name: child.name }),
           size: Number(child.size || 0),
+          createdTime: child.createdTime || '',
           modifiedTime: child.modifiedTime || '',
           webViewLink: child.webViewLink || `https://drive.google.com/file/d/${child.id}/view`,
           folderPath: relPath

@@ -392,14 +392,36 @@
       return Boolean(single && single >= todayYmd && single <= weekEndYmd);
     });
 
-    // 지정/미지정 여부와 관계없이 오늘 새로 추가된 모든 메모·문서
+    // 지정/미지정 여부와 관계없이 오늘 새로 추가된 모든 메모·문서 (구글드라이브 오늘 추가/수정된 .md 포함)
+    const parseIsoMs = (iso) => {
+      if (!iso) return 0;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    const isDriveMdAddedOrModifiedToday = (d) => {
+      if (!d) return false;
+      const isMd = /\.md$/i.test(String(d.name || ''));
+      if (!isMd) return false;
+      const cMs = parseIsoMs(d.driveCreatedTime);
+      const mMs = parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt);
+      if (cMs && toLocalYmd(cMs) === todayYmd) return true;
+      if (mMs && toLocalYmd(mMs) === todayYmd) return true;
+      return false;
+    };
+    const getTodayAddedSortTs = (d) => Math.max(
+      Number(d.createdAt || 0),
+      parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt),
+      parseIsoMs(d.driveCreatedTime),
+      Number(d.updatedAt || 0)
+    );
     const todayAddedDocs = visibleDocs
       .filter((d) => {
         if (!d || !isInboxAllowedDoc(d)) return false;
+        if (isDriveMdAddedOrModifiedToday(d)) return true;
         if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
         return d.dailyDate === todayYmd;
       })
-      .sort((a, b) => (Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0)));
+      .sort((a, b) => getTodayAddedSortTs(b) - getTodayAddedSortTs(a));
 
     // 계획미지정:
     // 1) 진행 중 프로젝트 내 할일(T/M): 다음행동 또는 기간 미지정

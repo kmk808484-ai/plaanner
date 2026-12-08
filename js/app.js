@@ -3740,6 +3740,31 @@
     }
   }
 
+  let autoDailyGcalTimer = null;
+  function scheduleDailyAutoGoogleCalendarSync(delayMs = 1000) {
+    if (document.body?.classList?.contains('is-local-access')) return;
+    if (isGuestMode || !isOwnerAuthenticated()) return;
+    if (autoDailyGcalTimer) clearTimeout(autoDailyGcalTimer);
+    autoDailyGcalTimer = setTimeout(() => {
+      autoDailyGcalTimer = null;
+      if (document.body?.classList?.contains('is-local-access')) return;
+      if (isGuestMode || !isOwnerAuthenticated()) return;
+      if (isDriveSyncing) return;
+      if (!BrainAuth.hasDriveAccess()) return;
+      const email = BrainAuth.getUser()?.email || getActiveUserEmail() || '';
+      window.BrainGoogleCalendar?.maybeAutoDailySync?.({ email })?.catch?.(() => {});
+    }, Math.max(200, Number(delayMs) || 1000));
+  }
+
+  window.addEventListener('brain-oauth-token-ready', () => {
+    scheduleDailyAutoGoogleCalendarSync(900);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      scheduleDailyAutoGoogleCalendarSync(1200);
+    }
+  });
+
   function onAuthStateChanged() {
     updateAuthButtonUI();
     updateDriveStatusUI();
@@ -3764,6 +3789,7 @@
     else openFolder(state.currentFolder);
     renderContextChips();
     updateLocalLockBanner();
+    scheduleDailyAutoGoogleCalendarSync(1100);
   }
 
   function openAuthModal() {
@@ -5944,6 +5970,9 @@
       if (elAuthModal.style.display === 'flex') {
         renderAuthModalContent();
       }
+      if (driveSyncStatus === 'synced') {
+        scheduleDailyAutoGoogleCalendarSync(600);
+      }
     }
   }
 
@@ -6000,25 +6029,66 @@
     }
 
     // 2. 드라이브 SecondBrainOS 폴더 안의 모든 파일 반영
+    const toLocalYmdFromMs = (ms) => {
+      const n = Number(ms || 0);
+      if (!n || Number.isNaN(n)) return '';
+      const d = new Date(n);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const todayYmd = toLocalYmdFromMs(Date.now());
+
     for (const f of scan.files || []) {
       const { ext, icon, tag } = getFileMetaByExt(f.name);
       const isTextFile = TEXT_EDITABLE_EXTS.has(ext) && (!f.size || f.size <= 500 * 1024);
+      const isMdFile = ext === 'md' || ext === 'markdown' || /\.md$/i.test(String(f.name || ''));
+      const driveMs = f.modifiedTime ? Date.parse(f.modifiedTime) : 0;
+      const driveCreatedMs = f.createdTime ? Date.parse(f.createdTime) : 0;
+      const isDriveToday = (driveMs && toLocalYmdFromMs(driveMs) === todayYmd) || (driveCreatedMs && toLocalYmdFromMs(driveCreatedMs) === todayYmd);
 
-      // 이미 연결된 텍스트/MD 문서: 드라이브 수정 시각이 더 최신이면 본문 갱신
+      // 이미 연결된 텍스트/MD 문서: 드라이브 수정 시각이 더 최신이면 본문 갱신 + 오늘 수정/추가 날짜 반영
       if (byDocId.has(f.id)) {
         const existingNode = byDocId.get(f.id);
-        const driveMs = f.modifiedTime ? Date.parse(f.modifiedTime) : 0;
         const localMs = existingNode.driveModifiedTime ? Date.parse(existingNode.driveModifiedTime) : 0;
+        if (f.createdTime && !existingNode.driveCreatedTime) {
+          existingNode.driveCreatedTime = f.createdTime;
+          changed = true;
+        }
+        if (f.modifiedTime && !existingNode.driveModifiedTime) {
+          existingNode.driveModifiedTime = f.modifiedTime;
+          changed = true;
+        }
         if (isTextFile && driveMs > localMs + 1500) {
           try {
             const text = await BrainDrive.downloadTextFile(token, f.id);
             existingNode.summary = text;
             existingNode.name = f.name;
             existingNode.driveModifiedTime = f.modifiedTime;
+            if (f.createdTime) existingNode.driveCreatedTime = existingNode.driveCreatedTime || f.createdTime;
+            existingNode.updatedAt = Math.max(Number(existingNode.updatedAt || 0), driveMs || Date.now());
+            if (!existingNode.createdAt) {
+              existingNode.createdAt = driveCreatedMs || driveMs || Date.now();
+            }
+            if (isMdFile && isDriveToday) {
+              existingNode.dailyDate = todayYmd;
+            }
             syncOpenWindowsForItem(existingNode);
             updatedCount++;
             changed = true;
           } catch (_) {}
+        } else if (isMdFile && isDriveToday) {
+          if (f.modifiedTime && existingNode.driveModifiedTime !== f.modifiedTime) {
+            existingNode.driveModifiedTime = f.modifiedTime;
+            changed = true;
+          }
+          if (driveMs > Number(existingNode.updatedAt || 0)) {
+            existingNode.updatedAt = driveMs;
+            changed = true;
+          }
+          if (existingNode.dailyDate !== todayYmd) {
+            existingNode.dailyDate = todayYmd;
+            changed = true;
+          }
         }
         continue;
       }
@@ -6050,7 +6120,17 @@
       if (sameNameDoc) {
         if (isTextFile) {
           sameNameDoc.driveDocId = f.id;
-          sameNameDoc.driveModifiedTime = f.modifiedTime;
+          sameNameDoc.driveModifiedTime = f.modifiedTime || sameNameDoc.driveModifiedTime || '';
+          if (f.createdTime) sameNameDoc.driveCreatedTime = sameNameDoc.driveCreatedTime || f.createdTime;
+          if (!sameNameDoc.createdAt) {
+            sameNameDoc.createdAt = driveCreatedMs || driveMs || Date.now();
+          }
+          if (driveMs > Number(sameNameDoc.updatedAt || 0)) {
+            sameNameDoc.updatedAt = driveMs;
+          }
+          if (isMdFile && isDriveToday) {
+            sameNameDoc.dailyDate = todayYmd;
+          }
           if (!String(sameNameDoc.summary || '').trim()) {
             try {
               sameNameDoc.summary = await BrainDrive.downloadTextFile(token, f.id);
@@ -6082,6 +6162,11 @@
         try {
           textContent = await BrainDrive.downloadTextFile(token, f.id);
         } catch (_) {}
+        const createdMs = driveCreatedMs || driveMs || Date.now();
+        const updatedMs = driveMs || createdMs;
+        const docDailyDate = (isMdFile && isDriveToday)
+          ? todayYmd
+          : toLocalYmdFromMs(createdMs);
         const newDoc = {
           id: genId(),
           type: 'doc',
@@ -6090,8 +6175,12 @@
           tag,
           link: '',
           summary: textContent,
+          createdAt: createdMs,
+          updatedAt: updatedMs,
+          dailyDate: docDailyDate,
           driveDocId: f.id,
-          driveModifiedTime: f.modifiedTime
+          driveCreatedTime: f.createdTime || '',
+          driveModifiedTime: f.modifiedTime || ''
         };
         targetFolder.children.push(newDoc);
         byDocId.set(f.id, newDoc);
@@ -6140,6 +6229,8 @@
       if (searchQuery) renderSearchResults(searchQuery);
       else openFolder(state.currentFolder);
       renderContextChips();
+      if (isHomeMode && paraDashboard) paraDashboard.renderAll();
+      if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
       if (state.selectedItem && isItemVisible(state.selectedItem) && !isEditing) {
         selectItem(state.selectedItem);
       }
@@ -6184,6 +6275,7 @@
       });
       if (saved && saved.id) {
         item.driveDocId = saved.id;
+        item.driveCreatedTime = item.driveCreatedTime || saved.createdTime || saved.modifiedTime || new Date().toISOString();
         item.driveModifiedTime = saved.modifiedTime || new Date().toISOString();
         persistFS({ silent: true });
       }

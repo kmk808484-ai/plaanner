@@ -445,10 +445,15 @@
     const todayAddedDocs = allDocs
       .filter((d) => {
         if (!d || d.name === INDEX_DOC_NAME) return false;
+        if (/\.md$/i.test(String(d.name || ''))) {
+          const cMs = d.driveCreatedTime ? Date.parse(d.driveCreatedTime) : 0;
+          const mMs = (d.driveModifiedTime || d.driveFile?.uploadedAt) ? Date.parse(d.driveModifiedTime || d.driveFile?.uploadedAt) : 0;
+          if ((cMs && toYmdLocal(cMs) === todayStr) || (mMs && toYmdLocal(mMs) === todayStr)) return true;
+        }
         if (d.createdAt && toYmdLocal(d.createdAt) === todayStr) return true;
         return d.dailyDate === todayStr;
       })
-      .sort((a, b) => Number(b.createdAt || b.updatedAt || 0) - Number(a.createdAt || a.updatedAt || 0))
+      .sort((a, b) => Math.max(Number(b.createdAt || 0), b.driveModifiedTime ? Date.parse(b.driveModifiedTime) : 0, Number(b.updatedAt || 0)) - Math.max(Number(a.createdAt || 0), a.driveModifiedTime ? Date.parse(a.driveModifiedTime) : 0, Number(a.updatedAt || 0)))
       .slice(0, 60)
       .map((d) => {
         const vis = getDocAiVis(d);
