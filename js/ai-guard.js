@@ -587,7 +587,7 @@
     return text;
   }
 
-  async function dispatchProviderCall({ provider, model, apiKey, systemPrompt, messages, temperature, localEndpoint }) {
+  async function dispatchProviderCall({ provider, model, apiKey, systemPrompt, messages, temperature, responseMimeType, localEndpoint }) {
     const prov = String(provider || '').toLowerCase();
     const key = String(apiKey || '').trim();
 
@@ -614,7 +614,8 @@
       };
       body.generationConfig = {
         maxOutputTokens: 8192,
-        ...(Number.isFinite(temperature) ? { temperature } : {})
+        ...(Number.isFinite(temperature) ? { temperature } : {}),
+        ...(responseMimeType ? { responseMimeType } : {})
       };
       const res = await fetch(url, {
         method: 'POST',
@@ -689,6 +690,7 @@
     candidateCards = [],
     maxCards = 10,
     temperature,
+    responseMimeType,
     localEndpoint,
     kind = 'ai'
   } = {}) {
@@ -721,6 +723,7 @@
         systemPrompt: finalSys,
         messages,
         temperature,
+        responseMimeType,
         localEndpoint: effEndpoint
       });
 
@@ -796,6 +799,7 @@
       systemPrompt: finalSystemPrompt,
       messages: redactedMessages,
       temperature,
+      responseMimeType,
       localEndpoint: effEndpoint
     });
 

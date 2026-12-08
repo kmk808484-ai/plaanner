@@ -354,11 +354,13 @@
       if (projMentionPopEl) projMentionPopEl.style.display = 'none';
     }
 
-    function attachProjectMentionAutocomplete(inputEl) {
+    function attachProjectMentionAutocomplete(inputEl, opts = {}) {
       if (!inputEl || inputEl.dataset.projMentionBound === '1') return;
       inputEl.dataset.projMentionBound = '1';
+      const locationOnly = Boolean(opts && opts.locationOnly);
       let activeIdx = 0;
       let curMatches = [];
+      let curMode = 'project'; // 'project' | 'location'
       let curTokenStart = -1;
       let curCaret = -1;
 
@@ -373,7 +375,6 @@
         const vvW = vv ? vv.width : window.innerWidth;
 
         if (isMobile) {
-          // 모바일: 가상 키보드 바로 위(visualViewport 하단)에 도킹하여 화면 위로 튀지 않고 엄지로 바로 탭 가능
           projMentionPopEl.classList.add('is-mobile-dock');
           const maxPopH = Math.min(185, Math.max(96, Math.floor(vvH * 0.42)));
           projMentionPopEl.style.maxHeight = `${maxPopH}px`;
@@ -419,12 +420,15 @@
         return projMentionPopEl;
       };
 
-      const applyPick = (proj) => {
-        if (!proj || curTokenStart < 0) return;
+      const applyPick = (item) => {
+        if (!item || curTokenStart < 0) return;
         const val = String(inputEl.value || '');
         const before = val.slice(0, curTokenStart);
-        const after = val.slice(curCaret);
-        const insert = `@[${proj.name}] `;
+        let after = val.slice(curCaret);
+        if (curMode === 'location' && after.startsWith(']')) after = after.slice(1);
+        const insert = curMode === 'location'
+          ? (locationOnly ? `![${item.name}]` : `![${item.name}] `)
+          : `@[${item.name}] `;
         inputEl.value = before + insert + after;
         const nextPos = before.length + insert.length;
         try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
@@ -440,16 +444,25 @@
           return;
         }
         const isMobile = window.innerWidth <= 768 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        const headTitle = curMode === 'location'
+          ? `📍 ![장소] 저장된 장소 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`
+          : `🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`;
+        pop.classList.toggle('is-loc-mode', curMode === 'location');
         pop.innerHTML = `
           <div class="sb-pm-head">
-            <span>🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}</span>
+            <span>${headTitle}</span>
             <button type="button" class="sb-pm-close" data-pm-close aria-label="닫기">✕</button>
           </div>
           <div class="sb-pm-list">
-            ${curMatches.map((p, idx) => `
+            ${curMatches.map((item, idx) => curMode === 'location' ? `
               <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
-                <span class="sb-pm-code">${esc(Store.getParaCode(p) || 'P')}</span>
-                <span class="sb-pm-name">${esc(p.name)}</span>
+                <span class="sb-pm-code is-loc">📍</span>
+                <span class="sb-pm-name">${esc(item.name)}${item.address && item.address !== item.name ? ` <small style="opacity:0.68; font-weight:400;">(${esc(item.address.slice(0, 26))})</small>` : ''}</span>
+              </button>
+            ` : `
+              <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
+                <span class="sb-pm-code">${esc(Store.getParaCode(item) || 'P')}</span>
+                <span class="sb-pm-name">${esc(item.name)}</span>
               </button>
             `).join('')}
           </div>
@@ -481,6 +494,35 @@
         const val = String(inputEl.value || '');
         const pos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
         const upToCaret = val.slice(0, pos);
+
+        // 1) ![장소명] 또는 !장소명 트리거 검사 (저장된 장소 카드 자동완성)
+        const locM = upToCaret.match(/(?:^|[\s(])(!\[?)([^\s@\[\]\n!]{0,24})$/);
+        if (locM) {
+          const prefix = locM[1]; // '!' or '!['
+          const q = String(locM[2] || '').trim().toLowerCase();
+          const savedPlaces = Store.getSavedLocations ? Store.getSavedLocations(hooks.isItemVisible) : [];
+          const hits = savedPlaces
+            .filter((p) => !q || p.name.toLowerCase().includes(q) || p.address.toLowerCase().includes(q))
+            .slice(0, 12);
+          if (hits.length > 0) {
+            curMode = 'location';
+            curTokenStart = pos - locM[2].length - prefix.length;
+            curCaret = pos;
+            curMatches = hits;
+            activeIdx = 0;
+            renderPop();
+            return;
+          }
+        }
+
+        if (locationOnly) {
+          curMatches = [];
+          curTokenStart = -1;
+          closeProjMentionPop();
+          return;
+        }
+
+        // 2) @프로젝트명 트리거 검사
         const m = upToCaret.match(/(?:^|[\s(\[])@([^\s@\[\]\n]{0,24})$/);
         if (!m) {
           curMatches = [];
@@ -488,6 +530,7 @@
           closeProjMentionPop();
           return;
         }
+        curMode = 'project';
         const q = String(m[1] || '').trim().toLowerCase();
         curTokenStart = pos - m[1].length - 1;
         curCaret = pos;
@@ -2260,9 +2303,11 @@
       const bangLocRe = /!\[([^\]]+)\](?!\()/;
       const titleBangM = titleMention.cleanText.match(bangLocRe);
       const bodyBangM = !titleBangM ? bodyMention.cleanText.match(bangLocRe) : null;
-      const parsedLocation = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();
-      const rawTitle = parsedLocation && titleBangM
-        ? (titleMention.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || parsedLocation)
+      const rawParsedLoc = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();
+      const resolvedLoc = rawParsedLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawParsedLoc) : null;
+      const parsedLocation = resolvedLoc?.matched ? resolvedLoc.address : rawParsedLoc;
+      const rawTitle = rawParsedLoc && titleBangM
+        ? (titleMention.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || rawParsedLoc)
         : titleMention.cleanText;
       const rawBody = bodyMention.cleanText;
       const mentionedProjs = new Map();
@@ -2282,29 +2327,47 @@
         coreFlag = false;
         hooks.showToast('오늘의 핵심은 최대 3개까지만 등록할 수 있습니다. (수신함에 일반 카드로 저장됨)');
       }
-      const roleVal = ['T', 'N', 'S', 'R', 'M'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'N');
+      const roleVal = ['T', 'N', 'S', 'R', 'M', 'L'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'N');
       const cleanTags = Array.isArray(customTags)
         ? customTags.map((t) => String(t).trim().replace(/^#+/, '')).filter(Boolean)
         : String(customTags || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
       const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || startDate || endDate || coreFlag || parentDoc);
 
+      // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간
+      const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+      const explicitTime = String(coreTime || '').trim();
+      const isTaskWithProjOrToday = roleVal === 'T' && (coreFlag || addToTodo || startDate === todayStr || paraType === 'project' || mentionedProjs.size > 0 || (!startDate && !endDate && !isQuickMemo));
+      const finalStartDate = String(startDate || '').trim() || (isTaskWithProjOrToday && defWin ? defWin.startDate : '');
+      const finalEndDate = String(endDate || '').trim() || finalStartDate;
+      let finalStartTime = explicitTime;
+      let finalEndTime = '';
+      if (!finalStartTime && isTaskWithProjOrToday && defWin && (!startDate || startDate === todayStr)) {
+        finalStartTime = defWin.startTime;
+        finalEndTime = defWin.endTime;
+      } else if (finalStartTime && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
+        const [hh, mm] = finalStartTime.split(':').map(Number);
+        const endM = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+        finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+      }
+
       const newDoc = {
         id: Store.genId(),
         type: 'doc',
         name: fileName,
-        icon: roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : (roleVal === 'S' ? '📚' : '📝')),
+        icon: roleVal === 'L' ? '📍' : (roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : (roleVal === 'S' ? '📚' : '📝'))),
         tag: cleanTags.length
           ? cleanTags.map((t) => `#${t}`).join(' ')
-          : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : (isQuickMemo ? '#빠른메모' : `#수신함 #${todayStr}`)),
+          : (roleVal === 'L' ? `#장소 #${todayStr}` : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : (isQuickMemo ? '#빠른메모' : `#수신함 #${todayStr}`))),
         customTags: cleanTags,
         cardRole: roleVal,
-        cardKind: roleVal === 'T' ? 'task' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : 'note')),
+        cardKind: roleVal === 'L' ? 'location' : (roleVal === 'T' ? 'task' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : 'note'))),
         isQuickMemo: Boolean(isQuickMemo) && !hasAnyMeta,
         isTodayCore: coreFlag,
         coreAssignedDate: coreFlag ? todayStr : '',
-        coreTime: String(coreTime || '').trim(),
-        startTime: String(coreTime || '').trim(),
-        isSchedule: Boolean(String(coreTime || '').trim() || parsedLocation),
+        coreTime: finalStartTime,
+        startTime: finalStartTime,
+        endTime: finalEndTime,
+        isSchedule: Boolean(explicitTime || parsedLocation),
         location: parsedLocation,
         completed: false,
         parentCardId: parentDoc ? parentDoc.id : '',
@@ -2317,8 +2380,8 @@
       };
       inboxFolder.children.unshift(newDoc);
 
-      if (startDate || endDate) {
-        Store.updateCardSchedule(newDoc, { startDate: startDate || endDate, endDate: endDate || startDate });
+      if (finalStartDate || finalEndDate) {
+        Store.updateCardSchedule(newDoc, { startDate: finalStartDate || finalEndDate, endDate: finalEndDate || finalStartDate });
       }
       if (paraType && paraId && Store.findParaEntity(paraId)) {
         Store.addRelation({ sourceId: newDoc.id, targetId: paraId, type: paraType });
@@ -4388,6 +4451,7 @@
           endStr: doc.endDate || doc.startDate || '',
           completed: Boolean(doc.completed),
           docStatus,
+          blockedReason: String(doc.blockedReason || '').trim(),
           hasChildren,
           isCollapsed,
           childCount: subs.length,
@@ -4398,7 +4462,8 @@
         }
       };
 
-      const walkProj = (proj, level, visitedP = new Set()) => {
+      const seenProjIds = new Set();
+      const walkProj = (proj, level, visitedP = seenProjIds) => {
         if (!proj || level > maxLevel || visitedP.has(proj.id)) return;
         visitedP.add(proj.id);
         const pDocs = getProjectOpenDocs(proj.id).filter((d) => {
@@ -4430,7 +4495,9 @@
                   startMs: s,
                   endMs: Math.max(s, e),
                   completed: Boolean(d.completed),
-                  docStatus: Store.getDocStatus ? Store.getDocStatus(d) : (d.completed ? 'done' : 'todo')
+                  docStatus: Store.getDocStatus ? Store.getDocStatus(d) : (d.completed ? 'done' : 'todo'),
+                  blockedReason: String(d.blockedReason || '').trim(),
+                  doc: d
                 };
               })
               .filter((seg) => seg.endMs >= minCutoffMs)
@@ -4466,7 +4533,7 @@
         }
       };
 
-      // Determine top-level roots to display
+      // Determine top-level roots to display (deduplicated strictly by ID)
       if (activeSelectedIds.length > 0) {
         const selectedSet = new Set(activeSelectedIds);
         const isAncestorSelected = (pid) => {
@@ -4479,14 +4546,14 @@
           }
           return false;
         };
-        const topSelected = activeSelectedIds
+        const topSelected = Array.from(selectedSet)
           .filter((id) => projMap.has(id) && !isAncestorSelected(id))
           .map((id) => projMap.get(id));
-        topSelected.forEach((p) => walkProj(p, 1));
+        topSelected.forEach((p) => walkProj(p, 1, seenProjIds));
       } else if (fixedProjectId && projMap.has(fixedProjectId)) {
-        walkProj(projMap.get(fixedProjectId), 1);
+        walkProj(projMap.get(fixedProjectId), 1, seenProjIds);
       } else {
-        rootProjs.forEach((p) => walkProj(p, 1));
+        rootProjs.forEach((p) => walkProj(p, 1, seenProjIds));
       }
 
       const Engine = global.BrainViewEngine;
@@ -4687,11 +4754,15 @@
                   const projDotHtml = r.kind === 'project'
                     ? `<span class="sb-gantt-proj-dot" style="background:${esc(r.l1Color || '#4f46e5')};"></span>`
                     : '';
+                  const blockedBadgeName = (r.docStatus === 'blocked' && r.blockedReason)
+                    ? `<span class="sb-gantt-blocked-pill" title="막힌 이유: ${esc(r.blockedReason)}">🚧 ${esc(r.blockedReason)}</span>`
+                    : '';
                   return `
                     <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
                       ${toggleBtnHtml}
                       ${projDotHtml}
-                      <span class="sb-gantt-name-txt" title="${esc(r.title)}">${esc(r.title)}</span>
+                      <span class="sb-gantt-name-txt" title="${esc(r.title)}${r.blockedReason ? ` — 🚧 막힘: ${esc(r.blockedReason)}` : ''}">${esc(r.title)}</span>
+                      ${blockedBadgeName}
                       ${r.isCollapsed && r.childCount > 0 ? `<span class="sb-gantt-collapsed-cnt" title="접힌 하위 항목 ${r.childCount}개">+${r.childCount}</span>` : ''}
                     </div>${l1GapHtml(r, idx)}
                   `;
@@ -4720,7 +4791,7 @@
 
             <div class="sb-gantt-pane sb-gantt-pane-timeline">
               <div class="sb-gantt-timeline-inner" style="width:100%;">
-                <div class="sb-gantt-pane-rows">
+                <div class="sb-gantt-pane-rows" style="position:relative;">
                   ${rows.map((r, idx) => {
                     const lay = rowLayouts[idx];
                     const singleBarH = Math.max(20, lay.actualH - 10);
@@ -4731,7 +4802,7 @@
                       if (posMs >= minMs && posMs < maxEndMs) {
                         const posPct = toPct(posMs);
                         barHtml =
-                          `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" style="left:${posPct.toFixed(2)}%;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
+                          `<span class="sb-gantt-diamond${r.completed ? ' is-done' : ''}" data-doc-id="${esc(r.id)}" style="left:${posPct.toFixed(2)}%;" title="◆ 마일스톤: ${esc(r.title)} (${esc(r.endStr || r.startStr)})"></span>` +
                           `<span class="sb-gantt-ms-lbl" style="left:calc(${posPct.toFixed(2)}% + 12px);">◆ ${esc(r.title)}</span>`;
                       }
                     } else if (r.kind === 'project') {
@@ -4746,12 +4817,13 @@
                           const topPx = isMultiLane ? (4 + it.lane * (laneH + 4)) : singleBarTop;
                           const spanDays = Math.max(1, Math.round((seg.endMs - seg.startMs) / DAY_MS) + 1);
                           const isShort = spanDays <= 1 || it.sw < 10;
-                          return `<div class="sb-gantt-bar-seg ${stCls}${isMultiLane ? ' is-stacked' : ''}${isShort ? ' is-ext-lbl' : ''}" data-seg-doc="${esc(seg.id)}" data-doc-id="${esc(seg.id)}" data-start-ms="${seg.startMs}" data-end-ms="${seg.endMs}" data-bar-title="${esc(seg.label)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(2)}%; width:${it.sw.toFixed(2)}%; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)} (드래그하여 일정 이동·기간 조절 / 우클릭 상태 변경)">`
+                          const blkTxt = (seg.docStatus === 'blocked' && seg.blockedReason) ? ` · 🚧 ${seg.blockedReason}` : '';
+                          return `<div class="sb-gantt-bar-seg ${stCls}${isMultiLane ? ' is-stacked' : ''}${isShort ? ' is-ext-lbl' : ''}" data-seg-doc="${esc(seg.id)}" data-doc-id="${esc(seg.id)}" data-start-ms="${seg.startMs}" data-end-ms="${seg.endMs}" data-bar-title="${esc(seg.label)}" data-lane="${it.lane}" style="left:${it.sl.toFixed(2)}%; width:${it.sw.toFixed(2)}%; top:${topPx}px; height:${laneH}px;" title="${esc(seg.fullTitle)}${esc(blkTxt)} (드래그하여 일정 이동·기간 조절 / 우클릭 상태 변경)">`
                             + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
-                            + `<span class="sb-gantt-bar-lbl">${esc(seg.label)}</span>`
+                            + `<span class="sb-gantt-bar-lbl">${esc(seg.label)}${blkTxt ? `<span class="sb-gantt-bar-blk-txt">${esc(blkTxt)}</span>` : ''}</span>`
                             + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
                             + `</div>`
-                            + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(seg.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(it.sl + it.sw).toFixed(2)}% + 6px); top:${topPx}px; height:${laneH}px; line-height:${laneH}px;">${esc(seg.label)}</span>`;
+                            + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(seg.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(it.sl + it.sw).toFixed(2)}% + 6px); top:${topPx}px; height:${laneH}px; line-height:${laneH}px;">${esc(seg.label)}${blkTxt ? ` <span class="sb-gantt-blocked-pill is-inline">🚧 ${esc(seg.blockedReason)}</span>` : ''}</span>`;
                         }).join('');
                       }
                     } else if (r.startMs && r.endMs) {
@@ -4763,12 +4835,13 @@
                         const stCls = `is-status-${r.docStatus || (r.completed ? 'done' : 'todo')}`;
                         const spanDays = Math.max(1, Math.round((r.endMs - r.startMs) / DAY_MS) + 1);
                         const isShort = spanDays <= 1 || widthPct < 10;
-                        barHtml = `<div class="sb-gantt-bar ${stCls}${isShort ? ' is-ext-lbl' : ''}" data-doc-id="${esc(r.id)}" data-start-ms="${r.startMs}" data-end-ms="${r.endMs}" data-bar-title="${esc(r.title)}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')}) · 드래그하여 기간 조정 / 우클릭 상태 변경">`
+                        const blkTxt = (r.docStatus === 'blocked' && r.blockedReason) ? ` · 🚧 ${r.blockedReason}` : '';
+                        barHtml = `<div class="sb-gantt-bar ${stCls}${isShort ? ' is-ext-lbl' : ''}" data-doc-id="${esc(r.id)}" data-start-ms="${r.startMs}" data-end-ms="${r.endMs}" data-bar-title="${esc(r.title)}" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; top:${singleBarTop}px; height:${singleBarH}px;" title="${esc(r.title)} (${esc(r.startStr || '')} ~ ${esc(r.endStr || '')})${esc(blkTxt)} · 드래그하여 기간 조정 / 우클릭 상태 변경">`
                           + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
-                          + `<span class="sb-gantt-bar-lbl">${esc(r.title)}</span>`
+                          + `<span class="sb-gantt-bar-lbl">${esc(r.title)}${blkTxt ? `<span class="sb-gantt-bar-blk-txt">${esc(blkTxt)}</span>` : ''}</span>`
                           + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
                           + `</div>`
-                          + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(r.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(leftPct + widthPct).toFixed(2)}% + 6px); top:${singleBarTop}px; height:${singleBarH}px; line-height:${singleBarH}px;">${esc(r.title)}</span>`;
+                          + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(r.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(leftPct + widthPct).toFixed(2)}% + 6px); top:${singleBarTop}px; height:${singleBarH}px; line-height:${singleBarH}px;">${esc(r.title)}${blkTxt ? ` <span class="sb-gantt-blocked-pill is-inline">🚧 ${esc(r.blockedReason)}</span>` : ''}</span>`;
                       }
                     } else {
                       barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
@@ -4781,6 +4854,7 @@
                       </div>${l1GapHtml(r, idx)}
                     `;
                   }).join('')}
+                  <svg class="sb-gantt-dep-svg" data-gantt-dep-svg></svg>
                 </div>
               </div>
             </div>
@@ -5219,6 +5293,141 @@
         });
       });
 
+      // ---- 다음 프로세스(prevStepId -> nextStepId) SVG 연결선 렌더링 ----
+      const drawGanttDepArrows = () => {
+        const svgEl = container.querySelector('[data-gantt-dep-svg]');
+        const rowsHost = svgEl?.parentElement;
+        if (!svgEl || !rowsHost) return;
+        const hostRect = rowsHost.getBoundingClientRect();
+        const w = Math.max(1, Math.round(rowsHost.scrollWidth || hostRect.width));
+        const h = Math.max(1, Math.round(rowsHost.scrollHeight || hostRect.height));
+        svgEl.setAttribute('width', String(w));
+        svgEl.setAttribute('height', String(h));
+        svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+        const posMap = new Map();
+        rowsHost.querySelectorAll('.sb-gantt-bar[data-doc-id], .sb-gantt-bar-seg[data-doc-id], .sb-gantt-diamond[data-doc-id]').forEach((el) => {
+          const did = el.dataset.docId;
+          if (!did || posMap.has(did)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 && r.height <= 0) return;
+          posMap.set(did, {
+            left: r.left - hostRect.left,
+            right: r.right - hostRect.left,
+            top: r.top - hostRect.top,
+            bottom: r.bottom - hostRect.top,
+            midY: (r.top + r.bottom) / 2 - hostRect.top
+          });
+        });
+
+        const edges = [];
+        const edgeKeys = new Set();
+        const addEdge = (fromId, toId) => {
+          if (!fromId || !toId || fromId === toId) return;
+          const k = `${fromId}->${toId}`;
+          if (edgeKeys.has(k)) return;
+          if (!posMap.has(fromId) || !posMap.has(toId)) return;
+          edgeKeys.add(k);
+          edges.push([fromId, toId]);
+        };
+
+        posMap.forEach((_, did) => {
+          const d = Store.findNodeAndParent(did)?.node;
+          if (!d) return;
+          if (d.nextStepId) addEdge(d.id, d.nextStepId);
+          if (d.prevStepId) addEdge(d.prevStepId, d.id);
+        });
+
+        if (edges.length === 0) {
+          svgEl.innerHTML = '';
+          return;
+        }
+
+        const markerId = `sb-gantt-arrow-${Math.random().toString(36).slice(2, 8)}`;
+        const pathsHtml = edges.map(([fromId, toId]) => {
+          const a = posMap.get(fromId);
+          const b = posMap.get(toId);
+          const x1 = a.right + 1;
+          const y1 = a.midY;
+          const x2 = b.left - 3;
+          const y2 = b.midY;
+          const gap = 10;
+          let dPath = '';
+          if (x2 >= x1 + gap) {
+            const midX = Math.round(x1 + Math.min(18, (x2 - x1) / 2));
+            dPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${midX} ${y1.toFixed(1)} L ${midX} ${y2.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          } else {
+            // 대상이 같은 날이거나 왼쪽에 있을 때 깔끔한 우회 꺾은선
+            const outX = Math.round(x1 + gap);
+            const inX = Math.max(4, Math.round(x2 - gap));
+            const midY = Math.abs(y2 - y1) < 12 ? (y1 + 14) : Math.round((y1 + y2) / 2);
+            dPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${outX} ${y1.toFixed(1)} L ${outX} ${midY} L ${inX} ${midY} L ${inX} ${y2.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          }
+          return `<path class="sb-gantt-dep-path" d="${dPath}" marker-end="url(#${markerId})" />`;
+        }).join('');
+
+        svgEl.innerHTML = `
+          <defs>
+            <marker id="${markerId}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#4f46e5"></path>
+            </marker>
+          </defs>
+          ${pathsHtml}
+        `;
+      };
+      requestAnimationFrame(() => drawGanttDepArrows());
+
+      // ---- 간트 프로젝트 행 우클릭 메뉴 (프로젝트에 바로 할일 추가) ----
+      const openGanttProjectContextMenu = (e, projId) => {
+        const proj = Store.getParaEntityById(projId);
+        if (!proj) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!cardCtxMenuEl) {
+          cardCtxMenuEl = document.createElement('div');
+          cardCtxMenuEl.id = 'sb-card-ctx-menu';
+          cardCtxMenuEl.className = 'sb-card-ctx-menu';
+          document.body.appendChild(cardCtxMenuEl);
+        }
+        cardCtxMenuEl.innerHTML = `
+          <div class="sb-ctx-head">🚀 ${esc(Store.getParaCode(proj) || 'P')} · ${esc(String(proj.name || '').slice(0, 22))}</div>
+          <button type="button" class="sb-ctx-item" data-gp-act="add-task" style="font-weight:700; color:#4f46e5;">➕ 이 프로젝트에 할일 추가</button>
+          <button type="button" class="sb-ctx-item" data-gp-act="open-detail">📂 프로젝트 상세 열기</button>
+          <button type="button" class="sb-ctx-item" data-gp-act="edit-proj">⚙️ 프로젝트 속성 편집</button>
+        `;
+        cardCtxMenuEl.style.display = 'block';
+        const menuW = cardCtxMenuEl.offsetWidth || 220;
+        const menuH = cardCtxMenuEl.offsetHeight || 150;
+        cardCtxMenuEl.style.left = `${Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX))}px`;
+        cardCtxMenuEl.style.top = `${Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY))}px`;
+
+        cardCtxMenuEl.querySelector('[data-gp-act="add-task"]')?.addEventListener('click', () => {
+          closeCardCtxMenu();
+          const rawTitle = prompt(`🚀 [${proj.name}]에 추가할 할일 제목을 입력하세요:\n(![장소명] 입력 시 장소도 자동 연결 · 기본 일정: 오늘 · 현재시각~+1시간)`);
+          if (!rawTitle || !rawTitle.trim()) return;
+          const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+          const todayYmd = defWin ? defWin.startDate : hooks.getTodayYMD();
+          captureQuickMemo({
+            title: rawTitle.trim(),
+            cardRole: 'T',
+            paraType: 'project',
+            paraId: proj.id,
+            startDate: todayYmd,
+            endDate: todayYmd
+          });
+          ganttCollapsedIds.delete(proj.id);
+          rerenderSelf();
+        });
+        cardCtxMenuEl.querySelector('[data-gp-act="open-detail"]')?.addEventListener('click', () => {
+          closeCardCtxMenu();
+          openProjectDetail(proj.id);
+        });
+        cardCtxMenuEl.querySelector('[data-gp-act="edit-proj"]')?.addEventListener('click', () => {
+          closeCardCtxMenu();
+          openProjectModal(proj, 'project');
+        });
+      };
+
       // Click & Right-click row -> open project/card or quick status context menu
       container.querySelectorAll('.sb-gantt-cell-row[data-gantt-id]').forEach((row) => {
         row.addEventListener('click', () => {
@@ -5242,6 +5451,8 @@
           const id = row.dataset.ganttId;
           if (kind === 'task' || kind === 'milestone') {
             openCardContextMenu(e, id);
+          } else if (kind === 'project') {
+            openGanttProjectContextMenu(e, id);
           }
         });
       });
@@ -6752,6 +6963,7 @@
               <option value="R">R 자료</option>
               <option value="M">M 마일</option>
               <option value="N" selected>N 메모</option>
+              <option value="L">📍 L 장소</option>
             </select>
             <select id="sb-inbox-para-select" class="sb-field-select">${paraOptionsHtml}</select>
             <div class="sb-qm-period-row">
@@ -6767,7 +6979,7 @@
             <button type="button" class="sb-mini-ghost" data-ipreset="week">이번 주</button>
             <button type="button" class="sb-mini-ghost" data-ipreset="clear">기간 초기화</button>
           </div>
-          <textarea id="sb-inbox-body" rows="2" class="sb-field-textarea" placeholder="떠오르는 아이디어, 회의 메모, 할 일을 빠르게 기록하세요... (Ctrl+Enter 저장)"></textarea>
+          <textarea id="sb-inbox-body" rows="2" class="sb-field-textarea" placeholder="떠오르는 아이디어, 회의 메모, 할 일을 빠르게 기록하세요... (@프로젝트, ![장소] 자동완성 · Ctrl+Enter 저장)"></textarea>
           <div class="sb-qm-foot">
             <label class="sb-check-inline">
               <input type="checkbox" id="sb-inbox-add-todo">
@@ -6793,6 +7005,9 @@
           <div class="sb-inbox-full-list" id="sb-inbox-full-list"></div>
         </section>
       `;
+
+      attachProjectMentionAutocomplete($('sb-inbox-title'));
+      attachProjectMentionAutocomplete($('sb-inbox-body'));
 
       $('sb-inbox-open-cal')?.addEventListener('click', () => {
         openGoogleCalendarWindow();
@@ -9078,8 +9293,34 @@
         { k: 'S', lbl: '소스' },
         { k: 'R', lbl: '자료' },
         { k: 'M', lbl: '마일' },
-        { k: 'N', lbl: '메모' }
+        { k: 'N', lbl: '메모' },
+        { k: 'L', lbl: '장소' }
       ];
+
+      // 같은 프로젝트 내 다른 할일(다음 프로세스 연결 후보) 수집
+      const docRels = Store.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+      const linkedProjIds = (docRels.projects || []).map((x) => x?.node?.id).filter(Boolean);
+      const nextStepCandidates = [];
+      if (isTask && targetIds.length === 1) {
+        const candSeen = new Set([doc.id]);
+        const addCand = (d) => {
+          if (!d || d.type !== 'doc' || candSeen.has(d.id) || !hooks.isItemVisible(d)) return;
+          if (!['T', 'M'].includes(Store.getCardRole(d))) return;
+          candSeen.add(d.id);
+          nextStepCandidates.push(d);
+        };
+        linkedProjIds.forEach((pid) => {
+          const prel = Store.getRelationsForNode(pid);
+          (prel.projects || []).forEach((x) => addCand(x?.node));
+        });
+        if (nextStepCandidates.length === 0) {
+          Store.collectAllNodes(Store.state.fileSystem)
+            .filter((n) => n && n.type === 'doc' && !n.completed)
+            .slice(0, 20)
+            .forEach(addCand);
+        }
+      }
+      const curNextDoc = doc.nextStepId ? Store.findNodeAndParent(doc.nextStepId)?.node : null;
 
       const tagSwatches = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#64748b'];
       const curDocTags = Store.getCardTags ? Store.getCardTags(doc) : [];
@@ -9109,7 +9350,7 @@
             </button>
           `).join('')}
         </div>
-        <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${isTask ? '☑️ 할일' : '📝 소스/자료'} · ${esc(cleanName.slice(0, 22))}`}</div>
+        <div class="sb-ctx-head">${targetIds.length > 1 ? `☑️ 선택한 ${targetIds.length}개 카드 일괄 지정` : `${role === 'L' ? '📍 장소' : (isTask ? '☑️ 할일' : '📝 소스/자료')} · ${esc(cleanName.slice(0, 22))}`}</div>
         <div class="sb-ctx-color-box">
           <div class="sb-ctx-sec" style="padding:0 0 4px;">🎨 구분 태그 · 테두리 색</div>
           <div class="sb-ctx-tag-row">
@@ -9130,6 +9371,18 @@
         <button type="button" class="sb-ctx-item" data-ctx-act="workspace" style="font-weight:700; color:#0284c7;">📊 할일 워크스페이스 · 간트</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
+        ${(isTask && targetIds.length === 1 && (nextStepCandidates.length > 0 || curNextDoc)) ? `
+          <div class="sb-ctx-sep"></div>
+          <div class="sb-ctx-sec">🔗 다음 프로세스 연결 ${curNextDoc ? `(현재: ${esc(String(curNextDoc.name || '').replace(/\.md$/i, '').slice(0, 14))})` : ''}</div>
+          <div class="sb-ctx-scroll">
+            ${curNextDoc ? `<button type="button" class="sb-ctx-item" data-ctx-next-step="" style="color:#ef4444;">✕ 다음 프로세스 연결 해제</button>` : ''}
+            ${nextStepCandidates.slice(0, 15).map((cd) => `
+              <button type="button" class="sb-ctx-item${doc.nextStepId === cd.id ? ' is-active' : ''}" data-ctx-next-step="${esc(cd.id)}">
+                ${doc.nextStepId === cd.id ? '✓ ' : '→ '}${esc(String(cd.name || '').replace(/\.md$/i, '').slice(0, 26))}
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
         <div class="sb-ctx-sep"></div>
         <div class="sb-ctx-sec">🚀 상위 항목 바로 지정</div>
         <div class="sb-ctx-scroll">
@@ -9259,7 +9512,7 @@
         b.addEventListener('click', () => {
           const nextRole = b.dataset.ctxRole;
           closeCardCtxMenu();
-          if (!nextRole || !['T', 'S', 'R', 'M'].includes(nextRole)) return;
+          if (!nextRole || !['T', 'S', 'R', 'M', 'N', 'L'].includes(nextRole)) return;
           Store.saveStateForUndo?.();
           let changedCnt = 0;
           targetIds.forEach((did) => {
@@ -9270,7 +9523,7 @@
           if (changedCnt > 0) {
             hooks.saveAndRender();
             renderAll();
-            const rLabel = { T: 'T (할일)', S: 'S (소스)', R: 'R (자료)', M: 'M (마일스톤)' }[nextRole] || nextRole;
+            const rLabel = { T: 'T (할일)', S: 'S (소스)', R: 'R (자료)', M: 'M (마일스톤)', N: 'N (메모)', L: 'L (📍 장소)' }[nextRole] || nextRole;
             hooks.showToast(targetIds.length > 1
               ? `🔄 선택한 ${changedCnt}개 카드를 ${rLabel}로 변경했습니다.`
               : `🔄 카드 속성을 ${rLabel}로 변경했습니다.`);
@@ -9278,6 +9531,24 @@
               selectedCardIds.clear();
               syncSelectedCardVisuals();
             }
+          }
+        });
+      });
+
+      cardCtxMenuEl.querySelectorAll('[data-ctx-next-step]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextId = String(b.dataset.ctxNextStep || '').trim();
+          closeCardCtxMenu();
+          Store.saveStateForUndo?.();
+          const nextDoc = nextId ? Store.findNodeAndParent(nextId)?.node : null;
+          if (Store.linkProcessStep?.(doc, nextDoc)) {
+            hooks.saveAndRender();
+            renderAll();
+            hooks.showToast(nextDoc
+              ? `🔗 다음 프로세스 연결: "${cleanName}" → "${String(nextDoc.name || '').replace(/\.md$/i, '')}"`
+              : '🔗 다음 프로세스 연결을 해제했습니다.');
+          } else {
+            hooks.showToast('⚠️ 순환 연결은 설정할 수 없습니다.');
           }
         });
       });
@@ -9528,6 +9799,7 @@
     global.BrainParaDashboard.renderAll = api.renderAll;
     global.BrainParaDashboard.renderUnifiedGantt = renderUnifiedGantt;
     global.BrainParaDashboard.getGoogleCalendar = getGoogleCalendar;
+    global.BrainParaDashboard.attachProjectMentionAutocomplete = attachProjectMentionAutocomplete;
 
     return api;
   }

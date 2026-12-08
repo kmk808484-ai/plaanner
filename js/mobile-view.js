@@ -550,9 +550,9 @@
     renderMobileShell();
   }
 
-  function quickCreateDoc({ title, body = '', role = 'T', isCore = false, forToday = false }) {
+  function quickCreateDoc({ title, body = '', role = 'T', isCore = false, forToday = false, location = '' }) {
     const Store = global.BrainStore;
-    if (!Store || !title.trim()) return null;
+    if (!Store || !String(title || '').trim()) return null;
     const todayStr = getTodayYMD();
     const root = Store.state.fileSystem;
     if (!Array.isArray(root.children)) root.children = [];
@@ -564,11 +564,34 @@
     }
     if (!Array.isArray(folder.children)) folder.children = [];
 
-    const cleanTitle = title.trim();
-    const icon = role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝');
-    const tag = role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`);
-    const customTags = role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함']);
-    const cardKind = role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note');
+    // @프로젝트 및 ![장소] 자동 추출
+    const extractProj = global.BrainProjectMention?.extractProjectMentionsAndStrip;
+    const titleP = extractProj ? extractProj(String(title || '')) : { cleanText: String(title || '').trim(), matchedProjects: [] };
+    const bodyP = extractProj ? extractProj(String(body || '')) : { cleanText: String(body || ''), matchedProjects: [] };
+    const bangLocRe = /!\[([^\]]+)\](?!\()/;
+    const tLocM = titleP.cleanText.match(bangLocRe);
+    const bLocM = !tLocM ? bodyP.cleanText.match(bangLocRe) : null;
+    const rawLoc = String(location || tLocM?.[1] || bLocM?.[1] || '').trim();
+    const resolvedLoc = rawLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawLoc) : null;
+    const finalLocation = (role === 'L') ? rawLoc : (resolvedLoc?.matched ? resolvedLoc.address : rawLoc);
+    const cleanTitle = (tLocM ? titleP.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() : titleP.cleanText) || rawLoc || String(title || '').trim();
+    const cleanBody = bodyP.cleanText;
+
+    const matchedProjs = new Map();
+    [...(titleP.matchedProjects || []), ...(bodyP.matchedProjects || [])].forEach((p) => matchedProjs.set(p.id, p));
+
+    const icon = role === 'L' ? '📍' : (role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝'));
+    const tag = role === 'L' ? `#장소 #${todayStr}` : (role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`));
+    const customTags = role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함']));
+    const cardKind = role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note'));
+
+    // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정
+    const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+    const shouldSetDefaultTime = role === 'T' && (forToday || isCore || matchedProjs.size > 0);
+    const finalStartDate = shouldSetDefaultTime ? todayStr : '';
+    const finalEndDate = shouldSetDefaultTime ? todayStr : '';
+    const finalStartTime = shouldSetDefaultTime && defWin ? defWin.startTime : '';
+    const finalEndTime = shouldSetDefaultTime && defWin ? defWin.endTime : '';
 
     const doc = Store.touchNode({
       id: Store.genId(),
@@ -581,14 +604,23 @@
       cardKind,
       isTodayCore: Boolean(isCore),
       completed: false,
-      startDate: forToday ? todayStr : '',
-      endDate: forToday ? todayStr : '',
-      summary: body || `# ${cleanTitle}\n\n`,
+      startDate: finalStartDate,
+      endDate: finalEndDate,
+      startTime: finalStartTime,
+      endTime: finalEndTime,
+      coreTime: finalStartTime,
+      location: finalLocation,
+      isSchedule: Boolean(finalLocation),
+      summary: (cleanBody || `# ${cleanTitle}\n\n`) + (finalLocation && !cleanBody.includes(finalLocation) ? `\n- 장소: ${finalLocation}\n` : ''),
       link: '',
       dailyDate: todayStr
     });
     folder.children.unshift(doc);
+    matchedProjs.forEach((p) => {
+      Store.addRelation?.({ sourceId: doc.id, targetId: p.id, type: 'project', label: p.name });
+    });
     Store.persistFS();
+    if (matchedProjs.size > 0) Store.persistRelations?.();
     return doc;
   }
 
@@ -608,8 +640,14 @@
     }
     if (opts.role) {
       const role = doc.cardRole || (doc.cardKind === 'task' ? 'T' : 'S');
-      const rLbl = role === 'T' ? '☑️ 할일(T)' : (role === 'R' ? '📚 자료(R)' : '📝 메모(S)');
+      const rLbl = role === 'L' ? '📍 장소(L)' : (role === 'T' ? '☑️ 할일(T)' : (role === 'R' ? '📚 자료(R)' : '📝 메모(S)'));
       pills.push(`<span class="sbm-pill">${rLbl}</span>`);
+    }
+    const locTxt = global.BrainRouteWidget?.extractLocationFromDoc
+      ? global.BrainRouteWidget.extractLocationFromDoc(doc)
+      : String(doc.location || '').trim();
+    if (locTxt) {
+      pills.push(`<span class="sbm-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📍 ${esc(locTxt.slice(0, 18))}</span>`);
     }
     if (doc.taskKind && doc.taskKind !== 'general' && Store?.getTaskTypeById) {
       const tk = Store.getTaskTypeById(doc.taskKind);
@@ -957,6 +995,27 @@
         <button type="button" class="sbm-tb-btn" data-m-fmt="wiki">[[위키]]</button>
       </div>
     `;
+    const readerDoc = (readerState.kind === 'md' && readerState.id && global.BrainStore?.findNodeAndParent)
+      ? global.BrainStore.findNodeAndParent(readerState.id)?.node
+      : null;
+    const readerSavedLocs = (readerDoc && global.BrainStore?.getSavedLocations)
+      ? global.BrainStore.getSavedLocations().filter((p) => p.id !== readerDoc.id)
+      : [];
+    const readerLocBarHtml = readerDoc ? `
+      <div class="sbm-reader-loc-bar">
+        <div class="sbm-reader-loc-row">
+          <span class="sbm-reader-loc-ico">📍</span>
+          <input type="text" id="sbm-reader-location" class="sbm-reader-loc-inp" value="${esc(readerDoc.location || '')}" placeholder="위치/장소 입력 (! 입력 시 저장장소 선택)">
+          <button type="button" class="sbm-mini-btn" id="sbm-reader-loc-save">저장</button>
+        </div>
+        ${readerSavedLocs.length > 0 ? `
+          <div class="sbm-reader-loc-chips">
+            ${readerSavedLocs.slice(0, 10).map((p) => `<button type="button" class="sbm-loc-chip" data-m-rloc-pick="${esc(p.name)}" title="${esc(p.address)}">📍 ${esc(p.name)}</button>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+    ` : '';
+
     return `
       <div class="sbm-reader-overlay" id="sbm-reader-overlay">
         <header class="sbm-reader-bar">
@@ -972,6 +1031,7 @@
             ${isLocal ? `<button type="button" class="sbm-top-btn active" id="sbm-reader-import">💾 저장</button>` : ''}
           </div>
         </header>
+        ${readerLocBarHtml}
         <div class="sbm-reader-body${mode === 'split' ? ' is-split' : ''}">
           ${mode === 'split'
             ? `
@@ -1078,11 +1138,16 @@
               <span>📝 빠른 메모</span>
               ${quickMemoToast ? `<span class="sbm-toast-pill">${esc(quickMemoToast)}</span>` : ''}
             </div>
-            <textarea id="sbm-qm-text" class="sbm-textarea sbm-textarea-lg" rows="6" placeholder="떠오른 생각·할일·자료를 편하게 길게 적으세요... (첫 줄이 제목이 됩니다)"></textarea>
-            <div class="sbm-qm-acts sbm-qm-acts-3">
-              <button type="button" class="sbm-btn" id="sbm-qm-inbox">📥 수신함 저장</button>
-              <button type="button" class="sbm-btn is-primary" id="sbm-qm-today">📌 오늘할일 저장</button>
-              <button type="button" class="sbm-btn is-res" id="sbm-qm-res">📚 자료로 저장</button>
+            <textarea id="sbm-qm-text" class="sbm-textarea sbm-textarea-lg" rows="5" placeholder="떠오른 생각·할일·장소를 편하게 적으세요... (@프로젝트, ![장소] 자동완성)"></textarea>
+            <div class="sbm-qm-loc-row">
+              <span class="sbm-reader-loc-ico">📍</span>
+              <input type="text" id="sbm-qm-loc" class="sbm-reader-loc-inp" placeholder="위치/장소 (선택 · ! 입력 시 저장장소 선택)">
+            </div>
+            <div class="sbm-qm-acts sbm-qm-acts-4">
+              <button type="button" class="sbm-btn" id="sbm-qm-inbox">📥 수신함</button>
+              <button type="button" class="sbm-btn is-primary" id="sbm-qm-today">📌 오늘할일</button>
+              <button type="button" class="sbm-btn is-res" id="sbm-qm-res">📚 자료</button>
+              <button type="button" class="sbm-btn is-loc" id="sbm-qm-place">📍 장소</button>
             </div>
           </section>
         `;
@@ -2024,11 +2089,20 @@
       });
     });
 
-    // ---- Quick Memo (3 buttons: 수신함 / 오늘할일 / 자료) ----
+    // ---- Quick Memo (4 buttons: 수신함 / 오늘할일 / 자료 / 장소) ----
+    const attachMention = global.BrainProjectMention?.attach || global.BrainParaDashboard?.attachProjectMentionAutocomplete;
+    if (attachMention) {
+      attachMention(shell.querySelector('#sbm-qm-text'));
+      attachMention(shell.querySelector('#sbm-qm-loc'), { locationOnly: true });
+      attachMention(shell.querySelector('#sbm-core-add-inp'));
+      attachMention(shell.querySelector('#sbm-today-add-inp'));
+    }
+
     const saveQuickMemo = (role, forToday, label) => {
       const val = String(shell.querySelector('#sbm-qm-text')?.value || '').trim();
+      const locVal = String(shell.querySelector('#sbm-qm-loc')?.value || '').trim();
       if (!val) return;
-      quickCreateDoc({ title: val.split('\n')[0].slice(0, 50), body: val, role, forToday });
+      quickCreateDoc({ title: val.split('\n')[0].slice(0, 50), body: val, role, forToday, location: locVal });
       quickMemoToast = `✓ ${label}`;
       renderMobileShell();
       setTimeout(() => {
@@ -2040,6 +2114,7 @@
     shell.querySelector('#sbm-qm-inbox')?.addEventListener('click', () => saveQuickMemo('S', false, '수신함 저장됨'));
     shell.querySelector('#sbm-qm-today')?.addEventListener('click', () => saveQuickMemo('T', true, '오늘할일 저장됨'));
     shell.querySelector('#sbm-qm-res')?.addEventListener('click', () => saveQuickMemo('R', false, '자료로 저장됨'));
+    shell.querySelector('#sbm-qm-place')?.addEventListener('click', () => saveQuickMemo('L', false, '저장 장소로 등록됨'));
 
     shell.querySelector('#sbm-core-add-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -2273,7 +2348,56 @@
         });
       });
 
+      const readerLocInp = shell.querySelector('#sbm-reader-location');
+      if (readerLocInp && attachMention) {
+        attachMention(readerLocInp, { locationOnly: true });
+      }
+      const persistReaderLocation = (silent = false) => {
+        if (!readerLocInp || readerState.kind !== 'md' || !readerState.id) return;
+        const doc = Store.findNodeAndParent(readerState.id)?.node;
+        if (!doc) return;
+        const rawLoc = String(readerLocInp.value || '').trim();
+        const resolved = (Store.getCardRole(doc) !== 'L' && rawLoc && Store.resolveSavedLocation)
+          ? Store.resolveSavedLocation(rawLoc)
+          : null;
+        const nextLoc = resolved?.matched ? resolved.address : rawLoc;
+        if (nextLoc !== String(doc.location || '').trim()) {
+          doc.location = nextLoc;
+          doc.geoLat = null;
+          doc.geoLng = null;
+          if (nextLoc && !doc.isSchedule && Store.getCardRole(doc) === 'T') doc.isSchedule = true;
+          Store.touchNode(doc);
+          Store.persistFS();
+          global.BrainRouteWidget?.refreshMounted?.();
+        }
+        if (!silent) {
+          const btn = shell.querySelector('#sbm-reader-loc-save');
+          if (btn) {
+            btn.textContent = '✓ 저장됨';
+            setTimeout(() => { if (btn) btn.textContent = '저장'; }, 1400);
+          }
+        }
+      };
+      shell.querySelector('#sbm-reader-loc-save')?.addEventListener('click', () => persistReaderLocation(false));
+      readerLocInp?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          persistReaderLocation(false);
+          readerLocInp.blur();
+        }
+      });
+      shell.querySelectorAll('[data-m-rloc-pick]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nm = String(btn.dataset.mRlocPick || '').trim();
+          if (readerLocInp && nm) {
+            readerLocInp.value = `![${nm}]`;
+            persistReaderLocation(false);
+          }
+        });
+      });
+
       shell.querySelector('#sbm-reader-props')?.addEventListener('click', () => {
+        persistReaderLocation(true);
         if (readerState.kind === 'md' && readerState.id) {
           const doc = Store.findNodeAndParent(readerState.id)?.node;
           if (doc) openCardPropsSafe(doc);
@@ -2288,6 +2412,7 @@
         }
       });
       shell.querySelector('#sbm-reader-save')?.addEventListener('click', () => {
+        persistReaderLocation(true);
         const ta = shell.querySelector('#sbm-reader-editor');
         const nextText = ta ? ta.value : readerState.content;
         readerState.content = nextText;

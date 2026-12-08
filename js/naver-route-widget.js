@@ -201,22 +201,29 @@ export default {
     return m && m[1].trim() ? m[1].trim() : '';
   }
 
+  function resolveIfSavedLoc(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return '';
+    const res = global.BrainStore?.resolveSavedLocation?.(clean);
+    return res?.matched ? res.address : clean;
+  }
+
   function extractLocationFromDoc(doc) {
     if (!doc) return '';
     // 1순위: 카드의 명시적 장소 속성 (doc.location)
-    if (doc.location && String(doc.location).trim()) return String(doc.location).trim();
+    if (doc.location && String(doc.location).trim()) return resolveIfSavedLoc(doc.location);
     // 2순위: 본문의 "- 장소: ..." 또는 "📍 ..." 메타 라인
     const summary = String(doc.summary || '');
     const m1 = summary.match(/(?:^|\n)\s*[-*•]?\s*장소\s*[:：]\s*([^\n]+)/i);
-    if (m1 && m1[1].trim()) return m1[1].trim();
+    if (m1 && m1[1].trim()) return resolveIfSavedLoc(m1[1]);
     const m2 = summary.match(/📍\s*([^\n,|]+)/);
-    if (m2 && m2[1].trim()) return m2[1].trim();
+    if (m2 && m2[1].trim()) return resolveIfSavedLoc(m2[1]);
     // 3순위: 제목/본문에 명시적으로 적힌 "![장소]" 문법 (예: "미팅 ![테라로사 서종점]")
     const title = String(doc.name || '');
     const fromTitleBang = extractBangLocation(title);
-    if (fromTitleBang) return fromTitleBang;
+    if (fromTitleBang) return resolveIfSavedLoc(fromTitleBang);
     const fromSumBang = extractBangLocation(summary);
-    if (fromSumBang) return fromSumBang;
+    if (fromSumBang) return resolveIfSavedLoc(fromSumBang);
     return '';
   }
 
@@ -279,6 +286,7 @@ export default {
       // 완료된 일정도 숨기지 않고 유지 (일자별 이동 이력 확인 가능)
       const datedDocs = allDocs.filter((d) => {
         if (!d) return false;
+        if (Store.getCardRole && Store.getCardRole(d) === 'L') return false;
         const s = String(d.startDate || d.dailyDate || '').slice(0, 10);
         const e = String(d.endDate || s || '').slice(0, 10);
         if (!s) return false;
@@ -286,6 +294,7 @@ export default {
       });
       [...coreDocs, ...todayDocs, ...datedDocs].forEach((doc) => {
         if (!doc || doc.routeHiddenDate === targetYmd || seenDocIds.has(doc.id)) return;
+        if (Store.getCardRole && Store.getCardRole(doc) === 'L') return;
         seenDocIds.add(doc.id);
         const loc = extractLocationFromDoc(doc);
         if (!loc) return;
@@ -381,6 +390,58 @@ export default {
         { enableHighAccuracy: false, timeout: 7000, maximumAge: 300000 }
       );
     });
+  }
+
+  const LAST_GPS_KEY = 'brainOS_last_gps_pos_v1';
+  function getLastCachedGps(maxAgeMs = 15 * 60 * 1000) {
+    try {
+      const raw = localStorage.getItem(LAST_GPS_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && (Date.now() - Number(p.ts || 0)) <= maxAgeMs) {
+        return p;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function reverseGeocodeLatLng(lat, lng) {
+    if (global.naver?.maps?.Service?.reverseGeocode) {
+      const addr = await new Promise((resolve) => {
+        try {
+          global.naver.maps.Service.reverseGeocode({
+            coords: new global.naver.maps.LatLng(lat, lng),
+            orders: [global.naver.maps.Service.OrderType.ROAD_ADDR, global.naver.maps.Service.OrderType.ADDR].join(',')
+          }, (status, response) => {
+            if (status !== global.naver.maps.Service.Status.OK) return resolve('');
+            const r = response?.v2?.address;
+            resolve(String(r?.roadAddress || r?.jibunAddress || '').trim());
+          });
+        } catch (_) {
+          resolve('');
+        }
+      });
+      if (addr) return addr;
+    }
+    return '';
+  }
+
+  async function getCachedOrLiveGps({ force = false } = {}) {
+    if (!force) {
+      const cached = getLastCachedGps(5 * 60 * 1000);
+      if (cached) return cached;
+    }
+    const pos = await getCurrentGpsPosition();
+    let roadAddress = '';
+    try { roadAddress = await reverseGeocodeLatLng(pos.lat, pos.lng); } catch (_) {}
+    const out = {
+      lat: pos.lat,
+      lng: pos.lng,
+      roadAddress: roadAddress || `현재 위치 (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)})`,
+      ts: Date.now()
+    };
+    try { localStorage.setItem(LAST_GPS_KEY, JSON.stringify(out)); } catch (_) {}
+    return out;
   }
 
   async function geocodeAddress(query, cfg) {
@@ -545,6 +606,8 @@ export default {
     const isTodayView = viewYmd === todayYmd;
     const showSettings = Boolean(container._routeShowSettings);
     const showAddStop = Boolean(container._routeShowAddStop);
+    const showSavedPlaces = Boolean(container._routeShowSavedPlaces);
+    const savedPlaces = global.BrainStore?.getSavedLocations ? global.BrainStore.getSavedLocations() : [];
     const isModeA = Boolean(cfg.clientId && cfg.proxyUrl);
     const stops = collectTodayScheduleStops(cfg, viewYmd);
     const modeBadge = isModeA
@@ -567,12 +630,27 @@ export default {
           </div>
         </div>
         <div class="sb-card-head-actions" style="gap:5px;">
+          <button type="button" class="sb-link-btn${showSavedPlaces ? ' is-active' : ''}" data-route-saved-places-toggle title="저장된 장소 카드(L)를 지도에 핀으로 표시">📍 저장장소${savedPlaces.length ? ` (${savedPlaces.length})` : ''}</button>
           <button type="button" class="sb-link-btn" data-route-origin-focus title="지도를 출발지 위치로 이동">🏠 시작점으로</button>
           <button type="button" class="sb-link-btn" data-route-add-toggle title="경유지/장소 직접 추가">＋ 장소</button>
           <button type="button" class="sb-link-btn" data-route-refresh title="경로 다시 그리기">↻ 새로고침</button>
           <button type="button" class="sb-link-btn${showSettings ? ' is-active' : ''}" data-route-cfg-toggle title="네이버 API 키 및 출발지 설정">⚙️ 설정</button>
         </div>
       </div>
+
+      ${showSavedPlaces ? `
+        <div class="sb-route-saved-bar">
+          <div class="sb-route-saved-head">
+            <span>📍 저장된 장소 (${savedPlaces.length}곳) — 클릭하면 지도로 이동합니다</span>
+            <button type="button" class="sb-btn-soft-sm" data-route-add-saved-place style="font-size:11px; padding:2px 8px;">＋ 새 저장장소</button>
+          </div>
+          <div class="sb-route-saved-chips">
+            ${savedPlaces.length === 0
+              ? `<span class="sb-muted-sm">아직 저장된 장소(L) 카드가 없습니다. [＋ 새 저장장소]를 눌러 집·회사·단골 카페 등을 등록해 보세요!</span>`
+              : savedPlaces.map((p) => `<button type="button" class="sb-route-saved-chip" data-saved-place-id="${esc(p.id)}" title="${esc(p.address)}">📍 <b>${esc(p.name)}</b>${p.address && p.address !== p.name ? ` <span>${esc(p.address.slice(0, 22))}</span>` : ''}</button>`).join('')}
+          </div>
+        </div>
+      ` : ''}
 
       ${showSettings ? `
         <div class="sb-route-cfg-panel">
@@ -738,6 +816,66 @@ export default {
         opts.showToast?.('표시할 시작 지점 좌표가 아직 없습니다.');
       }
     });
+    container.querySelector('[data-route-saved-places-toggle]')?.addEventListener('click', () => {
+      container._routeShowSavedPlaces = !container._routeShowSavedPlaces;
+      rerender();
+    });
+    container.querySelector('[data-route-add-saved-place]')?.addEventListener('click', () => {
+      const Store = global.BrainStore;
+      if (!Store) return;
+      const pName = prompt('📍 저장할 장소 이름 (예: 집, 회사, 테라로사 서종점):');
+      if (!pName || !pName.trim()) return;
+      const pAddr = prompt(`"${pName.trim()}"의 도로명/지번 주소 또는 검색할 위치:`, pName.trim());
+      if (pAddr === null) return;
+      const root = Store.state.fileSystem;
+      if (!Array.isArray(root.children)) root.children = [];
+      let folder = root.children.find((c) => c.type === 'folder' && c.name === '일일 메모');
+      if (!folder) {
+        folder = Store.touchNode({ id: Store.genId(), type: 'folder', name: '일일 메모', icon: '📝', children: [] });
+        root.children.unshift(folder);
+      }
+      if (!Array.isArray(folder.children)) folder.children = [];
+      const cleanName = pName.trim();
+      const cleanAddr = String(pAddr || cleanName).trim();
+      const doc = Store.touchNode({
+        id: Store.genId(),
+        type: 'doc',
+        name: cleanName.endsWith('.md') ? cleanName : `${cleanName}.md`,
+        icon: '📍',
+        tag: '#장소',
+        customTags: ['장소'],
+        cardRole: 'L',
+        cardKind: 'location',
+        location: cleanAddr,
+        completed: false,
+        summary: `# ${cleanName}\n\n- 주소: ${cleanAddr}\n`,
+        dailyDate: getTodayYmd()
+      });
+      folder.children.unshift(doc);
+      Store.persistFS();
+      opts.saveAndRender?.();
+      opts.showToast?.(`📍 저장 장소 "${cleanName}"이(가) 등록되었습니다! (이제 ![${cleanName}]으로 자동완성됩니다)`);
+      rerender();
+    });
+    container.querySelectorAll('[data-saved-place-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.dataset.savedPlaceId;
+        const pos = container._savedPlaceLatLngMap?.get(pid);
+        const mapInst = container._naverMapInstance;
+        if (pos && mapInst) {
+          if (typeof mapInst.morph === 'function') mapInst.morph(pos, 15);
+          else { mapInst.setCenter(pos); mapInst.setZoom(15); }
+          const openFn = container._savedPlaceOpenInfoMap?.get(pid);
+          if (typeof openFn === 'function') openFn();
+        } else {
+          opts.showToast?.('이 장소의 좌표를 찾는 중이거나 주소를 인식하지 못했습니다.');
+        }
+      });
+    });
+    const rstopAddrInp = container.querySelector('[data-rstop-addr]');
+    if (rstopAddrInp) {
+      global.BrainProjectMention?.attach?.(rstopAddrInp, { locationOnly: true });
+    }
     container.querySelector('[data-route-cfg-toggle]')?.addEventListener('click', () => {
       container._routeShowSettings = !container._routeShowSettings;
       rerender();
@@ -1355,8 +1493,63 @@ export default {
             : `📍 카드에 <code>![장소]</code>를 입력하거나 <b>＋ 장소</b>로 추가하세요.`;
         }
 
-        if (validStops.length >= 2) {
+        // 저장된 장소(cardRole === 'L') 핀 표시
+        container._savedPlaceLatLngMap = new Map();
+        container._savedPlaceOpenInfoMap = new Map();
+        let plottedSavedCnt = 0;
+        if (showSavedPlaces && savedPlaces.length > 0) {
+          let geoUpdatedAny = false;
+          for (const sp of savedPlaces) {
+            let spGeo = (Number.isFinite(sp.lat) && Number.isFinite(sp.lng))
+              ? { lat: sp.lat, lng: sp.lng, roadAddress: sp.address }
+              : null;
+            if (!spGeo) {
+              spGeo = await geocodeAddress(sp.address || sp.name, cfg);
+              if (spGeo && sp.doc && Number.isFinite(spGeo.lat) && Number.isFinite(spGeo.lng)) {
+                sp.doc.geoLat = spGeo.lat;
+                sp.doc.geoLng = spGeo.lng;
+                geoUpdatedAny = true;
+              }
+            }
+            if (!spGeo || !Number.isFinite(spGeo.lat) || !Number.isFinite(spGeo.lng)) continue;
+            const pos = new nmaps.LatLng(spGeo.lat, spGeo.lng);
+            bounds.extend(pos);
+            plottedSavedCnt += 1;
+            container._savedPlaceLatLngMap.set(sp.id, pos);
+            const marker = new nmaps.Marker({
+              position: pos,
+              map,
+              title: sp.name,
+              zIndex: 120,
+              icon: {
+                content: `<div class="sb-nmap-pin is-saved-place">📍 ${esc(sp.name.slice(0, 12))}</div>`,
+                anchor: new nmaps.Point(24, 16)
+              }
+            });
+            const infoWin = new nmaps.InfoWindow({
+              content: `<div style="padding:8px 10px; font-size:12px; line-height:1.45; max-width:230px;"><span style="display:inline-block; font-size:10px; font-weight:700; color:#059669; margin-bottom:2px;">📍 저장된 장소</span><br><b>${esc(sp.name)}</b><div style="color:#64748b; margin-top:2px;">${esc(spGeo.roadAddress || sp.address)}</div><div style="margin-top:4px; font-size:11px; color:#4f46e5;">카드에서 <code>![${esc(sp.name)}]</code> 입력으로 연결</div></div>`
+            });
+            const openSpInfo = () => {
+              if (openInfo.current) openInfo.current.close();
+              infoWin.open(map, marker);
+              openInfo.current = infoWin;
+            };
+            container._savedPlaceOpenInfoMap.set(sp.id, openSpInfo);
+            nmaps.Event.addListener(marker, 'click', openSpInfo);
+          }
+          if (geoUpdatedAny) {
+            global.BrainStore?.persistFS?.();
+          }
+          if (plottedSavedCnt > 0 && summaryEl && validStops.length === 0) {
+            summaryEl.innerHTML = `📍 저장된 장소 <b>${plottedSavedCnt}곳</b>이 지도에 표시되었습니다.`;
+          }
+        }
+
+        if (validStops.length + plottedSavedCnt >= 2) {
           map.fitBounds(bounds, { top: 36, right: 36, bottom: 36, left: 36 });
+        } else if (validStops.length === 0 && plottedSavedCnt === 1) {
+          const onlyPos = Array.from(container._savedPlaceLatLngMap.values())[0];
+          if (onlyPos) { map.setCenter(onlyPos); map.setZoom(14); }
         }
       } catch (err) {
         if (mapEl) {
@@ -1419,6 +1612,8 @@ export default {
     getManualStops: loadManualStops,
     setManualStops,
     addManualStop,
-    extractLocationFromDoc
+    extractLocationFromDoc,
+    getCachedOrLiveGps,
+    getLastCachedGps
   };
 })(window);

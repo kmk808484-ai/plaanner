@@ -40,11 +40,12 @@
   }
 
   function getRoleMeta(role) {
-    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (T) — 클릭하여 유형 변경 (할일 → 소스 → 자료 → 마일 → 메모)' };
-    if (role === 'S') return { code: 'S', label: '소스', cls: 'is-role-s', title: '소스 (S) — 클릭하여 유형 변경 (소스 → 자료 → 마일 → 메모 → 할일)' };
-    if (role === 'R') return { code: 'R', label: '자료', cls: 'is-role-r', title: '자료 (R) — 클릭하여 유형 변경 (자료 → 마일 → 메모 → 할일 → 소스)' };
-    if (role === 'M') return { code: 'M', label: '마일', cls: 'is-role-m', title: '마일 (M) — 클릭하여 유형 변경 (마일 → 메모 → 할일 → 소스 → 자료)' };
-    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (N) — 클릭하여 유형 변경 (메모 → 할일 → 소스 → 자료 → 마일)' };
+    if (role === 'T') return { code: 'T', label: '할일', cls: 'is-role-t', title: '할일 (T) — 클릭하여 유형 변경' };
+    if (role === 'S') return { code: 'S', label: '소스', cls: 'is-role-s', title: '소스 (S) — 클릭하여 유형 변경' };
+    if (role === 'R') return { code: 'R', label: '자료', cls: 'is-role-r', title: '자료 (R) — 클릭하여 유형 변경' };
+    if (role === 'M') return { code: 'M', label: '마일', cls: 'is-role-m', title: '마일 (M) — 클릭하여 유형 변경' };
+    if (role === 'N') return { code: 'N', label: '메모', cls: 'is-role-n', title: '메모 (N) — 클릭하여 유형 변경' };
+    if (role === 'L') return { code: 'L', label: '장소', cls: 'is-role-l', title: '장소 (L) — 저장 장소 카드' };
     return { code: 'S', label: '소스', cls: 'is-role-s', title: '소스 (S)' };
   }
 
@@ -53,6 +54,7 @@
     if (role === 'S') return 'R';
     if (role === 'R') return 'M';
     if (role === 'M') return 'N';
+    if (role === 'N') return 'L';
     return 'T';
   }
 
@@ -531,6 +533,8 @@
       tagsRaw = '',
       startDate = '',
       endDate = '',
+      startTime = '',
+      endTime = '',
       isTodayCore = false,
       isUrgent = false,
       difficulty = 'medium',
@@ -542,11 +546,13 @@
       if (!rawTitle) return null;
       const bangLocRe = /!\[([^\]]+)\](?!\()/;
       const bangLocMatch = rawTitle.match(bangLocRe);
-      const parsedLocation = bangLocMatch && bangLocMatch[1].trim() ? bangLocMatch[1].trim() : '';
-      const strippedTitle = parsedLocation
+      const rawParsedLoc = bangLocMatch && bangLocMatch[1].trim() ? bangLocMatch[1].trim() : '';
+      const resolvedLoc = rawParsedLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawParsedLoc) : null;
+      const parsedLocation = resolvedLoc?.matched ? resolvedLoc.address : rawParsedLoc;
+      const strippedTitle = rawParsedLoc
         ? rawTitle.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim()
         : rawTitle;
-      const cleanTitle = strippedTitle || parsedLocation || rawTitle;
+      const cleanTitle = strippedTitle || rawParsedLoc || rawTitle;
       Store.saveStateForUndo();
       const folder = hooks.getOrCreateDailyMemoFolder();
       if (!Array.isArray(folder.children)) folder.children = [];
@@ -555,10 +561,15 @@
         .split(/[,\s]+/)
         .map((t) => t.trim().replace(/^#+/, ''))
         .filter(Boolean);
-      const roleVal = ['T', 'N', 'S', 'R', 'M'].includes(role) ? role : 'T';
+      const roleVal = ['T', 'N', 'S', 'R', 'M', 'L'].includes(role) ? role : 'T';
+      const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+      const finalStartDate = String(startDate || '').trim() || (roleVal === 'T' && defWin ? defWin.startDate : '');
+      const finalEndDate = String(endDate || '').trim() || finalStartDate;
+      const finalStartTime = String(startTime || '').trim() || (roleVal === 'T' && !startDate && !endDate && defWin ? defWin.startTime : '');
+      const finalEndTime = String(endTime || '').trim() || (roleVal === 'T' && !startDate && !endDate && defWin ? defWin.endTime : '');
       const kindVal = roleVal === 'M'
         ? 'milestone'
-        : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : (startDate || endDate ? 'event' : (roleVal === 'T' ? 'task' : 'note'))));
+        : (roleVal === 'L' ? 'location' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : (finalStartDate || finalEndDate ? 'event' : (roleVal === 'T' ? 'task' : 'note')))));
       const cleanTaskKind = String(taskKind || 'general').trim() || 'general';
       const defaultSummary = (roleVal === 'T' && Store.renderTaskTypeTemplate)
         ? Store.renderTaskTypeTemplate(cleanTaskKind, {
@@ -581,8 +592,8 @@
         id: Store.genId(),
         type: 'doc',
         name: fileName,
-        icon: roleVal === 'M' ? '◆' : (roleVal === 'T' ? '☑️' : (roleVal === 'N' ? '📝' : '📄')),
-        tag: parsedTags.map((t) => `#${t}`).join(' ') || (roleVal === 'M' ? '#마일스톤' : (roleVal === 'T' ? '#할일' : (roleVal === 'N' ? '#메모' : '#자료'))),
+        icon: roleVal === 'L' ? '📍' : (roleVal === 'M' ? '◆' : (roleVal === 'T' ? '☑️' : (roleVal === 'N' ? '📝' : '📄'))),
+        tag: parsedTags.map((t) => `#${t}`).join(' ') || (roleVal === 'L' ? '#장소' : (roleVal === 'M' ? '#마일스톤' : (roleVal === 'T' ? '#할일' : (roleVal === 'N' ? '#메모' : '#자료')))),
         customTags: parsedTags,
         cardRole: roleVal,
         cardKind: kindVal,
@@ -595,9 +606,12 @@
         isUrgent: Boolean(isUrgent),
         isProjectNotice: false,
         completed: false,
-        startDate: String(startDate || '').trim(),
-        endDate: String(endDate || '').trim(),
-        plannedEndDate: String(endDate || '').trim(),
+        startDate: finalStartDate,
+        endDate: finalEndDate,
+        plannedEndDate: finalEndDate,
+        startTime: finalStartTime,
+        endTime: finalEndTime,
+        coreTime: finalStartTime,
         location: parsedLocation,
         parentCardId: parentDoc ? parentDoc.id : '',
         summary: (defaultSummary || `# ${cleanTitle}\n\n`) + (parsedLocation ? `\n- 장소: ${parsedLocation}\n` : ''),

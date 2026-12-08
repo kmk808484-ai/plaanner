@@ -528,8 +528,15 @@
     const candidate = fenced ? fenced[1].trim() : raw;
     const first = candidate.indexOf('{');
     const last = candidate.lastIndexOf('}');
-    if (first >= 0 && last > first) return JSON.parse(candidate.slice(first, last + 1));
-    return JSON.parse(candidate);
+    const slice = (first >= 0 && last > first) ? candidate.slice(first, last + 1) : candidate;
+    try {
+      return JSON.parse(slice);
+    } catch (_) {
+      const cleaned = slice
+        .replace(/^\s*\/\/.*$/gm, '')
+        .replace(/,\s*([}\]])/g, '$1');
+      return JSON.parse(cleaned);
+    }
   }
 
   async function callSmartLLM({ provider, model, apiKey, systemPrompt, messages }) {
@@ -1779,28 +1786,112 @@
         ].join('\n')
       : '';
 
-    // 오늘 일정(구글 캘린더 동기화 포함) + 현재 오늘 일정 루트 현황을 항상 AI 컨텍스트에 제공
+    // 현재 날짜·정확한 로컬 시각(HH:MM) + 현재 시각 이후 남은 빈 시간대 + 저장 장소 + 현재 위치(GPS)
+    const nowDt = new Date();
     const todayYmdNow = getTodayYMD(0);
+    const tomorrowYmdNow = getTodayYMD(1);
+    const nowHm = `${String(nowDt.getHours()).padStart(2, '0')}:${String(nowDt.getMinutes()).padStart(2, '0')}`;
+    const nowTotalMins = nowDt.getHours() * 60 + nowDt.getMinutes();
+    const weekdayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const todayWd = weekdayNames[nowDt.getDay()];
+
+    const parseHmToMins = (hm) => {
+      const m = String(hm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return null;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const fmtMinsToHm = (mins) => {
+      const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+      return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+    };
+
     const todayScheduleDocs = allDocs.filter((d) => {
       if (!d || d.completed) return false;
+      if (Store?.getCardRole && Store.getCardRole(d) === 'L') return false;
       const s = String(d.startDate || d.dailyDate || '').slice(0, 10);
       const e = String(d.endDate || s || '').slice(0, 10);
       if (d.isTodayCore || d.isToday) return true;
       if (!s) return false;
       return s <= todayYmdNow && (e >= todayYmdNow || s === todayYmdNow);
     }).sort((a, b) => String(a.startTime || a.coreTime || '99:99').localeCompare(String(b.startTime || b.coreTime || '99:99')));
+
+    // 현재 시각 이후 오늘 남은 빈 시간대 자동 계산 (지나간 시간대 원천 차단!)
+    const computeRemainingFreeSlots = (docsForDay, minStartMins, dayEndMins = 23 * 60 + 30) => {
+      const busy = [];
+      (docsForDay || []).forEach((d) => {
+        const sm = parseHmToMins(d.startTime || d.coreTime);
+        if (sm === null) return;
+        const emRaw = parseHmToMins(d.endTime);
+        const em = (emRaw !== null && emRaw > sm) ? emRaw : Math.min(23 * 60 + 59, sm + 60);
+        if (em > minStartMins) busy.push([Math.max(minStartMins, sm), Math.min(dayEndMins, em)]);
+      });
+      busy.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      busy.forEach(([s, e]) => {
+        if (!merged.length || s > merged[merged.length - 1][1]) merged.push([s, e]);
+        else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+      });
+      const slots = [];
+      let cursor = minStartMins;
+      merged.forEach(([s, e]) => {
+        if (s - cursor >= 15) slots.push({ startMins: cursor, endMins: s, label: `${fmtMinsToHm(cursor)}~${fmtMinsToHm(s)}` });
+        cursor = Math.max(cursor, e);
+      });
+      if (dayEndMins - cursor >= 15) {
+        slots.push({ startMins: cursor, endMins: dayEndMins, label: `${fmtMinsToHm(cursor)}~${fmtMinsToHm(dayEndMins)}` });
+      }
+      return slots;
+    };
+
+    const todayRemainingSlots = computeRemainingFreeSlots(todayScheduleDocs, Math.min(23 * 60 + 30, nowTotalMins + 5));
+    const tomorrowDocs = allDocs.filter((d) => {
+      if (!d || d.completed) return false;
+      const s = String(d.startDate || '').slice(0, 10);
+      const e = String(d.endDate || s || '').slice(0, 10);
+      return s && s <= tomorrowYmdNow && e >= tomorrowYmdNow;
+    });
+    const tomorrowFreeSlots = computeRemainingFreeSlots(tomorrowDocs, 9 * 60);
+
+    // 저장된 장소 카드(cardRole === 'L') + 현재 위치(GPS)
+    const savedLocations = Store?.getSavedLocations ? Store.getSavedLocations() : [];
     const routeCfgNow = global.BrainRouteWidget?.loadCfg ? global.BrainRouteWidget.loadCfg() : null;
+    let curGpsInfo = global.BrainRouteWidget?.getLastCachedGps ? global.BrainRouteWidget.getLastCachedGps(15 * 60 * 1000) : null;
+    const mentionsCurrentLocation = /(현재\s*위치|지금\s*위치|내\s*위치|여기서|지금부터|걸어가|출발)/.test(String(userPrompt || ''));
+    if (mentionsCurrentLocation && !curGpsInfo && global.BrainRouteWidget?.getCachedOrLiveGps) {
+      try {
+        curGpsInfo = await global.BrainRouteWidget.getCachedOrLiveGps({ force: false });
+      } catch (_) {}
+    }
+
+    const savedLocationsBlock = [
+      `=== 📍 저장된 장소 목록 (장소 카드 L: ${savedLocations.length}곳) & 현재 위치 ===`,
+      curGpsInfo
+        ? `- 🧭 사용자 현재 위치(GPS): ${curGpsInfo.roadAddress} (좌표: ${Number(curGpsInfo.lat).toFixed(5)}, ${Number(curGpsInfo.lng).toFixed(5)})`
+        : '- 🧭 사용자 현재 위치(GPS): 위치 권한 미허용/미수신 (출발 장소는 "현재 위치"로 표기)',
+      routeCfgNow?.originAddress
+        ? `- 🏠 루트 기본 출발지: ${routeCfgNow.originName || '집'} (${routeCfgNow.originAddress})`
+        : '',
+      ...(savedLocations.length > 0
+        ? savedLocations.slice(0, 30).map((p) => `- 📍 [${p.name}] 주소: ${p.address}`)
+        : ['- (저장된 장소 카드가 아직 없음)'])
+    ].filter(Boolean).join('\n');
+
     const todayScheduleBlock = [
-      `=== 오늘 일정 및 장소 현황 (${todayYmdNow}) ===`,
-      routeCfgNow ? `- 현재 루트 기본 출발지: ${routeCfgNow.originName || '집'} (${routeCfgNow.originAddress || '미설정'})` : '',
+      `=== ⏰ 현재 시각 및 오늘 일정·남은 빈 시간대 (${todayYmdNow} (${todayWd}) 현재 ${nowHm}) ===`,
+      `- 🔴 현재 시각: ${todayYmdNow} ${nowHm} (절대 ${nowHm} 이전의 지나간 시간에 새 일정/밀린 숙제를 배치하지 마세요!)`,
+      `- 🟢 오늘(${todayYmdNow}) 현재 시각 이후 남은 빈 시간대: ${todayRemainingSlots.length > 0 ? todayRemainingSlots.map((s) => s.label).join(', ') : '없음 (내일 이후로 배치하세요)'}`,
+      `- 🔵 내일(${tomorrowYmdNow}) 빈 시간대: ${tomorrowFreeSlots.length > 0 ? tomorrowFreeSlots.map((s) => s.label).join(', ') : '09:00~22:00'}`,
       ...(todayScheduleDocs.length > 0
         ? todayScheduleDocs.slice(0, 30).map((d) => {
-            const tm = String(d.startTime || d.coreTime || '종일').trim();
+            const tmStart = String(d.startTime || d.coreTime || '').trim();
+            const tmEnd = String(d.endTime || '').trim();
+            const tm = tmStart ? `${tmStart}${tmEnd ? `~${tmEnd}` : ''}` : '종일';
+            const passedTag = (tmStart && parseHmToMins(tmStart) !== null && parseHmToMins(tmStart) < nowTotalMins) ? '[이미 지난 시간]' : '';
             const title = String(d.name || '').replace(/\.md$/i, '');
             const loc = global.BrainRouteWidget?.extractLocationFromDoc ? global.BrainRouteWidget.extractLocationFromDoc(d) : String(d.location || '');
             const gcalTag = (d.sourceGoogleCalendar || d.googleEventId) ? '[구글캘린더]' : '';
             const snippet = String(d.summary || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-            return `- [${d.id}] ${tm} ${gcalTag} ${title}${loc ? ` | 📍장소: ${loc}` : ' | 장소미지정'}${snippet ? ` | 메모: ${snippet}` : ''}`;
+            return `- [${d.id}] ${tm} ${passedTag}${gcalTag} ${title}${loc ? ` | 📍장소: ${loc}` : ' | 장소미지정'}${snippet ? ` | 메모: ${snippet}` : ''}`;
           })
         : ['- 오늘 등록된 일정/할일 없음'])
     ].filter(Boolean).join('\n');
@@ -1820,6 +1911,7 @@
           '=== 활성 프로젝트·영역 ===',
           `활성 프로젝트(${activeProjs.length}): ${activeProjs.slice(0, 20).map((p) => `${p.id}:${p.name}`).join(', ') || '없음'}`,
           `영역(${activeAreas.length}): ${activeAreas.slice(0, 15).map((a) => `${a.id}:${a.name}`).join(', ') || '없음'}`,
+          savedLocationsBlock,
           statusBoardBlock,
           todayScheduleBlock,
           dateActivityBlock,
@@ -1828,6 +1920,7 @@
       : [
           memoryTopBlock,
           rollingBlock,
+          savedLocationsBlock,
           statusBoardBlock,
           todayScheduleBlock,
           dateActivityBlock,
@@ -1837,24 +1930,35 @@
         ].filter(Boolean).join('\n\n');
 
     const systemPrompt = [
-      `당신은 사용자의 세컨드 브레인 OS(PARA + GTD + 진행 상태 보드)를 총괄하는 똑똑하고 눈치 빠른 전담 AI 비서입니다. (오늘 날짜: ${todayYmdNow})`,
+      `당신은 사용자의 세컨드 브레인 OS(PARA + GTD + 진행 상태 보드)를 총괄하는 똑똑하고 눈치 빠른 전담 AI 비서입니다. (현재 시각: ${todayYmdNow} (${todayWd}) ${nowHm})`,
       '',
       '🔥 대화 이해 & 소통 핵심 원칙 (매우 중요):',
       '1. **말귀를 정확히 알아듣기**: 사용자가 짧은 후속 말("출발시간 기준", "시간순으로", "전부", "아니 그거 말고", "막힘으로 바꿔", "응")을 하면 직전 대화 맥락과 아래 데이터를 끝까지 연결해 의도를 정확히 파악하세요. 사용자가 틀렸다고 정정하면 절대 이전 답을 반복하지 말고, 즉시 정정된 기준대로 다시 정리해 답하세요.',
       '2. **질문·요약·분석 vs DB 변경 요청 명확히 구분**:',
       '   - 정보 조회·요약·일정 확인·분석·대화 질문이면 `proposals`를 빈 배열 `[]`로 두고 `reply`에 바로 핵심을 깔끔하고 충실하게 한국어 마크다운 불릿으로 답하세요.',
-      '   - 할일/프로젝트 생성·수정·삭제·상태변경(`todo`/`doing`/`blocked`/`done`)·분류·루트입력·백업 등 실제 DB 변경 요청일 때만 `proposals`에 **단 1개의 최적 실행 계획**을 담아 컨펌을 받으세요.',
-      '3. **데이터 정직성 (절대 지어내지 않기)**:',
-      '   - 카드의 `⏰일정시간`만이 실제 출발·진행 시각입니다. `등록/수정/완료` 시각은 카드 저장 타임스탬프이므로 절대 출발시간으로 말하지 마세요. `⏰일정시간: 미지정`인 카드는 솔직히 "출발/일정 시간 미지정"으로 구분해서 답하세요.',
-      '   - 사용자에게 답할 때 내부 카드 ID(`mxbbw1t0-...`)를 괄호로 덕지덕지 붙이지 말고, 사람이 읽기 자연스러운 제목·시간·장소·프로젝트명 위주로 깔끔하게 정리하세요. (단, JSON `actions` 안의 `docId`에는 정확한 ID를 넣으세요.)',
-      '4. **적극적인 장기 기억 저장 (`memoryNote` / `memoryNotes`)**:',
-      '   - 사용자가 자신의 선호·습관·규칙·인물·사실을 알려주거나("기억해", "앞으로 ~해줘", "항상 ~", "내 기준은 ~") 틀린 점을 짚어주면, 앞으로도 잊지 않도록 핵심 1줄씩 `memoryNotes` 배열에 저장하세요(없으면 빈 배열 `[]`).',
+      '   - 일정 짜기·스케줄 조정·할일/프로젝트/장소 생성·수정·삭제·상태변경(`todo`/`doing`/`blocked`/`done`)·분류·루트입력·백업 등 실제 DB 변경 요청이면 **반드시** `proposals` 배열에 **1개의 실행 계획 객체(`{ title, summary, reason, actions: [...] }`)**를 채워 넣으세요! 절대로 `proposals`를 비운 채 `reply`에만 텍스트로 "[제안: ...]"이나 "아래 [실행 컨펌]을 눌러주세요"라고 쓰지 마세요!',
+      '3. **⏰ 현재 시각 기준 미래 시간대만 배치 (과거 시간 금지!)**:',
+      `   - 지금 시각은 **${todayYmdNow} ${nowHm}** 입니다.`,
+      '   - 사용자가 "빈 일정에 넣어줘", "기간 지나간 숙제 넣어줘", "지금부터 ~해줘"라고 할 때 **절대로 현재 시각(' + nowHm + ')보다 과거의 시간대에 일정을 넣지 마세요!**',
+      '   - 반드시 위 `[오늘 현재 시각 이후 남은 빈 시간대]` 또는 `[내일 빈 시간대]`에만 배치하세요.',
+      '4. **📍 현재 위치 + 저장된 장소 연동 (이동·걸어가며 할일 패턴)**:',
+      '   - 위 `[저장된 장소 목록 & 현재 위치]`를 반드시 참조하세요.',
+      '   - 예: 사용자가 "지금부터 집까지 걸어가며 영어공부하기 30분간 할일 넣어줘"처럼 현재 위치에서 저장된 장소로 이동하며 하는 할일을 요청하면, 현재 시각(' + nowHm + ') 기준으로 2개의 연결된 일정을 생성하세요:',
+      '     (1) `현재위치 출발` (`startDate`: 오늘, `startTime`: ' + nowHm + ', `endTime`: ' + nowHm + ', `location`: 현재 GPS 주소 또는 "현재 위치", `isSchedule`: true)',
+      '     (2) `집까지 걸어가며 영어공부하기` (`startDate`: 오늘, `startTime`: ' + nowHm + ', `endTime`: ' + fmtMinsToHm(nowTotalMins + 30) + ', `location`: 저장된 "집"의 주소, `prevStepTitle`: "현재위치 출발", `isSchedule`: true)',
+      '   - 사용자가 새 장소를 기억/저장해달라고 하면 `create_location` 액션(`{ "op": "create_location", "name": "장소명", "address": "주소" }`)을 사용하세요.',
+      '5. **데이터 정직성 & 완료형 허풍 금지**:',
+      '   - 카드의 `⏰일정시간`만이 실제 출발·진행 시각입니다. `등록/수정/완료` 시각은 저장 타임스탬프이므로 절대 출발시간으로 말하지 마세요.',
+      '   - DB 변경은 사용자가 `[실행 컨펌]`을 눌러야 반영됩니다. `proposals`를 제안할 때는 "~완료 처리했습니다"처럼 이미 끝난 것처럼 말하지 말고 "~실행 계획을 준비했습니다. 아래 [실행 컨펌]을 눌러 반영해 주세요."라고 안내하세요.',
+      '   - 답변에 내부 카드 ID(`mxbbw1t0-...`)를 덕지덕지 붙이지 말고 제목·시간·장소 위주로 깔끔하게 정리하세요. (JSON `actions` 안의 `docId`에는 정확한 ID를 넣으세요.)',
+      '6. **적극적인 장기 기억 저장 (`memoryNote` / `memoryNotes`)**:',
+      '   - 사용자가 선호·규칙·습관을 알려주면 `memoryNotes` 배열에 핵심 1줄씩 저장하세요(없으면 `[]`).',
       '',
       '실행 계획 작성 원칙:',
       '- **수신함(`## 📥 수신함`) 정리·분류·삭제 요청 시**: `create_task` 중복 생성 금지, 기존 카드 `id`를 `docId`에 넣어 `assign_para` 또는 `delete_doc`로 처리.',
       '- **진행 상태 보드 변경**: "진행 중으로 바꿔", "막힘 처리해줘(이유: ~)", "할 일로 돌려놔", "완료해줘" 요청 시 `update_task`의 `"status": "todo|doing|blocked|done"`, `"blockedReason"`을 사용하세요.',
       '- **할일 제목(`title`) vs 다음 행동(`nextAction`) 중복 금지**: `title`은 최종 결과물·목표(명사/결과형), `nextAction`은 5분 안에 착수할 구체적 첫 행동(동사형)으로 서로 다르게 작성.',
-      '- **⏰ 지각 방지 역산 스케줄링**: 외출·약속 일정 등록 요청 시 이동시간(`travelMins`)+예비시간(`bufferMins`) 역산 출발 일정 + 외출 준비 시작 일정 + 오전 11시 이전 일정이면 전날 취침 일정까지 함께 구성.',
+      '- **⏰ 지각 방지 역산 스케줄링**: 외출·출근·약속 일정 짜기 요청 시 이동시간+예비시간 역산 출발 일정 + 준비 시작 일정 + 전날 취침 일정까지 모두 `create_task` 또는 `update_task`로 `proposals[0].actions`에 빠짐없이 담으세요!',
       '- **🗺️ 오늘 일정 루트**: 오늘 동선/루트 요청 시 `[오늘 일정 및 장소 현황]`을 참조해 시간순으로 `set_today_route` 액션 구성.',
       '- **🔍 보안 문서 일시 열람**: 요약에 필요한 문서가 `🔒 보안/비공개 문서 제목 목록`에 있으면 추측하지 말고 `request_temp_read` 액션으로 1회 일시 열람 승인 요청.',
       '- **🔄 자료(S/R) → 할일(T) 전환**: 새 카드를 중복 생성하지 말고 각 기존 카드에 `update_task`로 `"cardRole": "T"`와 제목·다음행동·기간을 지정.',
@@ -1863,9 +1967,9 @@
       '허용된 actions 스키마:',
       '1) { "op": "create_project", "name": "프로젝트명", "parentProjectId": "", "dueDate": "YYYY-MM-DD", "description": "목적" }',
       '2) { "op": "update_project", "projectId": "ID", "progress": 50, "status": "active|hold|completed", "dueDate": "YYYY-MM-DD", "parentProjectId": "" }',
-      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM(선택)", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
-      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R(선택)", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM(선택)", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "completed": false }',
-      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R(선택)", "nextAction": "첫행동(선택)" }',
+      '3) { "op": "create_task", "title": "할일(결과)", "nextAction": "첫 행동", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "isToday": true, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "projectId": "", "projectName": "", "areaId": "", "prevStepTitle": "" }',
+      '4) { "op": "update_task", "docId": "기존카드ID", "docTitle": "기존카드제목", "newTitle": "변경할새제목(선택)", "cardRole": "T|M|S|R|L(선택)", "status": "todo|doing|blocked|done(선택)", "blockedReason": "막힌이유(선택)", "assignedAgent": "담당자(선택)", "nextAction": "구체적 첫 행동(선택)", "isToday": false, "isCore": false, "isUrgent": false, "isSchedule": false, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "startTime": "HH:MM", "endTime": "HH:MM", "location": "장소/주소(선택)", "travelMins": 30, "bufferMins": 15, "completed": false }',
+      '5) { "op": "assign_para", "docId": "기존수신함카드ID", "docTitle": "기존카드제목(ID보조)", "newTitle": "제목다듬기제안(선택)", "paraType": "project|area|resource", "paraId": "기존엔티티ID(없으면빈문자)", "paraName": "대상프로젝트/영역/자료이름(없으면자동생성)", "cardRole": "T|S|R|L(선택)", "nextAction": "첫행동(선택)" }',
       '6) { "op": "create_resource_doc", "title": "자료제목", "summary": "마크다운 본문", "resourceId": "", "projectId": "", "projectName": "", "areaId": "" }',
       '7) { "op": "delete_doc", "docId": "삭제할카드ID", "docTitle": "삭제할카드제목(ID보조)", "reason": "삭제사유" }',
       '8) { "op": "export_backup_json" }',
@@ -1880,21 +1984,21 @@
       '17) { "op": "rename_doc", "docId": "기존카드ID", "docTitle": "현재제목", "newTitle": "제안새제목", "reason": "변경사유(선택)" }',
       '18) { "op": "set_today_route", "replace": true, "originName": "출발지명(선택)", "originAddress": "출발지주소(선택)", "stops": [{ "time": "14:00", "title": "일정명", "address": "장소명 또는 도로명주소", "docId": "연결할기존일정ID(선택)" }] }',
       '19) { "op": "request_temp_read", "docIds": ["카드ID1"], "docTitles": ["문서제목1"], "reason": "열람 사유", "summaryPrompt": "사용자 요약 요청" }',
+      '20) { "op": "create_location", "name": "장소명(예: 집)", "address": "도로명/지번 주소" }',
       '',
-      '반드시 아래 순수 JSON 형식으로만 응답하세요 (마크다운 설명문만 출력 금지):',
+      '반드시 주석(//) 없는 순수 RFC8259 JSON 객체 1개만 응답하세요.',
+      '단순 질문/요약이면 "proposals": [] 로 두고, DB 변경/일정 등록/수정 요청이면 "proposals"에 아래 형식의 객체 1개를 반드시 넣으세요:',
       '{',
-      '  "reply": "사용자에게 전하는 자연스럽고 정확한 한국어 답변. ⚠️ 중요: DB 변경 요청일 때는 아직 반영 전이므로 절대 \'~완료 처리했습니다\'처럼 이미 끝난 것처럼 말하지 말고 \'OO 카드 N건을 완료 처리할 실행 계획을 준비했습니다. 아래 [실행 컨펌]을 눌러 반영해 주세요.\'라고 안내하세요!",',
-      '  "memoryNote": "향후 영구 기억할 사용자 규칙/선호/사실 1줄 (없으면 빈 문자열)",',
-      '  "memoryNotes": ["추가 기억할 규칙이 여러 개면 배열로 (없으면 [])"],',
+      '  "reply": "사용자에게 전하는 자연스러운 한국어 답변",',
+      '  "memoryNote": "",',
+      '  "memoryNotes": [],',
       '  "proposals": [',
-      '    // 단순 질문/요약/대화이면 proposals를 빈 배열 []로 두세요.',
-      '    // DB 변경(생성·수정·완료·상태변경·분류·삭제 등)이 필요할 때만 아래 구조의 객체 1개를 넣으세요:',
       '    {',
-      '      "title": "실행 계획 제목 (예: 밥신청 카드 3건 완료 처리)",',
-      '      "summary": "변경 대상과 핵심 내용 1줄 요약",',
-      '      "reason": "변경 이유 1줄",',
+      '      "title": "실행 계획 제목",',
+      '      "summary": "변경 핵심 1줄 요약",',
+      '      "reason": "이유 1줄",',
       '      "actions": [',
-      '        { "op": "update_task", "docId": "정확한카드ID", "docTitle": "카드제목", "status": "done", "completed": true }',
+      '        { "op": "create_task", "title": "할일 제목", "startDate": "' + todayYmdNow + '", "endDate": "' + todayYmdNow + '", "startTime": "' + nowHm + '", "endTime": "' + fmtMinsToHm(nowTotalMins + 60) + '", "isSchedule": true }',
       '      ]',
       '    }',
       '  ]',
@@ -1905,26 +2009,28 @@
 
     // 최근 20개 메시지(10턴)까지 전송해 긴 대화 맥락도 또렷하게 기억
     const msgs = [...apiHistory.slice(-20), { role: 'user', content: userPrompt }];
-    const raw = global.AIGuard?.send
-      ? await global.AIGuard.send({
+    const callModelJson = (messagesToSend) => global.AIGuard?.send
+      ? global.AIGuard.send({
           provider,
           model,
           apiKey,
           query: userPrompt,
           systemPrompt,
-          messages: msgs,
+          messages: messagesToSend,
           candidateCards: isStrict ? allDocs : [],
           maxCards: 12,
           temperature: 0.2,
+          responseMimeType: provider === 'gemini' ? 'application/json' : undefined,
           kind: 'ai'
         })
-      : await callSmartLLM({ provider, model, apiKey, systemPrompt, messages: msgs });
+      : callSmartLLM({ provider, model, apiKey, systemPrompt, messages: messagesToSend });
+
+    const raw = await callModelJson(msgs);
 
     let parsed = null;
     try {
       parsed = extractJsonBlock(raw);
     } catch (_) {
-      // 모델이 순수 한국어 텍스트로 답했으면 크래시 대신 그대로 친절한 답변으로 수용
       const plain = String(raw || '').trim();
       if (plain) {
         parsed = { reply: plain, proposals: [], memoryNote: '', memoryNotes: [] };
@@ -1973,57 +2079,90 @@
       return normalizeActionForDraft(copy);
     };
 
-    const rawPropList = Array.isArray(parsed.proposals) ? parsed.proposals : [];
-    const unwrappedPropActions = rawPropList.filter((p) => p && typeof p === 'object' && !Array.isArray(p.actions) && (p.op || p.action));
-    const structuredProps = rawPropList.filter((p) => p && typeof p === 'object' && Array.isArray(p.actions));
+    const extractProposalsFromParsed = (obj) => {
+      if (!obj || typeof obj !== 'object') return [];
+      const rawPropList = Array.isArray(obj.proposals) ? obj.proposals : [];
+      const unwrappedPropActions = rawPropList.filter((p) => p && typeof p === 'object' && !Array.isArray(p.actions) && (p.op || p.action));
+      const structuredProps = rawPropList.filter((p) => p && typeof p === 'object' && Array.isArray(p.actions));
 
-    let proposals = [];
-    if (structuredProps.length > 0) {
-      proposals = structuredProps.map((p, idx) => ({
-        id: `prop_${Date.now()}_${idx}`,
-        badge: '실행 계획',
-        title: p.title || '실행 계획',
-        summary: p.summary || '',
-        reason: p.reason || '',
-        actions: p.actions.map(normalizeRawAction).filter(Boolean),
-        status: 'pending',
-        logs: []
-      })).filter((p) => p.actions.length > 0).slice(0, 1);
-    } else if (unwrappedPropActions.length > 0) {
-      const fixedActs = unwrappedPropActions.map(normalizeRawAction).filter(Boolean);
-      if (fixedActs.length > 0) {
-        proposals = [{
-          id: `prop_${Date.now()}_0`,
+      if (structuredProps.length > 0) {
+        return structuredProps.map((p, idx) => ({
+          id: `prop_${Date.now()}_${idx}`,
           badge: '실행 계획',
-          title: parsed.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
-          summary: parsed.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
-          reason: parsed.reason || '사용자 요청에 따른 실행 계획입니다.',
-          actions: fixedActs,
+          title: p.title || '실행 계획',
+          summary: p.summary || '',
+          reason: p.reason || '',
+          actions: p.actions.map(normalizeRawAction).filter(Boolean),
           status: 'pending',
           logs: []
-        }];
+        })).filter((p) => p.actions.length > 0).slice(0, 1);
       }
-    } else if (Array.isArray(parsed.actions) && parsed.actions.length > 0) {
-      const fixedActs = parsed.actions.map(normalizeRawAction).filter(Boolean);
-      if (fixedActs.length > 0) {
-        proposals = [{
-          id: `prop_${Date.now()}_0`,
-          badge: '실행 계획',
-          title: parsed.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
-          summary: parsed.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
-          reason: parsed.reason || '사용자 요청에 따른 실행 계획입니다.',
-          actions: fixedActs,
-          status: 'pending',
-          logs: []
-        }];
+      if (unwrappedPropActions.length > 0) {
+        const fixedActs = unwrappedPropActions.map(normalizeRawAction).filter(Boolean);
+        if (fixedActs.length > 0) {
+          return [{
+            id: `prop_${Date.now()}_0`,
+            badge: '실행 계획',
+            title: obj.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
+            summary: obj.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
+            reason: obj.reason || '사용자 요청에 따른 실행 계획입니다.',
+            actions: fixedActs,
+            status: 'pending',
+            logs: []
+          }];
+        }
       }
+      if (Array.isArray(obj.actions) && obj.actions.length > 0) {
+        const fixedActs = obj.actions.map(normalizeRawAction).filter(Boolean);
+        if (fixedActs.length > 0) {
+          return [{
+            id: `prop_${Date.now()}_0`,
+            badge: '실행 계획',
+            title: obj.title || `요청 작업 실행 계획 (${fixedActs.length}건)`,
+            summary: obj.summary || `총 ${fixedActs.length}건의 항목을 반영합니다.`,
+            reason: obj.reason || '사용자 요청에 따른 실행 계획입니다.',
+            actions: fixedActs,
+            status: 'pending',
+            logs: []
+          }];
+        }
+      }
+      return [];
+    };
+
+    let proposals = extractProposalsFromParsed(parsed);
+    let finalReply = String(parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.')
+      .replace(/\n?\s*\[제안\s*:[^\]]+\]\s*/g, '')
+      .trim();
+
+    // 실행 버튼 실종 자동 복구: 답변에 실행 계획/컨펌 안내가 있거나 사용자가 일정/작업 등록·실행버튼 누락을 말했는데 proposals가 비어 있으면 즉시 1회 JSON 복구 호출
+    const pText = String(userPrompt || '');
+    const userRequestedDbAction = /(짜줘|넣어줘|등록해|추가해|만들어줘|바꿔줘|수정해줘|옮겨줘|조정해줘|반영해줘|실행\s*버튼|컨펌\s*버튼|버튼이\s*없)/.test(pText);
+    const replyPromisedPlan = /(실행\s*계획|실행\s*컨펌|\[제안:|일정을\s*재조정|일정을\s*반영|아래\s*내용대로|준비했습니다)/.test(String(parsed.reply || ''));
+    if (proposals.length === 0 && (replyPromisedPlan || userRequestedDbAction) && !/(요약|조회|알려줘|뭐했|몇\s*시|언제)/.test(pText)) {
+      try {
+        const repairMsgs = [
+          ...msgs,
+          { role: 'assistant', content: finalReply },
+          {
+            role: 'user',
+            content: '방금 제안한 내용을 실제 DB에 반영할 수 있도록 proposals 배열에 1개의 실행 계획 객체({ title, summary, reason, actions: [...] })를 반드시 채워 넣어 순수 JSON으로만 다시 출력해 주세요. proposals를 절대 빈 배열로 두지 마세요.'
+          }
+        ];
+        const repairedRaw = await callModelJson(repairMsgs);
+        const repairedParsed = extractJsonBlock(repairedRaw);
+        const repairedProps = extractProposalsFromParsed(repairedParsed);
+        if (repairedProps.length > 0) {
+          proposals = repairedProps;
+          if (repairedParsed?.reply && String(repairedParsed.reply).trim().length > 10) {
+            finalReply = String(repairedParsed.reply).replace(/\n?\s*\[제안\s*:[^\]]+\]\s*/g, '').trim();
+          }
+        }
+      } catch (_) {}
     }
-
-    let finalReply = String(parsed.reply || '아래 실행 계획을 확인하고 [실행 컨펌] 또는 [취소]를 선택해 주세요.').trim();
 
     // 안전망: 사용자가 명시적으로 일괄 상태 변경(완료/진행중/막힘/할일) 또는 일괄 삭제를 요청했는데
     // 경량 모델이 actions를 비워버렸거나 이미 처리한 것처럼 허풍을 쳤을 때 실제 일치 카드로 정확한 실행 계획 자동 생성
-    const pText = String(userPrompt || '');
     const bulkStatusTarget =
       /(완료\s*처리|완료해|완료로|끝내|체크해|다\s*끝)/.test(pText) ? 'done'
       : (/(진행\s*중(으로)?\s*(바꿔|변경|처리|옮겨|이동))/.test(pText) ? 'doing'
@@ -2094,6 +2233,48 @@
       }
     }
 
+    // 과거 시간 배치 방지 안전망: "빈 일정/빈 시간/기간 지나간" 배치 요청에서 모델이 실수로 현재 시각(nowHm) 이전 시간을 넣었으면 남은 미래 빈 시간대로 자동 보정
+    const isFreeSlotReq = /(빈\s*일정|빈\s*시간|남는\s*시간|기간\s*지나간|밀린|미뤄진|비어\s*있는)/.test(pText);
+    const hasExplicitClockInPrompt = /\d{1,2}\s*시|\d{1,2}:\d{2}/.test(pText);
+    if (proposals.length > 0 && isFreeSlotReq && !hasExplicitClockInPrompt) {
+      let slotCursor = Math.min(23 * 60 + 30, nowTotalMins + 5);
+      let shiftedAny = false;
+      const pickNextFutureSlot = (durMins = 60) => {
+        for (const sl of todayRemainingSlots) {
+          const s = Math.max(sl.startMins, slotCursor);
+          if (sl.endMins - s >= Math.min(30, durMins)) {
+            const e = Math.min(sl.endMins, s + durMins);
+            slotCursor = e + 10;
+            return { date: todayYmdNow, startTime: fmtMinsToHm(s), endTime: fmtMinsToHm(e) };
+          }
+        }
+        // 오늘 남은 빈 시간이 부족하면 내일 첫 빈 시간으로
+        const tmSlot = tomorrowFreeSlots[0] || { startMins: 9 * 60, endMins: 22 * 60 };
+        const s = tmSlot.startMins;
+        const e = Math.min(tmSlot.endMins, s + durMins);
+        tmSlot.startMins = e + 10;
+        return { date: tomorrowYmdNow, startTime: fmtMinsToHm(s), endTime: fmtMinsToHm(e) };
+      };
+      proposals[0].actions.forEach((act) => {
+        if (!act || !['create_task', 'update_task'].includes(act.op)) return;
+        const sd = String(act.startDate || '').slice(0, 10);
+        const stM = parseHmToMins(act.startTime);
+        if ((sd && sd < todayYmdNow) || (sd === todayYmdNow && stM !== null && stM < nowTotalMins)) {
+          const enM = parseHmToMins(act.endTime);
+          const dur = (stM !== null && enM !== null && enM > stM) ? (enM - stM) : 60;
+          const nextSlot = pickNextFutureSlot(dur);
+          act.startDate = nextSlot.date;
+          act.endDate = nextSlot.date;
+          act.startTime = nextSlot.startTime;
+          act.endTime = nextSlot.endTime;
+          shiftedAny = true;
+        }
+      });
+      if (shiftedAny) {
+        finalReply = `${finalReply}\n\n*(⏰ 현재 시각 ${nowHm} 기준으로 이미 지난 시간대 대신 **이후 빈 시간대**로 자동 보정했습니다.)*`;
+      }
+    }
+
     // 실행 계획이 있는데 AI가 "완료 처리했습니다"처럼 과거형으로 허풍쳤다면 컨펌 안내 문구로 교정
     if (proposals.length > 0 && /(완료\s*처리했|반영했|삭제했|변경했|수정했|처리했습니다|적용했습니다)/.test(finalReply) && !/컨펌/.test(finalReply)) {
       finalReply = `${finalReply}\n\n*(아직 DB에 반영되지 않았습니다. 아래 **[실행 컨펌]**을 눌러야 실제로 적용됩니다.)*`;
@@ -2145,10 +2326,7 @@
     }
 
     pushApiHistoryEntry('user', userPrompt);
-    const assistantMemoText = proposals.length > 0
-      ? `${finalReply}\n[제안: ${proposals[0].title} — ${proposals[0].summary}]`
-      : finalReply;
-    pushApiHistoryEntry('assistant', assistantMemoText);
+    pushApiHistoryEntry('assistant', finalReply);
 
     return {
       reply: finalReply,
@@ -2340,14 +2518,65 @@
         Store.updateParaEntity(ent.id, patch);
         if (typeof act.parentProjectId === 'string') Store.setProjectParent?.(ent.id, act.parentProjectId);
         logs.push(`🛠️ 프로젝트 수정: ${ent.name}`);
+      } else if (op === 'create_location' || op === 'save_location') {
+        const pName = String(act.name || act.title || '').trim();
+        const pAddr = String(act.address || act.location || pName).trim();
+        if (!pName) return;
+        const folder = getDailyFolder();
+        const todayStr = getTodayYMD(0);
+        const existing = (Store.getSavedLocations ? Store.getSavedLocations() : []).find((p) => p.name.toLowerCase() === pName.toLowerCase());
+        if (existing?.doc) {
+          existing.doc.location = pAddr;
+          existing.doc.geoLat = null;
+          existing.doc.geoLng = null;
+          Store.touchNode(existing.doc);
+          logs.push(`📍 저장 장소 갱신: ${pName} (${pAddr})`);
+        } else {
+          const doc = Store.touchNode({
+            id: Store.genId(),
+            type: 'doc',
+            name: pName.endsWith('.md') ? pName : `${pName}.md`,
+            icon: '📍',
+            tag: `#장소 #${todayStr}`,
+            customTags: ['장소'],
+            cardRole: 'L',
+            cardKind: 'location',
+            location: pAddr,
+            completed: false,
+            summary: `# ${pName}\n\n- 주소: ${pAddr}\n`,
+            dailyDate: todayStr
+          });
+          folder.children.unshift(doc);
+          logs.push(`📍 저장 장소 등록: ${pName} (${pAddr})`);
+        }
       } else if (op === 'create_task') {
         const title = String(act.title || '').trim();
         if (!title) return;
         const folder = getDailyFolder();
         const todayStr = getTodayYMD(0);
-        const startDate = act.startDate || (act.isToday ? todayStr : '');
-        const endDate = act.endDate || startDate;
+        const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+        const hasProject = Boolean(act.projectId || act.projectName);
+        const startDate = String(act.startDate || '').trim() || ((act.isToday || hasProject || !act.endDate) ? todayStr : '');
+        const endDate = String(act.endDate || '').trim() || startDate;
         const naText = String(act.nextAction || '').trim();
+
+        // 시작·종료 시각 기본값: 별도 지시 없으면 생성 시각 기준 +1시간 (다중일 간트 막대는 제외)
+        const isSingleDayToday = startDate === todayStr && endDate === todayStr;
+        let finalStartTime = String(act.startTime || '').trim();
+        let finalEndTime = String(act.endTime || '').trim();
+        if (!finalStartTime && isSingleDayToday && defWin) {
+          finalStartTime = defWin.startTime;
+          finalEndTime = finalEndTime || defWin.endTime;
+        } else if (finalStartTime && !finalEndTime && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
+          const [hh, mm] = finalStartTime.split(':').map(Number);
+          const endM = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+          finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+        }
+
+        // 저장 장소 별칭("집", "![집]") 자동 해석
+        const rawLoc = String(act.location || '').trim();
+        const resolvedLoc = rawLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawLoc) : null;
+        const finalLocation = resolvedLoc?.matched ? resolvedLoc.address : rawLoc;
 
         let prevDoc = null;
         if (act.prevStepTitle && createdDocByTitle.has(String(act.prevStepTitle).trim())) {
@@ -2365,7 +2594,7 @@
           cardKind: 'task',
           isTodayCore: Boolean(act.isCore),
           isUrgent: Boolean(act.isUrgent),
-          isSchedule: Boolean(act.isSchedule || act.startTime),
+          isSchedule: Boolean(act.isSchedule || finalStartTime || finalLocation),
           travelMins: Number.isFinite(Number(act.travelMins)) ? Number(act.travelMins) : undefined,
           bufferMins: Number.isFinite(Number(act.bufferMins)) ? Number(act.bufferMins) : undefined,
           completed: act.status === 'done',
@@ -2375,14 +2604,14 @@
           assignedAgent: String(act.assignedAgent || '').trim(),
           startDate,
           endDate,
-          startTime: act.startTime || '',
-          endTime: act.endTime || '',
-          coreTime: act.startTime || '',
-          location: String(act.location || '').trim(),
+          startTime: finalStartTime,
+          endTime: finalEndTime,
+          coreTime: finalStartTime,
+          location: finalLocation,
           prevStepId: prevDoc ? prevDoc.id : '',
           nextStepId: '',
           nextActions: naText ? [{ id: Store.genId(), text: naText, done: false }] : [],
-          summary: `# ${title}\n\n${act.location ? `- 장소: ${String(act.location).trim()}\n` : ''}${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
+          summary: `# ${title}\n\n${finalLocation ? `- 장소: ${finalLocation}\n` : ''}${naText ? `- ⚡ 다음 행동: ${naText}\n` : ''}`,
           dailyDate: startDate || todayStr
         });
         if (prevDoc) {
@@ -2392,7 +2621,7 @@
         folder.children.unshift(doc);
         createdDocByTitle.set(title, doc);
 
-        logs.push(`☑️ 할일 생성: ${title}${naText ? ` (▶ ${naText})` : ''}`);
+        logs.push(`☑️ 할일 생성: ${title}${finalStartTime ? ` (${finalStartTime}${finalEndTime ? `~${finalEndTime}` : ''})` : ''}${finalLocation ? ` · 📍${finalLocation}` : ''}${naText ? ` (▶ ${naText})` : ''}`);
         applyAnyParaFields(doc, act);
       } else if (op === 'rename_doc' || op === 'rename_task' || op === 'rename_card' || op === 'update_title') {
         const doc = resolveDoc(act);
@@ -2777,22 +3006,31 @@
       const list = Array.isArray(a.docTitles) && a.docTitles.length > 0 ? a.docTitles : (Array.isArray(a.docIds) ? a.docIds : []);
       return `🔓 일시 열람 요청 (${list.length}건): ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` 외 ${list.length - 4}건` : ''}`;
     }
+    if (op === 'create_location' || op === 'save_location') return `📍 저장 장소 등록: ${a.name || a.title || ''}${a.address ? ` (${a.address})` : ''}`;
     if (op === 'create_project') return `🚀 새 프로젝트: ${a.name}`;
     if (op === 'update_project') return `🛠️ 프로젝트 수정`;
-    if (op === 'create_task') return `☑️ ${a.title}${a.location ? ` (📍 ${a.location})` : ''}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    if (op === 'create_task') {
+      const dtStr = a.startDate ? `${a.startDate.slice(5)}` : '';
+      const tmStr = a.startTime ? `${a.startTime}${a.endTime ? `~${a.endTime}` : ''}` : '';
+      const when = [dtStr, tmStr].filter(Boolean).join(' ');
+      return `☑️ ${a.title}${when ? ` [⏰ ${when}]` : ''}${a.location ? ` (📍 ${a.location})` : ''}${a.nextAction ? ` (▶ ${a.nextAction})` : ''}${a.projectName ? ` → ${a.projectName}` : ''}`;
+    }
     if (op === 'rename_doc' || op === 'rename_task' || op === 'rename_card' || op === 'update_title') {
       return `✏️ 제목 변경: "${a.docTitle || a.docId || '카드'}" → "${a.newTitle || a.title || ''}"`;
     }
     if (op === 'update_task' || op === 'update_doc') {
       const target = a.projectName || a.areaName || a.resourceName || a.paraName;
       const ren = a.newTitle ? ` → "${a.newTitle}"` : '';
+      const dtStr = a.startDate ? `${a.startDate.slice(5)}` : '';
+      const tmStr = a.startTime ? `${a.startTime}${a.endTime ? `~${a.endTime}` : ''}` : '';
+      const when = [dtStr, tmStr].filter(Boolean).join(' ');
       const stRaw = String(a.status || '').trim().toLowerCase();
       const stBadge = (stRaw === 'done' || a.completed === true)
         ? '✅ 완료 처리'
         : (stRaw === 'doing' ? '🔵 진행 중'
         : (stRaw === 'blocked' ? `🚧 막힘${a.blockedReason ? `(${a.blockedReason})` : ''}`
         : (stRaw === 'todo' ? '📝 할 일' : '✏️ 수정')));
-      return `${stBadge}: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${a.location ? ` (📍 ${a.location})` : ''}${target ? ` → ${target}` : ''}`;
+      return `${stBadge}: ${a.docTitle || a.title || a.nextAction || '일정/속성'}${ren}${when ? ` [⏰ ${when}]` : ''}${a.location ? ` (📍 ${a.location})` : ''}${target ? ` → ${target}` : ''}`;
     }
     if (['assign_para', 'assign_project', 'assign_area', 'assign_resource', 'link_project', 'link_resource', 'move_to_project', 'classify', 'move_doc'].includes(op)) {
       return `🔗 분류: ${a.docTitle || a.title || a.docId || '카드'} → ${a.paraName || a.projectName || a.areaName || a.resourceName || a.targetName || a.paraType || 'PARA'}`;

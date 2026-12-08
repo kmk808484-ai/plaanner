@@ -1898,10 +1898,11 @@
     return lines.join('\n');
   }
 
-  // ---- Unified Card Helpers (Role T/N/S/R/M, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
+  // ---- Unified Card Helpers (Role T/N/S/R/M/L, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
   function getCardRole(doc) {
     if (!doc) return 'S';
-    if (['T', 'N', 'S', 'R', 'M'].includes(doc.cardRole)) return doc.cardRole;
+    if (['T', 'N', 'S', 'R', 'M', 'L'].includes(doc.cardRole)) return doc.cardRole;
+    if (doc.cardKind === 'location' || /#장소|#location\b/i.test(String(doc.tag || ''))) return 'L';
     if (doc.cardKind === 'memo') return 'N';
     if (doc.cardKind === 'milestone') return 'M';
     if (doc.cardKind === 'deliverable') return 'R';
@@ -1912,15 +1913,19 @@
   }
 
   function setCardRole(doc, role, resultSubtype) {
-    if (!doc || !['T', 'N', 'S', 'R', 'M'].includes(role)) return false;
+    if (!doc || !['T', 'N', 'S', 'R', 'M', 'L'].includes(role)) return false;
     doc.cardRole = role;
     if (role === 'T') {
       doc.cardKind = 'task';
-      if (doc.icon === '📚' || doc.icon === '📝') doc.icon = '☑️';
+      if (doc.icon === '📚' || doc.icon === '📝' || doc.icon === '📍') doc.icon = '☑️';
     }
     if (role === 'N') {
       doc.cardKind = 'memo';
-      if (!doc.icon || doc.icon === '📚' || doc.icon === '☑️') doc.icon = '📝';
+      if (!doc.icon || doc.icon === '📚' || doc.icon === '☑️' || doc.icon === '📍') doc.icon = '📝';
+    }
+    if (role === 'L') {
+      doc.cardKind = 'location';
+      doc.icon = '📍';
     }
     if (role === 'M') doc.cardKind = 'milestone';
     if (role === 'R') {
@@ -1932,9 +1937,108 @@
       }
     }
     if (role === 'S') {
-      if (doc.cardKind === 'deliverable' || doc.cardKind === 'milestone' || doc.cardKind === 'memo' || doc.cardKind === 'task') doc.cardKind = 'note';
+      if (['deliverable', 'milestone', 'memo', 'task', 'location'].includes(doc.cardKind)) doc.cardKind = 'note';
     }
     touchNode(doc);
+    persistFS();
+    return true;
+  }
+
+  // 기본 할일 생성 시각 기준 시간창 (오늘 날짜, 현재 시각 ~ +1시간)
+  function getDefaultTaskTimeWindow(baseDate = new Date()) {
+    const d = baseDate instanceof Date && !Number.isNaN(baseDate.getTime()) ? new Date(baseDate.getTime()) : new Date();
+    const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const sh = d.getHours();
+    const sm = d.getMinutes();
+    const startTime = `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')}`;
+    const endMins = Math.min(23 * 60 + 59, sh * 60 + sm + 60);
+    const eh = Math.floor(endMins / 60);
+    const em = endMins % 60;
+    const endTime = `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+    return { startDate: ymd, endDate: ymd, startTime, endTime };
+  }
+
+  // 저장된 장소 카드(cardRole === 'L') 목록 반환
+  function getSavedLocations(isVisibleFn = null) {
+    if (!state.fileSystem) return [];
+    const allDocs = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc');
+    const out = [];
+    allDocs.forEach((doc) => {
+      if (typeof isVisibleFn === 'function' && !isVisibleFn(doc)) return;
+      if (getCardRole(doc) !== 'L') return;
+      const name = String(doc.name || '').replace(/\.md$/i, '').trim();
+      if (!name) return;
+      let addr = String(doc.location || doc.address || '').trim();
+      if (!addr && doc.summary) {
+        const m1 = String(doc.summary).match(/(?:^|\n)\s*[-*•]?\s*(?:주소|장소)\s*[:：]\s*([^\n]+)/i);
+        if (m1 && m1[1].trim()) addr = m1[1].trim();
+        else {
+          const firstBodyLine = String(doc.summary)
+            .split('\n')
+            .map((l) => l.trim())
+            .find((l) => l && !l.startsWith('#') && !/^[-*•]?\s*$/.test(l));
+          if (firstBodyLine) addr = firstBodyLine.replace(/^[-*•📍]\s*/, '').trim();
+        }
+      }
+      out.push({
+        id: doc.id,
+        name,
+        address: addr || name,
+        lat: Number.isFinite(Number(doc.geoLat)) ? Number(doc.geoLat) : null,
+        lng: Number.isFinite(Number(doc.geoLng)) ? Number(doc.geoLng) : null,
+        doc
+      });
+    });
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
+  // 장소명 또는 "![장소명]"을 저장된 장소 카드와 매칭해 주소/좌표 해석
+  function resolveSavedLocation(rawQuery) {
+    const clean = String(rawQuery || '').replace(/^!\[/, '').replace(/\]$/, '').trim();
+    if (!clean) return { matched: false, name: '', address: '', lat: null, lng: null, doc: null };
+    const key = clean.toLowerCase();
+    const keyNoSp = key.replace(/\s+/g, '');
+    const places = getSavedLocations();
+    const hit =
+      places.find((p) => p.name.toLowerCase() === key)
+      || places.find((p) => p.name.toLowerCase().replace(/\s+/g, '') === keyNoSp)
+      || places.find((p) => p.address.toLowerCase() === key);
+    if (hit) {
+      return { matched: true, name: hit.name, address: hit.address, lat: hit.lat, lng: hit.lng, doc: hit.doc };
+    }
+    return { matched: false, name: clean, address: clean, lat: null, lng: null, doc: null };
+  }
+
+  // 다음 프로세스 직렬 연결 (prevDoc -> nextDoc)
+  function linkProcessStep(prevDoc, nextDoc) {
+    if (!prevDoc || prevDoc.type !== 'doc') return false;
+    // 기존 nextStep 해제
+    if (prevDoc.nextStepId && prevDoc.nextStepId !== nextDoc?.id) {
+      const oldNext = findNodeAndParent(prevDoc.nextStepId)?.node;
+      if (oldNext && oldNext.prevStepId === prevDoc.id) oldNext.prevStepId = '';
+    }
+    if (!nextDoc || nextDoc.id === prevDoc.id) {
+      prevDoc.nextStepId = '';
+      touchNode(prevDoc);
+      persistFS();
+      return true;
+    }
+    // 순환 참조 방지
+    let cur = nextDoc;
+    const guard = new Set([prevDoc.id]);
+    while (cur && cur.nextStepId && !guard.has(cur.nextStepId)) {
+      guard.add(cur.nextStepId);
+      cur = findNodeAndParent(cur.nextStepId)?.node;
+    }
+    if (cur && cur.nextStepId === prevDoc.id) return false;
+    if (nextDoc.prevStepId && nextDoc.prevStepId !== prevDoc.id) {
+      const oldPrev = findNodeAndParent(nextDoc.prevStepId)?.node;
+      if (oldPrev && oldPrev.nextStepId === nextDoc.id) oldPrev.nextStepId = '';
+    }
+    prevDoc.nextStepId = nextDoc.id;
+    nextDoc.prevStepId = prevDoc.id;
+    touchNode(prevDoc);
+    touchNode(nextDoc);
     persistFS();
     return true;
   }
@@ -5770,6 +5874,10 @@
     getDocStatus,
     setDocStatus,
     normalizeAllDocStatuses,
+    getDefaultTaskTimeWindow,
+    getSavedLocations,
+    resolveSavedLocation,
+    linkProcessStep,
     syncOverdueTasksToWaiting,
     getProjectOverdueMissedTasks,
     getProjectNextActionEntries,

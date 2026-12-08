@@ -3871,7 +3871,11 @@
         .slice(0, 3);
       host.innerHTML = `
         <div class="gqm-wrap">
-          <textarea id="gqm-textarea" class="gqm-textarea" rows="6" placeholder="떠오른 생각, 할 일, 자료 메모를 바로 적어두세요...&#10;(Ctrl+Enter 즉시 저장 · 저장 후 아래에서 자료/할일·프로젝트 지정 가능)"></textarea>
+          <textarea id="gqm-textarea" class="gqm-textarea" rows="5" placeholder="떠오른 생각, 할 일, 자료, 장소를 적어두세요...&#10;(@프로젝트, ![장소] 자동완성 · Ctrl+Enter 즉시 저장)"></textarea>
+          <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+            <span style="font-size:0.85rem;">📍</span>
+            <input type="text" id="gqm-location" class="sb-field-input" style="flex:1; padding:5px 8px; font-size:0.8rem;" placeholder="위치/장소 (선택 · ! 입력 시 저장장소 선택)">
+          </div>
           <div class="gqm-bar">
             <span class="gqm-hint">수신함(오늘 메모)으로 즉시 저장됩니다</span>
             <button type="button" class="btn btn-ai btn-sm" id="gqm-save-btn">⚡ 빠른 저장</button>
@@ -3882,6 +3886,7 @@
               <div class="gqm-post-controls">
                 <button type="button" class="sb-mini-ghost" id="gqm-set-task">☑️ 할일(T)</button>
                 <button type="button" class="sb-mini-ghost" id="gqm-set-note">📄 자료(S)</button>
+                <button type="button" class="sb-mini-ghost" id="gqm-set-loc">📍 장소(L)</button>
                 <select id="gqm-set-proj" class="sb-field-select" style="padding:3px 6px; font-size:0.74rem;">
                   <option value="">프로젝트 연결...</option>
                   ${projects.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(BS.getParaCode(p))} ${escapeHtml(p.name)}</option>`).join('')}
@@ -3898,10 +3903,22 @@
       `;
 
       const ta = host.querySelector('#gqm-textarea');
+      const locInp = host.querySelector('#gqm-location');
+      window.BrainProjectMention?.attach?.(ta);
+      window.BrainProjectMention?.attach?.(locInp, { locationOnly: true });
       const doSave = () => {
-        const txt = String(ta?.value || '').trim();
-        if (!txt) { showToast('메모 내용을 입력해 주세요.'); return; }
-        const firstLine = txt.split('\n')[0].replace(/^#+\s*/, '').trim().slice(0, 42) || '빠른 메모';
+        const rawTxt = String(ta?.value || '').trim();
+        if (!rawTxt) { showToast('메모 내용을 입력해 주세요.'); return; }
+        const ext = window.BrainProjectMention?.extractProjectMentionsAndStrip
+          ? window.BrainProjectMention.extractProjectMentionsAndStrip(rawTxt)
+          : { cleanText: rawTxt, matchedProjects: [] };
+        const bangRe = /!\[([^\]]+)\](?!\()/;
+        const bm = ext.cleanText.match(bangRe);
+        const rawLoc = String(locInp?.value || bm?.[1] || '').trim();
+        const resLoc = rawLoc && BS.resolveSavedLocation ? BS.resolveSavedLocation(rawLoc) : null;
+        const finalLoc = resLoc?.matched ? resLoc.address : rawLoc;
+        const cleanBody = bm ? ext.cleanText.replace(bangRe, '').replace(/\s{2,}/g, ' ').trim() : ext.cleanText;
+        const firstLine = (cleanBody.split('\n')[0] || rawLoc || '빠른 메모').replace(/^#+\s*/, '').trim().slice(0, 42) || '빠른 메모';
         const folder = getOrCreateDailyMemoFolder();
         const uniqueName = getUniqueNameInFolder(folder, firstLine, '.md');
         const doc = BS.touchNode({
@@ -3913,12 +3930,18 @@
           customTags: ['빠른메모'],
           cardRole: 'N',
           cardKind: 'memo',
-          isQuickMemo: true,
-          summary: txt,
+          isQuickMemo: ext.matchedProjects.length === 0,
+          location: finalLoc,
+          isSchedule: Boolean(finalLoc),
+          summary: cleanBody + (finalLoc && !cleanBody.includes(finalLoc) ? `\n\n- 장소: ${finalLoc}\n` : ''),
           link: ''
         }, { isNew: true });
         folder.children.unshift(doc);
+        ext.matchedProjects.forEach((p) => {
+          BS.addRelation({ sourceId: doc.id, targetId: p.id, type: 'project', label: p.name });
+        });
         BS.persistFS();
+        if (ext.matchedProjects.length > 0) BS.persistRelations?.();
         BS.logChange({ category: 'general', message: `빠른 메모 저장: "${firstLine}"` });
         lastSavedDoc = doc;
         saveAndRender();
@@ -3934,15 +3957,30 @@
       if (lastSavedDoc) {
         host.querySelector('#gqm-set-task')?.addEventListener('click', () => {
           lastSavedDoc.cardRole = 'T'; lastSavedDoc.cardKind = 'task'; lastSavedDoc.isQuickMemo = false;
+          if (!lastSavedDoc.startDate && BS.getDefaultTaskTimeWindow) {
+            const dw = BS.getDefaultTaskTimeWindow();
+            lastSavedDoc.startDate = dw.startDate;
+            lastSavedDoc.endDate = dw.endDate;
+            lastSavedDoc.startTime = dw.startTime;
+            lastSavedDoc.endTime = dw.endTime;
+            lastSavedDoc.coreTime = dw.startTime;
+          }
           BS.touchNode(lastSavedDoc); BS.persistFS(); saveAndRender();
           if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
-          showToast('☑️ 할일(T)로 지정했습니다.');
+          showToast('☑️ 할일(T)로 지정했습니다. (기본: 오늘·현재시각~+1시간)');
         });
         host.querySelector('#gqm-set-note')?.addEventListener('click', () => {
           lastSavedDoc.cardRole = 'S'; lastSavedDoc.cardKind = 'note'; lastSavedDoc.isQuickMemo = false;
           BS.touchNode(lastSavedDoc); BS.persistFS(); saveAndRender();
           if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
           showToast('📄 자료(S)로 지정했습니다.');
+        });
+        host.querySelector('#gqm-set-loc')?.addEventListener('click', () => {
+          BS.setCardRole?.(lastSavedDoc, 'L');
+          lastSavedDoc.isQuickMemo = false;
+          BS.touchNode(lastSavedDoc); BS.persistFS(); saveAndRender();
+          if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
+          showToast('📍 저장 장소(L)로 지정했습니다!');
         });
         host.querySelector('#gqm-set-proj')?.addEventListener('change', (e) => {
           const pid = e.target.value;

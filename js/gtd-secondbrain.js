@@ -1350,7 +1350,8 @@
                 { code: 'S', lbl: '소스' },
                 { code: 'R', lbl: '자료' },
                 { code: 'M', lbl: '마일' },
-                { code: 'N', lbl: '메모' }
+                { code: 'N', lbl: '메모' },
+                { code: 'L', lbl: '📍 장소' }
               ].map((r) => `
                 <button type="button" class="sb-cpm-role-pill ${role === r.code ? 'active' : ''}" data-cpm-role="${r.code}">${r.lbl}</button>
               `).join('')}
@@ -1449,10 +1450,30 @@
         </div>
 
         <div class="sb-cpm-section">
+          <div class="sb-cpm-sec-title">📍 위치 · 저장 장소 <span class="sb-muted-sm">${role === 'L' ? '(저장 장소 카드 — 다른 카드에서 ![카드제목]으로 자동완성 · 지도 저장장소에 표시)' : '(![장소명] 입력 시 저장된 장소 자동완성 · 지도 루트 연동)'}</span></div>
+          <label class="sb-cpm-field">
+            <input type="text" id="cpm-location" class="edit-input" placeholder="${role === 'L' ? '도로명·지번 주소 또는 정확한 상호명 (예: 경기도 남양주시 ...)' : '예: ![집], 서울역, 도로명 주소 (! 입력 시 저장장소 선택)'}" value="${esc(doc.location || '')}">
+          </label>
+          ${(() => {
+            const savedLocs = Store.getSavedLocations ? Store.getSavedLocations().filter((p) => p.id !== doc.id) : [];
+            if (role === 'L' || savedLocs.length === 0) return '';
+            return `
+              <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
+                ${savedLocs.slice(0, 12).map((p) => `
+                  <button type="button" class="sb-btn-soft-sm" data-cpm-pick-loc="${esc(p.name)}" title="${esc(p.address)}" style="font-size:11px; padding:2px 8px;">📍 ${esc(p.name)}</button>
+                `).join('')}
+              </div>
+            `;
+          })()}
+        </div>
+
+        <div class="sb-cpm-section">
           <div class="sb-cpm-sec-title">📅 설정 기간 · 시간 블록 <span class="sb-muted-sm">(구글 캘린더 · 수신함 기간 탭 연동)</span></div>
-          ${(role === 'R' || role === 'S') ? `
+          ${(role === 'R' || role === 'S' || role === 'L') ? `
             <div class="sb-muted-sm" style="padding:8px 10px; border-radius:8px; background:rgba(148,163,184,0.12);">
-              📚 자료(${role}) 카드는 기간지남이 의미 없으므로 기간을 설정하지 않습니다. (할일(T) 또는 마일스톤(M)으로 역할을 변경하면 기간을 설정할 수 있습니다.)
+              ${role === 'L'
+                ? '📍 장소(L) 카드는 자주 가는 위치를 기억해 두는 전용 카드입니다. 위 위치 칸에 정확한 주소를 적어두면 ![카드제목]으로 자동완성되고 네이버 지도의 [📍 저장장소]에 핀으로 표시됩니다.'
+                : `📚 자료(${role}) 카드는 기간지남이 의미 없으므로 기간을 설정하지 않습니다. (할일(T) 또는 마일스톤(M)으로 역할을 변경하면 기간을 설정할 수 있습니다.)`}
             </div>
           ` : `
             <div class="sb-cpm-row-2">
@@ -1473,10 +1494,6 @@
                 <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
               </label>
             </div>
-            <label class="sb-cpm-field" style="margin-top:8px;">
-              <span>📍 장소 (구글 캘린더 · 오늘 일정 루트 연동)</span>
-              <input type="text" id="cpm-location" class="edit-input" placeholder="예: 서울역, 강남역, 도로명 주소 (입력 시 오늘 일정 루트에 자동 반영)" value="${esc(doc.location || '')}">
-            </label>
             ${(() => {
               const rObj = doc.routine || {};
               const rOn = Boolean(rObj.enabled && Array.isArray(rObj.days) && rObj.days.length > 0);
@@ -2340,6 +2357,20 @@
         });
       });
 
+      const cpmLocInput = bodyEl.querySelector('#cpm-location');
+      if (cpmLocInput) {
+        global.BrainParaDashboard?.attachProjectMentionAutocomplete?.(cpmLocInput, { locationOnly: true });
+      }
+      bodyEl.querySelectorAll('[data-cpm-pick-loc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nm = String(btn.dataset.cpmPickLoc || '').trim();
+          if (cpmLocInput && nm) {
+            cpmLocInput.value = `![${nm}]`;
+            cpmLocInput.focus();
+          }
+        });
+      });
+
       bodyEl.querySelectorAll('[data-cpm-para-group]').forEach((btn) => {
         btn.addEventListener('click', () => {
           syncDraftFieldsToDoc(doc);
@@ -2517,7 +2548,7 @@
         if (!doc.completed) doc.completedAt = 0;
         doc.status = doc.completed ? 'done' : ((Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) ? 'doing' : 'todo');
       }
-      const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S';
+      const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S' || cpmSelectedRole === 'L';
       const startEl = bodyEl.querySelector('#cpm-start');
       const endEl = bodyEl.querySelector('#cpm-end');
       if (isResourceRole) {
@@ -2536,7 +2567,14 @@
       const locEl = bodyEl.querySelector('#cpm-location');
       if (!isResourceRole && stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
       if (!isResourceRole && enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
-      if (!isResourceRole && locEl) doc.location = String(locEl.value || '').trim();
+      if (locEl) {
+        const nextLoc = String(locEl.value || '').trim();
+        if (nextLoc !== String(doc.location || '').trim()) {
+          doc.location = nextLoc;
+          doc.geoLat = null;
+          doc.geoLng = null;
+        }
+      }
       const rEnableEl = bodyEl.querySelector('#cpm-routine-enabled');
       if (!isResourceRole && rEnableEl) {
         const checkedDays = Array.from(bodyEl.querySelectorAll('[data-cpm-routine-day]:checked'))
