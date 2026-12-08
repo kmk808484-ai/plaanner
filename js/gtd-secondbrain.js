@@ -2532,10 +2532,50 @@
       if (blockedReasonEl) {
         doc.blockedReason = String(blockedReasonEl.value || '').trim();
       }
+      const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S' || cpmSelectedRole === 'L';
+      const startEl = bodyEl.querySelector('#cpm-start');
+      const endEl = bodyEl.querySelector('#cpm-end');
+      const stTimeEl = bodyEl.querySelector('#cpm-start-time');
+      const enTimeEl = bodyEl.querySelector('#cpm-end-time');
+      const prevModalStart = String(doc.startDate || '').trim();
+      const prevModalEnd = String(doc.endDate || '').trim();
+      const prevModalStTime = String(doc.startTime || '').trim();
+      const prevModalEnTime = String(doc.endTime || '').trim();
+      const formStartVal = startEl ? String(startEl.value || '').trim() : prevModalStart;
+      const formEndVal = endEl ? String(endEl.value || '').trim() : prevModalEnd;
+      const formStTimeVal = stTimeEl ? String(stTimeEl.value || '').trim() : prevModalStTime;
+      const formEnTimeVal = enTimeEl ? String(enTimeEl.value || '').trim() : prevModalEnTime;
+      const userEditedScheduleInModal =
+        formStartVal !== prevModalStart ||
+        formEndVal !== prevModalEnd ||
+        formStTimeVal !== prevModalStTime ||
+        formEnTimeVal !== prevModalEnTime;
+
+      if (isResourceRole) {
+        Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
+        doc.startTime = '';
+        doc.endTime = '';
+        doc.coreTime = '';
+      } else {
+        if (startEl || endEl) {
+          Store.updateCardSchedule(doc, {
+            startDate: formStartVal,
+            endDate: formEndVal
+          });
+        }
+        if (stTimeEl) doc.startTime = formStTimeVal;
+        if (enTimeEl) doc.endTime = formEnTimeVal;
+      }
+
       if (statusEl) {
         const nextSt = String(statusEl.value || 'todo');
         if (Store.setDocStatus) {
-          Store.setDocStatus(doc, nextSt, { blockedReason: doc.blockedReason, silent: true, silentLog: true });
+          Store.setDocStatus(doc, nextSt, {
+            blockedReason: doc.blockedReason,
+            silent: true,
+            silentLog: true,
+            syncDates: !isResourceRole && !userEditedScheduleInModal
+          });
         } else {
           doc.status = nextSt;
           doc.completed = nextSt === 'done';
@@ -2548,25 +2588,7 @@
         if (!doc.completed) doc.completedAt = 0;
         doc.status = doc.completed ? 'done' : ((Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) ? 'doing' : 'todo');
       }
-      const isResourceRole = cpmSelectedRole === 'R' || cpmSelectedRole === 'S' || cpmSelectedRole === 'L';
-      const startEl = bodyEl.querySelector('#cpm-start');
-      const endEl = bodyEl.querySelector('#cpm-end');
-      if (isResourceRole) {
-        Store.updateCardSchedule(doc, { startDate: '', endDate: '' });
-        doc.startTime = '';
-        doc.endTime = '';
-        doc.coreTime = '';
-      } else if (startEl || endEl) {
-        Store.updateCardSchedule(doc, {
-          startDate: startEl ? startEl.value : doc.startDate,
-          endDate: endEl ? endEl.value : doc.endDate
-        });
-      }
-      const stTimeEl = bodyEl.querySelector('#cpm-start-time');
-      const enTimeEl = bodyEl.querySelector('#cpm-end-time');
       const locEl = bodyEl.querySelector('#cpm-location');
-      if (!isResourceRole && stTimeEl) doc.startTime = String(stTimeEl.value || '').trim();
-      if (!isResourceRole && enTimeEl) doc.endTime = String(enTimeEl.value || '').trim();
       if (locEl) {
         const nextLoc = String(locEl.value || '').trim();
         if (nextLoc !== String(doc.location || '').trim()) {

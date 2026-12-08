@@ -1304,23 +1304,128 @@
     return inferDocStatus(doc);
   }
 
+  function parseHmToMinsForStatus(hm) {
+    const m = String(hm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const mi = Number(m[2]);
+    if (h < 0 || h > 23 || mi < 0 || mi > 59) return null;
+    return h * 60 + mi;
+  }
+
+  function formatMinsToHmForStatus(totalMins) {
+    const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMins)));
+    const h = Math.floor(clamped / 60);
+    const mi = clamped % 60;
+    return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+  }
+
   function setDocStatus(doc, nextStatus, opts = {}) {
     if (!doc || !VALID_DOC_STATUSES.includes(nextStatus)) return false;
     const prevStatus = getDocStatus(doc);
     const todayYmd = getLocalTodayYmdForStatus();
+    const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
+    const prevStartRaw = String(doc.startDate || '').trim();
+    const prevEndRaw = String(doc.endDate || '').trim();
+    const prevStartTime = String(doc.startTime || '').trim();
+    const prevEndTime = String(doc.endTime || '').trim();
+    const oldStart = ymdRe.test(prevStartRaw.slice(0, 10)) ? prevStartRaw.slice(0, 10) : '';
+    const oldEnd = ymdRe.test(prevEndRaw.slice(0, 10)) ? prevEndRaw.slice(0, 10) : '';
+    const isTaskLike = ['T', 'M'].includes(getCardRole(doc));
+    const shouldSyncDates = opts.syncDates !== false && isTaskLike && prevStatus !== nextStatus;
+
+    const shiftPassedTimeForToday = () => {
+      if (String(doc.endDate || '').slice(0, 10) !== todayYmd) return;
+      const endMins = parseHmToMinsForStatus(doc.endTime);
+      if (endMins === null) return;
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      if (endMins <= nowMins) {
+        const startMins = parseHmToMinsForStatus(doc.startTime);
+        const dur = (startMins !== null && endMins > startMins)
+          ? Math.max(15, Math.min(360, endMins - startMins))
+          : 60;
+        const newStart = Math.min(nowMins, 23 * 60 + 45);
+        const newEnd = Math.min(newStart + dur, 23 * 60 + 59);
+        doc.startTime = formatMinsToHmForStatus(newStart);
+        doc.endTime = formatMinsToHmForStatus(newEnd);
+        if (doc.coreTime) doc.coreTime = doc.startTime;
+      }
+    };
+
     doc.status = nextStatus;
     if (nextStatus === 'done') {
       doc.completed = true;
       if (!doc.completedAt) doc.completedAt = Date.now();
       delete doc.overdueUnblockedDate;
+      if (opts.blockedReason === undefined && doc.blockedReason === '마감 지연') {
+        doc.blockedReason = '';
+      }
+      if (shouldSyncDates) {
+        if (oldEnd && oldEnd < todayYmd) {
+          if (!doc.plannedEndDate) doc.plannedEndDate = oldEnd;
+          if (!oldStart || oldStart === oldEnd || oldStart > todayYmd) {
+            doc.startDate = todayYmd;
+          }
+          doc.endDate = todayYmd;
+        } else if (oldStart && oldStart > todayYmd) {
+          doc.startDate = todayYmd;
+          doc.endDate = todayYmd;
+        } else if (!oldStart && !oldEnd) {
+          doc.startDate = todayYmd;
+          doc.endDate = todayYmd;
+        }
+      }
     } else {
       doc.completed = false;
       doc.completedAt = 0;
-      const due = String(doc.endDate || '').slice(0, 10);
       if (nextStatus === 'blocked') {
         delete doc.overdueUnblockedDate;
-      } else if (due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayYmd) {
-        doc.overdueUnblockedDate = todayYmd;
+      } else {
+        if (shouldSyncDates) {
+          if (nextStatus === 'doing') {
+            if (oldEnd && oldEnd < todayYmd) {
+              if (!doc.plannedEndDate) doc.plannedEndDate = oldEnd;
+              if (!oldStart || oldStart === oldEnd || oldStart > todayYmd) {
+                doc.startDate = todayYmd;
+              }
+              doc.endDate = todayYmd;
+            } else if (oldStart && oldStart > todayYmd) {
+              doc.startDate = todayYmd;
+              if (!oldEnd || oldEnd < todayYmd) doc.endDate = todayYmd;
+            } else if (!oldStart && !oldEnd) {
+              doc.startDate = todayYmd;
+              doc.endDate = todayYmd;
+            } else if (oldStart && !oldEnd) {
+              doc.endDate = oldStart >= todayYmd ? oldStart : todayYmd;
+            } else if (!oldStart && oldEnd) {
+              doc.startDate = todayYmd;
+            }
+            if (String(doc.endDate || '').slice(0, 10) === todayYmd) {
+              shiftPassedTimeForToday();
+            }
+          } else if (nextStatus === 'todo') {
+            if (oldEnd && oldEnd < todayYmd) {
+              if (!doc.plannedEndDate) doc.plannedEndDate = oldEnd;
+              if (!oldStart || oldStart === oldEnd || oldStart > todayYmd) {
+                doc.startDate = todayYmd;
+              }
+              doc.endDate = todayYmd;
+              shiftPassedTimeForToday();
+            } else if (!oldStart && !oldEnd && opts.targetDateYmd && ymdRe.test(String(opts.targetDateYmd))) {
+              doc.startDate = String(opts.targetDateYmd);
+              doc.endDate = String(opts.targetDateYmd);
+            } else if (prevStatus === 'blocked' && oldEnd === todayYmd) {
+              shiftPassedTimeForToday();
+            }
+          }
+        }
+        const finalDue = String(doc.endDate || '').slice(0, 10);
+        if (finalDue && ymdRe.test(finalDue) && finalDue < todayYmd) {
+          doc.overdueUnblockedDate = todayYmd;
+        } else {
+          delete doc.overdueUnblockedDate;
+        }
         if (opts.blockedReason === undefined && doc.blockedReason === '마감 지연') {
           doc.blockedReason = '';
         }
@@ -1328,6 +1433,14 @@
     }
     if (opts.blockedReason !== undefined) {
       doc.blockedReason = String(opts.blockedReason || '').trim();
+    }
+    const dateChanged =
+      String(doc.startDate || '').trim() !== prevStartRaw ||
+      String(doc.endDate || '').trim() !== prevEndRaw ||
+      String(doc.startTime || '').trim() !== prevStartTime ||
+      String(doc.endTime || '').trim() !== prevEndTime;
+    if (dateChanged) {
+      syncParentTaskPeriod(doc);
     }
     touchNode(doc);
     if (!opts.silent) {
@@ -1337,10 +1450,13 @@
       const labelMap = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' };
       const rels = getRelationsForNode(doc.id);
       const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+      const dateNote = dateChanged
+        ? ` · 📅 ${doc.startDate && doc.endDate && doc.startDate !== doc.endDate ? `${doc.startDate}~${doc.endDate}` : (doc.endDate || doc.startDate)}`
+        : '';
       logChange({
         category: 'task',
         projectName: proj?.name || '',
-        message: `진행 상태 변경 ("${String(doc.name || '').replace(/\.md$/i, '')}"): ${labelMap[prevStatus] || prevStatus} → ${labelMap[nextStatus] || nextStatus}${nextStatus === 'blocked' && doc.blockedReason ? ` (${doc.blockedReason})` : ''}`
+        message: `진행 상태 변경 ("${String(doc.name || '').replace(/\.md$/i, '')}"): ${labelMap[prevStatus] || prevStatus} → ${labelMap[nextStatus] || nextStatus}${nextStatus === 'blocked' && doc.blockedReason ? ` (${doc.blockedReason})` : ''}${dateNote}`
       });
     }
     return true;

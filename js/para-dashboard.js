@@ -9105,10 +9105,26 @@
             const input = prompt('막힌 이유를 한 줄로 입력해 주세요 (건너뛰려면 취소):', '');
             if (input !== null) blockedReason = input.trim();
           }
-          Store.setDocStatus(doc, targetStatus, blockedReason !== undefined ? { blockedReason } : {});
+          const prevStart = String(doc.startDate || '').trim();
+          const prevEnd = String(doc.endDate || '').trim();
+          const prevStTime = String(doc.startTime || '').trim();
+          const prevEnTime = String(doc.endTime || '').trim();
+          const setOpts = blockedReason !== undefined ? { blockedReason } : {};
+          if (targetStatus === 'todo' && maxDdayNum !== null) {
+            setOpts.targetDateYmd = todayYmd;
+          }
+          Store.setDocStatus(doc, targetStatus, setOpts);
           hooks.saveAndRender();
           const labelMap = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' };
-          hooks.showToast?.(`"${String(doc.name || '').replace(/\.md$/i, '')}" → [${labelMap[targetStatus] || targetStatus}]`);
+          const dateUpdated =
+            String(doc.startDate || '').trim() !== prevStart ||
+            String(doc.endDate || '').trim() !== prevEnd ||
+            String(doc.startTime || '').trim() !== prevStTime ||
+            String(doc.endTime || '').trim() !== prevEnTime;
+          const dateLabel = dateUpdated
+            ? ` · 📅 ${doc.startDate && doc.endDate && doc.startDate !== doc.endDate ? `${doc.startDate}~${doc.endDate}` : (doc.endDate || doc.startDate)}${doc.startTime ? ` ${doc.startTime}${doc.endTime ? `~${doc.endTime}` : ''}` : ''}`
+            : '';
+          hooks.showToast?.(`"${String(doc.name || '').replace(/\.md$/i, '')}" → [${labelMap[targetStatus] || targetStatus}]${dateLabel}`);
         });
       });
     }
@@ -9549,9 +9565,15 @@
             const input = prompt('막힌 이유를 한 줄로 입력해 주세요 (생략하려면 취소):', existingReason);
             if (input !== null) blockedReason = input.trim();
           }
+          let dateUpdatedCnt = 0;
+          let lastDateLabel = '';
           targetIds.forEach((did) => {
             const d = Store.findNodeAndParent(did)?.node;
             if (!d || d.type !== 'doc') return;
+            const prevS = String(d.startDate || '').trim();
+            const prevE = String(d.endDate || '').trim();
+            const prevStT = String(d.startTime || '').trim();
+            const prevEnT = String(d.endTime || '').trim();
             if (Store.setDocStatus) {
               Store.setDocStatus(d, nextSt, blockedReason !== undefined ? { blockedReason, silent: true } : { silent: true });
             } else {
@@ -9560,14 +9582,26 @@
               d.completedAt = nextSt === 'done' ? Date.now() : 0;
               if (blockedReason !== undefined) d.blockedReason = blockedReason;
             }
+            if (
+              String(d.startDate || '').trim() !== prevS ||
+              String(d.endDate || '').trim() !== prevE ||
+              String(d.startTime || '').trim() !== prevStT ||
+              String(d.endTime || '').trim() !== prevEnT
+            ) {
+              dateUpdatedCnt++;
+              lastDateLabel = `${d.startDate && d.endDate && d.startDate !== d.endDate ? `${d.startDate}~${d.endDate}` : (d.endDate || d.startDate)}${d.startTime ? ` ${d.startTime}${d.endTime ? `~${d.endTime}` : ''}` : ''}`;
+            }
           });
           Store.persistFS();
           hooks.saveAndRender();
           renderAll();
           const stLbl = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' }[nextSt] || nextSt;
+          const dateSuffix = dateUpdatedCnt > 0
+            ? (targetIds.length === 1 ? ` · 📅 ${lastDateLabel}` : ` · 📅 날짜 반영 ${dateUpdatedCnt}건`)
+            : '';
           hooks.showToast(targetIds.length > 1
-            ? `📌 선택한 ${targetIds.length}개 카드 → [${stLbl}]`
-            : `📌 "${cleanName}" → [${stLbl}]`);
+            ? `📌 선택한 ${targetIds.length}개 카드 → [${stLbl}]${dateSuffix}`
+            : `📌 "${cleanName}" → [${stLbl}]${dateSuffix}`);
         });
       });
 
