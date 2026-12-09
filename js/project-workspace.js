@@ -2152,14 +2152,17 @@
         const mentionRes = global.BrainProjectMention?.extractProjectMentionsAndStrip
           ? global.BrainProjectMention.extractProjectMentionsAndStrip(rawTitle)
           : { cleanText: rawTitle, matchedProjects: [] };
-        const title = mentionRes.cleanText || rawTitle;
+        const dateRes = global.BrainProjectMention?.extractDateHashtagsAndStrip
+          ? global.BrainProjectMention.extractDateHashtagsAndStrip(mentionRes.cleanText)
+          : { cleanText: mentionRes.cleanText, startDate: '', endDate: '' };
+        const title = dateRes.cleanText || rawTitle;
         const role = $('sb-pd-new-role')?.value || 'T';
         const taskKind = $('sb-pd-new-kind')?.value || 'general';
         const tagsRaw = $('sb-pd-new-tags')?.value || '';
         const isSameDay = Boolean($('sb-pd-new-sameday')?.checked);
         const today = getTodayYmd();
-        const startDate = isSameDay ? today : ($('sb-pd-new-start')?.value || '');
-        const endDate = isSameDay ? today : ($('sb-pd-new-end')?.value || '');
+        const startDate = dateRes.startDate || (isSameDay ? today : ($('sb-pd-new-start')?.value || ''));
+        const endDate = dateRes.endDate || (isSameDay ? today : ($('sb-pd-new-end')?.value || ''));
         const isTodayCore = Boolean($('sb-pd-new-core')?.checked);
         const isUrgent = Boolean($('sb-pd-new-urgent')?.checked);
         if (!title.trim()) return;
@@ -2192,12 +2195,15 @@
         const mentionRes = global.BrainProjectMention?.extractProjectMentionsAndStrip
           ? global.BrainProjectMention.extractProjectMentionsAndStrip(rawTitle)
           : { cleanText: rawTitle, matchedProjects: [] };
-        const title = mentionRes.cleanText || rawTitle;
+        const dateRes = global.BrainProjectMention?.extractDateHashtagsAndStrip
+          ? global.BrainProjectMention.extractDateHashtagsAndStrip(mentionRes.cleanText)
+          : { cleanText: mentionRes.cleanText, startDate: '', endDate: '' };
+        const title = dateRes.cleanText || rawTitle;
         const tagsRaw = $('sb-pd-new-tags')?.value || '';
         const isSameDay = Boolean($('sb-pd-new-sameday')?.checked);
         const today = getTodayYmd();
-        const startDate = isSameDay ? today : ($('sb-pd-new-start')?.value || '');
-        const endDate = isSameDay ? today : ($('sb-pd-new-end')?.value || '');
+        const startDate = dateRes.startDate || (isSameDay ? today : ($('sb-pd-new-start')?.value || ''));
+        const endDate = dateRes.endDate || (isSameDay ? today : ($('sb-pd-new-end')?.value || ''));
         const createdDoc = createProjectCard(proj, { title, role: 'N', tagsRaw, startDate, endDate });
         if (createdDoc && mentionRes.matchedProjects.length > 0) {
           mentionRes.matchedProjects.forEach((mp) => {

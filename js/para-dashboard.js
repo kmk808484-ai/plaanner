@@ -359,6 +359,113 @@
       };
     }
 
+    function extractDateHashtagsAndStrip(rawText, baseTodayYmd = '') {
+      const text = String(rawText || '');
+      if (!text.includes('#')) return { cleanText: text, startDate: '', endDate: '', matchedRaw: '' };
+      const todayYmd = (baseTodayYmd && /^\d{4}-\d{2}-\d{2}$/.test(baseTodayYmd))
+        ? baseTodayYmd
+        : (typeof hooks.getTodayYMD === 'function' ? hooks.getTodayYMD() : (() => {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          })());
+      const shiftYmd = (ymd, deltaDays) => {
+        const dt = new Date(`${ymd}T12:00:00`);
+        if (Number.isNaN(dt.getTime())) return ymd;
+        dt.setDate(dt.getDate() + Number(deltaDays || 0));
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      };
+      const baseYear = Number(todayYmd.slice(0, 4)) || new Date().getFullYear();
+
+      const resolveDateAtom = (rawAtom) => {
+        const tok = String(rawAtom || '').trim().replace(/^#+/, '');
+        if (!tok) return '';
+        if (tok === '오늘') return todayYmd;
+        if (tok === '내일') return shiftYmd(todayYmd, 1);
+        if (tok === '모레') return shiftYmd(todayYmd, 2);
+        if (tok === '글피') return shiftYmd(todayYmd, 3);
+        if (tok === '어제') return shiftYmd(todayYmd, -1);
+        const dm = tok.match(/^[dD]([+-]?)(\d{1,3})$/);
+        if (dm) {
+          const sign = dm[1] === '-' ? -1 : 1;
+          return shiftYmd(todayYmd, sign * Number(dm[2]));
+        }
+        const ymdM = tok.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+        if (ymdM) {
+          const mm = Number(ymdM[2]);
+          const dd = Number(ymdM[3]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${ymdM[1]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
+        }
+        const mdSlash = tok.match(/^(\d{1,2})[./](\d{1,2})$/);
+        if (mdSlash) {
+          const mm = Number(mdSlash[1]);
+          const dd = Number(mdSlash[2]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${baseYear}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
+        }
+        const mdKor = tok.match(/^(\d{1,2})월(\d{1,2})일$/);
+        if (mdKor) {
+          const mm = Number(mdKor[1]);
+          const dd = Number(mdKor[2]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${baseYear}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
+        }
+        return '';
+      };
+
+      const atomPat = '(?:오늘|내일|모레|글피|어제|[dD][+-]?\\d{1,3}|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}월\\d{1,2}일)';
+      let startDate = '';
+      let endDate = '';
+      let matchedRaw = '';
+      let out = text;
+
+      // 1) 범위 형식 우선: #오늘~#내일, #오늘~내일, #D0~D10, #D0~#D10, #오늘 ~ #D3 등
+      const rangeRe = new RegExp(`(^|\\s)#(${atomPat})\\s*~\\s*#?(${atomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(rangeRe, (full, lead, leftAtom, rightAtom) => {
+        const s = resolveDateAtom(leftAtom);
+        const e = resolveDateAtom(rightAtom);
+        if (s && e) {
+          if (!startDate) {
+            if (e >= s) {
+              startDate = s;
+              endDate = e;
+            } else {
+              startDate = e;
+              endDate = s;
+            }
+            matchedRaw = full.trim();
+          }
+          return lead;
+        }
+        return full;
+      });
+
+      // 2) 단일 형식: #오늘, #내일, #D0, #D3, #D+5, #12/25 등
+      const singleRe = new RegExp(`(^|\\s)#(${atomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(singleRe, (full, lead, atom) => {
+        const d = resolveDateAtom(atom);
+        if (d) {
+          if (!startDate) {
+            startDate = d;
+            endDate = d;
+            matchedRaw = full.trim();
+          }
+          return lead;
+        }
+        return full;
+      });
+
+      return {
+        cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
+        startDate,
+        endDate,
+        matchedRaw
+      };
+    }
+
     let projMentionPopEl = null;
     function closeProjMentionPop() {
       if (projMentionPopEl) projMentionPopEl.style.display = 'none';
@@ -586,7 +693,8 @@
 
     global.BrainProjectMention = {
       attach: attachProjectMentionAutocomplete,
-      extractProjectMentionsAndStrip
+      extractProjectMentionsAndStrip,
+      extractDateHashtagsAndStrip
     };
 
     function rolloverTodayCoreIfNewDay() {
@@ -2025,6 +2133,11 @@
           $('pem-due').value = hooks.getTodayYMD();
         }
       });
+      $('pem-edit-life-goals-btn')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        gtd?.openLifeGoalsModal();
+      });
       $('pem-category')?.addEventListener('change', (e) => {
         const cat = e.target.value;
         const tplSel = $('pem-template-source');
@@ -2310,16 +2423,20 @@
 
       const titleMention = extractProjectMentionsAndStrip(rawTitleIn);
       const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
+      const titleDateRes = extractDateHashtagsAndStrip(titleMention.cleanText);
+      const bodyDateRes = extractDateHashtagsAndStrip(bodyMention.cleanText);
+      const parsedHashStart = titleDateRes.startDate || bodyDateRes.startDate || '';
+      const parsedHashEnd = titleDateRes.endDate || bodyDateRes.endDate || '';
       const bangLocRe = /!\[([^\]]+)\](?!\()/;
-      const titleBangM = titleMention.cleanText.match(bangLocRe);
-      const bodyBangM = !titleBangM ? bodyMention.cleanText.match(bangLocRe) : null;
+      const titleBangM = titleDateRes.cleanText.match(bangLocRe);
+      const bodyBangM = !titleBangM ? bodyDateRes.cleanText.match(bangLocRe) : null;
       const rawParsedLoc = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();
       const resolvedLoc = rawParsedLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawParsedLoc) : null;
       const parsedLocation = resolvedLoc?.matched ? resolvedLoc.address : rawParsedLoc;
       const rawTitle = rawParsedLoc && titleBangM
-        ? (titleMention.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || rawParsedLoc)
-        : titleMention.cleanText;
-      const rawBody = bodyMention.cleanText;
+        ? (titleDateRes.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || rawParsedLoc)
+        : titleDateRes.cleanText;
+      const rawBody = bodyDateRes.cleanText;
       const mentionedProjs = new Map();
       [...titleMention.matchedProjects, ...bodyMention.matchedProjects].forEach((p) => mentionedProjs.set(p.id, p));
 
@@ -2341,14 +2458,16 @@
       const cleanTags = Array.isArray(customTags)
         ? customTags.map((t) => String(t).trim().replace(/^#+/, '')).filter(Boolean)
         : String(customTags || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
-      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || startDate || endDate || coreFlag || parentDoc);
+      const effStartIn = parsedHashStart || String(startDate || '').trim();
+      const effEndIn = parsedHashEnd || String(endDate || '').trim();
+      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || effStartIn || effEndIn || coreFlag || parentDoc);
 
       // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간
       const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
       const explicitTime = String(coreTime || '').trim();
-      const isTaskWithProjOrToday = roleVal === 'T' && (coreFlag || addToTodo || startDate === todayStr || paraType === 'project' || mentionedProjs.size > 0 || (!startDate && !endDate && !isQuickMemo));
-      const finalStartDate = String(startDate || '').trim() || (isTaskWithProjOrToday && defWin ? defWin.startDate : '');
-      const finalEndDate = String(endDate || '').trim() || finalStartDate;
+      const isTaskWithProjOrToday = roleVal === 'T' && (coreFlag || addToTodo || effStartIn === todayStr || paraType === 'project' || mentionedProjs.size > 0 || (!effStartIn && !effEndIn && !isQuickMemo));
+      const finalStartDate = effStartIn || (isTaskWithProjOrToday && defWin ? defWin.startDate : '');
+      const finalEndDate = effEndIn || finalStartDate;
       let finalStartTime = explicitTime;
       let finalEndTime = '';
       if (!finalStartTime && isTaskWithProjOrToday && defWin && (!startDate || startDate === todayStr)) {
@@ -2783,7 +2902,7 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map(normalizeDashItem).filter((x) => x.id);
+            return parsed.map(normalizeDashItem).filter((x) => x.id && x.id !== 'life');
           }
         }
       } catch (_) {}
@@ -3201,68 +3320,6 @@
             </div>
           `, true);
         }
-        if (w.id === 'life') {
-          return wrap('life', `
-            <div class="sb-card sb-life-card" id="sb-life-card">
-              <div class="sb-life-bar-head" id="sb-life-toggle-bar">
-                <div class="sb-life-bar-left">
-                  <span class="sb-life-live-dot" id="sb-life-live-dot"></span>
-                  <span class="sb-life-bar-title">일정 신호등 · 외출 체크</span>
-                  <span class="sb-life-bar-summary" id="sb-life-bar-summary"></span>
-                </div>
-                <div class="sb-life-bar-right">
-                  <button type="button" class="sb-btn-subtle" id="sb-life-open-sched">일정 설정</button>
-                  <span class="sb-life-chev">${svg(showLifeExpanded ? 'chevronDown' : 'chevronRight', 15)}</span>
-                </div>
-              </div>
-              <div class="sb-life-body${showLifeExpanded ? '' : ' is-hidden'}" id="sb-life-body">
-                <div id="dfp-traffic-bar" class="dfp-traffic-banner bar-safe">
-                  <div class="dfp-traffic-inner">
-                    <div class="dfp-traffic-signal-col">
-                      <div class="dfp-traffic-housing" aria-label="다음 일정 신호등">
-                        <div id="dfp-bulb-green" class="dfp-bulb bulb-green-off"></div>
-                        <div id="dfp-bulb-yellow" class="dfp-bulb bulb-yellow-off"></div>
-                        <div id="dfp-bulb-red" class="dfp-bulb bulb-red-off"></div>
-                      </div>
-                      <span id="dfp-traffic-badge" class="dfp-traffic-badge">여유</span>
-                    </div>
-                    <div class="dfp-traffic-center">
-                      <div class="dfp-countdown-row">
-                        <h3 id="dfp-countdown-headline" class="dfp-countdown-headline">예정된 일정 없음</h3>
-                      </div>
-                      <div class="dfp-progress-track">
-                        <div id="dfp-schedule-progress" class="dfp-progress-fill"></div>
-                      </div>
-                      <div id="dfp-timeline-summary" class="dfp-timeline-summary"></div>
-                      <div id="dfp-live-calc-row" class="dfp-live-calc-row is-hidden">
-                        <label class="dfp-live-field">🚌 이동 <input type="number" id="dfp-live-travel" min="0" max="300" step="5" value="30">분</label>
-                        <label class="dfp-live-field">☕ 여유 <input type="number" id="dfp-live-buffer" min="0" max="180" step="5" value="10">분</label>
-                        <span class="dfp-live-depart-pill">→ 출발 시작 <strong id="dfp-live-depart-time">--:--</strong></span>
-                      </div>
-                    </div>
-                    <div class="dfp-traffic-right">
-                      <div class="dfp-outing-box">
-                        <div class="dfp-outing-head">
-                          <span>외출 체크</span>
-                          <div class="sb-flex-gap-xs">
-                            <button type="button" id="dfp-toggle-checklist-add" class="dfp-mini-icon-btn" title="체크 항목 추가">＋</button>
-                            <button type="button" id="dfp-reset-checklist" class="dfp-mini-icon-btn" title="체크 초기화">↺</button>
-                          </div>
-                        </div>
-                        <div id="dfp-checklist-items" class="dfp-outing-chips"></div>
-                        <form id="dfp-checklist-form" class="dfp-checklist-form is-hidden">
-                          <input type="text" id="dfp-checklist-input" placeholder="항목 추가..." maxlength="15" class="dfp-input-sm">
-                          <button type="submit" class="dfp-btn-dark-sm">추가</button>
-                        </form>
-                      </div>
-                      <button type="button" id="dfp-complete-schedule-btn" class="dfp-depart-btn is-hidden">✓ 출발 완료</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          `, true);
-        }
         const appDef = DASH_APP_CARDS.find((a) => a.id === w.id);
         if (appDef) {
           return wrap(w.id, `
@@ -3301,7 +3358,6 @@
           { id: 'wiki-graph', icon: '🕸️', name: '나무위키 상호참조 그래프' },
           { id: 'project-graph', icon: '🔀', name: '프로젝트 관계·절차 그래프' },
           { id: 'apps-dock', icon: '⚡', name: '내장 앱 빠른 실행 보드' },
-          { id: 'life', icon: '🚦', name: '일정 신호등 · 외출 체크' },
           ...DASH_APP_CARDS.map((a) => ({ id: a.id, icon: a.icon, name: `${a.name} 앱 카드` }))
         ];
         wpGrid.innerHTML = catalog.map((c) => `
@@ -6904,36 +6960,7 @@
     }
 
     function refreshTrafficLightVisuals() {
-      if (typeof hooks.renderDfpTrafficLight === 'function') {
-        hooks.renderDfpTrafficLight();
-      }
-      const dfp = hooks.loadDfpState();
-      const now = new Date();
-      const next = hooks.computeNextScheduleInstance(dfp, now);
-      const sumEl = $('sb-life-bar-summary');
-      const dotEl = $('sb-life-live-dot');
-      if (!sumEl || !dotEl) return;
-
-      dotEl.classList.remove('is-safe', 'is-warn', 'is-urgent');
-      if (!next) {
-        dotEl.classList.add('is-safe');
-        sumEl.textContent = '예정된 일정 없음 · 여유';
-        return;
-      }
-      const departTime = new Date(next.arrival.getTime() - (next.travel + next.buffer) * 60000);
-      const prepTime = new Date(departTime.getTime() - next.prep * 60000);
-      const minsToDepart = Math.round((departTime.getTime() - now.getTime()) / 60000);
-      const minsToPrep = Math.round((prepTime.getTime() - now.getTime()) / 60000);
-      if (minsToDepart <= 0) {
-        dotEl.classList.add('is-urgent');
-        sumEl.textContent = `${next.sched.title} · 즉시 출발 (${Math.abs(minsToDepart)}분 초과)`;
-      } else if (minsToPrep <= 0) {
-        dotEl.classList.add('is-warn');
-        sumEl.textContent = `${next.sched.title} · 준비 중 (출발까지 ${minsToDepart}분 · ${hooks.formatHHMM(departTime)} 출발)`;
-      } else {
-        dotEl.classList.add('is-safe');
-        sumEl.textContent = `${next.sched.title} · 준비 ${hooks.formatHHMM(prepTime)} → 출발 ${hooks.formatHHMM(departTime)}`;
-      }
+      // 일정 신호등 기능 삭제됨
     }
 
     // ---- Render Unified Inbox View ----
@@ -6989,7 +7016,7 @@
             <button type="button" class="sb-mini-ghost" data-ipreset="week">이번 주</button>
             <button type="button" class="sb-mini-ghost" data-ipreset="clear">기간 초기화</button>
           </div>
-          <textarea id="sb-inbox-body" rows="2" class="sb-field-textarea" placeholder="떠오르는 아이디어, 회의 메모, 할 일을 빠르게 기록하세요... (@프로젝트, ![장소] 자동완성 · Ctrl+Enter 저장)"></textarea>
+          <textarea id="sb-inbox-body" rows="2" class="sb-field-textarea" placeholder="떠오르는 아이디어, 회의 메모, 할 일을 빠르게 기록하세요... (@프로젝트, ![장소], #오늘~#내일, #D0~D10 · Ctrl+Enter 저장)"></textarea>
           <div class="sb-qm-foot">
             <label class="sb-check-inline">
               <input type="checkbox" id="sb-inbox-add-todo">
@@ -9445,7 +9472,6 @@
             <button type="button" class="sb-ctx-tag-save" data-ctx-save-grp="1">그룹</button>
           </div>
         </div>
-        <button type="button" class="sb-ctx-item" data-ctx-act="toggle-done" style="font-weight:700; color:${doc.completed ? '#f59e0b' : '#10b981'};">${doc.completed ? '↩️ 완료 해제' : '☑️ 완료 처리'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="workspace" style="font-weight:700; color:#0284c7;">📊 할일 워크스페이스 · 간트</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>

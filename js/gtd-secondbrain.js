@@ -910,8 +910,24 @@
         }));
         Store.saveLifeGoals(goals);
         close();
+        // 열려 있는 카드 속성 모달 또는 프로젝트 편집 모달의 인생 주요목표 드롭다운 즉시 갱신
+        const cpmModal = $('card-props-modal');
+        if (cpmModal && cpmModal.style.display === 'flex' && cpmCurrentDocId) {
+          const curDoc = Store.findNodeAndParent(cpmCurrentDocId)?.node;
+          if (curDoc) {
+            syncDraftFieldsToDoc(curDoc);
+            renderCardPropsBody(curDoc);
+          }
+        }
+        const pemSel = $('pem-life-goal');
+        if (pemSel) {
+          const prevVal = pemSel.value;
+          const activeGoals = (Store.state.lifeGoals || []).filter((g) => g && g.title);
+          pemSel.innerHTML = '<option value="">연결 안 함</option>' +
+            activeGoals.map((g, idx) => `<option value="${esc(g.id)}"${prevVal === g.id ? ' selected' : ''}>목표 ${idx + 1}: ${esc(g.title)}</option>`).join('');
+        }
         hooks.saveAndRender();
-        hooks.showToast('🎯 인생 중요 목표 5가지가 저장되었습니다.');
+        hooks.showToast('🎯 인생 주요목표 5가지가 저장되었습니다.');
       });
     }
 
@@ -926,6 +942,7 @@
         if ($(`lgm-desc-${i}`)) $(`lgm-desc-${i}`).value = g.desc || '';
         if ($(`lgm-color-${i}`)) $(`lgm-color-${i}`).value = g.color || ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48'][i];
       });
+      modal.style.zIndex = '31000';
       modal.style.display = 'flex';
     }
 
@@ -1336,164 +1353,58 @@
               <span>카드 이름</span>
               <input type="text" id="cpm-name" class="edit-input" value="${esc(displayName)}">
             </label>
-            <label class="sb-cpm-field" style="width:185px;">
-              <span>태그 (쉼표 구분)</span>
-              <input type="text" id="cpm-tags" class="edit-input" value="${esc(tagsStr)}" placeholder="설계, 검토, 자료">
-            </label>
           </div>
+        </div>
 
-          <div class="sb-cpm-role-row">
-            <span class="sb-cpm-label">카드 유형</span>
-            <div class="sb-cpm-role-pills">
-              ${[
-                { code: 'T', lbl: '할일' },
-                { code: 'S', lbl: '소스' },
-                { code: 'R', lbl: '자료' },
-                { code: 'M', lbl: '마일' },
-                { code: 'N', lbl: '메모' },
-                { code: 'L', lbl: '📍 장소' }
-              ].map((r) => `
-                <button type="button" class="sb-cpm-role-pill ${role === r.code ? 'active' : ''}" data-cpm-role="${r.code}">${r.lbl}</button>
-              `).join('')}
-            </div>
-            ${role === 'T' ? `
-              <select id="cpm-difficulty" class="sb-select-sm" title="할일 난이도">
-                <option value="easy" ${difficulty === 'easy' ? 'selected' : ''}>난이도: 쉬움</option>
-                <option value="medium" ${difficulty === 'medium' ? 'selected' : ''}>난이도: 중간</option>
-                <option value="hard" ${difficulty === 'hard' ? 'selected' : ''}>난이도: 어려움</option>
-              </select>
-            ` : ''}
-          </div>
-
-          <div class="sb-cpm-unified-row">
-            <label class="sb-cpm-field" style="flex:1; min-width:150px;">
-              <span>🎯 인생 주요목표 연결</span>
-              <select id="cpm-life-goal" class="sb-select-sm" style="height:30px; width:100%;">
-                ${(() => {
-                  const goals = (Store.state.lifeGoals || []).filter((g) => g && g.title);
-                  const effG = Store.getEffectiveDocLifeGoal ? Store.getEffectiveDocLifeGoal(doc) : { goal: null, inherited: false };
-                  return `<option value="">${effG.inherited && effG.goal ? `상속 (${esc(effG.goal.title)})` : '연결 안 함'}</option>` +
-                    goals.map((g, i) => `<option value="${esc(g.id)}"${doc.lifeGoalId === g.id ? ' selected' : ''}>목표 ${i + 1}: ${esc(g.title)}</option>`).join('');
-                })()}
-              </select>
-            </label>
-            <label class="sb-cpm-field" style="flex:1; min-width:150px;">
-              <span>🏷️ 할일 종류 (기본 템플릿 연동)</span>
+        <div class="sb-cpm-section">
+          <div class="sb-cpm-sec-title" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span>📅 설정 기간 · 시간 블록 <span class="sb-muted-sm">(구글 캘린더 · 수신함 기간 탭 연동)</span></span>
+            ${(role === 'R' || role === 'S' || role === 'L') ? '' : `
               <div style="display:flex; gap:5px; align-items:center;">
-                <select id="cpm-task-kind" class="sb-select-sm" style="height:30px; flex:1;">
-                  ${(Store.getTaskTypes ? Store.getTaskTypes() : []).map((t) => `<option value="${esc(t.id)}"${(doc.taskKind || 'general') === t.id ? ' selected' : ''}>${esc(t.icon || '🏷️')} ${esc(t.name)}</option>`).join('')}
-                </select>
-                <button type="button" class="sb-btn-soft-sm" id="cpm-apply-kind-tpl" style="height:30px; white-space:nowrap; font-size:0.73rem;" title="선택한 할일 종류의 기본 MD 템플릿을 본문에 채웁니다">📝 템플릿</button>
+                <button type="button" class="sb-btn-soft-sm" id="cpm-toggle-mini-cal" style="font-size:11px; padding:3px 8px;" title="미니 달력으로 시작일·종료일 범위 선택">📅 달력 선택</button>
+                <button type="button" class="sb-btn-soft-sm" id="cpm-toggle-clock-start" style="font-size:11px; padding:3px 8px;" title="아날로그 시계로 시간 선택 (시침 클릭 + AM/PM)">🕒 시계 선택</button>
               </div>
-            </label>
-            <div class="sb-cpm-field" style="justify-content:flex-end;">
-              <span>📊 할일 간트 · 워크스페이스</span>
-              <button type="button" class="sb-btn-soft-sm" id="cpm-open-workspace-btn" style="height:30px; color:#0284c7; font-weight:700; white-space:nowrap;" title="이 할일의 하위 트리 · 간트차트 · 템플릿 워크스페이스를 엽니다">📊 간트 · 워크스페이스 열기</button>
-            </div>
+            `}
           </div>
-
-          <div class="sb-cpm-check-row">
-            <label class="sb-check-inline">
-              <input type="checkbox" id="cpm-core" ${doc.isTodayCore ? 'checked' : ''}>
-              <span>⭐ 오늘의 핵심</span>
-            </label>
-            <label class="sb-check-inline">
-              <input type="checkbox" id="cpm-urgent" ${doc.isUrgent ? 'checked' : ''}>
-              <span>🔥 긴급</span>
-            </label>
-            <label class="sb-check-inline">
-              <input type="checkbox" id="cpm-notice" ${doc.isProjectNotice ? 'checked' : ''}>
-              <span>📢 상단 공지</span>
-            </label>
-            <input type="text" id="cpm-core-time" class="edit-input input-sm" style="width:104px;" value="${esc(doc.coreTime || '')}" placeholder="시간 (14:00)">
-            <label class="sb-check-inline sb-cpm-sched-pill">
-              <input type="checkbox" id="cpm-is-schedule" ${(doc.isSchedule || Store.getCardTags(doc).some((t) => /^(일정|스케줄|schedule)$/i.test(t))) ? 'checked' : ''}>
-              <span>📅 일정 태그</span>
-            </label>
-            <label class="sb-check-inline">
-              <input type="checkbox" id="cpm-completed" ${doc.completed ? 'checked' : ''}>
-              <span>${(role === 'R' || role === 'S') ? '☑️ 보완 완료 (계획미지정 제외)' : '☑️ 완료 처리'}</span>
-            </label>
-            <label class="sb-check-inline" title="진행 상태 보드 상태">
-              <span>📌 상태:</span>
-              <select id="cpm-doc-status" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
-                ${(() => {
-                  const st = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
-                  return `
-                    <option value="todo"${st === 'todo' ? ' selected' : ''}>할 일</option>
-                    <option value="doing"${st === 'doing' ? ' selected' : ''}>진행 중</option>
-                    <option value="blocked"${st === 'blocked' ? ' selected' : ''}>막힘</option>
-                    <option value="done"${st === 'done' ? ' selected' : ''}>완료</option>
-                  `;
-                })()}
-              </select>
-            </label>
-            <input type="text" id="cpm-assigned-agent" class="edit-input input-sm" style="width:110px;" value="${esc(doc.assignedAgent || '')}" placeholder="담당 에이전트">
-            <label class="sb-check-inline" title="${esc((Store.getEffectiveDocAiVisibility?.(doc)?.reason) || 'AI 전송 시 이 할일의 공개 등급')}">
-              <span>🛡️ AI 공개:</span>
-              <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
-                <option value="open"${(!doc.aiVisibility || doc.aiVisibility === 'open') ? ' selected' : ''}>🌐 전문 (open)</option>
-                <option value="title-only"${doc.aiVisibility === 'title-only' ? ' selected' : ''}>🏷️ 제목만 (title-only)</option>
-                <option value="hidden"${doc.aiVisibility === 'hidden' ? ' selected' : ''}>🔒 차단 (hidden)</option>
-              </select>
-            </label>
-          </div>
-          <div id="cpm-blocked-row" style="display:${(Store.getDocStatus ? Store.getDocStatus(doc) : '') === 'blocked' ? 'flex' : 'none'}; align-items:center; gap:8px; margin-top:6px;">
-            <span class="sb-muted-sm" style="color:#dc2626; font-weight:600; white-space:nowrap;">🚫 막힌 이유:</span>
-            <input type="text" id="cpm-blocked-reason" class="edit-input input-sm" style="flex:1;" value="${esc(doc.blockedReason || '')}" placeholder="예: 참고할 실기 영상이 아직 없음">
-          </div>
-          <div class="sb-cpm-sched-extra" id="cpm-sched-extra" style="display:${(doc.isSchedule || Store.getCardTags(doc).some((t) => /^(일정|스케줄|schedule)$/i.test(t))) ? 'flex' : 'none'};">
-            <span class="sb-muted-sm">🚦 5시간 이내 시작 시 일정 신호등 자동 연동:</span>
-            <label class="sb-cpm-mini-num">이동 <input type="number" id="cpm-travel-mins" min="0" max="300" step="5" value="${Number.isFinite(Number(doc.travelMins)) ? Number(doc.travelMins) : 30}">분</label>
-            <label class="sb-cpm-mini-num">여유 <input type="number" id="cpm-buffer-mins" min="0" max="180" step="5" value="${Number.isFinite(Number(doc.bufferMins)) ? Number(doc.bufferMins) : 10}">분</label>
-          </div>
-        </div>
-
-        <div class="sb-cpm-section">
-          <div class="sb-cpm-sec-title">📍 위치 · 저장 장소 <span class="sb-muted-sm">${role === 'L' ? '(저장 장소 카드 — 다른 카드에서 ![카드제목]으로 자동완성 · 지도 저장장소에 표시)' : '(![장소명] 입력 시 저장된 장소 자동완성 · 지도 루트 연동)'}</span></div>
-          <label class="sb-cpm-field">
-            <input type="text" id="cpm-location" class="edit-input" placeholder="${role === 'L' ? '도로명·지번 주소 또는 정확한 상호명 (예: 경기도 남양주시 ...)' : '예: ![집], 서울역, 도로명 주소 (! 입력 시 저장장소 선택)'}" value="${esc(doc.location || '')}">
-          </label>
-          ${(() => {
-            const savedLocs = Store.getSavedLocations ? Store.getSavedLocations().filter((p) => p.id !== doc.id) : [];
-            if (role === 'L' || savedLocs.length === 0) return '';
-            return `
-              <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
-                ${savedLocs.slice(0, 12).map((p) => `
-                  <button type="button" class="sb-btn-soft-sm" data-cpm-pick-loc="${esc(p.name)}" title="${esc(p.address)}" style="font-size:11px; padding:2px 8px;">📍 ${esc(p.name)}</button>
-                `).join('')}
-              </div>
-            `;
-          })()}
-        </div>
-
-        <div class="sb-cpm-section">
-          <div class="sb-cpm-sec-title">📅 설정 기간 · 시간 블록 <span class="sb-muted-sm">(구글 캘린더 · 수신함 기간 탭 연동)</span></div>
           ${(role === 'R' || role === 'S' || role === 'L') ? `
             <div class="sb-muted-sm" style="padding:8px 10px; border-radius:8px; background:rgba(148,163,184,0.12);">
               ${role === 'L'
-                ? '📍 장소(L) 카드는 자주 가는 위치를 기억해 두는 전용 카드입니다. 위 위치 칸에 정확한 주소를 적어두면 ![카드제목]으로 자동완성되고 네이버 지도의 [📍 저장장소]에 핀으로 표시됩니다.'
+                ? '📍 장소(L) 카드는 자주 가는 위치를 기억해 두는 전용 카드입니다. 아래 위치 칸에 정확한 주소를 적어두면 ![카드제목]으로 자동완성되고 네이버 지도의 [📍 저장장소]에 핀으로 표시됩니다.'
                 : `📚 자료(${role}) 카드는 기간지남이 의미 없으므로 기간을 설정하지 않습니다. (할일(T) 또는 마일스톤(M)으로 역할을 변경하면 기간을 설정할 수 있습니다.)`}
             </div>
           ` : `
             <div class="sb-cpm-row-2">
               <label class="sb-cpm-field">
                 <span>시작일</span>
-                <input type="date" id="cpm-start" class="edit-input" value="${esc(doc.startDate || '')}">
+                <div class="sb-cpm-picker-input-wrap">
+                  <input type="date" id="cpm-start" class="edit-input" value="${esc(doc.startDate || '')}">
+                  <button type="button" class="sb-cpm-picker-ico-btn" data-cpm-open-cal="1" title="미니 달력 열기">📅</button>
+                </div>
               </label>
               <label class="sb-cpm-field">
                 <span>종료 / 마일스톤일</span>
-                <input type="date" id="cpm-end" class="edit-input" value="${esc(doc.endDate || '')}">
+                <div class="sb-cpm-picker-input-wrap">
+                  <input type="date" id="cpm-end" class="edit-input" value="${esc(doc.endDate || '')}">
+                  <button type="button" class="sb-cpm-picker-ico-btn" data-cpm-open-cal="1" title="미니 달력 열기">📅</button>
+                </div>
               </label>
-              <label class="sb-cpm-field" style="max-width:125px;">
+              <label class="sb-cpm-field" style="max-width:138px;">
                 <span>시작 시간 (선택)</span>
-                <input type="time" id="cpm-start-time" class="edit-input" value="${esc(doc.startTime || doc.coreTime || '')}">
+                <div class="sb-cpm-picker-input-wrap">
+                  <input type="time" id="cpm-start-time" class="edit-input" value="${esc(doc.startTime || doc.coreTime || '')}">
+                  <button type="button" class="sb-cpm-picker-ico-btn" data-cpm-open-clock="start" title="시계로 시작 시간 선택">🕒</button>
+                </div>
               </label>
-              <label class="sb-cpm-field" style="max-width:125px;">
+              <label class="sb-cpm-field" style="max-width:138px;">
                 <span>종료 시간 (선택)</span>
-                <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
+                <div class="sb-cpm-picker-input-wrap">
+                  <input type="time" id="cpm-end-time" class="edit-input" value="${esc(doc.endTime || '')}">
+                  <button type="button" class="sb-cpm-picker-ico-btn" data-cpm-open-clock="end" title="시계로 종료 시간 선택">🕒</button>
+                </div>
               </label>
             </div>
+            <div id="cpm-mini-cal-pop" class="sb-cpm-mini-cal-pop" style="display:none;"></div>
+            <div id="cpm-clock-pop" class="sb-cpm-clock-pop" style="display:none;"></div>
             ${(() => {
               const rObj = doc.routine || {};
               const rOn = Boolean(rObj.enabled && Array.isArray(rObj.days) && rObj.days.length > 0);
@@ -1535,6 +1446,92 @@
               `;
             })()}
           `}
+        </div>
+
+        <div class="sb-cpm-section">
+          <div class="sb-cpm-role-row">
+            <span class="sb-cpm-label">카드 유형</span>
+            <div class="sb-cpm-role-pills">
+              ${[
+                { code: 'T', lbl: '할일' },
+                { code: 'S', lbl: '소스' },
+                { code: 'R', lbl: '자료' },
+                { code: 'M', lbl: '마일' },
+                { code: 'N', lbl: '메모' },
+                { code: 'L', lbl: '📍 장소' }
+              ].map((r) => `
+                <button type="button" class="sb-cpm-role-pill ${role === r.code ? 'active' : ''}" data-cpm-role="${r.code}">${r.lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="sb-cpm-unified-row">
+            <label class="sb-cpm-field" style="flex:1; min-width:190px;">
+              <span style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span>🎯 인생 주요목표 연결</span>
+                <button type="button" class="sb-btn-soft-sm" id="cpm-edit-life-goals-btn" style="font-size:11px; padding:1px 7px; height:22px;">✏️ 목표 설정</button>
+              </span>
+              <select id="cpm-life-goal" class="sb-select-sm" style="height:30px; width:100%;">
+                ${(() => {
+                  const goals = (Store.state.lifeGoals || []).filter((g) => g && g.title);
+                  const effG = Store.getEffectiveDocLifeGoal ? Store.getEffectiveDocLifeGoal(doc) : { goal: null, inherited: false };
+                  return `<option value="">${effG.inherited && effG.goal ? `상속 (${esc(effG.goal.title)})` : '연결 안 함'}</option>` +
+                    goals.map((g, i) => `<option value="${esc(g.id)}"${doc.lifeGoalId === g.id ? ' selected' : ''}>목표 ${i + 1}: ${esc(g.title)}</option>`).join('');
+                })()}
+              </select>
+            </label>
+            <div class="sb-cpm-field" style="justify-content:flex-end;">
+              <span>📊 할일 간트 · 워크스페이스</span>
+              <button type="button" class="sb-btn-soft-sm" id="cpm-open-workspace-btn" style="height:30px; color:#0284c7; font-weight:700; white-space:nowrap;" title="이 할일의 하위 트리 · 간트차트 워크스페이스를 엽니다">📊 간트 · 워크스페이스 열기</button>
+            </div>
+          </div>
+
+          <div class="sb-cpm-check-row">
+            <label class="sb-check-inline" title="진행 상태 보드 상태">
+              <span>📌 상태:</span>
+              <select id="cpm-doc-status" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
+                ${(() => {
+                  const st = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
+                  return `
+                    <option value="todo"${st === 'todo' ? ' selected' : ''}>할 일</option>
+                    <option value="doing"${st === 'doing' ? ' selected' : ''}>진행 중</option>
+                    <option value="blocked"${st === 'blocked' ? ' selected' : ''}>막힘</option>
+                    <option value="done"${st === 'done' ? ' selected' : ''}>완료</option>
+                  `;
+                })()}
+              </select>
+            </label>
+            <label class="sb-check-inline" title="${esc((Store.getEffectiveDocAiVisibility?.(doc)?.reason) || 'AI 전송 시 이 할일의 공개 등급')}">
+              <span>🛡️ AI 공개:</span>
+              <select id="cpm-ai-vis" class="sb-select-sm" style="height:26px; font-size:0.74rem;">
+                <option value="open"${(!doc.aiVisibility || doc.aiVisibility === 'open') ? ' selected' : ''}>🌐 전문 (open)</option>
+                <option value="title-only"${doc.aiVisibility === 'title-only' ? ' selected' : ''}>🏷️ 제목만 (title-only)</option>
+                <option value="hidden"${doc.aiVisibility === 'hidden' ? ' selected' : ''}>🔒 차단 (hidden)</option>
+              </select>
+            </label>
+          </div>
+          <div id="cpm-blocked-row" style="display:${(Store.getDocStatus ? Store.getDocStatus(doc) : '') === 'blocked' ? 'flex' : 'none'}; align-items:center; gap:8px; margin-top:6px;">
+            <span class="sb-muted-sm" style="color:#dc2626; font-weight:600; white-space:nowrap;">🚫 막힌 이유:</span>
+            <input type="text" id="cpm-blocked-reason" class="edit-input input-sm" style="flex:1;" value="${esc(doc.blockedReason || '')}" placeholder="예: 참고할 실기 영상이 아직 없음">
+          </div>
+        </div>
+
+        <div class="sb-cpm-section">
+          <div class="sb-cpm-sec-title">📍 위치 · 저장 장소 <span class="sb-muted-sm">${role === 'L' ? '(저장 장소 카드 — 다른 카드에서 ![카드제목]으로 자동완성 · 지도 저장장소에 표시)' : '(![장소명] 입력 시 저장된 장소 자동완성 · 지도 루트 연동)'}</span></div>
+          <label class="sb-cpm-field">
+            <input type="text" id="cpm-location" class="edit-input" placeholder="${role === 'L' ? '도로명·지번 주소 또는 정확한 상호명 (예: 경기도 남양주시 ...)' : '예: ![집], 서울역, 도로명 주소 (! 입력 시 저장장소 선택)'}" value="${esc(doc.location || '')}">
+          </label>
+          ${(() => {
+            const savedLocs = Store.getSavedLocations ? Store.getSavedLocations().filter((p) => p.id !== doc.id) : [];
+            if (role === 'L' || savedLocs.length === 0) return '';
+            return `
+              <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
+                ${savedLocs.slice(0, 12).map((p) => `
+                  <button type="button" class="sb-btn-soft-sm" data-cpm-pick-loc="${esc(p.name)}" title="${esc(p.address)}" style="font-size:11px; padding:2px 8px;">📍 ${esc(p.name)}</button>
+                `).join('')}
+              </div>
+            `;
+          })()}
         </div>
 
         <div class="sb-cpm-section">
@@ -1704,50 +1701,6 @@
             </div>
           </div>
         `}
-
-        <div class="sb-cpm-section">
-          <div class="sb-cpm-sec-title">
-            ${(role === 'R' || role === 'S') ? '📝 추가 보완할 점 (다음 행동)' : '⚡ 다음 행동 (GTD)'}
-            <span class="sb-muted-sm">${actions.filter((a) => !a.done).length}건 대기${(role === 'R' || role === 'S') ? ' · 미입력 시 [⚡ 계획미지정] 탭 표시' : ''}</span>
-          </div>
-          <div class="sb-cpm-na-list">
-            ${actions.length === 0
-              ? `<div class="sb-muted-sm">${(role === 'R' || role === 'S') ? '등록된 보완할 점이 없습니다. 보완할 내용을 적거나 상단 [보완 완료]를 체크하세요.' : '등록된 다음 행동이 없습니다. 아래에서 바로 추가하세요.'}</div>`
-              : actions.map((a) => `
-                <div class="sb-cpm-na-row ${a.done ? 'is-done' : ''}" data-na-id="${esc(a.id)}">
-                  <button type="button" class="sb-checkbox-sm ${a.done ? 'checked' : ''}" data-cpm-na-toggle="${esc(a.id)}">${a.done ? '✓' : ''}</button>
-                  <span class="sb-cpm-na-text">${esc(a.text)}</span>
-                  <div class="sb-na-tags">
-                    ${a.context ? `<span class="sb-gtd-tag ctx">${esc(a.context)}</span>` : ''}
-                    ${a.time ? `<span class="sb-gtd-tag time">${esc(a.time)}</span>` : ''}
-                    ${a.energy ? `<span class="sb-gtd-tag energy">${esc(a.energy)}</span>` : ''}
-                  </div>
-                  <button type="button" class="sb-card-del-btn" data-cpm-na-del="${esc(a.id)}" title="삭제">✕</button>
-                </div>
-              `).join('')}
-          </div>
-          <div class="sb-cpm-na-add">
-            <input type="text" id="cpm-na-text" class="edit-input input-sm" placeholder="${(role === 'R' || role === 'S') ? '보완해야 할 내용 입력 (예: 실험 결과 표 추가, 출처 정리)...' : '다음 행동 입력 (예: 치과 예약 전화하기)...'}">
-            <select id="cpm-na-ctx" class="sb-select-sm">${ctxOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
-            <select id="cpm-na-time" class="sb-select-sm">${timeOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
-            <select id="cpm-na-energy" class="sb-select-sm">${energyOpts.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
-            <button type="button" class="sb-btn-primary-sm" id="cpm-na-add-btn">＋ 추가</button>
-          </div>
-        </div>
-
-        <div class="sb-cpm-section">
-          <div class="sb-cpm-sec-title">↳ 하위 카드 빠른 추가 <span class="sb-muted-sm">(현재 선택한 프로젝트·영역 자동 상속)</span></div>
-          <div class="sb-cpm-sub-add">
-            <input type="text" id="cpm-sub-title" class="edit-input input-sm" placeholder="하위 할일/자료 제목 입력...">
-            <select id="cpm-sub-role" class="sb-select-sm">
-              <option value="T">T 할일</option>
-              <option value="S">S 자료</option>
-              <option value="R">R 산출물</option>
-              <option value="M">◆ M 마일스톤</option>
-            </select>
-            <button type="button" class="sb-btn-soft-sm" id="cpm-sub-add-btn">＋ 하위 추가</button>
-          </div>
-        </div>
       `;
 
       // Bind Project & Workflow Picker Level-1 (-) collapse / expand toggles
@@ -2331,22 +2284,284 @@
         }
       });
 
+      bodyEl.querySelector('#cpm-edit-life-goals-btn')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        syncDraftFieldsToDoc(doc);
+        openLifeGoalsModal();
+      });
+
+      // --- 11. 미니 범위 달력 (첫 클릭=시작일, 둘째 클릭=종료일, 이전 날짜 클릭 시 첫 클릭이 마감일로 자동 반전) ---
+      const miniCalPop = bodyEl.querySelector('#cpm-mini-cal-pop');
+      const clockPop = bodyEl.querySelector('#cpm-clock-pop');
+      const startDateEl = bodyEl.querySelector('#cpm-start');
+      const endDateEl = bodyEl.querySelector('#cpm-end');
+      const startTimeEl = bodyEl.querySelector('#cpm-start-time');
+      const endTimeEl = bodyEl.querySelector('#cpm-end-time');
+
+      if (miniCalPop && startDateEl && endDateEl) {
+        const todayStr = hooks.getTodayYMD();
+        const parseYmdParts = (s) => {
+          const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          return m ? { y: Number(m[1]), m: Number(m[2]) - 1, d: Number(m[3]) } : null;
+        };
+        const fmtYmd = (y, m0, d) => `${y}-${String(m0 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const initParts = parseYmdParts(startDateEl.value) || parseYmdParts(endDateEl.value) || parseYmdParts(todayStr) || { y: new Date().getFullYear(), m: new Date().getMonth(), d: 1 };
+        let calYear = initParts.y;
+        let calMonth = initParts.m;
+        let calAnchor = null; // 첫 번째 클릭 날짜 (YYYY-MM-DD)
+
+        const renderMiniCal = () => {
+          const sVal = String(startDateEl.value || '').trim();
+          const eVal = String(endDateEl.value || '').trim();
+          const firstDay = new Date(calYear, calMonth, 1).getDay();
+          const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+          const wdLabels = ['일', '월', '화', '수', '목', '금', '토'];
+          const cells = [];
+          for (let i = 0; i < firstDay; i++) cells.push('<span class="sb-mcal-empty"></span>');
+          for (let d = 1; d <= daysInMonth; d++) {
+            const ymd = fmtYmd(calYear, calMonth, d);
+            const cls = ['sb-mcal-day'];
+            if (ymd === todayStr) cls.push('is-today');
+            if (sVal && ymd === sVal) cls.push('is-start');
+            if (eVal && ymd === eVal) cls.push('is-end');
+            if (sVal && eVal && ymd > sVal && ymd < eVal) cls.push('is-in-range');
+            if (calAnchor && ymd === calAnchor) cls.push('is-anchor');
+            const dow = (firstDay + d - 1) % 7;
+            if (dow === 0) cls.push('is-sun');
+            if (dow === 6) cls.push('is-sat');
+            cells.push(`<button type="button" class="${cls.join(' ')}" data-mcal-ymd="${ymd}">${d}</button>`);
+          }
+          const hintText = calAnchor
+            ? `📌 기준일(${calAnchor}) 선택됨 · 다음 날짜 클릭 = 종료일 (이전 날짜 클릭 시 ${calAnchor}이 마감일)`
+            : '날짜를 클릭해 시작일 → 종료일을 지정하세요 (이전 날짜 클릭 시 반전)';
+          miniCalPop.innerHTML = `
+            <div class="sb-mcal-head">
+              <button type="button" class="sb-mcal-nav" data-mcal-nav="-1" title="이전 달">◀</button>
+              <strong class="sb-mcal-ym">${calYear}년 ${calMonth + 1}월</strong>
+              <button type="button" class="sb-mcal-nav" data-mcal-nav="1" title="다음 달">▶</button>
+              <div class="sb-mcal-head-actions">
+                <button type="button" class="sb-btn-soft-sm" data-mcal-act="today" style="font-size:11px; padding:2px 7px;">오늘</button>
+                <button type="button" class="sb-btn-soft-sm" data-mcal-act="clear" style="font-size:11px; padding:2px 7px; color:#ef4444;">초기화</button>
+                <button type="button" class="sb-btn-soft-sm" data-mcal-act="close" style="font-size:11px; padding:2px 7px;">닫기</button>
+              </div>
+            </div>
+            <div class="sb-mcal-hint">${hintText}</div>
+            <div class="sb-mcal-weekdays">${wdLabels.map((w, i) => `<span class="${i === 0 ? 'is-sun' : (i === 6 ? 'is-sat' : '')}">${w}</span>`).join('')}</div>
+            <div class="sb-mcal-grid">${cells.join('')}</div>
+          `;
+          miniCalPop.querySelectorAll('[data-mcal-nav]').forEach((b) => {
+            b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              calMonth += Number(b.dataset.mcalNav || 0);
+              if (calMonth < 0) { calMonth = 11; calYear--; }
+              if (calMonth > 11) { calMonth = 0; calYear++; }
+              renderMiniCal();
+            });
+          });
+          miniCalPop.querySelector('[data-mcal-act="today"]')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const tp = parseYmdParts(todayStr);
+            if (tp) { calYear = tp.y; calMonth = tp.m; }
+            startDateEl.value = todayStr;
+            endDateEl.value = todayStr;
+            calAnchor = todayStr;
+            renderMiniCal();
+          });
+          miniCalPop.querySelector('[data-mcal-act="clear"]')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            startDateEl.value = '';
+            endDateEl.value = '';
+            calAnchor = null;
+            renderMiniCal();
+          });
+          miniCalPop.querySelector('[data-mcal-act="close"]')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            miniCalPop.style.display = 'none';
+            calAnchor = null;
+          });
+          miniCalPop.querySelectorAll('[data-mcal-ymd]').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const picked = btn.dataset.mcalYmd;
+              if (!picked) return;
+              if (!calAnchor) {
+                calAnchor = picked;
+                startDateEl.value = picked;
+                endDateEl.value = picked;
+              } else {
+                if (picked >= calAnchor) {
+                  startDateEl.value = calAnchor;
+                  endDateEl.value = picked;
+                } else {
+                  // 시작일자에서 이전 날짜를 클릭하면 처음 클릭한 날짜가 마감일이 됨
+                  startDateEl.value = picked;
+                  endDateEl.value = calAnchor;
+                }
+                calAnchor = null;
+              }
+              renderMiniCal();
+            });
+          });
+        };
+
+        const toggleMiniCal = () => {
+          const willOpen = miniCalPop.style.display === 'none';
+          if (clockPop) clockPop.style.display = 'none';
+          miniCalPop.style.display = willOpen ? 'block' : 'none';
+          if (willOpen) {
+            const p = parseYmdParts(startDateEl.value) || parseYmdParts(endDateEl.value) || parseYmdParts(todayStr);
+            if (p) { calYear = p.y; calMonth = p.m; }
+            calAnchor = null;
+            renderMiniCal();
+          }
+        };
+        bodyEl.querySelector('#cpm-toggle-mini-cal')?.addEventListener('click', (e) => { e.preventDefault(); toggleMiniCal(); });
+        bodyEl.querySelectorAll('[data-cpm-open-cal]').forEach((b) => {
+          b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleMiniCal(); });
+        });
+      }
+
+      // --- 12. 아날로그 시침 시계 피커 (시침 클릭 + 하단 AM/PM 버튼, 분침 없음) ---
+      if (clockPop && startTimeEl && endTimeEl) {
+        let clockTarget = 'start'; // 'start' | 'end'
+        let clockPeriod = 'AM'; // 'AM' | 'PM'
+        let clockHour12 = 9; // 1..12
+
+        const parseTimeVal = (val) => {
+          const m = String(val || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+          if (!m) return null;
+          const h24 = Number(m[1]);
+          if (!Number.isFinite(h24) || h24 < 0 || h24 > 23) return null;
+          const period = h24 >= 12 ? 'PM' : 'AM';
+          const h12 = h24 % 12 === 0 ? 12 : (h24 % 12);
+          return { period, h12 };
+        };
+        const to24HourStr = (h12, period) => {
+          let h24 = h12 % 12;
+          if (period === 'PM') h24 += 12;
+          return `${String(h24).padStart(2, '0')}:00`;
+        };
+        const syncStateFromTarget = () => {
+          const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
+          const parsed = parseTimeVal(targetEl.value);
+          if (parsed) {
+            clockPeriod = parsed.period;
+            clockHour12 = parsed.h12;
+          } else {
+            const nowH = new Date().getHours();
+            const fallbackH = clockTarget === 'end' ? (nowH + 1) % 24 : nowH;
+            clockPeriod = fallbackH >= 12 ? 'PM' : 'AM';
+            clockHour12 = fallbackH % 12 === 0 ? 12 : (fallbackH % 12);
+          }
+        };
+        const applyClockToInput = () => {
+          const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
+          targetEl.value = to24HourStr(clockHour12, clockPeriod);
+        };
+        const renderClockPop = () => {
+          const cx = 92;
+          const cy = 92;
+          const numR = 68;
+          const handR = 50;
+          const angleDeg = (clockHour12 % 12) * 30;
+          const rad = (angleDeg - 90) * (Math.PI / 180);
+          const hx = cx + handR * Math.cos(rad);
+          const hy = cy + handR * Math.sin(rad);
+          const curStr = to24HourStr(clockHour12, clockPeriod);
+
+          const numsHtml = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => {
+            const a = ((h % 12) * 30 - 90) * (Math.PI / 180);
+            const nx = cx + numR * Math.cos(a);
+            const ny = cy + numR * Math.sin(a);
+            const isSel = h === clockHour12;
+            return `<button type="button" class="sb-clock-num${isSel ? ' is-active' : ''}" data-clock-h="${h}" style="left:${nx.toFixed(1)}px; top:${ny.toFixed(1)}px;">${h}</button>`;
+          }).join('');
+
+          clockPop.innerHTML = `
+            <div class="sb-clock-head">
+              <div class="sb-clock-tabs">
+                <button type="button" class="sb-clock-tab${clockTarget === 'start' ? ' is-active' : ''}" data-clock-target="start">시작 시간${startTimeEl.value ? ` (${esc(startTimeEl.value)})` : ''}</button>
+                <button type="button" class="sb-clock-tab${clockTarget === 'end' ? ' is-active' : ''}" data-clock-target="end">종료 시간${endTimeEl.value ? ` (${esc(endTimeEl.value)})` : ''}</button>
+              </div>
+              <button type="button" class="sb-btn-soft-sm" data-clock-act="close" style="font-size:11px; padding:2px 7px;">닫기</button>
+            </div>
+            <div class="sb-clock-body">
+              <div class="sb-clock-face" style="width:184px; height:184px;">
+                <svg class="sb-clock-svg" viewBox="0 0 184 184" width="184" height="184" aria-hidden="true">
+                  <circle cx="${cx}" cy="${cy}" r="88" class="sb-clock-ring"></circle>
+                  <line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="sb-clock-hand"></line>
+                  <circle cx="${cx}" cy="${cy}" r="4.5" class="sb-clock-center"></circle>
+                </svg>
+                ${numsHtml}
+              </div>
+              <div class="sb-clock-readout">${clockPeriod} ${clockHour12}시 <span>(${curStr})</span></div>
+              <div class="sb-clock-ampm-row">
+                <button type="button" class="sb-clock-ampm-btn${clockPeriod === 'AM' ? ' is-active' : ''}" data-clock-period="AM">AM (오전)</button>
+                <button type="button" class="sb-clock-ampm-btn${clockPeriod === 'PM' ? ' is-active' : ''}" data-clock-period="PM">PM (오후)</button>
+                <button type="button" class="sb-btn-soft-sm" data-clock-act="clear" style="font-size:11px; padding:4px 9px; color:#ef4444;">시간 지우기</button>
+              </div>
+            </div>
+          `;
+
+          clockPop.querySelectorAll('[data-clock-target]').forEach((b) => {
+            b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              clockTarget = b.dataset.clockTarget === 'end' ? 'end' : 'start';
+              syncStateFromTarget();
+              renderClockPop();
+            });
+          });
+          clockPop.querySelectorAll('[data-clock-h]').forEach((b) => {
+            b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              clockHour12 = Number(b.dataset.clockH) || 12;
+              applyClockToInput();
+              renderClockPop();
+            });
+          });
+          clockPop.querySelectorAll('[data-clock-period]').forEach((b) => {
+            b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              clockPeriod = b.dataset.clockPeriod === 'PM' ? 'PM' : 'AM';
+              applyClockToInput();
+              renderClockPop();
+            });
+          });
+          clockPop.querySelector('[data-clock-act="clear"]')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
+            targetEl.value = '';
+            renderClockPop();
+          });
+          clockPop.querySelector('[data-clock-act="close"]')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            clockPop.style.display = 'none';
+          });
+        };
+
+        const openClockFor = (target) => {
+          const isSameOpen = clockPop.style.display !== 'none' && clockTarget === target;
+          if (miniCalPop) miniCalPop.style.display = 'none';
+          if (isSameOpen) {
+            clockPop.style.display = 'none';
+            return;
+          }
+          clockTarget = target === 'end' ? 'end' : 'start';
+          syncStateFromTarget();
+          clockPop.style.display = 'block';
+          renderClockPop();
+        };
+        bodyEl.querySelector('#cpm-toggle-clock-start')?.addEventListener('click', (e) => { e.preventDefault(); openClockFor('start'); });
+        bodyEl.querySelectorAll('[data-cpm-open-clock]').forEach((b) => {
+          b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openClockFor(b.dataset.cpmOpenClock); });
+        });
+      }
+
       bodyEl.querySelector('#cpm-doc-status')?.addEventListener('change', (e) => {
         const val = String(e.target.value || 'todo');
-        const compEl = bodyEl.querySelector('#cpm-completed');
-        if (compEl) compEl.checked = val === 'done';
         const blkRow = bodyEl.querySelector('#cpm-blocked-row');
         if (blkRow) blkRow.style.display = val === 'blocked' ? 'flex' : 'none';
-      });
-      bodyEl.querySelector('#cpm-completed')?.addEventListener('change', (e) => {
-        const checked = Boolean(e.target.checked);
-        const stEl = bodyEl.querySelector('#cpm-doc-status');
-        if (stEl) {
-          if (checked) stEl.value = 'done';
-          else if (stEl.value === 'done') stEl.value = (Array.isArray(doc.nextActions) && doc.nextActions.some((a) => a && a.done)) ? 'doing' : 'todo';
-        }
-        const blkRow = bodyEl.querySelector('#cpm-blocked-row');
-        if (blkRow && stEl) blkRow.style.display = stEl.value === 'blocked' ? 'flex' : 'none';
       });
 
       bodyEl.querySelectorAll('[data-cpm-role]').forEach((btn) => {
@@ -2632,23 +2847,14 @@
         }
         doc.routine = null;
       }
-      const tagsEl = bodyEl.querySelector('#cpm-tags');
-      const schedChkEl = bodyEl.querySelector('#cpm-is-schedule');
-      if (tagsEl) {
-        let list = String(tagsEl.value || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
-        const hasSchedTag = list.some((t) => /^(일정|스케줄|schedule)$/i.test(t));
-        const isSchedChecked = schedChkEl ? schedChkEl.checked : hasSchedTag;
-        if (isSchedChecked && !hasSchedTag) list.unshift('일정');
-        if (schedChkEl && !isSchedChecked) list = list.filter((t) => !/^(일정|스케줄|schedule)$/i.test(t));
-        doc.isSchedule = Boolean(isSchedChecked || list.some((t) => /^(일정|스케줄|schedule)$/i.test(t)));
-        Store.setCardTags(doc, list);
-      } else if (schedChkEl) {
-        doc.isSchedule = Boolean(schedChkEl.checked);
+      if (!isResourceRole && stTimeEl) {
+        doc.coreTime = formStTimeVal;
       }
-      const trvEl = bodyEl.querySelector('#cpm-travel-mins');
-      const bufEl = bodyEl.querySelector('#cpm-buffer-mins');
-      if (trvEl) doc.travelMins = Math.max(0, Math.min(300, Number(trvEl.value || 0)));
-      if (bufEl) doc.bufferMins = Math.max(0, Math.min(180, Number(bufEl.value || 0)));
+      if (cpmSelectedRole === 'T' || cpmSelectedRole === 'M') {
+        doc.isSchedule = true;
+      } else {
+        doc.isSchedule = false;
+      }
       const subEl = bodyEl.querySelector('#cpm-subtype');
       if (subEl && cpmSelectedRole === 'R') {
         Store.setCardResultSubtype(doc, subEl.value);

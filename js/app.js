@@ -3938,27 +3938,33 @@
         const ext = window.BrainProjectMention?.extractProjectMentionsAndStrip
           ? window.BrainProjectMention.extractProjectMentionsAndStrip(rawTxt)
           : { cleanText: rawTxt, matchedProjects: [] };
+        const dateRes = window.BrainProjectMention?.extractDateHashtagsAndStrip
+          ? window.BrainProjectMention.extractDateHashtagsAndStrip(ext.cleanText)
+          : { cleanText: ext.cleanText, startDate: '', endDate: '', matchedRaw: '' };
         const bangRe = /!\[([^\]]+)\](?!\()/;
-        const bm = ext.cleanText.match(bangRe);
+        const bm = dateRes.cleanText.match(bangRe);
         const rawLoc = String(locInp?.value || bm?.[1] || '').trim();
         const resLoc = rawLoc && BS.resolveSavedLocation ? BS.resolveSavedLocation(rawLoc) : null;
         const finalLoc = resLoc?.matched ? resLoc.address : rawLoc;
-        const cleanBody = bm ? ext.cleanText.replace(bangRe, '').replace(/\s{2,}/g, ' ').trim() : ext.cleanText;
+        const cleanBody = bm ? dateRes.cleanText.replace(bangRe, '').replace(/\s{2,}/g, ' ').trim() : dateRes.cleanText;
         const firstLine = (cleanBody.split('\n')[0] || rawLoc || '빠른 메모').replace(/^#+\s*/, '').trim().slice(0, 42) || '빠른 메모';
         const folder = getOrCreateDailyMemoFolder();
         const uniqueName = getUniqueNameInFolder(folder, firstLine, '.md');
+        const hasParsedDates = Boolean(dateRes.startDate);
         const doc = BS.touchNode({
           id: BS.genId(),
           type: 'doc',
           name: uniqueName,
-          icon: '📝',
+          icon: hasParsedDates ? '☑️' : '📝',
           tag: '#빠른메모',
           customTags: ['빠른메모'],
-          cardRole: 'N',
-          cardKind: 'memo',
-          isQuickMemo: ext.matchedProjects.length === 0,
+          cardRole: hasParsedDates ? 'T' : 'N',
+          cardKind: hasParsedDates ? 'task' : 'memo',
+          isQuickMemo: ext.matchedProjects.length === 0 && !hasParsedDates,
+          startDate: dateRes.startDate || '',
+          endDate: dateRes.endDate || dateRes.startDate || '',
           location: finalLoc,
-          isSchedule: Boolean(finalLoc),
+          isSchedule: Boolean(finalLoc || hasParsedDates),
           summary: cleanBody + (finalLoc && !cleanBody.includes(finalLoc) ? `\n\n- 장소: ${finalLoc}\n` : ''),
           link: ''
         }, { isNew: true });
@@ -3972,7 +3978,10 @@
         lastSavedDoc = doc;
         saveAndRender();
         if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
-        showToast(`⚡ 미분류함(빠른 메모)에 저장됨: "${firstLine}"`);
+        const dateBadge = hasParsedDates
+          ? ` · 📅 ${dateRes.startDate === dateRes.endDate ? dateRes.startDate : `${dateRes.startDate}~${dateRes.endDate}`}`
+          : '';
+        showToast(`⚡ 저장됨: "${firstLine}"${dateBadge}`);
         renderGqm();
         host.querySelector('#gqm-textarea')?.focus();
       };
@@ -11409,6 +11418,8 @@
   }
 
   function renderDfpTrafficLight() {
+    // 일정 신호등 기능 삭제됨
+    return;
     const dfp = loadDfpState();
     const now = new Date();
     const next = computeNextScheduleInstance(dfp, now);

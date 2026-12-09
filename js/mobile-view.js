@@ -564,18 +564,23 @@
     }
     if (!Array.isArray(folder.children)) folder.children = [];
 
-    // @프로젝트 및 ![장소] 자동 추출
+    // @프로젝트, #일정(#오늘~#내일, #D0~D10) 및 ![장소] 자동 추출
     const extractProj = global.BrainProjectMention?.extractProjectMentionsAndStrip;
+    const extractDates = global.BrainProjectMention?.extractDateHashtagsAndStrip;
     const titleP = extractProj ? extractProj(String(title || '')) : { cleanText: String(title || '').trim(), matchedProjects: [] };
     const bodyP = extractProj ? extractProj(String(body || '')) : { cleanText: String(body || ''), matchedProjects: [] };
+    const titleD = extractDates ? extractDates(titleP.cleanText, todayStr) : { cleanText: titleP.cleanText, startDate: '', endDate: '' };
+    const bodyD = extractDates ? extractDates(bodyP.cleanText, todayStr) : { cleanText: bodyP.cleanText, startDate: '', endDate: '' };
+    const parsedHashStart = titleD.startDate || bodyD.startDate || '';
+    const parsedHashEnd = titleD.endDate || bodyD.endDate || '';
     const bangLocRe = /!\[([^\]]+)\](?!\()/;
-    const tLocM = titleP.cleanText.match(bangLocRe);
-    const bLocM = !tLocM ? bodyP.cleanText.match(bangLocRe) : null;
+    const tLocM = titleD.cleanText.match(bangLocRe);
+    const bLocM = !tLocM ? bodyD.cleanText.match(bangLocRe) : null;
     const rawLoc = String(location || tLocM?.[1] || bLocM?.[1] || '').trim();
     const resolvedLoc = rawLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawLoc) : null;
     const finalLocation = (role === 'L') ? rawLoc : (resolvedLoc?.matched ? resolvedLoc.address : rawLoc);
-    const cleanTitle = (tLocM ? titleP.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() : titleP.cleanText) || rawLoc || String(title || '').trim();
-    const cleanBody = bodyP.cleanText;
+    const cleanTitle = (tLocM ? titleD.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() : titleD.cleanText) || rawLoc || String(title || '').trim();
+    const cleanBody = bodyD.cleanText;
 
     const matchedProjs = new Map();
     [...(titleP.matchedProjects || []), ...(bodyP.matchedProjects || [])].forEach((p) => matchedProjs.set(p.id, p));
@@ -585,13 +590,13 @@
     const customTags = role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함']));
     const cardKind = role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note'));
 
-    // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정
+    // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정 (#일정 해시태그 우선 적용)
     const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
     const shouldSetDefaultTime = role === 'T' && (forToday || isCore || matchedProjs.size > 0);
-    const finalStartDate = shouldSetDefaultTime ? todayStr : '';
-    const finalEndDate = shouldSetDefaultTime ? todayStr : '';
-    const finalStartTime = shouldSetDefaultTime && defWin ? defWin.startTime : '';
-    const finalEndTime = shouldSetDefaultTime && defWin ? defWin.endTime : '';
+    const finalStartDate = parsedHashStart || (shouldSetDefaultTime ? todayStr : '');
+    const finalEndDate = parsedHashEnd || finalStartDate;
+    const finalStartTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.startTime : '';
+    const finalEndTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.endTime : '';
 
     const doc = Store.touchNode({
       id: Store.genId(),
