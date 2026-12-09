@@ -10545,6 +10545,15 @@
     if ($('dfp-sched-date') && !$('dfp-sched-date').value) $('dfp-sched-date').value = getTodayYMD();
     if ($('dfp-sched-time-once') && !$('dfp-sched-time-once').value) $('dfp-sched-time-once').value = '09:00';
     if ($('dfp-sched-time-rec') && !$('dfp-sched-time-rec').value) $('dfp-sched-time-rec').value = '09:00';
+    ['dfp-sched-origin', 'dfp-sched-dest'].forEach((id) => {
+      const inp = $(id);
+      if (inp && !inp.dataset.locMentionBound && window.BrainProjectMention?.attach) {
+        inp.dataset.locMentionBound = '1';
+        window.BrainProjectMention.attach(inp, { locationOnly: true });
+      }
+    });
+    populateDfpSavedActionSelect();
+    renderDfpActionModulesList();
     updateScheduleReversePreview();
     renderScheduleModalList();
     modal.style.display = 'flex';
@@ -11586,23 +11595,331 @@
     }
   }
 
+  const DFP_REVERSE_MODS_KEY = 'brainOS_dfp_reverse_modules_v1';
+  const DEFAULT_DFP_REVERSE_MODS = [
+    { id: 'mod-sleep', name: '수면', baseMins: 390, marginPct: 0, actionId: '' },
+    { id: 'mod-wash', name: '씻기', baseMins: 15, marginPct: 20, actionId: '' },
+    { id: 'mod-prep', name: '준비', baseMins: 20, marginPct: 15, actionId: '' },
+    { id: 'mod-move', name: '이동', baseMins: 30, marginPct: 20, actionId: '' }
+  ];
+  let dfpReverseModules = (() => {
+    try {
+      const raw = localStorage.getItem(DFP_REVERSE_MODS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+    return DEFAULT_DFP_REVERSE_MODS.map((m) => ({ ...m }));
+  })();
+
+  function saveDfpReverseModules() {
+    try { localStorage.setItem(DFP_REVERSE_MODS_KEY, JSON.stringify(dfpReverseModules)); } catch (_) {}
+  }
+
+  function calcDfpModuleEffMins(mod) {
+    const base = Math.max(0, Number(mod?.baseMins || 0));
+    const margin = Math.max(0, Number(mod?.marginPct || 0));
+    return Math.ceil(base * (1 + margin / 100));
+  }
+
+  function resolveDfpLocationTag(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return { raw: '', label: '', address: '' };
+    const m = clean.match(/^!\[([^\]]+)\]$/);
+    const label = m ? m[1].trim() : clean;
+    const resolved = window.BrainStore?.resolveSavedLocation ? window.BrainStore.resolveSavedLocation(label) : null;
+    return {
+      raw: clean,
+      label,
+      address: resolved?.matched ? resolved.address : label
+    };
+  }
+
+  function formatDateYmdLocal(dt) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function computeDfpReversePlan() {
+    const arrivalDateStr = (dfpSchedFormMode === 'once' ? $('dfp-sched-date')?.value : getTodayYMD()) || getTodayYMD();
+    const arrivalTimeStr = (dfpSchedFormMode === 'once' ? $('dfp-sched-time-once')?.value : $('dfp-sched-time-rec')?.value) || '';
+    const title = String((dfpSchedFormMode === 'once' ? $('dfp-sched-title-once')?.value : $('dfp-sched-title-rec')?.value) || '').trim() || '주요 일정';
+    const origin = resolveDfpLocationTag($('dfp-sched-origin')?.value || '');
+    const dest = resolveDfpLocationTag($('dfp-sched-dest')?.value || '');
+    if (!arrivalTimeStr || !/^\d{1,2}:\d{2}$/.test(arrivalTimeStr)) return null;
+
+    const [ay, am, ad] = arrivalDateStr.split('-').map(Number);
+    const [ah, amin] = arrivalTimeStr.split(':').map(Number);
+    const arrivalDt = new Date(ay || 2026, (am || 1) - 1, ad || 1, ah || 0, amin || 0, 0, 0);
+
+    let cursor = arrivalDt;
+    const stepsRev = [];
+    let totalEffMins = 0;
+    for (let i = dfpReverseModules.length - 1; i >= 0; i--) {
+      const mod = dfpReverseModules[i];
+      const effMins = calcDfpModuleEffMins(mod);
+      const endDt = new Date(cursor.getTime());
+      const startDt = new Date(endDt.getTime() - effMins * 60000);
+      cursor = startDt;
+      totalEffMins += effMins;
+      stepsRev.push({
+        mod,
+        name: String(mod.name || '행동').trim() || '행동',
+        baseMins: Math.max(0, Number(mod.baseMins || 0)),
+        marginPct: Math.max(0, Number(mod.marginPct || 0)),
+        effMins,
+        startDt,
+        endDt,
+        startDate: formatDateYmdLocal(startDt),
+        endDate: formatDateYmdLocal(endDt),
+        startTime: formatHHMM(startDt),
+        endTime: formatHHMM(endDt)
+      });
+    }
+    const steps = stepsRev.reverse();
+    return {
+      title,
+      arrivalDateStr,
+      arrivalTimeStr,
+      arrivalDt,
+      origin,
+      dest,
+      steps,
+      earliestStartDt: cursor,
+      totalEffMins
+    };
+  }
+
+  function populateDfpSavedActionSelect() {
+    const sel = $('dfp-mod-saved-action-sel');
+    if (!sel) return;
+    const saved = window.BrainStore?.getSavedActions ? window.BrainStore.getSavedActions(isItemVisible) : [];
+    sel.innerHTML = `<option value="">⏱️ 저장된 행동(A) 모듈 선택 (${saved.length}개)...</option>` + saved.map((a) => {
+      const mins = Math.max(1, Math.round(Number(a.totalSec || 0) / 60));
+      return `<option value="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" data-mins="${mins}">⏱️ ${escapeHtml(a.name)} (${mins}분)</option>`;
+    }).join('');
+  }
+
+  function renderDfpActionModulesList() {
+    const host = $('dfp-action-modules-list');
+    if (!host) return;
+    if (dfpReverseModules.length === 0) {
+      host.innerHTML = `<div class="reldb-empty-card-msg" style="padding:8px;">행동 모듈이 없습니다. 위 프리셋이나 저장된 행동(A)을 추가해 주세요.</div>`;
+      return;
+    }
+    host.innerHTML = dfpReverseModules.map((mod, idx) => {
+      const eff = calcDfpModuleEffMins(mod);
+      return `
+        <div class="dfp-mod-row" data-mod-idx="${idx}">
+          <div class="dfp-mod-order-btns">
+            <button type="button" class="dfp-mod-ord-btn" data-mod-move="-1" title="위로"${idx === 0 ? ' disabled' : ''}>▲</button>
+            <button type="button" class="dfp-mod-ord-btn" data-mod-move="1" title="아래로"${idx === dfpReverseModules.length - 1 ? ' disabled' : ''}>▼</button>
+          </div>
+          <input type="text" class="dfp-input dfp-mod-name" data-mod-field="name" value="${escapeHtml(mod.name || '')}" placeholder="행동명 (예: 씻기)">
+          <label class="dfp-mod-num-wrap" title="기본 소요 시간(분)">
+            <input type="number" class="dfp-input dfp-mod-num" data-mod-field="baseMins" min="0" max="1440" value="${Number(mod.baseMins || 0)}">
+            <span>분</span>
+          </label>
+          <label class="dfp-mod-num-wrap is-margin" title="여유율 (%) — 예: 20% 입력 시 기본 소요의 1.2배">
+            <span>+</span>
+            <input type="number" class="dfp-input dfp-mod-num" data-mod-field="marginPct" min="0" max="300" value="${Number(mod.marginPct || 0)}">
+            <span>%</span>
+          </label>
+          <span class="dfp-mod-eff-badge" title="여유율 반영 실제 소요시간">= ${eff}분</span>
+          <button type="button" class="dfp-mod-del-btn" data-mod-del title="모듈 삭제">✕</button>
+        </div>
+      `;
+    }).join('');
+
+    host.querySelectorAll('.dfp-mod-row').forEach((row) => {
+      const idx = Number(row.dataset.modIdx);
+      row.querySelectorAll('[data-mod-field]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const field = inp.dataset.modField;
+          if (!dfpReverseModules[idx]) return;
+          if (field === 'name') dfpReverseModules[idx].name = inp.value;
+          else dfpReverseModules[idx][field] = Math.max(0, Number(inp.value || 0));
+          const effBadge = row.querySelector('.dfp-mod-eff-badge');
+          if (effBadge) effBadge.textContent = `= ${calcDfpModuleEffMins(dfpReverseModules[idx])}분`;
+          saveDfpReverseModules();
+          updateScheduleReversePreview();
+        });
+      });
+      row.querySelectorAll('[data-mod-move]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dir = Number(btn.dataset.modMove || 0);
+          const to = idx + dir;
+          if (to < 0 || to >= dfpReverseModules.length) return;
+          const [moved] = dfpReverseModules.splice(idx, 1);
+          dfpReverseModules.splice(to, 0, moved);
+          saveDfpReverseModules();
+          renderDfpActionModulesList();
+          updateScheduleReversePreview();
+        });
+      });
+      row.querySelector('[data-mod-del]')?.addEventListener('click', () => {
+        dfpReverseModules.splice(idx, 1);
+        saveDfpReverseModules();
+        renderDfpActionModulesList();
+        updateScheduleReversePreview();
+      });
+    });
+  }
+
   function updateScheduleReversePreview() {
     const prevEl = $('dfp-reverse-preview');
     if (!prevEl) return;
-    const timeVal = dfpSchedFormMode === 'once' ? $('dfp-sched-time-once')?.value : $('dfp-sched-time-rec')?.value;
-    const travel = Number($('dfp-sched-travel')?.value || 0);
-    const prep = Number($('dfp-sched-prep')?.value || 0);
-    const buffer = Number($('dfp-sched-buffer')?.value || 0);
-    if (!timeVal) {
-      prevEl.textContent = '';
+    const plan = computeDfpReversePlan();
+    if (!plan) {
+      prevEl.innerHTML = `<span style="opacity:0.7;">도착일과 도착 시각을 입력하면 모듈별 역산 결과가 표시됩니다.</span>`;
       return;
     }
-    const [hh, mm] = timeVal.split(':').map(Number);
-    const base = new Date(2026, 0, 1, hh || 0, mm || 0, 0, 0);
-    const depart = new Date(base.getTime() - (travel + buffer) * 60000);
-    const prepStart = new Date(depart.getTime() - prep * 60000);
-    prevEl.innerHTML =
-      `준비 <b>${formatHHMM(prepStart)}</b> → 출발 <b>${formatHHMM(depart)}</b> → 도착 <b>${timeVal}</b>`;
+    const startYmd = formatDateYmdLocal(plan.earliestStartDt);
+    const startHm = formatHHMM(plan.earliestStartDt);
+    const isPrevDay = startYmd < plan.arrivalDateStr;
+    const totalH = Math.floor(plan.totalEffMins / 60);
+    const totalM = plan.totalEffMins % 60;
+    const totalTxt = totalH > 0 ? `${totalH}시간 ${totalM}분` : `${totalM}분`;
+    const routeHtml = (plan.origin.label || plan.dest.label)
+      ? `<div class="dfp-rev-route">📍 출발: <b>${escapeHtml(plan.origin.label || '미지정')}</b> → 🏁 도착: <b>${escapeHtml(plan.dest.label || '미지정')}</b></div>`
+      : '';
+    const stepsHtml = plan.steps.map((st, idx) => {
+      const sDateShort = st.startDate.slice(5).replace('-', '/');
+      const eDateShort = st.endDate.slice(5).replace('-', '/');
+      const timeRange = st.startDate === st.endDate
+        ? `${sDateShort} ${st.startTime} ~ ${st.endTime}`
+        : `${sDateShort} ${st.startTime} ~ ${eDateShort} ${st.endTime}`;
+      const marginTxt = st.marginPct > 0 ? `${st.baseMins}분 + ${st.marginPct}% = <b>${st.effMins}분</b>` : `<b>${st.effMins}분</b>`;
+      return `<div class="dfp-rev-step-row"><span class="dfp-rev-step-idx">${idx + 1}</span><span class="dfp-rev-step-name">${escapeHtml(st.name)}</span><span class="dfp-rev-step-time">${timeRange}</span><span class="dfp-rev-step-dur">(${marginTxt})</span></div>`;
+    }).join('');
+    prevEl.innerHTML = `
+      <div class="dfp-rev-banner">
+        ⏰ <strong>${isPrevDay ? `전날(${startYmd.slice(5).replace('-', '/')}) ` : `${startYmd.slice(5).replace('-', '/')} `}${startHm}</strong> 부터 시작해야 합니다!
+        <small style="margin-left:6px; font-weight:600; opacity:0.85;">(총 ${totalTxt})</small>
+      </div>
+      ${routeHtml}
+      <div class="dfp-rev-steps">
+        ${stepsHtml}
+        <div class="dfp-rev-step-row is-arrival">
+          <span class="dfp-rev-step-idx">🏁</span>
+          <span class="dfp-rev-step-name">${escapeHtml(plan.title)} 도착</span>
+          <span class="dfp-rev-step-time">${plan.arrivalDateStr.slice(5).replace('-', '/')} ${plan.arrivalTimeStr}</span>
+          <span class="dfp-rev-step-dur">${plan.dest.label ? `📍 ${escapeHtml(plan.dest.label)}` : ''}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function applyDfpReverseModulesToCards() {
+    const plan = computeDfpReversePlan();
+    if (!plan) {
+      showToast('⚠️ 도착일과 도착 시각을 먼저 입력해 주세요.');
+      return;
+    }
+    if (plan.steps.length === 0) {
+      showToast('⚠️ 역산할 행동 모듈을 하나 이상 추가해 주세요.');
+      return;
+    }
+    const asActionRole = Boolean($('dfp-mod-as-action-role')?.checked);
+    const folder = getOrCreateDailyMemoFolder();
+    const createdDocs = [];
+    const now = Date.now();
+    saveStateForUndo();
+
+    plan.steps.forEach((st, idx) => {
+      const isMoveMod = /이동|출발|운전|대중교통|도보|지하철|버스/.test(st.name) || idx === plan.steps.length - 1;
+      const locAddr = isMoveMod ? (plan.dest.address || plan.origin.address || '') : (plan.origin.address || '');
+      const cardTitle = `[${plan.title}] ${st.name}`;
+      const fileName = getUniqueNameInFolder(folder, cardTitle, '.md');
+      const roleVal = asActionRole ? 'A' : 'T';
+      const doc = {
+        id: genId(),
+        type: 'doc',
+        name: fileName,
+        icon: roleVal === 'A' ? '⏱️' : '☑️',
+        tag: roleVal === 'A' ? `#행동 #일정역산 #${st.startDate}` : `#일정역산 #${st.startDate}`,
+        customTags: roleVal === 'A' ? ['행동', '일정역산'] : ['일정역산'],
+        cardRole: roleVal,
+        cardKind: roleVal === 'A' ? 'action' : 'task',
+        isSchedule: true,
+        completed: false,
+        startDate: st.startDate,
+        endDate: st.endDate,
+        startTime: st.startTime,
+        endTime: st.endTime,
+        coreTime: st.startTime,
+        location: locAddr,
+        actionMeta: {
+          durationSec: st.effMins * 60,
+          baseMins: st.baseMins,
+          marginPct: st.marginPct,
+          sourceActionId: st.mod?.actionId || '',
+          steps: []
+        },
+        summary: `# ${cardTitle}\n\n- 역산 일정: ${st.startDate} ${st.startTime} ~ ${st.endDate} ${st.endTime}\n- 소요 시간: 기본 ${st.baseMins}분 + 여유율 ${st.marginPct}% = **${st.effMins}분**\n`
+          + (plan.origin.label ? `- 출발 장소: ${plan.origin.label}${plan.origin.address !== plan.origin.label ? ` (${plan.origin.address})` : ''}\n` : '')
+          + (plan.dest.label ? `- 도착 장소: ${plan.dest.label}${plan.dest.address !== plan.dest.label ? ` (${plan.dest.address})` : ''}\n` : ''),
+        link: '',
+        dailyDate: st.startDate,
+        createdAt: now,
+        updatedAt: now
+      };
+      folder.children.unshift(doc);
+      createdDocs.push(doc);
+    });
+
+    // 최종 도착(메인 일정) 카드 생성
+    const arrEndDt = new Date(plan.arrivalDt.getTime() + 60 * 60000);
+    const arrEndTime = formatHHMM(arrEndDt);
+    const arrEndDate = formatDateYmdLocal(arrEndDt);
+    const mainFileName = getUniqueNameInFolder(folder, plan.title, '.md');
+    const mainDoc = {
+      id: genId(),
+      type: 'doc',
+      name: mainFileName,
+      icon: '🏁',
+      tag: `#일정 #일정역산 #${plan.arrivalDateStr}`,
+      customTags: ['일정', '일정역산'],
+      cardRole: 'T',
+      cardKind: 'task',
+      isSchedule: true,
+      completed: false,
+      startDate: plan.arrivalDateStr,
+      endDate: arrEndDate,
+      startTime: plan.arrivalTimeStr,
+      endTime: arrEndTime,
+      coreTime: plan.arrivalTimeStr,
+      location: plan.dest.address || '',
+      summary: `# ${plan.title}\n\n- 도착 시각: ${plan.arrivalDateStr} ${plan.arrivalTimeStr}\n`
+        + (plan.origin.label ? `- 출발 장소: ${plan.origin.label}\n` : '')
+        + (plan.dest.label ? `- 도착 장소: ${plan.dest.label}${plan.dest.address !== plan.dest.label ? ` (${plan.dest.address})` : ''}\n` : '')
+        + `- 준비 시작: ${formatDateYmdLocal(plan.earliestStartDt)} ${formatHHMM(plan.earliestStartDt)} (총 ${plan.totalEffMins}분 역산)\n`,
+      link: '',
+      dailyDate: plan.arrivalDateStr,
+      createdAt: now,
+      updatedAt: now
+    };
+    folder.children.unshift(mainDoc);
+    createdDocs.push(mainDoc);
+
+    // 생성된 모듈 카드들을 실행 순서대로 프로세스 체인(nextStepId / prevStepId)으로 연결
+    for (let i = 0; i < createdDocs.length - 1; i++) {
+      createdDocs[i].nextStepId = createdDocs[i + 1].id;
+      createdDocs[i + 1].prevStepId = createdDocs[i].id;
+    }
+
+    createdDocs.forEach((doc) => {
+      window.BrainGoogleCalendar?.syncDocAfterSave?.(doc);
+    });
+    persistFS();
+    saveAndRender();
+    if (isHomeMode && paraDashboard) paraDashboard.renderAll();
+    if ($('dfp-schedule-modal')) $('dfp-schedule-modal').style.display = 'none';
+    const startLabel = `${formatDateYmdLocal(plan.earliestStartDt).slice(5).replace('-', '/')} ${formatHHMM(plan.earliestStartDt)}`;
+    showToast(`📅 역산 모듈 ${plan.steps.length}개 + 도착 일정 카드가 생성되어 일정에 반영되었습니다! (시작: ${startLabel})`);
   }
 
   function renderScheduleModalList() {
@@ -11622,10 +11939,13 @@
       const whenLabel = s.type === 'recurring'
         ? `🔁 ${(s.weekdays || []).map((d) => dayNames[d]).join('·')} ${s.time}`
         : `📌 ${s.date} ${s.time}`;
+      const modSummary = Array.isArray(s.modules) && s.modules.length > 0
+        ? s.modules.map((m) => `${m.name} ${calcDfpModuleEffMins(m)}분`).join(' → ')
+        : `준비 ${s.prepMins || 0}분 · 이동 ${s.travelMins || 0}분 · 버퍼 ${s.bufferMins || 0}분`;
       row.innerHTML =
         `<div style="flex:1; min-width:0;">` +
         `  <div style="font-size:0.8rem; font-weight:750;">${escapeHtml(s.title)} <small style="color:#4f46e5;">(${escapeHtml(whenLabel)})</small></div>` +
-        `  <div style="font-size:0.7rem; color:var(--text-muted);">준비 ${s.prepMins}분 · 이동 ${s.travelMins}분 · 버퍼 ${s.bufferMins}분</div>` +
+        `  <div style="font-size:0.7rem; color:var(--text-muted);">${escapeHtml(modSummary)}</div>` +
         `</div>` +
         `<button type="button" class="dfp-mini-btn">✕ 삭제</button>`;
       row.querySelector('button').addEventListener('click', () => {
@@ -11809,22 +12129,68 @@
     chip.addEventListener('click', () => chip.classList.toggle('active'));
   });
 
-  ['dfp-sched-time-once', 'dfp-sched-time-rec', 'dfp-sched-travel', 'dfp-sched-prep', 'dfp-sched-buffer'].forEach((id) => {
+  ['dfp-sched-date', 'dfp-sched-time-once', 'dfp-sched-time-rec', 'dfp-sched-title-once', 'dfp-sched-title-rec', 'dfp-sched-origin', 'dfp-sched-dest'].forEach((id) => {
     $(id)?.addEventListener('input', updateScheduleReversePreview);
   });
 
+  $('dfp-mod-add-saved-btn')?.addEventListener('click', () => {
+    const sel = $('dfp-mod-saved-action-sel');
+    if (!sel || !sel.value) {
+      showToast('⏱️ 불러올 저장된 행동(A)을 선택해 주세요.');
+      return;
+    }
+    const opt = sel.options[sel.selectedIndex];
+    const name = opt?.dataset?.name || opt?.textContent || '행동';
+    const mins = Math.max(1, Number(opt?.dataset?.mins || 10));
+    dfpReverseModules.push({ id: `mod-${genId()}`, name, baseMins: mins, marginPct: 10, actionId: sel.value });
+    saveDfpReverseModules();
+    renderDfpActionModulesList();
+    updateScheduleReversePreview();
+    sel.value = '';
+  });
+
+  $('dfp-mod-add-custom-btn')?.addEventListener('click', () => {
+    dfpReverseModules.push({ id: `mod-${genId()}`, name: '새 행동', baseMins: 15, marginPct: 10, actionId: '' });
+    saveDfpReverseModules();
+    renderDfpActionModulesList();
+    updateScheduleReversePreview();
+  });
+
+  document.querySelectorAll('[data-dfp-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [name, minsStr, pctStr] = String(btn.dataset.dfpPreset || '').split(':');
+      dfpReverseModules.push({
+        id: `mod-${genId()}`,
+        name: name || '행동',
+        baseMins: Math.max(0, Number(minsStr || 15)),
+        marginPct: Math.max(0, Number(pctStr || 0)),
+        actionId: ''
+      });
+      saveDfpReverseModules();
+      renderDfpActionModulesList();
+      updateScheduleReversePreview();
+    });
+  });
+
+  $('dfp-apply-reverse-cards-btn')?.addEventListener('click', applyDfpReverseModulesToCards);
+
   $('dfp-add-schedule-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    const travelMins = Math.max(0, Number($('dfp-sched-travel')?.value || 0));
-    const prepMins = Math.max(0, Number($('dfp-sched-prep')?.value || 0));
-    const bufferMins = Math.max(0, Number($('dfp-sched-buffer')?.value || 0));
+    const totalEff = dfpReverseModules.reduce((acc, m) => acc + calcDfpModuleEffMins(m), 0);
+    const moveMod = dfpReverseModules.find((m) => /이동|출발|운전|도보|지하철|버스/.test(String(m.name || '')));
+    const travelMins = moveMod ? calcDfpModuleEffMins(moveMod) : 0;
+    const prepMins = Math.max(0, totalEff - travelMins);
+    const bufferMins = 0;
+    const origin = String($('dfp-sched-origin')?.value || '').trim();
+    const dest = String($('dfp-sched-dest')?.value || '').trim();
+    const modulesCopy = dfpReverseModules.map((m) => ({ ...m }));
 
     const cur = loadDfpState();
     if (dfpSchedFormMode === 'once') {
       const date = $('dfp-sched-date')?.value || getTodayYMD();
       const time = $('dfp-sched-time-once')?.value || '09:00';
       const title = String($('dfp-sched-title-once')?.value || '').trim() || '주요 일정';
-      cur.schedules.push({ id: `sch-${genId()}`, type: 'once', date, time, title, travelMins, prepMins, bufferMins, completedInstances: [] });
+      cur.schedules.push({ id: `sch-${genId()}`, type: 'once', date, time, title, origin, dest, modules: modulesCopy, travelMins, prepMins, bufferMins, completedInstances: [] });
       if ($('dfp-sched-title-once')) $('dfp-sched-title-once').value = '';
     } else {
       const time = $('dfp-sched-time-rec')?.value || '09:00';
@@ -11834,14 +12200,14 @@
         showToast('반복할 요일을 하나 이상 선택해 주세요.');
         return;
       }
-      cur.schedules.push({ id: `sch-${genId()}`, type: 'recurring', weekdays, time, title, travelMins, prepMins, bufferMins, completedInstances: [] });
+      cur.schedules.push({ id: `sch-${genId()}`, type: 'recurring', weekdays, time, title, origin, dest, modules: modulesCopy, travelMins, prepMins, bufferMins, completedInstances: [] });
       if ($('dfp-sched-title-rec')) $('dfp-sched-title-rec').value = '';
     }
     saveDfpState(cur);
     renderScheduleModalList();
     renderDfpTrafficLight();
     if (isHomeMode && paraDashboard) paraDashboard.renderAll();
-    showToast('📅 일정이 등록되고 역산 신호등에 반영되었습니다.');
+    showToast('📅 일정 역산 목록에 저장되었습니다.');
   });
 
   function renderPinAppPicker(query = '') {

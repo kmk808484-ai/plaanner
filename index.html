@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=136">
+  <link rel="stylesheet" href="css/style.css?v=137">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 -->
@@ -252,12 +252,12 @@
 
       <!-- 일정 역산 모달 -->
       <div id="dfp-schedule-modal" class="modal-overlay" style="display:none;">
-        <div class="modal-card" style="max-width:560px; width:94%;">
+        <div class="modal-card" style="max-width:640px; width:95%; max-height:90vh; display:flex; flex-direction:column;">
           <div class="modal-header">
-            <h3>📅 일정 역산</h3>
+            <h3>📅 일정 역산 · 행동 모듈 플래너</h3>
             <button type="button" class="icon-btn-sm" id="dfp-close-schedule-modal">✕</button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body" style="overflow-y:auto;">
             <form id="dfp-add-schedule-form" class="dfp-sched-form">
               <div class="dfp-sched-type-row" id="dfp-sched-type-group">
                 <button type="button" class="dfp-seg-btn active" data-sched-type="once">일회성</button>
@@ -266,7 +266,7 @@
 
               <div id="dfp-sched-once-fields" class="dfp-sched-grid-3">
                 <div>
-                  <label class="dfp-field-label">날짜</label>
+                  <label class="dfp-field-label">도착일</label>
                   <input type="date" id="dfp-sched-date" class="dfp-input">
                 </div>
                 <div>
@@ -275,7 +275,7 @@
                 </div>
                 <div>
                   <label class="dfp-field-label">일정명</label>
-                  <input type="text" id="dfp-sched-title-once" placeholder="일정명" class="dfp-input">
+                  <input type="text" id="dfp-sched-title-once" placeholder="예: 출근, 병원 진료" class="dfp-input">
                 </div>
               </div>
 
@@ -304,25 +304,51 @@
                 </div>
               </div>
 
-              <div class="dfp-sched-grid-3">
+              <!-- 출발장소 / 도착장소 태그 -->
+              <div class="dfp-sched-grid-2">
                 <div>
-                  <label class="dfp-field-label">이동(분)</label>
-                  <input type="number" id="dfp-sched-travel" min="0" max="600" value="30" class="dfp-input">
+                  <label class="dfp-field-label">📍 출발 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성)</small></label>
+                  <input type="text" id="dfp-sched-origin" class="dfp-input" placeholder="예: ![집] (! 입력 시 저장장소 선택)">
                 </div>
                 <div>
-                  <label class="dfp-field-label">준비(분)</label>
-                  <input type="number" id="dfp-sched-prep" min="0" max="600" value="60" class="dfp-input">
-                </div>
-                <div>
-                  <label class="dfp-field-label">버퍼(분)</label>
-                  <input type="number" id="dfp-sched-buffer" min="0" max="180" value="10" class="dfp-input">
+                  <label class="dfp-field-label">🏁 도착 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성)</small></label>
+                  <input type="text" id="dfp-sched-dest" class="dfp-input" placeholder="예: ![회사] (! 입력 시 저장장소 선택)">
                 </div>
               </div>
 
+              <!-- 행동 모듈 리스트 (순서대로 진행 → 마지막 모듈 종료 = 도착 시각) -->
+              <div class="dfp-mod-section">
+                <div class="dfp-mod-head">
+                  <span class="dfp-field-label" style="margin:0;">⏱️ 역산 행동 모듈 <small style="font-weight:500; opacity:0.72;">(위→아래 순서로 실행 · 모듈별 여유율 % 적용)</small></span>
+                </div>
+                <div class="dfp-mod-add-bar">
+                  <select id="dfp-mod-saved-action-sel" class="dfp-input" style="flex:1; min-width:140px; padding:4px 8px; font-size:0.78rem;">
+                    <option value="">⏱️ 저장된 행동(A) 모듈 선택...</option>
+                  </select>
+                  <button type="button" class="dfp-mini-btn" id="dfp-mod-add-saved-btn" style="background:#4f46e5; color:#fff; border-color:#4f46e5;">+ 불러오기</button>
+                  <button type="button" class="dfp-mini-btn" id="dfp-mod-add-custom-btn">+ 직접 추가</button>
+                </div>
+                <div class="dfp-mod-presets">
+                  <button type="button" class="dfp-preset-chip" data-dfp-preset="수면:390:0">+ 🌙 수면(6.5h)</button>
+                  <button type="button" class="dfp-preset-chip" data-dfp-preset="씻기:15:20">+ 🧼 씻기(15m·20%)</button>
+                  <button type="button" class="dfp-preset-chip" data-dfp-preset="준비:20:15">+ 🎒 준비(20m·15%)</button>
+                  <button type="button" class="dfp-preset-chip" data-dfp-preset="이동:30:20">+ 🚗 이동(30m·20%)</button>
+                </div>
+                <div id="dfp-action-modules-list" class="dfp-mod-list"></div>
+              </div>
+
+              <!-- 실시간 역산 타임라인 결과 -->
               <div id="dfp-reverse-preview" class="dfp-reverse-preview"></div>
 
-              <div style="display:flex; justify-content:flex-end;">
-                <button type="submit" class="dfp-btn-dark">등록</button>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.76rem; color:var(--text-secondary); cursor:pointer;">
+                  <input type="checkbox" id="dfp-mod-as-action-role" checked>
+                  <span>모듈은 행동(A) 카드로 생성 (캘린더 표시 · 오늘 할일 제외)</span>
+                </label>
+                <div style="display:flex; gap:6px; margin-left:auto;">
+                  <button type="button" id="dfp-apply-reverse-cards-btn" class="dfp-btn-primary">📅 모듈별 역산 카드 생성 &amp; 일정 반영</button>
+                  <button type="submit" class="dfp-btn-dark" title="일정 역산 목록에 저장">목록 저장</button>
+                </div>
               </div>
             </form>
 
@@ -1492,7 +1518,7 @@
   <script src="js/project-workspace.js?v=79"></script>
   <script src="js/para-dashboard.js?v=135"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=96"></script>
+  <script src="js/app.js?v=97"></script>
   <script src="js/mobile-view.js?v=3"></script>
 </body>
 </html>
