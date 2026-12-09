@@ -4951,7 +4951,7 @@
                     ? `<span class="sb-gantt-blocked-pill" title="막힌 이유: ${esc(r.blockedReason)}">🚧 ${esc(r.blockedReason)}</span>`
                     : '';
                   return `
-                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                    <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} padding-left:${indent + 8}px; height:${lay.actualH}px; min-height:${lay.actualH}px; max-height:${lay.actualH}px;">
                       ${toggleBtnHtml}
                       ${projDotHtml}
                       <span class="sb-gantt-name-txt" title="${esc(r.title)}${r.blockedReason ? ` — 🚧 막힘: ${esc(r.blockedReason)}` : ''}">${esc(r.title)}</span>
@@ -4971,7 +4971,7 @@
                   ${rows.map((r, idx) => {
                     const lay = rowLayouts[idx];
                     return `
-                      <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                      <div class="${rowCls(r)}" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" title="${esc(r.nextAction || '')}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px; max-height:${lay.actualH}px;">
                         ${r.nextAction ? `<span class="sb-gantt-na-txt">▶ ${esc(r.nextAction)}</span>` : `<span class="sb-muted-sm">—</span>`}
                       </div>${l1GapHtml(r, idx)}
                     `;
@@ -5048,7 +5048,7 @@
                       barHtml = `<span class="sb-gantt-nodate">일정 미지정</span>`;
                     }
                     return `
-                      <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px;">
+                      <div class="${rowCls(r)} sb-gantt-bar-row" data-gantt-kind="${r.kind}" data-gantt-id="${esc(r.id)}" data-lanes="${lay.laneCount}" style="${rowStyleVars(r)} height:${lay.actualH}px; min-height:${lay.actualH}px; max-height:${lay.actualH}px;">
                         ${gridLinesHtml}
                         ${todayInRange ? `<div class="sb-gantt-today-line" style="left:${todayPct.toFixed(2)}%;" title="오늘 (${todayStr})"></div>` : ''}
                         ${barHtml}

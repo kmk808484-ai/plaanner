@@ -254,7 +254,7 @@
           const existing = byGoogleId.get(ev.id);
           if (existing) {
             // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
-            if (existing.link && /calendar\.google\.com/i.test(existing.link)) existing.link = '';
+            if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
             if (existing.googleEventLink) existing.googleEventLink = '';
             const localUpdatedMs = Number(existing.updatedAt || 0);
             if (remoteUpdatedMs > localUpdatedMs + 2000) {

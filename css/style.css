@@ -13095,9 +13095,31 @@ body.is-iphone14-preview .sbm-bottom-nav::after {
   pointer-events: none;
 }
 
-/* ---- 간트차트 4방향 연결 포트 & 중간 꺾임 드래그 핸들 ---- */
-.sb-gantt-bar,
-.sb-gantt-bar-seg {
+/* ---- 간트차트 줄 맞춤 보장 & 4방향 연결 포트 / 중간 꺾임 드래그 핸들 ---- */
+.sb-gantt-clean .sb-gantt-pane-name .sb-gantt-cell-row,
+.sb-gantt-clean .sb-gantt-pane-na .sb-gantt-cell-row {
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin: 0 !important;
+}
+.sb-gantt-clean .sb-gantt-bar-row {
+  box-sizing: border-box !important;
+  margin: 0 !important;
+}
+.sb-gantt-bar .sb-gantt-bar-lbl,
+.sb-gantt-bar-seg .sb-gantt-bar-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sb-gantt-bar:hover,
+.sb-gantt-bar-seg:hover,
+.is-gantt-connecting .sb-gantt-bar,
+.is-gantt-connecting .sb-gantt-bar-seg {
   overflow: visible !important;
 }
 .sb-gantt-port {

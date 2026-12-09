@@ -8232,7 +8232,7 @@
           webViewLink: item.link
         }
       });
-    } else if (item.link && LocalBridge.isWebUrl(item.link) && !/calendar\.google\.com/i.test(item.link)) {
+    } else if (item.link && LocalBridge.isWebUrl(item.link) && !item.sourceGoogleCalendar && !/calendar\.google\.com|google\.com\/calendar/i.test(item.link)) {
       window.open(item.link, '_blank', 'noopener,noreferrer');
     } else if (item.link && LocalBridge.isLocalPath(item.link)) {
       launchLocalItem(item.link, 'open');
