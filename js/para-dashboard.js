@@ -4580,6 +4580,87 @@
         return docs[0] ? String(docs[0].name || '').replace(/\.md$/i, '') : '';
       };
 
+      const orderByProcessChain = (list) => {
+        if (!Array.isArray(list) || list.length <= 1) return list || [];
+        const base = [...list].sort((a, b) => {
+          const sa = parseYmd(a.startDate || a.endDate || '') || Number.MAX_SAFE_INTEGER;
+          const sb = parseYmd(b.startDate || b.endDate || '') || Number.MAX_SAFE_INTEGER;
+          if (sa !== sb) return sa - sb;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+        });
+        const byId = new Map(base.map((d) => [d.id, d]));
+        const nextMap = new Map();
+        const prevMap = new Map();
+        base.forEach((d) => {
+          if (d.nextStepId && byId.has(d.nextStepId) && d.nextStepId !== d.id) {
+            if (!nextMap.has(d.id)) nextMap.set(d.id, d.nextStepId);
+            if (!prevMap.has(d.nextStepId)) prevMap.set(d.nextStepId, d.id);
+          }
+          if (d.prevStepId && byId.has(d.prevStepId) && d.prevStepId !== d.id) {
+            if (!prevMap.has(d.id)) prevMap.set(d.id, d.prevStepId);
+            if (!nextMap.has(d.prevStepId)) nextMap.set(d.prevStepId, d.id);
+          }
+        });
+        const placed = new Set();
+        const out = [];
+        for (const item of base) {
+          if (placed.has(item.id)) continue;
+          let head = item.id;
+          const backGuard = new Set([head]);
+          while (prevMap.has(head)) {
+            const pId = prevMap.get(head);
+            if (!pId || placed.has(pId) || backGuard.has(pId)) break;
+            backGuard.add(pId);
+            head = pId;
+          }
+          let cur = head;
+          while (cur && byId.has(cur) && !placed.has(cur)) {
+            placed.add(cur);
+            out.push(byId.get(cur));
+            cur = nextMap.get(cur) || '';
+          }
+        }
+        return out;
+      };
+
+      const orderProjectsByProcessChain = (list) => {
+        if (!Array.isArray(list) || list.length <= 1) return list || [];
+        const byId = new Map(list.map((p) => [p.id, p]));
+        const nextMap = new Map();
+        const prevMap = new Map();
+        list.forEach((p) => {
+          if (p.nextProjectId && byId.has(p.nextProjectId) && p.nextProjectId !== p.id) {
+            if (!nextMap.has(p.id)) nextMap.set(p.id, p.nextProjectId);
+            if (!prevMap.has(p.nextProjectId)) prevMap.set(p.nextProjectId, p.id);
+          }
+          if (p.prevProjectId && byId.has(p.prevProjectId) && p.prevProjectId !== p.id) {
+            if (!prevMap.has(p.id)) prevMap.set(p.id, p.prevProjectId);
+            if (!nextMap.has(p.prevProjectId)) nextMap.set(p.prevProjectId, p.id);
+          }
+        });
+        if (nextMap.size === 0) return list;
+        const placed = new Set();
+        const out = [];
+        for (const item of list) {
+          if (placed.has(item.id)) continue;
+          let head = item.id;
+          const backGuard = new Set([head]);
+          while (prevMap.has(head)) {
+            const pId = prevMap.get(head);
+            if (!pId || placed.has(pId) || backGuard.has(pId)) break;
+            backGuard.add(pId);
+            head = pId;
+          }
+          let cur = head;
+          while (cur && byId.has(cur) && !placed.has(cur)) {
+            placed.add(cur);
+            out.push(byId.get(cur));
+            cur = nextMap.get(cur) || '';
+          }
+        }
+        return out;
+      };
+
       const walkDoc = (doc, level) => {
         if (level > maxLevel || seenDocIds.has(doc.id)) return;
         if (!showDone && doc.completed) return;
@@ -4592,13 +4673,13 @@
         const isMilestone = role === 'M';
         const docStatus = Store.getDocStatus ? Store.getDocStatus(doc) : (doc.completed ? 'done' : 'todo');
         const subs = level < maxLevel
-          ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => {
+          ? orderByProcessChain(Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => {
               if (!['T', 'M'].includes(Store.getCardRole(c))) return false;
               if (!showDone && c.completed) return false;
               if (c.promotedProjectId && projMap.has(c.promotedProjectId)) return false;
               const ce = parseYmd(c.endDate || c.startDate || '');
               return !(ce && ce < minCutoffMs);
-            })
+            }))
           : [];
         const hasChildren = subs.length > 0;
         const isCollapsed = hasChildren && ganttCollapsedIds.has(doc.id);
@@ -4635,7 +4716,7 @@
           const de = parseYmd(d.endDate || d.startDate || '');
           return !(de && de < minCutoffMs);
         });
-        const childSubProjs = (subProjsByParent.get(proj.id) || []).filter((sp) => !visitedP.has(sp.id));
+        const childSubProjs = orderProjectsByProcessChain((subProjsByParent.get(proj.id) || []).filter((sp) => !visitedP.has(sp.id)));
         // 하위 프로젝트에 이미 소속된 할일은 상위 프로젝트 행과 이중 분리되지 않도록 하위 프로젝트 아래에만 표시
         const subProjDocIdSet = new Set();
         childSubProjs.forEach((sp) => {
@@ -4643,7 +4724,7 @@
         });
         const directPDocs = pDocs.filter((d) => !subProjDocIdSet.has(d.id));
         const pDocIdSet = new Set(directPDocs.map((d) => d.id));
-        const rootDocs = directPDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
+        const rootDocs = orderByProcessChain(directPDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId)));
         const directChildCount = rootDocs.length + childSubProjs.length;
         const hasChildren = level < maxLevel && directChildCount > 0;
         const isCollapsed = hasChildren && ganttCollapsedIds.has(proj.id);
@@ -4717,14 +4798,14 @@
           }
           return false;
         };
-        const topSelected = Array.from(selectedSet)
+        const topSelected = orderProjectsByProcessChain(Array.from(selectedSet)
           .filter((id) => projMap.has(id) && !isAncestorSelected(id))
-          .map((id) => projMap.get(id));
+          .map((id) => projMap.get(id)));
         topSelected.forEach((p) => walkProj(p, 1, seenProjIds));
       } else if (fixedProjectId && projMap.has(fixedProjectId)) {
         walkProj(projMap.get(fixedProjectId), 1, seenProjIds);
       } else {
-        rootProjs.forEach((p) => walkProj(p, 1, seenProjIds));
+        orderProjectsByProcessChain(rootProjs).forEach((p) => walkProj(p, 1, seenProjIds));
       }
 
       const Engine = global.BrainViewEngine;
@@ -5111,7 +5192,7 @@
             }
           }
         }
-        // 2) 상단 헤더 높이도 동일하게 잠금
+        // 2) 상단 헤더 높이도 동일하게 잠금 + 라이브 스크롤바 보정 padding-right 제거 (프린트엔 스크롤바 없으므로 세로 날짜줄 100% 일치!)
         const srcTop = splitSrc.querySelector('.sb-gantt-sticky-top');
         const cloneTop = clone.querySelector('.sb-gantt-sticky-top');
         if (srcTop && cloneTop) {
@@ -5121,6 +5202,7 @@
             cloneTop.style.minHeight = `${topH}px`;
             cloneTop.style.maxHeight = `${topH}px`;
           }
+          cloneTop.style.paddingRight = '0px';
         }
         // 3) 포트 점/리사이저 등 편집 전용 요소는 출력물에서 숨김
         clone.querySelectorAll('.sb-gantt-port, .sb-gantt-dep-handle').forEach((el) => el.remove());
@@ -5138,22 +5220,24 @@
   <style>
     @page { size: A4 landscape; margin: 8mm; }
     * { box-sizing: border-box !important; }
-    body { background: #ffffff !important; color: #0f172a !important; padding: 10px !important; margin: 0 !important; font-family: Pretendard, -apple-system, sans-serif; }
+    html, body { height: auto !important; min-height: 100% !important; overflow: auto !important; background: #ffffff !important; color: #0f172a !important; }
+    body { padding: 10px !important; margin: 0 !important; font-family: Pretendard, -apple-system, sans-serif; }
     .sb-print-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; border-bottom:2px solid #0f172a; padding-bottom:5px; }
     .sb-print-hdr h2 { margin:0; font-size:15px; }
     .sb-print-hdr span { font-size:11px; color:#475569; }
     .sb-gantt-split { display:flex !important; flex-direction:column !important; height: auto !important; max-height: none !important; overflow: visible !important; border: 1px solid #cbd5e1 !important; width: 100% !important; }
-    .sb-gantt-sticky-top { position: static !important; display: flex !important; flex-direction: row !important; align-items: stretch !important; overflow: visible !important; }
-    .sb-gantt-scroll-body { display: flex !important; flex-direction: row !important; align-items: flex-start !important; overflow: visible !important; height: auto !important; max-height: none !important; }
+    .sb-gantt-sticky-top { position: static !important; padding-right: 0 !important; display: flex !important; flex-direction: row !important; align-items: stretch !important; overflow: visible !important; width: 100% !important; }
+    .sb-gantt-scroll-body { display: flex !important; flex-direction: row !important; align-items: flex-start !important; overflow: visible !important; height: auto !important; max-height: none !important; width: 100% !important; }
     .sb-gantt-pane { flex-shrink: 0 !important; }
-    .sb-gantt-pane-timeline { flex: 1 1 auto !important; min-width: 0 !important; }
+    .sb-gantt-head-timeline-vp, .sb-gantt-pane-timeline { flex: 1 1 auto !important; min-width: 0 !important; width: auto !important; overflow: visible !important; }
     .sb-gantt-pane-rows { display: block !important; margin: 0 !important; padding: 0 !important; }
     .sb-gantt-cell-row { display: flex !important; align-items: center !important; margin: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; white-space: nowrap !important; line-height: 1.2 !important; }
+    .sb-gantt-bar-row { overflow: visible !important; }
     .sb-gantt-l1-gap { margin: 0 !important; padding: 0 !important; display: block !important; }
     .sb-gantt-resizer { width: 1px !important; background: #cbd5e1 !important; flex-shrink: 0 !important; }
     .sb-gantt-bar, .sb-gantt-bar-seg, .sb-gantt-grid-col, .sb-gantt-tick-col, .sb-gantt-cell-row { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    .sb-print-bar { margin-bottom: 8px; display:flex; gap:8px; justify-content:flex-end; }
-    @media print { .sb-print-bar { display: none !important; } }
+    .sb-print-bar { margin-bottom: 8px; display:flex; gap:8px; justify-content:flex-end; position: sticky; top: 0; background: rgba(255,255,255,0.92); padding: 4px 0; z-index: 20; }
+    @media print { .sb-print-bar { display: none !important; } html, body { overflow: visible !important; } }
   </style>
 </head>
 <body>
