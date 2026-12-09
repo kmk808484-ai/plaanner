@@ -1,6 +1,63 @@
 (function () {
   'use strict';
 
+  // 로컬 접속(file://, localhost, 127.0.0.1, 사설 LAN IP) 감지 및 외부 송신 전면 차단
+  const IS_LOCAL_HOST_ENV = (() => {
+    try {
+      const proto = String(window.location?.protocol || '').toLowerCase();
+      const host = String(window.location?.hostname || '').toLowerCase();
+      if (proto === 'file:') return true;
+      if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return true;
+      if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return true;
+    } catch (_) {}
+    return false;
+  })();
+
+  if (IS_LOCAL_HOST_ENV && !window.__brainLocalNetGuardInstalled) {
+    window.__brainLocalNetGuardInstalled = true;
+    const isExternalTarget = (url) => {
+      try {
+        const s = String(url || '').trim();
+        if (!s || s.startsWith('data:') || s.startsWith('blob:') || s.startsWith('#')) return false;
+        const parsed = new URL(s, window.location.href);
+        const p = String(parsed.protocol || '').toLowerCase();
+        if (p !== 'http:' && p !== 'https:') return false;
+        const h = String(parsed.hostname || '').toLowerCase();
+        if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0') return false;
+        if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h.endsWith('.local')) return false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+    if (typeof window.fetch === 'function') {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        const target = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        if (isExternalTarget(target)) {
+          return Promise.reject(new Error('[LocalNetGuard] 로컬 환경에서는 외부 통신이 차단되어 있습니다.'));
+        }
+        return origFetch(input, init);
+      };
+    }
+    if (typeof window.XMLHttpRequest === 'function' && window.XMLHttpRequest.prototype?.open) {
+      const origOpen = window.XMLHttpRequest.prototype.open;
+      window.XMLHttpRequest.prototype.open = function (method, url) {
+        if (isExternalTarget(url)) {
+          throw new Error('[LocalNetGuard] 로컬 환경에서는 외부 XHR 통신이 차단되어 있습니다.');
+        }
+        return origOpen.apply(this, arguments);
+      };
+    }
+    if (navigator && typeof navigator.sendBeacon === 'function') {
+      const origBeacon = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = function (url, data) {
+        if (isExternalTarget(url)) return false;
+        return origBeacon(url, data);
+      };
+    }
+  }
+
   const { DEFAULT_FIREBASE_CONFIG, state, getActiveUserEmail, switchUser, clearActiveWorkspace, normalizeParaWorkspace, findParaEntity, resolveAnyNode, persistParaEntities, archiveParaEntity, removeParaEntity, renameParaEntity, declareParaEntity, updateParaEntity, completeAndArchiveProject, getParaEntities, getUnassignedNodes, touchNode, searchAll, genId, regenerateIds, persistFS, persistSettings, persistChat, persistRelations, persistPinnedApps, addRelation, removeRelation, getRelationsForNode, collectAllNodes, getSortMode, setSortMode, getSyncMeta, setSyncMeta, saveStateForUndo, findNodeAndParent, isDescendant, getPathToNode, searchNodes, collectDocsInFolder, getTheme, setTheme } = window.BrainStore;
   const { PROVIDERS, sendChat } = window.BrainAI;
   const { render: renderMarkdown, escapeHtml } = window.BrainMarkdown;
