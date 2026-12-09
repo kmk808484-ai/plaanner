@@ -12796,6 +12796,274 @@ body.guest-mode #os-mode-badge {
   border-color: var(--accent, #4f46e5);
   color: #ffffff;
 }
+.sb-clock-tick-hr {
+  stroke: var(--text-muted, #94a3b8);
+  stroke-width: 1.5;
+}
+.sb-clock-tick-half {
+  stroke: var(--border-default, rgba(148, 163, 184, 0.45));
+  stroke-width: 1;
+}
+.sb-clock-svg-num {
+  font-size: 9px;
+  font-weight: 600;
+  fill: var(--text-secondary, #475569);
+  pointer-events: none;
+  user-select: none;
+}
+.sb-clock-svg-num.is-major {
+  font-size: 10.5px;
+  font-weight: 800;
+  fill: var(--text-primary, #0f172a);
+}
+.sb-clock-hand-tip { fill: var(--accent, #4f46e5); }
+.sb-clock-hand-end {
+  stroke: #10b981;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.sb-clock-hand-end-tip { fill: #10b981; }
+.sb-clock-wedge {
+  fill: rgba(79, 70, 229, 0.18);
+  stroke: rgba(79, 70, 229, 0.35);
+  stroke-width: 1;
+}
+
+/* Action ('A') Card Properties Section */
+.sb-cpm-action-box {
+  margin-top: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  background: rgba(99, 102, 241, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sb-cpm-action-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.sb-cpm-action-total-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent, #4f46e5);
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+.sb-cpm-action-timer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sb-cpm-action-direct,
+.sb-cpm-action-sw {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+}
+.sb-cpm-sw-display {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.92rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--border-default);
+  min-width: 56px;
+  text-align: center;
+}
+.sb-cpm-action-subhead {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+.sb-cpm-action-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.sb-cpm-action-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+}
+.sb-cpm-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-soft, rgba(79, 70, 229, 0.14));
+  color: var(--accent, #4f46e5);
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sb-cpm-step-title { flex: 1; font-weight: 600; }
+.sb-cpm-step-dur { font-size: 0.74rem; color: var(--text-secondary); font-weight: 700; }
+.sb-cpm-action-step-add,
+.sb-cpm-action-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+.sb-cpm-action-reverse-box {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-default);
+}
+
+/* Routine Kind Pill */
+.sb-routine-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Gantt Weekend & Calendar Mark Column Tints */
+.sb-gantt-grid-col.is-sat-col,
+.sb-gantt-tick-col.is-sat-col {
+  background: rgba(59, 130, 246, 0.06);
+}
+.sb-gantt-tick-col.is-sat-col .sb-gantt-day-wd,
+.sb-gantt-tick-col.is-sat-col .sb-gantt-day-num {
+  color: #2563eb;
+}
+.sb-gantt-grid-col.is-sun-col,
+.sb-gantt-tick-col.is-sun-col,
+.sb-gantt-grid-col.is-mark-holiday-col,
+.sb-gantt-tick-col.is-mark-holiday-col {
+  background: rgba(239, 68, 68, 0.08);
+}
+.sb-gantt-tick-col.is-sun-col .sb-gantt-day-wd,
+.sb-gantt-tick-col.is-sun-col .sb-gantt-day-num,
+.sb-gantt-tick-col.is-mark-holiday-col .sb-gantt-day-wd,
+.sb-gantt-tick-col.is-mark-holiday-col .sb-gantt-day-num {
+  color: #dc2626;
+}
+.sb-gantt-grid-col.is-mark-anniversary-col,
+.sb-gantt-tick-col.is-mark-anniversary-col {
+  background: rgba(236, 72, 153, 0.09);
+}
+.sb-gantt-grid-col.is-mark-leave-col,
+.sb-gantt-tick-col.is-mark-leave-col {
+  background: rgba(16, 185, 129, 0.1);
+}
+.sb-gantt-grid-col.is-mark-event-col,
+.sb-gantt-tick-col.is-mark-event-col {
+  background: rgba(245, 158, 11, 0.11);
+}
+.sb-gantt-mark-dot {
+  display: block;
+  font-size: 9px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #dc2626;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Google Calendar Month View Date Marks */
+.gcal-m-cell.is-sun { background: rgba(239, 68, 68, 0.035); }
+.gcal-m-cell.is-sat { background: rgba(59, 130, 246, 0.035); }
+.gcal-m-cell.is-mark-holiday { background: rgba(239, 68, 68, 0.08); }
+.gcal-m-cell.is-mark-anniversary { background: rgba(236, 72, 153, 0.08); }
+.gcal-m-cell.is-mark-leave { background: rgba(16, 185, 129, 0.09); }
+.gcal-m-cell.is-mark-event { background: rgba(245, 158, 11, 0.09); }
+.gcal-m-daynum.is-holiday-num { color: #dc2626; font-weight: 800; }
+.gcal-m-daynum.is-sat-num { color: #2563eb; font-weight: 700; }
+.gcal-m-mark-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gcal-m-mark-pill.is-mark-holiday { background: rgba(239, 68, 68, 0.16); color: #b91c1c; }
+.gcal-m-mark-pill.is-mark-anniversary { background: rgba(236, 72, 153, 0.16); color: #be185d; }
+.gcal-m-mark-pill.is-mark-leave { background: rgba(16, 185, 129, 0.18); color: #047857; }
+.gcal-m-mark-pill.is-mark-event { background: rgba(245, 158, 11, 0.2); color: #b45309; }
+
+/* PC iPhone 14 (390x844) Debug Preview Frame */
+.sbm-iphone14-bar {
+  display: none;
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35000;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 0.8rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.sbm-iphone14-bar button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #4f46e5;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+body.is-iphone14-preview {
+  background: #0f172a !important;
+  overflow: auto !important;
+}
+body.is-iphone14-preview #os-window {
+  display: none !important;
+}
+body.is-iphone14-preview .sbm-shell {
+  position: fixed !important;
+  top: 54px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  width: 390px !important;
+  height: min(844px, calc(100vh - 72px)) !important;
+  max-height: 844px !important;
+  border-radius: 44px !important;
+  border: 10px solid #1e293b !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.12) !important;
+  overflow: hidden !important;
+}
+body.is-iphone14-preview .sbm-bottom-nav {
+  position: absolute !important;
+}
 .sb-cpm-role-row {
   display: flex;
   align-items: center;

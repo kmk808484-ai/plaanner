@@ -2048,10 +2048,11 @@
     return lines.join('\n');
   }
 
-  // ---- Unified Card Helpers (Role T/N/S/R/M/L, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
+  // ---- Unified Card Helpers (Role T/N/S/R/M/L/A, Subtype, Reuse, Extract, GTD, Sub-Cards, Tags, Schedule) ----
   function getCardRole(doc) {
     if (!doc) return 'S';
-    if (['T', 'N', 'S', 'R', 'M', 'L'].includes(doc.cardRole)) return doc.cardRole;
+    if (['T', 'N', 'S', 'R', 'M', 'L', 'A'].includes(doc.cardRole)) return doc.cardRole;
+    if (doc.cardKind === 'action' || /#행동|#action\b/i.test(String(doc.tag || ''))) return 'A';
     if (doc.cardKind === 'location' || /#장소|#location\b/i.test(String(doc.tag || ''))) return 'L';
     if (doc.cardKind === 'memo') return 'N';
     if (doc.cardKind === 'milestone') return 'M';
@@ -2063,19 +2064,26 @@
   }
 
   function setCardRole(doc, role, resultSubtype) {
-    if (!doc || !['T', 'N', 'S', 'R', 'M', 'L'].includes(role)) return false;
+    if (!doc || !['T', 'N', 'S', 'R', 'M', 'L', 'A'].includes(role)) return false;
     doc.cardRole = role;
     if (role === 'T') {
       doc.cardKind = 'task';
-      if (doc.icon === '📚' || doc.icon === '📝' || doc.icon === '📍') doc.icon = '☑️';
+      if (doc.icon === '📚' || doc.icon === '📝' || doc.icon === '📍' || doc.icon === '⏱️') doc.icon = '☑️';
     }
     if (role === 'N') {
       doc.cardKind = 'memo';
-      if (!doc.icon || doc.icon === '📚' || doc.icon === '☑️' || doc.icon === '📍') doc.icon = '📝';
+      if (!doc.icon || doc.icon === '📚' || doc.icon === '☑️' || doc.icon === '📍' || doc.icon === '⏱️') doc.icon = '📝';
     }
     if (role === 'L') {
       doc.cardKind = 'location';
       doc.icon = '📍';
+    }
+    if (role === 'A') {
+      doc.cardKind = 'action';
+      doc.icon = '⏱️';
+      if (!doc.actionMeta || typeof doc.actionMeta !== 'object') {
+        doc.actionMeta = { durationSec: 0, steps: [] };
+      }
     }
     if (role === 'M') doc.cardKind = 'milestone';
     if (role === 'R') {
@@ -2087,7 +2095,7 @@
       }
     }
     if (role === 'S') {
-      if (['deliverable', 'milestone', 'memo', 'task', 'location'].includes(doc.cardKind)) doc.cardKind = 'note';
+      if (['deliverable', 'milestone', 'memo', 'task', 'location', 'action'].includes(doc.cardKind)) doc.cardKind = 'note';
     }
     touchNode(doc);
     persistFS();
@@ -2157,6 +2165,109 @@
       return { matched: true, name: hit.name, address: hit.address, lat: hit.lat, lng: hit.lng, doc: hit.doc };
     }
     return { matched: false, name: clean, address: clean, lat: null, lng: null, doc: null };
+  }
+
+  // 행동(cardRole === 'A') 총 소요시간(초) 계산 (하위 프로세스 단계가 있으면 합산)
+  function getActionTotalSeconds(doc, visited = new Set()) {
+    if (!doc || visited.has(doc.id)) return 0;
+    visited.add(doc.id);
+    const meta = doc.actionMeta && typeof doc.actionMeta === 'object' ? doc.actionMeta : {};
+    const steps = Array.isArray(meta.steps) ? meta.steps : [];
+    if (steps.length > 0) {
+      return steps.reduce((acc, st) => {
+        if (!st) return acc;
+        if (st.linkedActionId) {
+          const linked = findNodeAndParent(st.linkedActionId)?.node;
+          if (linked && !visited.has(linked.id)) {
+            const linkedSec = getActionTotalSeconds(linked, visited);
+            if (linkedSec > 0) return acc + linkedSec;
+          }
+        }
+        return acc + Math.max(0, Number(st.durationSec || 0));
+      }, 0);
+    }
+    return Math.max(0, Number(meta.durationSec || 0));
+  }
+
+  // 저장된 행동 카드(cardRole === 'A') 목록 반환
+  function getSavedActions(isVisibleFn = null) {
+    if (!state.fileSystem) return [];
+    const allDocs = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc');
+    const out = [];
+    allDocs.forEach((doc) => {
+      if (typeof isVisibleFn === 'function' && !isVisibleFn(doc)) return;
+      if (getCardRole(doc) !== 'A') return;
+      const name = String(doc.name || '').replace(/\.md$/i, '').trim();
+      if (!name) return;
+      out.push({
+        id: doc.id,
+        name,
+        totalSec: getActionTotalSeconds(doc),
+        steps: Array.isArray(doc.actionMeta?.steps) ? doc.actionMeta.steps : [],
+        doc
+      });
+    });
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
+  // 캘린더 날짜 표식 (공휴일 / 기념일 / 연차 / 이벤트) — 간트차트 & 구글 캘린더 월별뷰 공유
+  const CALENDAR_MARKS_KEY = 'brainOS_calendar_marks_v1';
+  const FIXED_KR_HOLIDAYS = {
+    '01-01': '신정',
+    '03-01': '삼일절',
+    '05-05': '어린이날',
+    '06-06': '현충일',
+    '08-15': '광복절',
+    '10-03': '개천절',
+    '10-09': '한글날',
+    '12-25': '성탄절'
+  };
+
+  function getAllCalendarMarks() {
+    try {
+      const raw = localStorage.getItem(CALENDAR_MARKS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function saveAllCalendarMarks(map) {
+    try {
+      localStorage.setItem(CALENDAR_MARKS_KEY, JSON.stringify(map && typeof map === 'object' ? map : {}));
+    } catch (_) {}
+  }
+
+  function getCalendarDateMark(ymd) {
+    const clean = String(ymd || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+    const custom = getAllCalendarMarks()[clean];
+    if (custom && custom.type) {
+      return { type: custom.type, label: String(custom.label || ''), isCustom: true };
+    }
+    const mmdd = clean.slice(5);
+    if (FIXED_KR_HOLIDAYS[mmdd]) {
+      return { type: 'holiday', label: FIXED_KR_HOLIDAYS[mmdd], isBuiltin: true };
+    }
+    return null;
+  }
+
+  function setCalendarDateMark(ymd, mark) {
+    const clean = String(ymd || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+    const all = getAllCalendarMarks();
+    if (!mark || !mark.type) {
+      delete all[clean];
+    } else {
+      all[clean] = {
+        type: String(mark.type),
+        label: String(mark.label || '').trim()
+      };
+    }
+    saveAllCalendarMarks(all);
+    return true;
   }
 
   // 다음 프로세스 직렬 연결 (prevDoc -> nextDoc)
@@ -6027,6 +6138,11 @@
     getDefaultTaskTimeWindow,
     getSavedLocations,
     resolveSavedLocation,
+    getActionTotalSeconds,
+    getSavedActions,
+    getAllCalendarMarks,
+    getCalendarDateMark,
+    setCalendarDateMark,
     linkProcessStep,
     syncOverdueTasksToWaiting,
     getProjectOverdueMissedTasks,

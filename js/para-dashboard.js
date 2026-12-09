@@ -4183,7 +4183,7 @@
               e.stopPropagation();
               hooks.openNode(doc);
             });
-            row.addEventListener('click', () => openCardProps(doc));
+            row.addEventListener('click', () => hooks.launchItemDirectly(doc));
             row.addEventListener('dblclick', () => hooks.openNode(doc));
           });
         }
@@ -4412,6 +4412,7 @@
               <input type="checkbox" data-gantt-toggle-done${showDone ? ' checked' : ''}>
               <span>완료 보기</span>
             </label>
+            <button type="button" class="sb-select-sm sb-gantt-act-btn" data-gantt-print-pdf title="간트차트를 PDF로 출력/저장">🖨️ PDF 출력</button>
             <div class="sb-gantt-more-wrap" data-gantt-more-wrap>
               <button type="button" class="sb-select-sm sb-gantt-act-btn${isMoreOpen ? ' is-active' : ''}" data-gantt-more-toggle title="행 높이, 단위, 다음행동 칸, 새 창 등 추가 설정">⋯ 더보기</button>
               ${isMoreOpen ? `
@@ -4470,7 +4471,14 @@
         const rels = Store.getRelationsForNode(projId);
         return (rels.projects || [])
           .map((x) => x.node)
-          .filter((n) => n && n.type === 'doc' && hooks.isItemVisible(n) && ['T', 'M'].includes(Store.getCardRole(n)) && (showDone || !n.completed));
+          .filter((n) => {
+            if (!n || n.type !== 'doc' || !hooks.isItemVisible(n)) return false;
+            if (!['T', 'M'].includes(Store.getCardRole(n))) return false;
+            if (!showDone && n.completed) return false;
+            // 프로젝트로 승격된 할일은 프로젝트 행과 중복 분리되지 않도록 할일 행에서 제외
+            if (n.promotedProjectId && projMap.has(n.promotedProjectId)) return false;
+            return true;
+          });
       };
 
       const getProjectNextAction = (projId) => {
@@ -4497,6 +4505,7 @@
           ? Store.getSubCards(doc.id, hooks.isItemVisible).filter((c) => {
               if (!['T', 'M'].includes(Store.getCardRole(c))) return false;
               if (!showDone && c.completed) return false;
+              if (c.promotedProjectId && projMap.has(c.promotedProjectId)) return false;
               const ce = parseYmd(c.endDate || c.startDate || '');
               return !(ce && ce < minCutoffMs);
             })
@@ -4536,9 +4545,15 @@
           const de = parseYmd(d.endDate || d.startDate || '');
           return !(de && de < minCutoffMs);
         });
-        const pDocIdSet = new Set(pDocs.map((d) => d.id));
-        const rootDocs = pDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
         const childSubProjs = (subProjsByParent.get(proj.id) || []).filter((sp) => !visitedP.has(sp.id));
+        // 하위 프로젝트에 이미 소속된 할일은 상위 프로젝트 행과 이중 분리되지 않도록 하위 프로젝트 아래에만 표시
+        const subProjDocIdSet = new Set();
+        childSubProjs.forEach((sp) => {
+          getProjectOpenDocs(sp.id).forEach((sd) => subProjDocIdSet.add(sd.id));
+        });
+        const directPDocs = pDocs.filter((d) => !subProjDocIdSet.has(d.id));
+        const pDocIdSet = new Set(directPDocs.map((d) => d.id));
+        const rootDocs = directPDocs.filter((d) => !d.parentCardId || !pDocIdSet.has(d.parentCardId));
         const directChildCount = rootDocs.length + childSubProjs.length;
         const hasChildren = level < maxLevel && directChildCount > 0;
         const isCollapsed = hasChildren && ganttCollapsedIds.has(proj.id);
@@ -4725,15 +4740,34 @@
           const wp = Math.max(0, toPct(cEnd) - lp);
           const dt = new Date(cStart);
           const isTodayCol = cStart <= todayMs && todayMs < cEnd;
+          const ymdCol = fmtUtcYmd(cStart);
+          const dowCol = dt.getUTCDay();
+          const mark = activeUnit === 'day' && Store.getCalendarDateMark ? Store.getCalendarDateMark(ymdCol) : null;
+          const colCls = [];
+          if (isTodayCol) colCls.push('is-today-col');
+          if (activeUnit === 'day') {
+            if (dowCol === 0) colCls.push('is-sun-col');
+            else if (dowCol === 6) colCls.push('is-sat-col');
+            if (mark && mark.type) colCls.push(`is-mark-${mark.type}-col`);
+          }
           let lbl = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
           if (activeUnit === 'day') {
+            const markShort = mark && mark.label ? `<span class="sb-gantt-mark-dot" title="${esc(mark.label)}">${esc(mark.label.slice(0, 3))}</span>` : '';
             lbl = isTodayCol
-              ? `<span class="sb-gantt-day-wd is-today">오늘</span><span class="sb-gantt-day-num is-today">${dt.getUTCDate()}</span>`
-              : `<span class="sb-gantt-day-wd">${wds[dt.getUTCDay()]}</span><span class="sb-gantt-day-num">${dt.getUTCDate()}</span>`;
+              ? `<span class="sb-gantt-day-wd is-today">오늘</span><span class="sb-gantt-day-num is-today">${dt.getUTCDate()}</span>${markShort}`
+              : `<span class="sb-gantt-day-wd">${wds[dowCol]}</span><span class="sb-gantt-day-num">${dt.getUTCDate()}</span>${markShort}`;
           } else if (activeUnit === 'week') {
             lbl = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}주`;
           }
-          unitCols.push({ leftPct: lp, widthPct: wp, lbl, isTodayCol, isHtml: activeUnit === 'day' });
+          unitCols.push({
+            leftPct: lp,
+            widthPct: wp,
+            lbl,
+            isTodayCol,
+            isHtml: activeUnit === 'day',
+            extraCls: colCls.join(' '),
+            markTitle: mark?.label ? `${ymdCol} · ${mark.label}` : ymdCol
+          });
         }
       }
 
@@ -4775,8 +4809,11 @@
       const rowLayouts = rows.map(computeRowLayout);
 
       const outerWidget = container.closest('.sb-dash-widget');
-      const useOuterHeight = Boolean(opts.inWindow || opts.mode === 'slim' || (outerWidget && outerWidget.classList.contains('has-custom-h')));
-      const splitHeightStyle = useOuterHeight ? '' : `height:${bodyH}px;`;
+      const useOuterHeight = Boolean(opts.inWindow || (outerWidget && outerWidget.classList.contains('has-custom-h')));
+      // 슬림 간트는 뷰포트 기준 고정 높이를 주어 상단 날짜 헤더(.sb-gantt-sticky-top)가 스크롤 시 고정되도록 보장
+      const splitHeightStyle = opts.mode === 'slim'
+        ? 'height:calc(100vh - 250px); min-height:420px; max-height:820px;'
+        : (useOuterHeight ? '' : `height:${bodyH}px;`);
 
       const rowCls = (r) =>
         `sb-gantt-cell-row is-${r.kind} is-lv-${Math.min(4, r.level)}${r.completed ? ' is-done' : ''}`
@@ -4788,7 +4825,7 @@
 
       const l1GapHtml = () => '';
       const gridLinesHtml = unitCols.map((uc) =>
-        `<div class="sb-gantt-grid-col${uc.isTodayCol ? ' is-today-col' : ''}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;"></div>`
+        `<div class="sb-gantt-grid-col ${uc.extraCls || (uc.isTodayCol ? 'is-today-col' : '')}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;"></div>`
       ).join('');
 
       container.innerHTML = `
@@ -4803,7 +4840,7 @@
             `}
             <div class="sb-gantt-head-timeline-vp">
               <div class="sb-gantt-pane-head sb-gantt-ticks-head" style="width:100%;">
-                ${unitCols.map((uc) => `<span class="sb-gantt-tick-col${uc.isTodayCol ? ' is-today-col' : ''}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;">${uc.isHtml ? uc.lbl : esc(uc.lbl)}</span>`).join('')}
+                ${unitCols.map((uc) => `<span class="sb-gantt-tick-col ${uc.extraCls || (uc.isTodayCol ? 'is-today-col' : '')}" title="${esc(uc.markTitle || '')}" style="left:${uc.leftPct.toFixed(3)}%; width:${uc.widthPct.toFixed(3)}%;">${uc.isHtml ? uc.lbl : esc(uc.lbl)}</span>`).join('')}
               </div>
             </div>
           </div>
@@ -4936,6 +4973,56 @@
         ganttColCfg.showDone = Boolean(e.target.checked);
         saveGanttColCfg();
         rerenderSelf();
+      });
+
+      // Bind '🖨️ PDF 출력' button (A4 landscape printable Gantt chart)
+      container.querySelector('[data-gantt-print-pdf]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const splitClone = container.querySelector('.sb-gantt-split');
+        if (!splitClone) return;
+        const win = window.open('', '_blank', 'width=1280,height=860');
+        if (!win) {
+          hooks.showToast?.('⚠️ 팝업이 차단되었습니다. 팝업 허용 후 다시 눌러 주세요.');
+          return;
+        }
+        const rangeTxt = `${fmtUtcYmd(minMs)} ~ ${fmtUtcYmd(maxEndMs - DAY_MS)}`;
+        const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+          .map((l) => `<link rel="stylesheet" href="${l.href}">`)
+          .join('\n');
+        win.document.write(`<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>간트차트 출력 (${esc(rangeTxt)})</title>
+  ${styleLinks}
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    body { background: #ffffff !important; color: #0f172a !important; padding: 12px !important; margin: 0 !important; font-family: Pretendard, -apple-system, sans-serif; }
+    .sb-print-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; border-bottom:2px solid #0f172a; padding-bottom:6px; }
+    .sb-print-hdr h2 { margin:0; font-size:16px; }
+    .sb-print-hdr span { font-size:12px; color:#475569; }
+    .sb-gantt-split { height: auto !important; max-height: none !important; overflow: visible !important; border: 1px solid #cbd5e1 !important; }
+    .sb-gantt-scroll-body { overflow: visible !important; height: auto !important; max-height: none !important; }
+    .sb-gantt-sticky-top { position: static !important; }
+    .sb-gantt-bar, .sb-gantt-bar-seg, .sb-gantt-grid-col, .sb-gantt-tick-col { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .sb-print-bar { margin-bottom: 10px; display:flex; gap:8px; justify-content:flex-end; }
+    @media print { .sb-print-bar { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="sb-print-bar">
+    <button type="button" onclick="window.print()" style="padding:6px 14px; border-radius:8px; border:none; background:#4f46e5; color:#fff; font-weight:700; cursor:pointer;">🖨️ 인쇄 / PDF 저장</button>
+    <button type="button" onclick="window.close()" style="padding:6px 12px; border-radius:8px; border:1px solid #cbd5e1; background:#fff; cursor:pointer;">닫기</button>
+  </div>
+  <div class="sb-print-hdr">
+    <h2>📊 ${esc(customTitle)}</h2>
+    <span>기간: ${esc(rangeTxt)} · 출력일: ${esc(todayStr)}</span>
+  </div>
+  ${splitClone.outerHTML}
+  <script>setTimeout(() => { try { window.print(); } catch (_) {} }, 350);</script>
+</body>
+</html>`);
+        win.document.close();
       });
 
       // Bind '⋯ 더보기' popover
@@ -5509,7 +5596,7 @@
             }
           } else {
             const doc = Store.findNodeAndParent(id)?.node;
-            if (doc) openCardProps(doc);
+            if (doc) hooks.launchItemDirectly(doc);
           }
         });
         row.addEventListener('contextmenu', (e) => {
@@ -6410,7 +6497,7 @@
           document.querySelectorAll('.is-card-drop-over').forEach((el) => el.classList.remove('is-card-drop-over'));
         });
         row.querySelectorAll('[data-tact="open"]').forEach((el) => {
-          el.addEventListener('click', () => openCardProps(doc));
+          el.addEventListener('click', () => hooks.launchItemDirectly(doc));
         });
         row.querySelectorAll('[data-open-rel-doc]').forEach((el) => {
           el.addEventListener('click', (e) => {
@@ -6546,7 +6633,7 @@
           renderAll();
         });
         block.querySelectorAll('[data-cact="open"]').forEach((el) => {
-          el.addEventListener('click', () => openCardProps(doc));
+          el.addEventListener('click', () => hooks.launchItemDirectly(doc));
         });
         block.querySelectorAll('[data-open-rel-doc]').forEach((el) => {
           el.addEventListener('click', (e) => {
@@ -6877,7 +6964,7 @@
           renderAll();
           container.querySelector('.sb-sub-title-inp')?.focus();
         });
-        wrap.querySelector('[data-open-doc]')?.addEventListener('click', () => openCardProps(doc));
+        wrap.querySelector('[data-open-doc]')?.addEventListener('click', () => hooks.launchItemDirectly(doc));
         wrap.querySelectorAll('[data-par]').forEach((btn) => {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -7323,7 +7410,7 @@
           e.stopPropagation();
           if (deleteCardNode(doc)) hooks.showToast('카드가 삭제되었습니다.');
         });
-        row.querySelector('[data-open-doc]')?.addEventListener('click', () => openCardProps(doc));
+        row.querySelector('[data-open-doc]')?.addEventListener('click', () => hooks.launchItemDirectly(doc));
         row.querySelector('[data-locate-doc]')?.addEventListener('click', () => hooks.navigateToNode(doc));
         row.querySelectorAll('[data-par]').forEach((btn) => {
           btn.addEventListener('click', (e) => {
@@ -8028,12 +8115,14 @@
               const untilTxt = doc.routine?.calendarSyncedUntil ? `📅 ~${doc.routine.calendarSyncedUntil.slice(5)}` : '📅 미반영';
               const timerSets = Array.isArray(doc.routine?.timer?.sets) ? doc.routine.timer.sets : [];
               const timerLabel = timerSets.length > 0 ? `⏱️ ${timerSets.length}세트` : '⏱️ 타이머';
+              const rKindMeta = Engine?.getRoutineKindMeta ? Engine.getRoutineKindMeta(doc) : { icon: '🏋️', short: '운동/공부류 · 할당량', color: '#059669', bg: 'rgba(16,185,129,0.12)' };
               return `
                 <div class="sb-routine-row" draggable="true" data-rdoc="${esc(doc.id)}">
-                  <div class="sb-routine-col-name" data-ract="open" title="클릭하여 루틴 요일·시간·다음행동 편집 · 좌측 손잡이 드래그로 순서 변경">
+                  <div class="sb-routine-col-name" data-ract="open" title="클릭: MD 내용 열기 · 우클릭: 루틴 속성·요일·종류 편집 · 좌측 손잡이 드래그로 순서 변경">
                     <div class="sb-routine-name-line">
                       <span class="sb-routine-grip" title="드래그하여 루틴 순서 변경">⋮⋮</span>
                       <strong>${esc(cleanTitle)}</strong>
+                      <span class="sb-routine-kind-pill" style="background:${rKindMeta.bg}; color:${rKindMeta.color};" title="${esc(rKindMeta.label || rKindMeta.short)}">${rKindMeta.icon} ${esc(rKindMeta.short)}</span>
                       ${rTime ? `<span class="sb-routine-time-tag">⏰ ${esc(rTime)}</span>` : ''}
                       <button type="button" class="sb-routine-timer-btn${timerSets.length > 0 ? ' is-set' : ''}" data-ract="timer" title="루틴 세트 타이머 실행·설정">${timerLabel}</button>
                       <span class="sb-muted-sm" style="font-size:11px;">${esc(untilTxt)}</span>
@@ -8063,8 +8152,12 @@
         `}
 
         <form class="sb-routine-add-form" data-rb-add-form="1">
-          <input type="text" class="edit-input input-sm" data-rb-title placeholder="새 루틴 이름 (예: 아침 스트레칭)..." style="flex:1; min-width:140px;">
-          <input type="text" class="edit-input input-sm" data-rb-na placeholder="구체적 첫 행동 (선택)..." style="flex:1; min-width:130px;">
+          <input type="text" class="edit-input input-sm" data-rb-title placeholder="새 루틴 이름 (예: 아침 스트레칭)..." style="flex:1; min-width:130px;">
+          <input type="text" class="edit-input input-sm" data-rb-na placeholder="구체적 첫 행동 (선택)..." style="flex:1; min-width:120px;">
+          <select class="sb-select-sm" data-rb-kind style="height:30px; font-size:11.5px;" title="루틴 종류">
+            <option value="quota">🏋️ 운동/공부류 (할당량)</option>
+            <option value="punctual">⏰ 약속류 (시간엄수)</option>
+          </select>
           <input type="time" class="edit-input input-sm" data-rb-time value="08:00" style="width:105px;">
           <div class="sb-routine-day-picks">
             ${[
@@ -8147,13 +8240,15 @@
           e.stopPropagation();
           openRoutineTimerModal(doc, { onComplete: () => renderRoutineBoxInto(container, { compact }) });
         });
-        row.querySelector('[data-ract="open"]')?.addEventListener('click', () => openCardProps(doc));
+        row.querySelector('[data-ract="open"]')?.addEventListener('click', () => hooks.launchItemDirectly(doc));
+        row.addEventListener('contextmenu', (e) => openCardContextMenu(e, doc.id));
         row.querySelectorAll('[data-ract="toggle-day"]').forEach((btn) => {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const ymd = btn.dataset.ymd;
             if (!ymd) return;
             Engine?.toggleRoutineCheckedOnDate?.(doc, ymd);
+            hooks.saveAndRender();
             renderRoutineBoxInto(container, { compact });
           });
         });
@@ -8166,6 +8261,7 @@
         if (!title) return;
         const na = String(form.querySelector('[data-rb-na]')?.value || '').trim();
         const rTime = String(form.querySelector('[data-rb-time]')?.value || '').trim();
+        const rKind = String(form.querySelector('[data-rb-kind]')?.value || 'quota').trim();
         const days = Array.from(form.querySelectorAll('[data-rb-day]:checked'))
           .map((c) => Number(c.dataset.rbDay))
           .filter((n) => Number.isFinite(n));
@@ -8189,6 +8285,7 @@
           coreTime: rTime,
           routine: {
             enabled: true,
+            kind: rKind === 'punctual' ? 'punctual' : 'quota',
             days: Engine?.normalizeRoutineDays ? Engine.normalizeRoutineDays(days) : days,
             time: rTime,
             checkedDates: {},
@@ -8701,24 +8798,33 @@
       } catch (_) {}
       return 'normal';
     })();
-    const SBOARD_TODO_DDAY_KEY = 'brainOS_sboard_todo_dday_v1';
+    const SBOARD_TODO_DDAY_KEY = 'brainOS_sboard_todo_ddays_v2';
     const SBOARD_DDAY_OPTS = [
       { key: 'all', lbl: '전체' },
-      { key: '0', lbl: '오늘' },
-      { key: '1', lbl: 'D-1' },
-      { key: '2', lbl: 'D-2' },
-      { key: '3', lbl: 'D-3' },
-      { key: '7', lbl: 'D-7' },
-      { key: '14', lbl: 'D-14' },
-      { key: '30', lbl: 'D-30' }
+      { key: '0', lbl: '오늘', min: -9999, max: 0 },
+      { key: '1', lbl: 'D-1', min: 1, max: 1 },
+      { key: '2', lbl: 'D-2', min: 2, max: 2 },
+      { key: '3', lbl: 'D-3', min: 3, max: 3 },
+      { key: '7', lbl: 'D-7', min: 4, max: 7 },
+      { key: '14', lbl: 'D-14', min: 8, max: 14 },
+      { key: '30', lbl: 'D-30', min: 15, max: 30 }
     ];
-    let statusBoardTodoDday = (() => {
+    let statusBoardTodoDdays = (() => {
       try {
-        const s = localStorage.getItem(SBOARD_TODO_DDAY_KEY);
-        if (SBOARD_DDAY_OPTS.some((o) => o.key === s)) return s;
+        const raw = localStorage.getItem(SBOARD_TODO_DDAY_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            const valid = arr.filter((k) => k !== 'all' && SBOARD_DDAY_OPTS.some((o) => o.key === k));
+            return new Set(valid);
+          }
+        }
       } catch (_) {}
-      return 'all';
+      return new Set();
     })();
+    const saveStatusBoardTodoDdays = () => {
+      try { localStorage.setItem(SBOARD_TODO_DDAY_KEY, JSON.stringify(Array.from(statusBoardTodoDdays))); } catch (_) {}
+    };
 
     function renderStatusBoardView(canvas, opts = {}) {
       if (!canvas) return;
@@ -8812,7 +8918,7 @@
       const projColorMap = new Map();
       allProjs.forEach((p, idx) => {
         const col = p.borderColor || (Engine?.getL1ProjectColor ? Engine.getL1ProjectColor(p, idx) : '#4f46e5');
-        projColorMap.set(p.id, { name: p.name, color: col });
+        projColorMap.set(p.id, { id: p.id, name: p.name, color: col });
       });
 
       const getDocProjectInfo = (doc) => {
@@ -8820,7 +8926,7 @@
         const pEnt = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
         if (!pEnt) return null;
         const info = projColorMap.get(pEnt.id);
-        return info || { name: pEnt.name, color: pEnt.borderColor || '#4f46e5' };
+        return info || { id: pEnt.id, name: pEnt.name, color: pEnt.borderColor || '#4f46e5' };
       };
 
       const taskDocs = getAllVisibleDocs().filter((d) => {
@@ -8897,11 +9003,11 @@
         const blockedReason = String(doc.blockedReason || '').trim();
 
         return `
-          <article class="sb-sboard-card is-${statusKey}" draggable="true" data-sb-card-id="${esc(doc.id)}" title="클릭: 카드 속성 · 우클릭: 할 일/진행 중/막힘/완료 빠른 변경 · 드래그: 상태 이동">
+          <article class="sb-sboard-card is-${statusKey}" draggable="true" data-sb-card-id="${esc(doc.id)}" title="클릭: MD 내용 열기 · 우클릭: 속성·상태 빠른 변경 · 드래그: 상태 이동">
             <div class="sb-sboard-card-title">${esc(title)}</div>
             <div class="sb-sboard-card-meta">
               <div class="sb-sboard-card-chips">
-                ${proj ? `<span class="sb-sboard-proj-chip" style="--pcol:${esc(proj.color)};">${esc(proj.name)}</span>` : ''}
+                ${proj ? `<span class="sb-sboard-proj-chip" data-sb-proj-chip="${esc(proj.id || '')}" style="--pcol:${esc(proj.color)};" title="우클릭: 이 프로젝트에 하위 할일 추가">${esc(proj.name)}</span>` : ''}
                 ${agent ? `<span class="sb-sboard-agent-chip">${esc(agent)}</span>` : ''}
               </div>
               ${dueHtml}
@@ -8921,22 +9027,26 @@
         `;
       };
 
-      const maxDdayNum = statusBoardTodoDday === 'all' ? null : Number(statusBoardTodoDday);
-      const filteredTodoDocs = maxDdayNum === null
+      const hasDdayFilter = statusBoardTodoDdays.size > 0;
+      const activeDdayOptObjs = SBOARD_DDAY_OPTS.filter((o) => o.key !== 'all' && statusBoardTodoDdays.has(o.key));
+      const filteredTodoDocs = !hasDdayFilter
         ? buckets.todo
         : buckets.todo.filter((d) => {
             const due = String(d.endDate || d.startDate || '').slice(0, 10);
             const dueMs = parseLocalYmdMs(due);
             if (dueMs === null) return false;
             const diff = Math.round((dueMs - todayMs) / DAY_MS);
-            return diff <= maxDdayNum;
+            return activeDdayOptObjs.some((o) => diff >= o.min && diff <= o.max);
           });
 
       const todoDdayFilterHtml = `
-        <div class="sb-sboard-dday-bar" role="group" aria-label="할 일 D-day 마감 필터">
-          ${SBOARD_DDAY_OPTS.map((o) => `
-            <button type="button" class="sb-sboard-dday-btn${statusBoardTodoDday === o.key ? ' is-active' : ''}" data-sb-todo-dday="${o.key}" title="${o.key === 'all' ? '전체 할 일 보기' : (o.key === '0' ? '오늘 마감 할 일만 보기' : `마감 ${o.lbl} 이내 할 일만 보기`)}">${o.lbl}</button>
-          `).join('')}
+        <div class="sb-sboard-dday-bar" role="group" aria-label="할 일 D-day 마감 필터 (중복 선택 가능)">
+          ${SBOARD_DDAY_OPTS.map((o) => {
+            const isActive = o.key === 'all' ? !hasDdayFilter : statusBoardTodoDdays.has(o.key);
+            return `
+              <button type="button" class="sb-sboard-dday-btn${isActive ? ' is-active' : ''}" data-sb-todo-dday="${o.key}" title="${o.key === 'all' ? '전체 할 일 보기 (필터 해제)' : `${o.lbl} 포함/제외 토글 (중복 선택 가능)`}">${o.lbl}</button>
+            `;
+          }).join('')}
         </div>
       `;
 
@@ -8952,7 +9062,7 @@
           ${extraHeadHtml}
           <div class="sb-sboard-col-body">
             ${docs.length === 0
-              ? `<div class="sb-sboard-empty">${key === 'todo' && maxDdayNum !== null ? '해당 마감 기간 내 할 일이 없습니다' : '카드를 이곳으로 드래그하세요'}</div>`
+              ? `<div class="sb-sboard-empty">${key === 'todo' && hasDdayFilter ? '선택한 D-day 구간에 해당하는 할 일이 없습니다' : '카드를 이곳으로 드래그하세요'}</div>`
               : docs.map((d) => renderCardHtml(d, key)).join('')}
           </div>
         </section>
@@ -9014,7 +9124,7 @@
           <div class="sb-sboard-grid${statusBoardDoneExpanded ? ' is-done-expanded' : ''}">
             ${renderColHtml('todo', '할 일', filteredTodoDocs, {
               extraHeadHtml: todoDdayFilterHtml,
-              countText: maxDdayNum !== null ? `${filteredTodoDocs.length}/${buckets.todo.length}` : String(buckets.todo.length)
+              countText: hasDdayFilter ? `${filteredTodoDocs.length}/${buckets.todo.length}` : String(buckets.todo.length)
             })}
             ${renderColHtml('doing', '진행 중', buckets.doing)}
             ${renderColHtml('blocked', '막힘', buckets.blocked)}
@@ -9023,14 +9133,19 @@
         </div>
       `;
 
-      // Todo D-day filter pills (전체 / 오늘 / D-1 / D-2 / D-3 / D-7 / D-14 / D-30)
+      // Todo D-day filter pills (중복 선택 가능: 전체 / 오늘 / D-1 / D-2 / D-3 / D-7 / D-14 / D-30)
       canvas.querySelectorAll('[data-sb-todo-dday]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           const next = btn.dataset.sbTodoDday;
           if (!SBOARD_DDAY_OPTS.some((o) => o.key === next)) return;
-          statusBoardTodoDday = next;
-          try { localStorage.setItem(SBOARD_TODO_DDAY_KEY, next); } catch (_) {}
+          if (next === 'all') {
+            statusBoardTodoDdays.clear();
+          } else {
+            if (statusBoardTodoDdays.has(next)) statusBoardTodoDdays.delete(next);
+            else statusBoardTodoDdays.add(next);
+          }
+          saveStatusBoardTodoDdays();
           renderStatusBoardView(canvas, opts);
         });
       });
@@ -9078,13 +9193,66 @@
         });
       });
 
-      // Card click -> Card Properties Modal / Right-click -> Quick Status Context Menu (할 일 / 진행 중 / 막힘 / 완료)
+      // Project chip right-click -> 이 프로젝트에 하위 할일 바로 추가 (Item 20)
+      canvas.querySelectorAll('[data-sb-proj-chip]').forEach((chipEl) => {
+        chipEl.addEventListener('contextmenu', (e) => {
+          const pid = chipEl.dataset.sbProjChip;
+          const proj = pid ? Store.getParaEntityById(pid) : null;
+          if (!proj) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!cardCtxMenuEl) {
+            cardCtxMenuEl = document.createElement('div');
+            cardCtxMenuEl.id = 'sb-card-ctx-menu';
+            cardCtxMenuEl.className = 'sb-card-ctx-menu';
+            document.body.appendChild(cardCtxMenuEl);
+          }
+          cardCtxMenuEl.innerHTML = `
+            <div class="sb-ctx-head">🚀 ${esc(Store.getParaCode(proj) || 'P')} · ${esc(String(proj.name || '').slice(0, 22))}</div>
+            <button type="button" class="sb-ctx-item" data-sbp-act="add-task" style="font-weight:700; color:#4f46e5;">➕ 이 프로젝트에 하위 할일 추가</button>
+            <button type="button" class="sb-ctx-item" data-sbp-act="open-detail">📂 프로젝트 상세 열기</button>
+            <button type="button" class="sb-ctx-item" data-sbp-act="edit-proj">⚙️ 프로젝트 속성 편집</button>
+          `;
+          cardCtxMenuEl.style.display = 'block';
+          const mw = cardCtxMenuEl.offsetWidth || 220;
+          const mh = cardCtxMenuEl.offsetHeight || 150;
+          cardCtxMenuEl.style.left = `${Math.min(window.innerWidth - mw - 8, Math.max(8, e.clientX))}px`;
+          cardCtxMenuEl.style.top = `${Math.min(window.innerHeight - mh - 8, Math.max(8, e.clientY))}px`;
+          cardCtxMenuEl.querySelector('[data-sbp-act="add-task"]')?.addEventListener('click', () => {
+            closeCardCtxMenu();
+            const rawTitle = prompt(`🚀 [${proj.name}]에 추가할 하위 할일 제목을 입력하세요:\n(#오늘~#내일, #D0~D10, ![장소명] 지원)`);
+            if (!rawTitle || !rawTitle.trim()) return;
+            const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+            const tdYmd = defWin ? defWin.startDate : hooks.getTodayYMD();
+            captureQuickMemo({
+              title: rawTitle.trim(),
+              cardRole: 'T',
+              paraType: 'project',
+              paraId: proj.id,
+              startDate: tdYmd,
+              endDate: tdYmd
+            });
+            renderStatusBoardView(canvas, opts);
+          });
+          cardCtxMenuEl.querySelector('[data-sbp-act="open-detail"]')?.addEventListener('click', () => {
+            closeCardCtxMenu();
+            openProjectDetail(proj.id);
+          });
+          cardCtxMenuEl.querySelector('[data-sbp-act="edit-proj"]')?.addEventListener('click', () => {
+            closeCardCtxMenu();
+            openProjectModal(proj, 'project');
+          });
+        });
+      });
+
+      // Card click -> 바로 MD 내용 열기 / Right-click -> 카드 속성 및 상태 변경 메뉴
       let draggedCardId = null;
       canvas.querySelectorAll('[data-sb-card-id]').forEach((cardEl) => {
         const docId = cardEl.dataset.sbCardId;
-        cardEl.addEventListener('click', () => {
+        cardEl.addEventListener('click', (e) => {
+          if (e.ctrlKey || e.metaKey) return;
           const doc = Store.findNodeAndParent(docId)?.node;
-          if (doc) openCardProps(doc);
+          if (doc) hooks.launchItemDirectly(doc);
         });
         cardEl.addEventListener('contextmenu', (e) => {
           openCardContextMenu(e, docId);
@@ -9137,7 +9305,7 @@
           const prevStTime = String(doc.startTime || '').trim();
           const prevEnTime = String(doc.endTime || '').trim();
           const setOpts = blockedReason !== undefined ? { blockedReason } : {};
-          if (targetStatus === 'todo' && maxDdayNum !== null) {
+          if (targetStatus === 'todo' && hasDdayFilter) {
             setOpts.targetDateYmd = todayYmd;
           }
           Store.setDocStatus(doc, targetStatus, setOpts);
@@ -9532,6 +9700,8 @@
           Store.touchNode(d);
         });
         Store.persistFS();
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
         hooks.saveAndRender();
         renderAll();
       };
@@ -9560,6 +9730,8 @@
           Store.touchNode(d);
         });
         Store.persistFS();
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
         hooks.saveAndRender();
         renderAll();
         closeCardCtxMenu();
@@ -9619,6 +9791,10 @@
             }
           });
           Store.persistFS();
+          if (selectedCardIds.size > 0) {
+            selectedCardIds.clear();
+            syncSelectedCardVisuals();
+          }
           hooks.saveAndRender();
           renderAll();
           const stLbl = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' }[nextSt] || nextSt;
@@ -9635,7 +9811,7 @@
         b.addEventListener('click', () => {
           const nextRole = b.dataset.ctxRole;
           closeCardCtxMenu();
-          if (!nextRole || !['T', 'S', 'R', 'M', 'N', 'L'].includes(nextRole)) return;
+          if (!nextRole || !['T', 'A', 'S', 'R', 'M', 'N', 'L'].includes(nextRole)) return;
           Store.saveStateForUndo?.();
           let changedCnt = 0;
           targetIds.forEach((did) => {
@@ -9644,16 +9820,16 @@
             if (Store.setCardRole?.(d, nextRole)) changedCnt += 1;
           });
           if (changedCnt > 0) {
-            hooks.saveAndRender();
-            renderAll();
-            const rLabel = { T: 'T (할일)', S: 'S (소스)', R: 'R (자료)', M: 'M (마일스톤)', N: 'N (메모)', L: 'L (📍 장소)' }[nextRole] || nextRole;
-            hooks.showToast(targetIds.length > 1
-              ? `🔄 선택한 ${changedCnt}개 카드를 ${rLabel}로 변경했습니다.`
-              : `🔄 카드 속성을 ${rLabel}로 변경했습니다.`);
-            if (targetIds.length > 1) {
+            if (selectedCardIds.size > 0) {
               selectedCardIds.clear();
               syncSelectedCardVisuals();
             }
+            hooks.saveAndRender();
+            renderAll();
+            const rLabel = { T: 'T (할일)', A: 'A (⏱️ 행동)', S: 'S (소스)', R: 'R (자료)', M: 'M (마일스톤)', N: 'N (메모)', L: 'L (📍 장소)' }[nextRole] || nextRole;
+            hooks.showToast(targetIds.length > 1
+              ? `🔄 선택한 ${changedCnt}개 카드를 ${rLabel}로 변경했습니다.`
+              : `🔄 카드 속성을 ${rLabel}로 변경했습니다.`);
           }
         });
       });
@@ -9717,7 +9893,7 @@
         b.addEventListener('click', () => {
           closeCardCtxMenu();
           applyParaBatch(targetIds, b.dataset.ctxPara, b.dataset.ctxPid);
-          if (targetIds.length > 1) {
+          if (selectedCardIds.size > 0) {
             selectedCardIds.clear();
             syncSelectedCardVisuals();
           }

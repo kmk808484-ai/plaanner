@@ -354,7 +354,7 @@
       .filter((d) => {
         if (isRoutineEnabled(d)) return false;
         const r = Store ? Store.getCardRole(d) : (d.cardRole || 'T');
-        if (r === 'R' || r === 'S' || r === 'N') return false;
+        if (r === 'R' || r === 'S' || r === 'N' || r === 'A' || r === 'L') return false;
         return Boolean(d.endDate && d.endDate < todayYmd);
       })
       .sort((a, b) => String(a.endDate || '').localeCompare(String(b.endDate || '')));
@@ -362,7 +362,7 @@
     const todayDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
       const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
-      if (r === 'N') return false;
+      if (r === 'N' || r === 'A' || r === 'L') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return todayYmd >= s && todayYmd <= e;
@@ -374,7 +374,7 @@
     const tomorrowDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
       const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
-      if (r === 'N') return false;
+      if (r === 'N' || r === 'A' || r === 'L') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return tomorrowYmd >= s && tomorrowYmd <= e;
@@ -384,7 +384,7 @@
     const weekDocs = openDocs.filter((d) => {
       if (isRoutineEnabled(d)) return false;
       const r = Store ? Store.getCardRole(d) : (d.cardRole || 'S');
-      if (r === 'N') return false;
+      if (r === 'N' || r === 'A' || r === 'L') return false;
       const s = d.startDate || '';
       const e = d.endDate || '';
       if (s && e) return s <= weekEndYmd && e >= todayYmd;
@@ -777,6 +777,14 @@
     return `hsl(${nh}, ${ns}%, ${nl}%)`;
   }
 
+  function getRoutineKindMeta(doc) {
+    const k = String(doc?.routine?.kind || 'quota').trim();
+    if (k === 'punctual') {
+      return { kind: 'punctual', icon: '⏰', short: '약속류 · 시간엄수', label: '약속류 (시간 엄수 중요)', color: '#e11d48', bg: 'rgba(225, 29, 72, 0.12)' };
+    }
+    return { kind: 'quota', icon: '🏋️', short: '운동/공부류 · 할당량', label: '운동/공부류 (할당량 충족 중요)', color: '#059669', bg: 'rgba(16, 185, 129, 0.12)' };
+  }
+
   global.BrainViewEngine = {
     INDEX_DOC_NAME,
     WEEKDAY_LABELS,
@@ -788,6 +796,7 @@
     isRoutineEnabled,
     isRoutineActiveOnYmd,
     formatRoutineBadge,
+    getRoutineKindMeta,
     getCurrentWeekDays,
     isRoutineCheckedOnDate,
     toggleRoutineCheckedOnDate,

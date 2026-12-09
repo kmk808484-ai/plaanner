@@ -1128,6 +1128,13 @@
           for (let c = ev.colStart; c <= ev.colEnd; c++) overflowByCol[c]++;
         });
 
+        const MARK_META = {
+          holiday: { icon: '🔴', defaultLabel: '공휴일', cls: 'is-mark-holiday' },
+          anniversary: { icon: '🎉', defaultLabel: '기념일', cls: 'is-mark-anniversary' },
+          leave: { icon: '🏖️', defaultLabel: '연차', cls: 'is-mark-leave' },
+          event: { icon: '⭐', defaultLabel: '이벤트', cls: 'is-mark-event' }
+        };
+
         weeksHtml.push(`
           <div class="gcal-m-week">
             <div class="gcal-m-cells">
@@ -1135,11 +1142,18 @@
                 const ymd = ymdFromDate(d);
                 const isToday = ymd === todayYmd;
                 const isOther = d.getMonth() !== m;
+                const dow = d.getDay();
                 const dayLabel = d.getDate() === 1 ? `${d.getMonth() + 1}월 1일` : `${d.getDate()}`;
+                const mark = Store.getCalendarDateMark ? Store.getCalendarDateMark(ymd) : null;
+                const mMeta = mark && MARK_META[mark.type] ? MARK_META[mark.type] : null;
+                const markPill = mMeta
+                  ? `<span class="gcal-m-mark-pill ${mMeta.cls}" title="${esc(mark.label || mMeta.defaultLabel)} (우클릭: 변경/해제)">${mMeta.icon} ${esc(mark.label || mMeta.defaultLabel)}</span>`
+                  : '';
                 return `
-                  <div class="gcal-m-cell${isOther ? ' is-other' : ''}" data-gcal-slot-date="${ymd}">
+                  <div class="gcal-m-cell${isOther ? ' is-other' : ''}${dow === 0 ? ' is-sun' : (dow === 6 ? ' is-sat' : '')}${mMeta ? ` ${mMeta.cls}` : ''}" data-gcal-slot-date="${ymd}" title="우클릭: 공휴일·기념일·연차·이벤트 지정">
                     <div class="gcal-m-dayhead">
-                      <span class="gcal-m-daynum${isToday ? ' is-today' : ''}">${dayLabel}</span>
+                      <span class="gcal-m-daynum${isToday ? ' is-today' : ''}${dow === 0 || mark?.type === 'holiday' ? ' is-holiday-num' : (dow === 6 ? ' is-sat-num' : '')}">${dayLabel}</span>
+                      ${markPill}
                     </div>
                     ${overflowByCol[ci] > 0 ? `<div class="gcal-m-more">+${overflowByCol[ci]}개 더보기</div>` : ''}
                   </div>
@@ -1469,6 +1483,68 @@
           document.addEventListener('mouseup', onUp);
         });
       }
+
+      // Month view date cell right-click -> 공휴일 / 기념일 / 연차 / 이벤트 지정 메뉴 (간트차트와 실시간 연동)
+      canvas.querySelectorAll('.gcal-m-cell[data-gcal-slot-date]').forEach((cell) => {
+        cell.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const ymd = cell.dataset.gcalSlotDate;
+          if (!ymd || !Store.setCalendarDateMark) return;
+          const oldMenu = document.getElementById('sb-gcal-date-ctx');
+          if (oldMenu) oldMenu.remove();
+          const curMark = Store.getCalendarDateMark ? Store.getCalendarDateMark(ymd) : null;
+          const menu = document.createElement('div');
+          menu.id = 'sb-gcal-date-ctx';
+          menu.className = 'sb-card-ctx-menu';
+          menu.style.cssText = 'position:fixed; z-index:32000; min-width:190px; display:block;';
+          const opts = [
+            { type: 'holiday', icon: '🔴', label: '공휴일 지정' },
+            { type: 'anniversary', icon: '🎉', label: '기념일 지정' },
+            { type: 'leave', icon: '🏖️', label: '연차 지정' },
+            { type: 'event', icon: '⭐', label: '이벤트 지정' }
+          ];
+          menu.innerHTML = `
+            <div class="sb-ctx-head">📅 ${esc(ymd)} 날짜 표식</div>
+            ${opts.map((o) => `
+              <button type="button" class="sb-ctx-item${curMark?.type === o.type ? ' is-active' : ''}" data-gcal-mark="${o.type}">${o.icon} ${o.label}</button>
+            `).join('')}
+            ${curMark && curMark.isCustom ? `
+              <div class="sb-ctx-sep"></div>
+              <button type="button" class="sb-ctx-item" data-gcal-mark="" style="color:#ef4444;">✕ 지정 해제</button>
+            ` : ''}
+          `;
+          document.body.appendChild(menu);
+          const mw = menu.offsetWidth || 195;
+          const mh = menu.offsetHeight || 190;
+          menu.style.left = `${Math.min(window.innerWidth - mw - 8, Math.max(8, e.clientX))}px`;
+          menu.style.top = `${Math.min(window.innerHeight - mh - 8, Math.max(8, e.clientY))}px`;
+
+          const closeMenu = () => { menu.remove(); document.removeEventListener('click', closeMenu); };
+          setTimeout(() => document.addEventListener('click', closeMenu), 0);
+
+          menu.querySelectorAll('[data-gcal-mark]').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const mType = btn.dataset.gcalMark;
+              closeMenu();
+              if (!mType) {
+                Store.setCalendarDateMark(ymd, null);
+                hooks.showToast?.(`📅 ${ymd} 날짜 표식을 해제했습니다.`);
+              } else {
+                const defNames = { holiday: '공휴일', anniversary: '기념일', leave: '연차', event: '이벤트' };
+                const input = prompt(`${ymd} ${defNames[mType]} 이름을 입력하세요 (비워두면 "${defNames[mType]}"):`, curMark?.type === mType ? (curMark.label || '') : '');
+                if (input === null) return;
+                const finalLabel = input.trim() || defNames[mType];
+                Store.setCalendarDateMark(ymd, { type: mType, label: finalLabel });
+                hooks.showToast?.(`📅 ${ymd} → [${finalLabel}] 지정됨 (간트차트에도 반영)`);
+              }
+              renderCalendarView(canvas);
+              hooks.onDataChanged?.();
+            });
+          });
+        });
+      });
 
       // Clicking an inbox task chip opens Card Properties Modal (project, role, attributes)
       canvas.querySelectorAll('[data-gcal-inbox-doc]').forEach((chip) => {

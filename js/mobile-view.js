@@ -1915,6 +1915,7 @@
         const doc = Store.findNodeAndParent(docId)?.node;
         if (!doc || !ymd) return;
         global.BrainViewEngine?.toggleRoutineCheckedOnDate?.(doc, ymd);
+        global.BrainAppAuth?.scheduleDriveSync?.();
         renderMobileShell();
       });
     });
@@ -2466,21 +2467,69 @@
     }
   }
 
+  let iphone14Preview = false;
+  let iphone14BarEl = null;
+
+  function ensureIphone14Bar() {
+    if (iphone14BarEl && document.body.contains(iphone14BarEl)) return iphone14BarEl;
+    iphone14BarEl = document.createElement('div');
+    iphone14BarEl.id = 'sbm-iphone14-bar';
+    iphone14BarEl.className = 'sbm-iphone14-bar';
+    iphone14BarEl.innerHTML = `
+      <span>📱 iPhone 14 디버그 뷰 (390 × 844)</span>
+      <button type="button" id="sbm-iphone14-exit">✕ PC 뷰로 복귀 (Alt+M)</button>
+    `;
+    document.body.appendChild(iphone14BarEl);
+    iphone14BarEl.querySelector('#sbm-iphone14-exit')?.addEventListener('click', () => {
+      setIphone14Preview(false);
+    });
+    return iphone14BarEl;
+  }
+
+  function setIphone14Preview(enable) {
+    iphone14Preview = !!enable;
+    document.body.classList.toggle('is-iphone14-preview', iphone14Preview);
+    const btn = document.getElementById('btn-iphone14-preview');
+    if (btn) btn.classList.toggle('active', iphone14Preview);
+    if (iphone14Preview) {
+      ensureIphone14Bar();
+      setMobileMode(true);
+    } else {
+      if (iphone14BarEl) {
+        iphone14BarEl.remove();
+        iphone14BarEl = null;
+      }
+      setMobileMode(isPhoneDevice());
+    }
+  }
+
   function initMobileView() {
     ensureShellElement();
     ['btn-toggle-mobile-view', 'btn-sidebar-mobile-view'].forEach((id) => {
       const btn = document.getElementById(id);
       if (btn && !btn.dataset.bound) {
         btn.dataset.bound = '1';
-        btn.addEventListener('click', () => setMobileMode(!mobileActive));
+        btn.addEventListener('click', () => {
+          if (iphone14Preview) setIphone14Preview(false);
+          else setMobileMode(!mobileActive);
+        });
       }
     });
+    const iphoneBtn = document.getElementById('btn-iphone14-preview');
+    if (iphoneBtn && !iphoneBtn.dataset.bound) {
+      iphoneBtn.dataset.bound = '1';
+      iphoneBtn.addEventListener('click', () => setIphone14Preview(!iphone14Preview));
+    }
     if (!document.body.dataset.sbmKeyBound) {
       document.body.dataset.sbmKeyBound = '1';
       document.addEventListener('keydown', (e) => {
         if (e.altKey && !e.ctrlKey && !e.metaKey && String(e.key || '').toLowerCase() === 'm') {
           e.preventDefault();
-          setMobileMode(!mobileActive);
+          if (window.innerWidth > 820) {
+            setIphone14Preview(!iphone14Preview);
+          } else {
+            setMobileMode(!mobileActive);
+          }
         }
       });
     }
@@ -2488,6 +2537,7 @@
       setTimeout(() => setMobileMode(true), 120);
     }
     window.addEventListener('resize', () => {
+      if (iphone14Preview) return;
       if (!sessionStorage.getItem(MOBILE_MODE_OVERRIDE_KEY)) {
         setMobileMode(isPhoneDevice());
       }
@@ -2498,8 +2548,10 @@
     init: initMobileView,
     render: renderMobileShell,
     setMobileMode,
+    setIphone14Preview,
     openDocReader: openMobileDocReader,
-    isActive: () => mobileActive
+    isActive: () => mobileActive,
+    isIphone14Preview: () => iphone14Preview
   };
 
   if (document.readyState === 'loading') {

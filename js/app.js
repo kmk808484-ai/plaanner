@@ -3810,6 +3810,7 @@
     login: () => performGoogleLoginFlow(false),
     logout: () => logoutAndLockOS(),
     syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
+    scheduleDriveSync: () => scheduleDriveSync(),
     exportDrive: () => openDriveSyncPreview('export'),
     importDrive: () => openDriveSyncPreview('pull'),
     runDriveDailyBackup: () => syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true }),
@@ -11988,15 +11989,8 @@
   });
 
   // ================= Initialize =================
-  // 로컬 접속(file://, localhost, 127.0.0.1, 사설 LAN IP) 시 모든 AI 관련 UI 자동 숨김
-  const isLocalHostAccess = (() => {
-    const proto = String(window.location?.protocol || '').toLowerCase();
-    const host = String(window.location?.hostname || '').toLowerCase();
-    if (proto === 'file:') return true;
-    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return true;
-    if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith('.local')) return true;
-    return false;
-  })();
+  // 로컬 접속(file://, localhost, 127.0.0.1, 사설 LAN IP) 시 모든 AI·외부통신 자동 차단
+  const isLocalHostAccess = IS_LOCAL_HOST_ENV;
   if (isLocalHostAccess) {
     document.body.classList.add('is-local-access');
   }
@@ -12028,8 +12022,8 @@
     }).catch(() => {});
   }, 5 * 60 * 1000);
 
-  // 온라인(http/https) 환경일 때만 웹 폰트 비동기 로드 (오프라인/file:// 즉시 실행 보장)
-  if (!BrainAuth.isFileProtocol() && navigator.onLine !== false) {
+  // 온라인(비-로컬 http/https) 환경일 때만 웹 폰트 비동기 로드 (로컬 환경은 외부 통신 전면 차단)
+  if (!isLocalHostAccess && !BrainAuth.isFileProtocol() && navigator.onLine !== false) {
     const fontLink = document.createElement('link');
     fontLink.rel = 'stylesheet';
     fontLink.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css';
@@ -12038,6 +12032,7 @@
 
   // 마지막으로 사용한 계정이 브라우저에 있으면 잠금화면 없이 로컬 데이터로 즉시 진입!
   const canTryOnlineAuth =
+    !isLocalHostAccess &&
     BrainAuth.isConfigComplete(state.settings.firebaseConfig) &&
     !BrainAuth.isFileProtocol() &&
     navigator.onLine !== false;
@@ -12073,3 +12068,4 @@
     refreshBridgeStatus(false);
   }
 })();
+

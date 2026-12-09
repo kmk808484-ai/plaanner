@@ -1410,6 +1410,7 @@
               const rOn = Boolean(rObj.enabled && Array.isArray(rObj.days) && rObj.days.length > 0);
               const rDays = new Set(Array.isArray(rObj.days) ? rObj.days.map(Number) : []);
               const rTime = String(rObj.time || doc.startTime || doc.coreTime || '');
+              const rKind = String(rObj.kind || 'quota');
               const wdList = [
                 { d: 1, lbl: '월' }, { d: 2, lbl: '화' }, { d: 3, lbl: '수' },
                 { d: 4, lbl: '목' }, { d: 5, lbl: '금' }, { d: 6, lbl: '토' }, { d: 0, lbl: '일' }
@@ -1441,6 +1442,13 @@
                       <span>⏰ 루틴 시간</span>
                       <input type="time" id="cpm-routine-time" class="edit-input input-sm" style="width:118px;" value="${esc(rTime)}">
                     </label>
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600;">
+                      <span>종류</span>
+                      <select id="cpm-routine-kind" class="sb-select-sm" style="height:28px; font-size:11.5px;">
+                        <option value="quota"${rKind !== 'punctual' ? ' selected' : ''}>🏋️ 운동/공부류 (할당량 충족)</option>
+                        <option value="punctual"${rKind === 'punctual' ? ' selected' : ''}>⏰ 약속류 (시간 엄수)</option>
+                      </select>
+                    </label>
                   </div>
                 </div>
               `;
@@ -1454,6 +1462,7 @@
             <div class="sb-cpm-role-pills">
               ${[
                 { code: 'T', lbl: '할일' },
+                { code: 'A', lbl: '⏱️ 행동' },
                 { code: 'S', lbl: '소스' },
                 { code: 'R', lbl: '자료' },
                 { code: 'M', lbl: '마일' },
@@ -1464,6 +1473,89 @@
               `).join('')}
             </div>
           </div>
+
+          ${role === 'A' ? (() => {
+            const am = (doc.actionMeta && typeof doc.actionMeta === 'object') ? doc.actionMeta : { durationSec: 0, steps: [] };
+            const steps = Array.isArray(am.steps) ? am.steps : [];
+            const totalSec = Store.getActionTotalSeconds ? Store.getActionTotalSeconds(doc) : Number(am.durationSec || 0);
+            const totalMin = Math.floor(totalSec / 60);
+            const totalRemSec = totalSec % 60;
+            const directMin = Math.floor(Number(am.durationSec || 0) / 60);
+            const directSec = Number(am.durationSec || 0) % 60;
+            const savedActions = Store.getSavedActions ? Store.getSavedActions().filter((a) => a.id !== doc.id) : [];
+            return `
+              <div class="sb-cpm-action-box" id="cpm-action-box">
+                <div class="sb-cpm-action-head">
+                  <strong>⏱️ 행동 소요시간 · 프로세스 · 시간 측정</strong>
+                  <span class="sb-cpm-action-total-pill" id="cpm-action-total-pill">총 ${totalMin}분${totalRemSec ? ` ${totalRemSec}초` : ''}</span>
+                </div>
+                <div class="sb-muted-sm" style="margin-bottom:8px;">
+                  오늘 할일에는 표시되지 않으며, <b>구글 캘린더 일정</b> 및 <b>타임 역산</b>에 사용됩니다.
+                </div>
+                <div class="sb-cpm-action-timer-row">
+                  <div class="sb-cpm-action-direct">
+                    <span class="sb-muted-sm">단독 소요시간:</span>
+                    <input type="number" id="cpm-action-min" class="edit-input input-sm" min="0" max="600" value="${directMin}" style="width:62px;"${steps.length > 0 ? ' disabled title="하위 프로세스 합산으로 자동 계산됩니다"' : ''}>분
+                    <input type="number" id="cpm-action-sec" class="edit-input input-sm" min="0" max="59" value="${directSec}" style="width:56px;"${steps.length > 0 ? ' disabled' : ''}>초
+                  </div>
+                  <div class="sb-cpm-action-sw">
+                    <span class="sb-cpm-sw-display" id="cpm-action-sw-display">00:00</span>
+                    <button type="button" class="sb-btn-primary-sm" id="cpm-action-sw-toggle">▶ 측정 시작</button>
+                    <button type="button" class="sb-btn-soft-sm" id="cpm-action-sw-apply" title="측정한 시간을 이 행동의 소요시간에 반영">💾 반영</button>
+                    <button type="button" class="sb-btn-soft-sm" id="cpm-action-sw-reset">↺</button>
+                  </div>
+                </div>
+
+                <div class="sb-cpm-action-steps-block">
+                  <div class="sb-cpm-action-subhead">🔗 프로세스 (하위 행동 구성 — 예: 양치하기 3분 + 샤워하기 4분)</div>
+                  <div class="sb-cpm-action-steps-list" id="cpm-action-steps-list">
+                    ${steps.length === 0
+                      ? `<div class="sb-muted-sm">등록된 하위 행동이 없습니다. 아래에서 기존 행동을 불러오거나 직접 추가하세요.</div>`
+                      : steps.map((st, idx) => {
+                          const sSec = Number(st.durationSec || 0);
+                          const sm = Math.floor(sSec / 60);
+                          const ss = sSec % 60;
+                          return `
+                            <div class="sb-cpm-action-step-row" data-astep-idx="${idx}">
+                              <span class="sb-cpm-step-num">${idx + 1}</span>
+                              <span class="sb-cpm-step-title">${esc(st.title || '단계')}</span>
+                              <span class="sb-cpm-step-dur">${sm}분${ss ? ` ${ss}초` : ''}</span>
+                              <button type="button" class="sb-btn-soft-sm" data-astep-measure="${idx}" style="font-size:11px; padding:2px 6px;" title="이 단계 소요시간을 스톱워치로 측정">⏱️ 측정</button>
+                              <button type="button" class="sb-btn-soft-sm" data-astep-del="${idx}" style="font-size:11px; padding:2px 6px; color:#ef4444;">✕</button>
+                            </div>
+                          `;
+                        }).join('')}
+                  </div>
+                  <div class="sb-cpm-action-step-add">
+                    <input type="text" id="cpm-action-step-title" class="edit-input input-sm" placeholder="하위 행동명 (예: 양치하기)" style="flex:1; min-width:120px;">
+                    <input type="number" id="cpm-action-step-min" class="edit-input input-sm" min="0" max="300" value="3" style="width:58px;">분
+                    <button type="button" class="sb-btn-soft-sm" id="cpm-action-step-add-btn">＋ 추가</button>
+                  </div>
+                  ${savedActions.length > 0 ? `
+                    <div class="sb-cpm-action-pick-row">
+                      <select id="cpm-action-link-sel" class="sb-select-sm" style="flex:1; height:28px;">
+                        <option value="">저장된 행동 카드에서 불러오기...</option>
+                        ${savedActions.map((a) => `<option value="${esc(a.id)}">⏱️ ${esc(a.name)} (${Math.floor(a.totalSec / 60)}분${a.totalSec % 60 ? ` ${a.totalSec % 60}초` : ''})</option>`).join('')}
+                      </select>
+                      <button type="button" class="sb-btn-soft-sm" id="cpm-action-link-btn">＋ 연결</button>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="sb-cpm-action-reverse-box">
+                  <div class="sb-cpm-action-subhead">⏰ 타임 역산 & 구글 캘린더 일정 추가</div>
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600;">
+                      <span>목표 완료/출발 시각</span>
+                      <input type="time" id="cpm-action-target-time" class="edit-input input-sm" style="width:118px;" value="${esc(doc.endTime || '08:00')}">
+                    </label>
+                    <span class="sb-muted-sm" id="cpm-action-reverse-preview"></span>
+                    <button type="button" class="sb-btn-primary-sm" id="cpm-action-apply-schedule" style="margin-left:auto;">📅 오늘 일정에 역산 반영</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          })() : ''}
 
           <div class="sb-cpm-unified-row">
             <label class="sb-cpm-field" style="flex:1; min-width:190px;">
@@ -2422,139 +2514,380 @@
         });
       }
 
-      // --- 12. 아날로그 시침 시계 피커 (시침 클릭 + 하단 AM/PM 버튼, 분침 없음) ---
+      // --- 12. 24시간 연속 아날로그 시계 피커 (1클릭=시작시간, 2클릭=종료시간, 시침 사이 5분 단위 연속 지정, 우클릭=시간 삭제) ---
       if (clockPop && startTimeEl && endTimeEl) {
-        let clockTarget = 'start'; // 'start' | 'end'
-        let clockPeriod = 'AM'; // 'AM' | 'PM'
-        let clockHour12 = 9; // 1..12
+        let clockStep = 'start'; // 'start' | 'end'
 
-        const parseTimeVal = (val) => {
+        const parseHmToMins = (val) => {
           const m = String(val || '').trim().match(/^(\d{1,2}):(\d{2})$/);
           if (!m) return null;
-          const h24 = Number(m[1]);
-          if (!Number.isFinite(h24) || h24 < 0 || h24 > 23) return null;
-          const period = h24 >= 12 ? 'PM' : 'AM';
-          const h12 = h24 % 12 === 0 ? 12 : (h24 % 12);
-          return { period, h12 };
+          const h = Number(m[1]);
+          const mi = Number(m[2]);
+          if (!Number.isFinite(h) || !Number.isFinite(mi) || h < 0 || h > 23 || mi < 0 || mi > 59) return null;
+          return h * 60 + mi;
         };
-        const to24HourStr = (h12, period) => {
-          let h24 = h12 % 12;
-          if (period === 'PM') h24 += 12;
-          return `${String(h24).padStart(2, '0')}:00`;
+        const minsToHm = (mins) => {
+          const norm = ((Math.round(mins) % 1440) + 1440) % 1440;
+          const h = Math.floor(norm / 60);
+          const mi = norm % 60;
+          return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
         };
-        const syncStateFromTarget = () => {
-          const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
-          const parsed = parseTimeVal(targetEl.value);
-          if (parsed) {
-            clockPeriod = parsed.period;
-            clockHour12 = parsed.h12;
-          } else {
-            const nowH = new Date().getHours();
-            const fallbackH = clockTarget === 'end' ? (nowH + 1) % 24 : nowH;
-            clockPeriod = fallbackH >= 12 ? 'PM' : 'AM';
-            clockHour12 = fallbackH % 12 === 0 ? 12 : (fallbackH % 12);
-          }
+        const describeSectorPath = (cx, cy, r, startMins, endMins) => {
+          const sDeg = (startMins / 1440) * 360 - 90;
+          let diff = (endMins - startMins + 1440) % 1440;
+          if (diff <= 0) diff = 15;
+          const eDeg = sDeg + (diff / 1440) * 360;
+          const sRad = sDeg * (Math.PI / 180);
+          const eRad = eDeg * (Math.PI / 180);
+          const x1 = cx + r * Math.cos(sRad);
+          const y1 = cy + r * Math.sin(sRad);
+          const x2 = cx + r * Math.cos(eRad);
+          const y2 = cy + r * Math.sin(eRad);
+          const largeArc = diff > 720 ? 1 : 0;
+          return `M ${cx} ${cy} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
         };
-        const applyClockToInput = () => {
-          const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
-          targetEl.value = to24HourStr(clockHour12, clockPeriod);
-        };
-        const renderClockPop = () => {
-          const cx = 92;
-          const cy = 92;
-          const numR = 68;
-          const handR = 50;
-          const angleDeg = (clockHour12 % 12) * 30;
-          const rad = (angleDeg - 90) * (Math.PI / 180);
-          const hx = cx + handR * Math.cos(rad);
-          const hy = cy + handR * Math.sin(rad);
-          const curStr = to24HourStr(clockHour12, clockPeriod);
 
-          const numsHtml = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => {
-            const a = ((h % 12) * 30 - 90) * (Math.PI / 180);
-            const nx = cx + numR * Math.cos(a);
-            const ny = cy + numR * Math.sin(a);
-            const isSel = h === clockHour12;
-            return `<button type="button" class="sb-clock-num${isSel ? ' is-active' : ''}" data-clock-h="${h}" style="left:${nx.toFixed(1)}px; top:${ny.toFixed(1)}px;">${h}</button>`;
+        // 시간 입력칸 우클릭으로도 즉시 삭제 가능
+        [startTimeEl, endTimeEl].forEach((inp) => {
+          inp.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            inp.value = '';
+            hooks.showToast?.(inp === startTimeEl ? '🕒 시작 시간이 삭제되었습니다.' : '🕒 종료 시간이 삭제되었습니다.');
+            if (clockPop.style.display !== 'none') renderClockPop();
+          });
+        });
+
+        const renderClockPop = () => {
+          const cx = 116;
+          const cy = 116;
+          const ringR = 110;
+          const numR = 90;
+          const handR = 72;
+          const sMins = parseHmToMins(startTimeEl.value);
+          const eMins = parseHmToMins(endTimeEl.value);
+
+          const ticksSvg = Array.from({ length: 48 }, (_, i) => {
+            const isHour = i % 2 === 0;
+            const deg = (i / 48) * 360 - 90;
+            const rad = deg * (Math.PI / 180);
+            const r1 = isHour ? ringR - 9 : ringR - 5;
+            const r2 = ringR - 1;
+            const x1 = cx + r1 * Math.cos(rad);
+            const y1 = cy + r1 * Math.sin(rad);
+            const x2 = cx + r2 * Math.cos(rad);
+            const y2 = cy + r2 * Math.sin(rad);
+            return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="${isHour ? 'sb-clock-tick-hr' : 'sb-clock-tick-half'}"></line>`;
           }).join('');
+
+          const numsSvg = Array.from({ length: 24 }, (_, h) => {
+            const rad = ((h / 24) * 360 - 90) * (Math.PI / 180);
+            const nx = cx + numR * Math.cos(rad);
+            const ny = cy + numR * Math.sin(rad);
+            const isMajor = h % 3 === 0;
+            return `<text x="${nx.toFixed(1)}" y="${ny.toFixed(1)}" text-anchor="middle" dominant-baseline="central" class="sb-clock-svg-num${isMajor ? ' is-major' : ''}">${h}</text>`;
+          }).join('');
+
+          const handSvg = (mins, cls) => {
+            if (mins === null) return '';
+            const rad = ((mins / 1440) * 360 - 90) * (Math.PI / 180);
+            const hx = cx + handR * Math.cos(rad);
+            const hy = cy + handR * Math.sin(rad);
+            return `<line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="${cls}"></line><circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="4" class="${cls}-tip"></circle>`;
+          };
+
+          const wedgeSvg = (sMins !== null && eMins !== null && sMins !== eMins)
+            ? `<path d="${describeSectorPath(cx, cy, handR, sMins, eMins)}" class="sb-clock-wedge"></path>`
+            : '';
+
+          const hint = clockStep === 'start'
+            ? '1️⃣ 시계 판을 클릭(또는 드래그)해 <b>시작 시간</b> 지정 (사이사이 5분 단위 · 우클릭: 삭제)'
+            : `2️⃣ <b>시작(${startTimeEl.value || '--:--'})</b> 지정됨 · 클릭해 <b>종료 시간</b> 지정 (우클릭: 삭제)`;
 
           clockPop.innerHTML = `
             <div class="sb-clock-head">
               <div class="sb-clock-tabs">
-                <button type="button" class="sb-clock-tab${clockTarget === 'start' ? ' is-active' : ''}" data-clock-target="start">시작 시간${startTimeEl.value ? ` (${esc(startTimeEl.value)})` : ''}</button>
-                <button type="button" class="sb-clock-tab${clockTarget === 'end' ? ' is-active' : ''}" data-clock-target="end">종료 시간${endTimeEl.value ? ` (${esc(endTimeEl.value)})` : ''}</button>
+                <button type="button" class="sb-clock-tab${clockStep === 'start' ? ' is-active' : ''}" data-clock-step="start">시작 ${esc(startTimeEl.value || '--:--')}</button>
+                <button type="button" class="sb-clock-tab${clockStep === 'end' ? ' is-active' : ''}" data-clock-step="end">종료 ${esc(endTimeEl.value || '--:--')}</button>
               </div>
-              <button type="button" class="sb-btn-soft-sm" data-clock-act="close" style="font-size:11px; padding:2px 7px;">닫기</button>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="sb-btn-soft-sm" data-clock-act="clear-all" style="font-size:11px; padding:2px 7px; color:#ef4444;">전체 삭제</button>
+                <button type="button" class="sb-btn-soft-sm" data-clock-act="close" style="font-size:11px; padding:2px 7px;">닫기</button>
+              </div>
             </div>
+            <div class="sb-mcal-hint" style="text-align:center;">${hint}</div>
             <div class="sb-clock-body">
-              <div class="sb-clock-face" style="width:184px; height:184px;">
-                <svg class="sb-clock-svg" viewBox="0 0 184 184" width="184" height="184" aria-hidden="true">
-                  <circle cx="${cx}" cy="${cy}" r="88" class="sb-clock-ring"></circle>
-                  <line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="sb-clock-hand"></line>
-                  <circle cx="${cx}" cy="${cy}" r="4.5" class="sb-clock-center"></circle>
+              <div class="sb-clock-face sb-clock-face-24" id="cpm-clock-dial-24" style="width:232px; height:232px; cursor:crosshair;" title="좌클릭/드래그: 시간 지정 (5분 단위 연속) · 우클릭: 시간 삭제">
+                <svg class="sb-clock-svg" viewBox="0 0 232 232" width="232" height="232">
+                  <circle cx="${cx}" cy="${cy}" r="${ringR}" class="sb-clock-ring"></circle>
+                  ${wedgeSvg}
+                  ${ticksSvg}
+                  ${numsSvg}
+                  ${handSvg(sMins, 'sb-clock-hand')}
+                  ${handSvg(eMins, 'sb-clock-hand-end')}
+                  <circle cx="${cx}" cy="${cy}" r="5" class="sb-clock-center"></circle>
                 </svg>
-                ${numsHtml}
               </div>
-              <div class="sb-clock-readout">${clockPeriod} ${clockHour12}시 <span>(${curStr})</span></div>
-              <div class="sb-clock-ampm-row">
-                <button type="button" class="sb-clock-ampm-btn${clockPeriod === 'AM' ? ' is-active' : ''}" data-clock-period="AM">AM (오전)</button>
-                <button type="button" class="sb-clock-ampm-btn${clockPeriod === 'PM' ? ' is-active' : ''}" data-clock-period="PM">PM (오후)</button>
-                <button type="button" class="sb-btn-soft-sm" data-clock-act="clear" style="font-size:11px; padding:4px 9px; color:#ef4444;">시간 지우기</button>
+              <div class="sb-clock-readout">
+                <span>시작</span> <strong>${esc(startTimeEl.value || '--:--')}</strong>
+                <span style="margin:0 6px;">~</span>
+                <span>종료</span> <strong>${esc(endTimeEl.value || '--:--')}</strong>
               </div>
             </div>
           `;
 
-          clockPop.querySelectorAll('[data-clock-target]').forEach((b) => {
+          clockPop.querySelectorAll('[data-clock-step]').forEach((b) => {
             b.addEventListener('click', (ev) => {
               ev.stopPropagation();
-              clockTarget = b.dataset.clockTarget === 'end' ? 'end' : 'start';
-              syncStateFromTarget();
+              clockStep = b.dataset.clockStep === 'end' ? 'end' : 'start';
               renderClockPop();
             });
           });
-          clockPop.querySelectorAll('[data-clock-h]').forEach((b) => {
-            b.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              clockHour12 = Number(b.dataset.clockH) || 12;
-              applyClockToInput();
-              renderClockPop();
-            });
-          });
-          clockPop.querySelectorAll('[data-clock-period]').forEach((b) => {
-            b.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              clockPeriod = b.dataset.clockPeriod === 'PM' ? 'PM' : 'AM';
-              applyClockToInput();
-              renderClockPop();
-            });
-          });
-          clockPop.querySelector('[data-clock-act="clear"]')?.addEventListener('click', (ev) => {
+          clockPop.querySelector('[data-clock-act="clear-all"]')?.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            const targetEl = clockTarget === 'end' ? endTimeEl : startTimeEl;
-            targetEl.value = '';
+            startTimeEl.value = '';
+            endTimeEl.value = '';
+            clockStep = 'start';
             renderClockPop();
           });
           clockPop.querySelector('[data-clock-act="close"]')?.addEventListener('click', (ev) => {
             ev.stopPropagation();
             clockPop.style.display = 'none';
           });
+
+          const dial = clockPop.querySelector('#cpm-clock-dial-24');
+          const calcMinsFromClient = (clientX, clientY) => {
+            const rect = dial.getBoundingClientRect();
+            const dx = clientX - (rect.left + rect.width / 2);
+            const dy = clientY - (rect.top + rect.height / 2);
+            let deg = Math.atan2(dy, dx) * (180 / Math.PI) + 90;
+            if (deg < 0) deg += 360;
+            const rawMins = (deg / 360) * 1440;
+            // 5분 단위 연속 스냅 (시침 사이사이 세밀하게 지정 가능)
+            return (Math.round(rawMins / 5) * 5) % 1440;
+          };
+
+          if (dial) {
+            dial.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              startTimeEl.value = '';
+              endTimeEl.value = '';
+              clockStep = 'start';
+              hooks.showToast?.('🕒 설정된 시간이 삭제되었습니다.');
+              renderClockPop();
+            });
+            let draggingDial = false;
+            const applyDialPoint = (ev, advanceStep) => {
+              const mins = calcMinsFromClient(ev.clientX, ev.clientY);
+              const hm = minsToHm(mins);
+              if (clockStep === 'start') {
+                startTimeEl.value = hm;
+                if (advanceStep) clockStep = 'end';
+              } else {
+                endTimeEl.value = hm;
+                if (advanceStep) clockStep = 'start';
+              }
+              renderClockPop();
+            };
+            dial.addEventListener('mousedown', (ev) => {
+              if (ev.button !== 0) return;
+              ev.preventDefault();
+              draggingDial = true;
+              const onMove = (mv) => {
+                if (!draggingDial) return;
+                const mins = calcMinsFromClient(mv.clientX, mv.clientY);
+                const hm = minsToHm(mins);
+                if (clockStep === 'start') startTimeEl.value = hm;
+                else endTimeEl.value = hm;
+                // 가볍게 실시간 표시만 업데이트
+                const ro = clockPop.querySelector('.sb-clock-readout');
+                if (ro) {
+                  ro.innerHTML = `<span>시작</span> <strong>${esc(startTimeEl.value || '--:--')}</strong><span style="margin:0 6px;">~</span><span>종료</span> <strong>${esc(endTimeEl.value || '--:--')}</strong>`;
+                }
+              };
+              const onUp = (up) => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                if (!draggingDial) return;
+                draggingDial = false;
+                applyDialPoint(up, true);
+              };
+              document.addEventListener('mousemove', onMove);
+              document.addEventListener('mouseup', onUp);
+            });
+          }
         };
 
         const openClockFor = (target) => {
-          const isSameOpen = clockPop.style.display !== 'none' && clockTarget === target;
+          const isOpen = clockPop.style.display !== 'none';
           if (miniCalPop) miniCalPop.style.display = 'none';
-          if (isSameOpen) {
+          if (isOpen && (!target || clockStep === target)) {
             clockPop.style.display = 'none';
             return;
           }
-          clockTarget = target === 'end' ? 'end' : 'start';
-          syncStateFromTarget();
+          clockStep = target === 'end' ? 'end' : 'start';
           clockPop.style.display = 'block';
           renderClockPop();
         };
         bodyEl.querySelector('#cpm-toggle-clock-start')?.addEventListener('click', (e) => { e.preventDefault(); openClockFor('start'); });
         bodyEl.querySelectorAll('[data-cpm-open-clock]').forEach((b) => {
           b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openClockFor(b.dataset.cpmOpenClock); });
+        });
+      }
+
+      // --- 25. 행동(A) 스톱워치 · 하위 프로세스 · 타임 역산 바인딩 ---
+      if (role === 'A') {
+        if (!doc.actionMeta || typeof doc.actionMeta !== 'object') {
+          doc.actionMeta = { durationSec: 0, steps: [] };
+        }
+        if (!Array.isArray(doc.actionMeta.steps)) doc.actionMeta.steps = [];
+
+        if (bodyEl._actionSwTimer) {
+          clearInterval(bodyEl._actionSwTimer);
+          bodyEl._actionSwTimer = null;
+        }
+        let swElapsed = 0;
+        let swRunning = false;
+        let swStepIdx = null;
+        const swDispEl = bodyEl.querySelector('#cpm-action-sw-display');
+        const swToggleBtn = bodyEl.querySelector('#cpm-action-sw-toggle');
+        const fmtSec = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+        const updateReversePreview = () => {
+          const targetTimeEl = bodyEl.querySelector('#cpm-action-target-time');
+          const prevEl = bodyEl.querySelector('#cpm-action-reverse-preview');
+          if (!targetTimeEl || !prevEl) return;
+          const totalSec = Store.getActionTotalSeconds ? Store.getActionTotalSeconds(doc) : Number(doc.actionMeta?.durationSec || 0);
+          const totalMins = Math.max(1, Math.ceil(totalSec / 60));
+          const m = String(targetTimeEl.value || '').match(/^(\d{1,2}):(\d{2})$/);
+          if (!m) {
+            prevEl.textContent = `총 ${Math.floor(totalSec / 60)}분 소요`;
+            return;
+          }
+          const endM = Number(m[1]) * 60 + Number(m[2]);
+          const startM = (endM - totalMins + 1440) % 1440;
+          const sh = String(Math.floor(startM / 60)).padStart(2, '0');
+          const sm = String(startM % 60).padStart(2, '0');
+          prevEl.innerHTML = `→ <strong>${sh}:${sm} ~ ${targetTimeEl.value}</strong> (${totalMins}분 역산)`;
+        };
+        updateReversePreview();
+
+        bodyEl.querySelector('#cpm-action-target-time')?.addEventListener('input', updateReversePreview);
+        bodyEl.querySelector('#cpm-action-min')?.addEventListener('change', () => {
+          const mm = Math.max(0, Number(bodyEl.querySelector('#cpm-action-min')?.value || 0));
+          const ss = Math.max(0, Math.min(59, Number(bodyEl.querySelector('#cpm-action-sec')?.value || 0)));
+          doc.actionMeta.durationSec = mm * 60 + ss;
+          const pill = bodyEl.querySelector('#cpm-action-total-pill');
+          if (pill) pill.textContent = `총 ${mm}분${ss ? ` ${ss}초` : ''}`;
+          updateReversePreview();
+        });
+        bodyEl.querySelector('#cpm-action-sec')?.addEventListener('change', () => {
+          const mm = Math.max(0, Number(bodyEl.querySelector('#cpm-action-min')?.value || 0));
+          const ss = Math.max(0, Math.min(59, Number(bodyEl.querySelector('#cpm-action-sec')?.value || 0)));
+          doc.actionMeta.durationSec = mm * 60 + ss;
+          const pill = bodyEl.querySelector('#cpm-action-total-pill');
+          if (pill) pill.textContent = `총 ${mm}분${ss ? ` ${ss}초` : ''}`;
+          updateReversePreview();
+        });
+
+        const toggleSw = (targetStepIdx = null) => {
+          if (swRunning && swStepIdx === targetStepIdx) {
+            swRunning = false;
+            clearInterval(bodyEl._actionSwTimer);
+            bodyEl._actionSwTimer = null;
+            if (swToggleBtn) swToggleBtn.textContent = '▶ 계속 측정';
+          } else {
+            if (targetStepIdx !== swStepIdx) {
+              swElapsed = 0;
+              swStepIdx = targetStepIdx;
+            }
+            swRunning = true;
+            if (bodyEl._actionSwTimer) clearInterval(bodyEl._actionSwTimer);
+            bodyEl._actionSwTimer = setInterval(() => {
+              swElapsed++;
+              if (swDispEl) swDispEl.textContent = fmtSec(swElapsed);
+            }, 1000);
+            if (swToggleBtn) swToggleBtn.textContent = swStepIdx !== null ? `⏸ 단계${swStepIdx + 1} 일시정지` : '⏸ 일시정지';
+          }
+          if (swDispEl) swDispEl.textContent = fmtSec(swElapsed);
+        };
+        swToggleBtn?.addEventListener('click', () => toggleSw(swStepIdx));
+        bodyEl.querySelector('#cpm-action-sw-reset')?.addEventListener('click', () => {
+          swRunning = false;
+          if (bodyEl._actionSwTimer) { clearInterval(bodyEl._actionSwTimer); bodyEl._actionSwTimer = null; }
+          swElapsed = 0;
+          swStepIdx = null;
+          if (swDispEl) swDispEl.textContent = '00:00';
+          if (swToggleBtn) swToggleBtn.textContent = '▶ 측정 시작';
+        });
+        bodyEl.querySelector('#cpm-action-sw-apply')?.addEventListener('click', () => {
+          if (swElapsed <= 0) { hooks.showToast?.('⏱️ 먼저 측정을 시작해 주세요.'); return; }
+          swRunning = false;
+          if (bodyEl._actionSwTimer) { clearInterval(bodyEl._actionSwTimer); bodyEl._actionSwTimer = null; }
+          if (swStepIdx !== null && doc.actionMeta.steps[swStepIdx]) {
+            doc.actionMeta.steps[swStepIdx].durationSec = swElapsed;
+            hooks.showToast?.(`⏱️ "${doc.actionMeta.steps[swStepIdx].title}" 소요시간을 ${fmtSec(swElapsed)}로 저장했습니다.`);
+          } else {
+            doc.actionMeta.durationSec = swElapsed;
+            hooks.showToast?.(`⏱️ 측정된 소요시간(${fmtSec(swElapsed)})을 반영했습니다.`);
+          }
+          swStepIdx = null;
+          swElapsed = 0;
+          renderCardPropsBody(doc);
+        });
+        bodyEl.querySelectorAll('[data-astep-measure]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const idx = Number(b.dataset.astepMeasure);
+            toggleSw(idx);
+          });
+        });
+        bodyEl.querySelectorAll('[data-astep-del]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const idx = Number(b.dataset.astepDel);
+            if (idx >= 0) {
+              doc.actionMeta.steps.splice(idx, 1);
+              renderCardPropsBody(doc);
+            }
+          });
+        });
+        bodyEl.querySelector('#cpm-action-step-add-btn')?.addEventListener('click', () => {
+          const titleInp = bodyEl.querySelector('#cpm-action-step-title');
+          const minInp = bodyEl.querySelector('#cpm-action-step-min');
+          const stTitle = String(titleInp?.value || '').trim();
+          if (!stTitle) return;
+          const stMin = Math.max(0, Number(minInp?.value || 0));
+          doc.actionMeta.steps.push({ id: Store.genId(), title: stTitle, durationSec: stMin * 60 });
+          renderCardPropsBody(doc);
+        });
+        bodyEl.querySelector('#cpm-action-link-btn')?.addEventListener('click', () => {
+          const sel = bodyEl.querySelector('#cpm-action-link-sel');
+          const lid = String(sel?.value || '').trim();
+          if (!lid) return;
+          const linkedDoc = Store.findNodeAndParent(lid)?.node;
+          if (!linkedDoc) return;
+          const sec = Store.getActionTotalSeconds ? Store.getActionTotalSeconds(linkedDoc) : 0;
+          doc.actionMeta.steps.push({
+            id: Store.genId(),
+            title: String(linkedDoc.name || '').replace(/\.md$/i, ''),
+            durationSec: sec,
+            linkedActionId: linkedDoc.id
+          });
+          renderCardPropsBody(doc);
+        });
+        bodyEl.querySelector('#cpm-action-apply-schedule')?.addEventListener('click', () => {
+          const targetVal = String(bodyEl.querySelector('#cpm-action-target-time')?.value || '').trim();
+          const m = targetVal.match(/^(\d{1,2}):(\d{2})$/);
+          if (!m) { hooks.showToast?.('목표 시각을 입력해 주세요.'); return; }
+          const totalSec = Store.getActionTotalSeconds ? Store.getActionTotalSeconds(doc) : Number(doc.actionMeta?.durationSec || 0);
+          const totalMins = Math.max(1, Math.ceil(totalSec / 60));
+          const endM = Number(m[1]) * 60 + Number(m[2]);
+          const startM = (endM - totalMins + 1440) % 1440;
+          const sHm = `${String(Math.floor(startM / 60)).padStart(2, '0')}:${String(startM % 60).padStart(2, '0')}`;
+          const todayYmd = hooks.getTodayYMD();
+          if (startDateEl) startDateEl.value = todayYmd;
+          if (endDateEl) endDateEl.value = todayYmd;
+          if (startTimeEl) startTimeEl.value = sHm;
+          if (endTimeEl) endTimeEl.value = targetVal;
+          hooks.showToast?.(`📅 타임 역산 일정 반영됨: 오늘 ${sHm} ~ ${targetVal} (구글 캘린더 표시 · 오늘 할일 제외)`);
         });
       }
 
@@ -2818,9 +3151,11 @@
           .map((c) => Number(c.dataset.cpmRoutineDay))
           .filter((d) => Number.isFinite(d) && d >= 0 && d <= 6);
         const rTimeVal = String(bodyEl.querySelector('#cpm-routine-time')?.value || doc.startTime || doc.coreTime || '').trim();
+        const rKindVal = String(bodyEl.querySelector('#cpm-routine-kind')?.value || doc.routine?.kind || 'quota').trim();
         if (rEnableEl.checked && checkedDays.length > 0) {
           doc.routine = {
             enabled: true,
+            kind: rKindVal === 'punctual' ? 'punctual' : 'quota',
             days: global.BrainViewEngine?.normalizeRoutineDays ? global.BrainViewEngine.normalizeRoutineDays(checkedDays) : checkedDays,
             time: rTimeVal,
             checkedDates: (doc.routine?.checkedDates && typeof doc.routine.checkedDates === 'object') ? doc.routine.checkedDates : {},
@@ -2850,7 +3185,15 @@
       if (!isResourceRole && stTimeEl) {
         doc.coreTime = formStTimeVal;
       }
-      if (cpmSelectedRole === 'T' || cpmSelectedRole === 'M') {
+      if (cpmSelectedRole === 'A') {
+        if (!doc.actionMeta || typeof doc.actionMeta !== 'object') doc.actionMeta = { durationSec: 0, steps: [] };
+        const aMinEl = bodyEl.querySelector('#cpm-action-min');
+        const aSecEl = bodyEl.querySelector('#cpm-action-sec');
+        if (aMinEl && aSecEl && (!Array.isArray(doc.actionMeta.steps) || doc.actionMeta.steps.length === 0)) {
+          doc.actionMeta.durationSec = Math.max(0, Number(aMinEl.value || 0)) * 60 + Math.max(0, Math.min(59, Number(aSecEl.value || 0)));
+        }
+        doc.isSchedule = Boolean(doc.startDate || doc.endDate);
+      } else if (cpmSelectedRole === 'T' || cpmSelectedRole === 'M') {
         doc.isSchedule = true;
       } else {
         doc.isSchedule = false;
