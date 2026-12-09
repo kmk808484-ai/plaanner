@@ -30,32 +30,38 @@
         return false;
       }
     };
-    if (typeof window.fetch === 'function') {
-      const origFetch = window.fetch.bind(window);
-      window.fetch = function (input, init) {
-        const target = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-        if (isExternalTarget(target)) {
-          return Promise.reject(new Error('[LocalNetGuard] 로컬 환경에서는 외부 통신이 차단되어 있습니다.'));
-        }
-        return origFetch(input, init);
-      };
-    }
-    if (typeof window.XMLHttpRequest === 'function' && window.XMLHttpRequest.prototype?.open) {
-      const origOpen = window.XMLHttpRequest.prototype.open;
-      window.XMLHttpRequest.prototype.open = function (method, url) {
-        if (isExternalTarget(url)) {
-          throw new Error('[LocalNetGuard] 로컬 환경에서는 외부 XHR 통신이 차단되어 있습니다.');
-        }
-        return origOpen.apply(this, arguments);
-      };
-    }
-    if (navigator && typeof navigator.sendBeacon === 'function') {
-      const origBeacon = navigator.sendBeacon.bind(navigator);
-      navigator.sendBeacon = function (url, data) {
-        if (isExternalTarget(url)) return false;
-        return origBeacon(url, data);
-      };
-    }
+    try {
+      if (typeof window.fetch === 'function') {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          const target = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          if (isExternalTarget(target)) {
+            return Promise.reject(new Error('[LocalNetGuard] 로컬 환경에서는 외부 통신이 차단되어 있습니다.'));
+          }
+          return origFetch(input, init);
+        };
+      }
+    } catch (_) {}
+    try {
+      if (typeof window.XMLHttpRequest === 'function' && window.XMLHttpRequest.prototype?.open) {
+        const origOpen = window.XMLHttpRequest.prototype.open;
+        window.XMLHttpRequest.prototype.open = function (method, url) {
+          if (isExternalTarget(url)) {
+            throw new Error('[LocalNetGuard] 로컬 환경에서는 외부 XHR 통신이 차단되어 있습니다.');
+          }
+          return origOpen.apply(this, arguments);
+        };
+      }
+    } catch (_) {}
+    try {
+      if (navigator && typeof navigator.sendBeacon === 'function') {
+        const origBeacon = navigator.sendBeacon.bind(navigator);
+        navigator.sendBeacon = function (url, data) {
+          if (isExternalTarget(url)) return false;
+          return origBeacon(url, data);
+        };
+      }
+    } catch (_) {}
   }
 
   const { DEFAULT_FIREBASE_CONFIG, state, getActiveUserEmail, switchUser, clearActiveWorkspace, normalizeParaWorkspace, findParaEntity, resolveAnyNode, persistParaEntities, archiveParaEntity, removeParaEntity, renameParaEntity, declareParaEntity, updateParaEntity, completeAndArchiveProject, getParaEntities, getUnassignedNodes, touchNode, searchAll, genId, regenerateIds, persistFS, persistSettings, persistChat, persistRelations, persistPinnedApps, addRelation, removeRelation, getRelationsForNode, collectAllNodes, getSortMode, setSortMode, getSyncMeta, setSyncMeta, saveStateForUndo, findNodeAndParent, isDescendant, getPathToNode, searchNodes, collectDocsInFolder, getTheme, setTheme } = window.BrainStore;

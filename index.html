@@ -12,8 +12,8 @@
   <link rel="stylesheet" href="css/style.css?v=137">
 </head>
 <body>
-  <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 -->
-  <div id="os-login-screen" class="os-login-screen">
+  <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
+  <div id="os-login-screen" class="os-login-screen hidden">
     <div class="os-login-clock-wrap">
       <div id="login-clock" class="os-login-clock">00:00</div>
       <div id="login-date" class="os-login-date"></div>
@@ -61,7 +61,7 @@
     </div>
   </div>
 
-  <div id="os-window" class="os-locked">
+  <div id="os-window">
     <!-- 상단 타이틀 바 (미니멀 단일 헤더) -->
     <header id="title-bar" class="sb-topbar">
       <div class="title-group sb-topbar-left">
@@ -1518,7 +1518,7 @@
   <script src="js/project-workspace.js?v=79"></script>
   <script src="js/para-dashboard.js?v=135"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=99"></script>
+  <script src="js/app.js?v=100"></script>
   <script src="js/mobile-view.js?v=3"></script>
 </body>
 </html>
