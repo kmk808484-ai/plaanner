@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=138">
+  <link rel="stylesheet" href="css/style.css?v=139">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
@@ -304,22 +304,44 @@
                 </div>
               </div>
 
-              <!-- 출발장소 / 도착장소 태그 -->
-              <div class="dfp-sched-grid-2">
-                <div>
-                  <label class="dfp-field-label">📍 출발 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성)</small></label>
-                  <input type="text" id="dfp-sched-origin" class="dfp-input" placeholder="예: ![집] (! 입력 시 저장장소 선택)">
+              <!-- 출발장소 / 도착장소 태그 + 일정루트 경로계산 이동 -->
+              <div class="dfp-route-box">
+                <div class="dfp-sched-grid-2">
+                  <div>
+                    <label class="dfp-field-label">📍 출발 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성 · 현재위치)</small></label>
+                    <input type="text" id="dfp-sched-origin" class="dfp-input" placeholder="예: ![집], 현재위치">
+                  </div>
+                  <div>
+                    <label class="dfp-field-label">🏁 도착 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성)</small></label>
+                    <input type="text" id="dfp-sched-dest" class="dfp-input" placeholder="예: ![회사], 서울역">
+                  </div>
                 </div>
-                <div>
-                  <label class="dfp-field-label">🏁 도착 장소 <small style="font-weight:500; opacity:0.7;">(!장소 자동완성)</small></label>
-                  <input type="text" id="dfp-sched-dest" class="dfp-input" placeholder="예: ![회사] (! 입력 시 저장장소 선택)">
+                <div class="dfp-route-ctrl-row">
+                  <div class="dfp-travel-mode-group" id="dfp-sched-travel-mode-group" role="group" aria-label="교통수단 선택">
+                    <button type="button" class="dfp-tmode-btn" data-travel-mode="car">🚗 자동차</button>
+                    <button type="button" class="dfp-tmode-btn active" data-travel-mode="transit">🚇 대중교통</button>
+                    <button type="button" class="dfp-tmode-btn" data-travel-mode="walk">🚶 도보</button>
+                  </div>
+                  <button type="button" class="dfp-mini-btn" id="dfp-calc-route-btn" style="background:#0284c7; color:#fff; border-color:#0284c7;">🗺️ 경로 계산</button>
+                  <label class="dfp-mod-num-wrap" title="일정루트 계산 이동 시간(분) — 직접 수정도 가능">
+                    <span>이동</span>
+                    <input type="number" id="dfp-sched-travel-mins" class="dfp-input dfp-mod-num" min="0" max="600" value="0">
+                    <span>분</span>
+                  </label>
+                  <label class="dfp-mod-num-wrap is-margin" title="이동 여유율 (%)">
+                    <span>+</span>
+                    <input type="number" id="dfp-sched-travel-margin" class="dfp-input dfp-mod-num" min="0" max="300" value="15">
+                    <span>%</span>
+                  </label>
+                  <span id="dfp-sched-travel-eff" class="dfp-mod-eff-badge">= 0분</span>
                 </div>
+                <div id="dfp-route-calc-status" class="dfp-route-status">출발·도착 장소 입력 후 <b>🗺️ 경로 계산</b>을 누르면 교통수단별 이동 시간이 자동 역산됩니다.</div>
               </div>
 
-              <!-- 행동 모듈 리스트 (순서대로 진행 → 마지막 모듈 종료 = 도착 시각) -->
+              <!-- 행동 모듈 리스트 (이동 제외 · 준비/씻기/수면 등 개인 행동 모듈) -->
               <div class="dfp-mod-section">
                 <div class="dfp-mod-head">
-                  <span class="dfp-field-label" style="margin:0;">⏱️ 역산 행동 모듈 <small style="font-weight:500; opacity:0.72;">(위→아래 순서로 실행 · 모듈별 여유율 % 적용)</small></span>
+                  <span class="dfp-field-label" style="margin:0;">⏱️ 역산 행동 모듈 <small style="font-weight:500; opacity:0.72;">(이동 제외 · 위→아래 순서 실행 · 모듈별 여유율 %)</small></span>
                 </div>
                 <div class="dfp-mod-add-bar">
                   <select id="dfp-mod-saved-action-sel" class="dfp-input" style="flex:1; min-width:140px; padding:4px 8px; font-size:0.78rem;">
@@ -332,7 +354,7 @@
                   <button type="button" class="dfp-preset-chip" data-dfp-preset="수면:390:0">+ 🌙 수면(6.5h)</button>
                   <button type="button" class="dfp-preset-chip" data-dfp-preset="씻기:15:20">+ 🧼 씻기(15m·20%)</button>
                   <button type="button" class="dfp-preset-chip" data-dfp-preset="준비:20:15">+ 🎒 준비(20m·15%)</button>
-                  <button type="button" class="dfp-preset-chip" data-dfp-preset="이동:30:20">+ 🚗 이동(30m·20%)</button>
+                  <button type="button" class="dfp-preset-chip" data-dfp-preset="식사:25:10">+ 🍽️ 식사(25m·10%)</button>
                 </div>
                 <div id="dfp-action-modules-list" class="dfp-mod-list"></div>
               </div>
@@ -1514,11 +1536,11 @@
   <script src="js/qr-sync.js?v=69"></script>
   <script src="js/gtd-secondbrain.js?v=95"></script>
   <script src="js/google-calendar.js?v=78"></script>
-  <script src="js/naver-route-widget.js?v=14"></script>
+  <script src="js/naver-route-widget.js?v=15"></script>
   <script src="js/project-workspace.js?v=79"></script>
   <script src="js/para-dashboard.js?v=135"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=100"></script>
+  <script src="js/app.js?v=101"></script>
   <script src="js/mobile-view.js?v=3"></script>
 </body>
 </html>

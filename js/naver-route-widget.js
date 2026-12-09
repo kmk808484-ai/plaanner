@@ -1603,6 +1603,103 @@ export default {
     return _origRenderRouteWidget(container, opts);
   }
 
+  function haversineDistanceM(a, b) {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad((b.lat || 0) - (a.lat || 0));
+    const dLng = toRad((b.lng || 0) - (a.lng || 0));
+    const lat1 = toRad(a.lat || 0);
+    const lat2 = toRad(b.lat || 0);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  async function estimateRouteLeg({ origin = '', dest = '', mode = 'transit' } = {}) {
+    const cfg = loadCfg();
+    const safeMode = ['car', 'transit', 'walk'].includes(mode) ? mode : 'transit';
+    const resolveGeo = async (txt) => {
+      const clean = String(txt || '').trim();
+      if (!clean) return null;
+      if (/^(현재\s*위치|내\s*위치|my\s*location)$/i.test(clean)) {
+        const gps = await getCachedOrLiveGps().catch(() => null);
+        return gps ? { lat: gps.lat, lng: gps.lng, roadAddress: '현재 위치' } : null;
+      }
+      return await geocodeAddress(clean, cfg);
+    };
+
+    const [origGeo, destGeo] = await Promise.all([resolveGeo(origin), resolveGeo(dest)]);
+    if (!origGeo || !destGeo) {
+      return {
+        ok: false,
+        reason: !origGeo && !destGeo
+          ? '출발지·도착지 좌표를 찾지 못했습니다. (로컬 오프라인이거나 주소 확인 필요)'
+          : (!origGeo ? `출발지("${origin}") 좌표를 찾지 못했습니다.` : `도착지("${dest}") 좌표를 찾지 못했습니다.`),
+        naverUrl: buildNaverDirectionsUrl({ title: origin, address: origin, geo: origGeo }, { title: dest, address: dest, geo: destGeo }, safeMode)
+      };
+    }
+
+    const naverUrl = buildNaverDirectionsUrl(
+      { title: origin, address: origGeo.roadAddress || origin, geo: origGeo },
+      { title: dest, address: destGeo.roadAddress || dest, geo: destGeo },
+      safeMode
+    );
+
+    // 1) 네이버 Directions 프록시(설정된 경우) 우선
+    let carMs = 0;
+    let distanceM = 0;
+    let source = 'estimate';
+    const dirA = await fetchDirectionsModeA([origGeo, destGeo], cfg);
+    if (dirA && dirA.durationMs > 0) {
+      carMs = dirA.durationMs;
+      distanceM = dirA.distanceM || haversineDistanceM(origGeo, destGeo) * 1.28;
+      source = 'naver';
+    } else {
+      // 2) OSRM 공개 경로 API 폴백
+      try {
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origGeo.lng},${origGeo.lat};${destGeo.lng},${destGeo.lat}?overview=false`;
+        const resp = await fetch(osrmUrl);
+        if (resp.ok) {
+          const data = await resp.json();
+          const r0 = data?.routes?.[0];
+          if (r0 && r0.duration > 0) {
+            carMs = Number(r0.duration) * 1000;
+            distanceM = Number(r0.distance || 0);
+            source = 'osrm';
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3) 직선거리 기반 도로 보정 폴백
+    if (!distanceM || distanceM <= 0) {
+      distanceM = Math.max(100, Math.round(haversineDistanceM(origGeo, destGeo) * 1.32));
+    }
+    if (!carMs || carMs <= 0) {
+      // 도심 평균 32km/h 기준
+      carMs = Math.max(180000, Math.round((distanceM / 1000 / 32) * 3600000));
+    }
+
+    let finalMs = carMs;
+    if (safeMode === 'walk') {
+      // 도보 4.5 km/h (75 m/분)
+      finalMs = Math.max(60000, Math.round((distanceM / 75) * 60000));
+    } else if (safeMode === 'transit') {
+      // 대중교통: 자동차 시간 * 1.25 + 승하차/환승 8분
+      finalMs = Math.max(300000, Math.round(carMs * 1.25) + 8 * 60000);
+    }
+
+    const durationMins = Math.max(1, Math.round(finalMs / 60000));
+    return {
+      ok: true,
+      durationMins,
+      distanceM: Math.round(distanceM),
+      distanceText: formatDistance(distanceM),
+      mode: safeMode,
+      source,
+      naverUrl
+    };
+  }
+
   global.BrainRouteWidget = {
     renderRouteWidget: renderRouteWidgetTracked,
     triggerResize,
@@ -1614,6 +1711,7 @@ export default {
     addManualStop,
     extractLocationFromDoc,
     getCachedOrLiveGps,
-    getLastCachedGps
+    getLastCachedGps,
+    estimateRouteLeg
   };
 })(window);

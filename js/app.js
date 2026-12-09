@@ -11626,19 +11626,20 @@
     }
   }
 
-  const DFP_REVERSE_MODS_KEY = 'brainOS_dfp_reverse_modules_v1';
+  const DFP_REVERSE_MODS_KEY = 'brainOS_dfp_reverse_modules_v2';
   const DEFAULT_DFP_REVERSE_MODS = [
     { id: 'mod-sleep', name: '수면', baseMins: 390, marginPct: 0, actionId: '' },
     { id: 'mod-wash', name: '씻기', baseMins: 15, marginPct: 20, actionId: '' },
-    { id: 'mod-prep', name: '준비', baseMins: 20, marginPct: 15, actionId: '' },
-    { id: 'mod-move', name: '이동', baseMins: 30, marginPct: 20, actionId: '' }
+    { id: 'mod-prep', name: '준비', baseMins: 20, marginPct: 15, actionId: '' }
   ];
+  let dfpTravelMode = 'transit'; // 'car' | 'transit' | 'walk'
+  let dfpLastRouteInfo = null; // { distanceText, naverUrl, source, mode }
   let dfpReverseModules = (() => {
     try {
       const raw = localStorage.getItem(DFP_REVERSE_MODS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch (_) {}
     return DEFAULT_DFP_REVERSE_MODS.map((m) => ({ ...m }));
@@ -11652,6 +11653,58 @@
     const base = Math.max(0, Number(mod?.baseMins || 0));
     const margin = Math.max(0, Number(mod?.marginPct || 0));
     return Math.ceil(base * (1 + margin / 100));
+  }
+
+  function getDfpTravelMeta() {
+    const baseMins = Math.max(0, Number($('dfp-sched-travel-mins')?.value || 0));
+    const marginPct = Math.max(0, Number($('dfp-sched-travel-margin')?.value || 0));
+    const effMins = Math.ceil(baseMins * (1 + marginPct / 100));
+    const modeLabel = dfpTravelMode === 'car' ? '🚗 자동차' : (dfpTravelMode === 'walk' ? '🚶 도보' : '🚇 대중교통');
+    const effEl = $('dfp-sched-travel-eff');
+    if (effEl) effEl.textContent = `= ${effMins}분`;
+    return { mode: dfpTravelMode, modeLabel, baseMins, marginPct, effMins };
+  }
+
+  async function runDfpRouteCalculation(silent = false) {
+    const statusEl = $('dfp-route-calc-status');
+    const origin = resolveDfpLocationTag($('dfp-sched-origin')?.value || '');
+    const dest = resolveDfpLocationTag($('dfp-sched-dest')?.value || '');
+    if (!origin.address || !dest.address) {
+      if (!silent) showToast('📍 출발 장소와 도착 장소를 모두 입력해 주세요.');
+      return;
+    }
+    if (!window.BrainRouteWidget?.estimateRouteLeg) {
+      if (statusEl) statusEl.textContent = '⚠️ 일정루트 모듈을 찾을 수 없습니다. 이동 시간을 직접 입력해 주세요.';
+      return;
+    }
+    const modeLabel = dfpTravelMode === 'car' ? '🚗 자동차' : (dfpTravelMode === 'walk' ? '🚶 도보' : '🚇 대중교통');
+    if (statusEl) statusEl.innerHTML = `⏳ ${modeLabel} 경로 계산 중... (${escapeHtml(origin.label)} → ${escapeHtml(dest.label)})`;
+    try {
+      const res = await window.BrainRouteWidget.estimateRouteLeg({
+        origin: origin.address,
+        dest: dest.address,
+        mode: dfpTravelMode
+      });
+      if (res && res.ok) {
+        dfpLastRouteInfo = res;
+        const minsInp = $('dfp-sched-travel-mins');
+        if (minsInp) minsInp.value = String(res.durationMins);
+        const srcTag = res.source === 'naver' ? '네이버 길찾기' : (res.source === 'osrm' ? '도로 경로' : '거리 추정');
+        if (statusEl) {
+          statusEl.innerHTML = `✅ ${modeLabel} <b>${res.durationMins}분</b> (${escapeHtml(res.distanceText)} · ${srcTag})`
+            + (res.naverUrl ? ` · <a href="${escapeHtml(res.naverUrl)}" target="_blank" rel="noopener noreferrer" style="color:#0284c7; font-weight:700;">🗺️ 네이버 길찾기 ↗</a>` : '');
+        }
+        updateScheduleReversePreview();
+      } else {
+        dfpLastRouteInfo = res || null;
+        if (statusEl) {
+          statusEl.innerHTML = `⚠️ ${escapeHtml(res?.reason || '경로 계산에 실패했습니다. 이동(분)을 직접 입력해 주세요.')}`
+            + (res?.naverUrl ? ` · <a href="${escapeHtml(res.naverUrl)}" target="_blank" rel="noopener noreferrer" style="color:#0284c7; font-weight:700;">🗺️ 네이버 지도에서 확인 ↗</a>` : '');
+        }
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `⚠️ 경로 계산 오류: ${err?.message || err} (이동 시간을 직접 입력해 주세요)`;
+    }
   }
 
   function resolveDfpLocationTag(raw) {
@@ -11680,15 +11733,41 @@
     const title = String((dfpSchedFormMode === 'once' ? $('dfp-sched-title-once')?.value : $('dfp-sched-title-rec')?.value) || '').trim() || '주요 일정';
     const origin = resolveDfpLocationTag($('dfp-sched-origin')?.value || '');
     const dest = resolveDfpLocationTag($('dfp-sched-dest')?.value || '');
+    const travel = getDfpTravelMeta();
     if (!arrivalTimeStr || !/^\d{1,2}:\d{2}$/.test(arrivalTimeStr)) return null;
 
     const [ay, am, ad] = arrivalDateStr.split('-').map(Number);
     const [ah, amin] = arrivalTimeStr.split(':').map(Number);
     const arrivalDt = new Date(ay || 2026, (am || 1) - 1, ad || 1, ah || 0, amin || 0, 0, 0);
 
+    // 1) 일정루트 경로 이동 구간을 도착 시각에서 먼저 역산
     let cursor = arrivalDt;
-    const stepsRev = [];
     let totalEffMins = 0;
+    let travelLeg = null;
+    if (travel.effMins > 0) {
+      const endDt = new Date(cursor.getTime());
+      const startDt = new Date(endDt.getTime() - travel.effMins * 60000);
+      cursor = startDt;
+      totalEffMins += travel.effMins;
+      travelLeg = {
+        mode: travel.mode,
+        modeLabel: travel.modeLabel,
+        baseMins: travel.baseMins,
+        marginPct: travel.marginPct,
+        effMins: travel.effMins,
+        distanceText: dfpLastRouteInfo?.distanceText || '',
+        naverUrl: dfpLastRouteInfo?.naverUrl || '',
+        startDt,
+        endDt,
+        startDate: formatDateYmdLocal(startDt),
+        endDate: formatDateYmdLocal(endDt),
+        startTime: formatHHMM(startDt),
+        endTime: formatHHMM(endDt)
+      };
+    }
+
+    // 2) 나머지 개인 행동 모듈(수면·씻기·준비 등)을 출발 시각에서 거꾸로 역산
+    const stepsRev = [];
     for (let i = dfpReverseModules.length - 1; i >= 0; i--) {
       const mod = dfpReverseModules[i];
       const effMins = calcDfpModuleEffMins(mod);
@@ -11718,6 +11797,7 @@
       arrivalDt,
       origin,
       dest,
+      travelLeg,
       steps,
       earliestStartDt: cursor,
       totalEffMins
@@ -11805,7 +11885,7 @@
     if (!prevEl) return;
     const plan = computeDfpReversePlan();
     if (!plan) {
-      prevEl.innerHTML = `<span style="opacity:0.7;">도착일과 도착 시각을 입력하면 모듈별 역산 결과가 표시됩니다.</span>`;
+      prevEl.innerHTML = `<span style="opacity:0.7;">도착일과 도착 시각을 입력하면 경로 이동 + 행동 모듈 역산 결과가 표시됩니다.</span>`;
       return;
     }
     const startYmd = formatDateYmdLocal(plan.earliestStartDt);
@@ -11826,6 +11906,26 @@
       const marginTxt = st.marginPct > 0 ? `${st.baseMins}분 + ${st.marginPct}% = <b>${st.effMins}분</b>` : `<b>${st.effMins}분</b>`;
       return `<div class="dfp-rev-step-row"><span class="dfp-rev-step-idx">${idx + 1}</span><span class="dfp-rev-step-name">${escapeHtml(st.name)}</span><span class="dfp-rev-step-time">${timeRange}</span><span class="dfp-rev-step-dur">(${marginTxt})</span></div>`;
     }).join('');
+
+    let travelRowHtml = '';
+    if (plan.travelLeg) {
+      const tl = plan.travelLeg;
+      const sDateShort = tl.startDate.slice(5).replace('-', '/');
+      const eDateShort = tl.endDate.slice(5).replace('-', '/');
+      const timeRange = tl.startDate === tl.endDate
+        ? `${sDateShort} ${tl.startTime} ~ ${tl.endTime}`
+        : `${sDateShort} ${tl.startTime} ~ ${eDateShort} ${tl.endTime}`;
+      const mTxt = tl.marginPct > 0 ? `${tl.baseMins}분 + ${tl.marginPct}% = <b>${tl.effMins}분</b>` : `<b>${tl.effMins}분</b>`;
+      travelRowHtml = `
+        <div class="dfp-rev-step-row is-travel">
+          <span class="dfp-rev-step-idx">🗺️</span>
+          <span class="dfp-rev-step-name">${escapeHtml(tl.modeLabel)} 이동</span>
+          <span class="dfp-rev-step-time">${timeRange}</span>
+          <span class="dfp-rev-step-dur">${tl.distanceText ? `${escapeHtml(tl.distanceText)} · ` : ''}(${mTxt})</span>
+        </div>
+      `;
+    }
+
     prevEl.innerHTML = `
       <div class="dfp-rev-banner">
         ⏰ <strong>${isPrevDay ? `전날(${startYmd.slice(5).replace('-', '/')}) ` : `${startYmd.slice(5).replace('-', '/')} `}${startHm}</strong> 부터 시작해야 합니다!
@@ -11834,6 +11934,7 @@
       ${routeHtml}
       <div class="dfp-rev-steps">
         ${stepsHtml}
+        ${travelRowHtml}
         <div class="dfp-rev-step-row is-arrival">
           <span class="dfp-rev-step-idx">🏁</span>
           <span class="dfp-rev-step-name">${escapeHtml(plan.title)} 도착</span>
@@ -11850,8 +11951,8 @@
       showToast('⚠️ 도착일과 도착 시각을 먼저 입력해 주세요.');
       return;
     }
-    if (plan.steps.length === 0) {
-      showToast('⚠️ 역산할 행동 모듈을 하나 이상 추가해 주세요.');
+    if (plan.steps.length === 0 && !plan.travelLeg) {
+      showToast('⚠️ 역산할 행동 모듈이나 경로 이동 시간을 설정해 주세요.');
       return;
     }
     const asActionRole = Boolean($('dfp-mod-as-action-role')?.checked);
@@ -11860,9 +11961,7 @@
     const now = Date.now();
     saveStateForUndo();
 
-    plan.steps.forEach((st, idx) => {
-      const isMoveMod = /이동|출발|운전|대중교통|도보|지하철|버스/.test(st.name) || idx === plan.steps.length - 1;
-      const locAddr = isMoveMod ? (plan.dest.address || plan.origin.address || '') : (plan.origin.address || '');
+    plan.steps.forEach((st) => {
       const cardTitle = `[${plan.title}] ${st.name}`;
       const fileName = getUniqueNameInFolder(folder, cardTitle, '.md');
       const roleVal = asActionRole ? 'A' : 'T';
@@ -11882,7 +11981,7 @@
         startTime: st.startTime,
         endTime: st.endTime,
         coreTime: st.startTime,
-        location: locAddr,
+        location: plan.origin.address || '',
         actionMeta: {
           durationSec: st.effMins * 60,
           baseMins: st.baseMins,
@@ -11891,8 +11990,7 @@
           steps: []
         },
         summary: `# ${cardTitle}\n\n- 역산 일정: ${st.startDate} ${st.startTime} ~ ${st.endDate} ${st.endTime}\n- 소요 시간: 기본 ${st.baseMins}분 + 여유율 ${st.marginPct}% = **${st.effMins}분**\n`
-          + (plan.origin.label ? `- 출발 장소: ${plan.origin.label}${plan.origin.address !== plan.origin.label ? ` (${plan.origin.address})` : ''}\n` : '')
-          + (plan.dest.label ? `- 도착 장소: ${plan.dest.label}${plan.dest.address !== plan.dest.label ? ` (${plan.dest.address})` : ''}\n` : ''),
+          + (plan.origin.label ? `- 장소: ${plan.origin.label}${plan.origin.address !== plan.origin.label ? ` (${plan.origin.address})` : ''}\n` : ''),
         link: '',
         dailyDate: st.startDate,
         createdAt: now,
@@ -11901,6 +11999,49 @@
       folder.children.unshift(doc);
       createdDocs.push(doc);
     });
+
+    // 일정루트 경로계산 이동 카드 생성
+    if (plan.travelLeg) {
+      const tl = plan.travelLeg;
+      const moveTitle = `[${plan.title}] ${tl.modeLabel} 이동`;
+      const moveFileName = getUniqueNameInFolder(folder, moveTitle, '.md');
+      const roleVal = asActionRole ? 'A' : 'T';
+      const moveDoc = {
+        id: genId(),
+        type: 'doc',
+        name: moveFileName,
+        icon: tl.mode === 'car' ? '🚗' : (tl.mode === 'walk' ? '🚶' : '🚇'),
+        tag: roleVal === 'A' ? `#행동 #이동 #일정역산 #${tl.startDate}` : `#이동 #일정역산 #${tl.startDate}`,
+        customTags: roleVal === 'A' ? ['행동', '이동', '일정역산'] : ['이동', '일정역산'],
+        cardRole: roleVal,
+        cardKind: roleVal === 'A' ? 'action' : 'task',
+        isSchedule: true,
+        completed: false,
+        startDate: tl.startDate,
+        endDate: tl.endDate,
+        startTime: tl.startTime,
+        endTime: tl.endTime,
+        coreTime: tl.startTime,
+        location: plan.dest.address || plan.origin.address || '',
+        actionMeta: {
+          durationSec: tl.effMins * 60,
+          baseMins: tl.baseMins,
+          marginPct: tl.marginPct,
+          travelMode: tl.mode,
+          steps: []
+        },
+        summary: `# ${moveTitle}\n\n- 이동 시간: ${tl.startDate} ${tl.startTime} ~ ${tl.endDate} ${tl.endTime}\n- 교통수단: ${tl.modeLabel}${tl.distanceText ? ` (${tl.distanceText})` : ''}\n- 소요 시간: 경로 ${tl.baseMins}분 + 여유율 ${tl.marginPct}% = **${tl.effMins}분**\n`
+          + (plan.origin.label ? `- 출발: ${plan.origin.label}${plan.origin.address !== plan.origin.label ? ` (${plan.origin.address})` : ''}\n` : '')
+          + (plan.dest.label ? `- 도착: ${plan.dest.label}${plan.dest.address !== plan.dest.label ? ` (${plan.dest.address})` : ''}\n` : '')
+          + (tl.naverUrl ? `- 길찾기: [네이버 지도 경로 열기](${tl.naverUrl})\n` : ''),
+        link: '',
+        dailyDate: tl.startDate,
+        createdAt: now,
+        updatedAt: now
+      };
+      folder.children.unshift(moveDoc);
+      createdDocs.push(moveDoc);
+    }
 
     // 최종 도착(메인 일정) 카드 생성
     const arrEndDt = new Date(plan.arrivalDt.getTime() + 60 * 60000);
@@ -11927,6 +12068,7 @@
       summary: `# ${plan.title}\n\n- 도착 시각: ${plan.arrivalDateStr} ${plan.arrivalTimeStr}\n`
         + (plan.origin.label ? `- 출발 장소: ${plan.origin.label}\n` : '')
         + (plan.dest.label ? `- 도착 장소: ${plan.dest.label}${plan.dest.address !== plan.dest.label ? ` (${plan.dest.address})` : ''}\n` : '')
+        + (plan.travelLeg ? `- 이동 수단: ${plan.travelLeg.modeLabel} (${plan.travelLeg.effMins}분)\n` : '')
         + `- 준비 시작: ${formatDateYmdLocal(plan.earliestStartDt)} ${formatHHMM(plan.earliestStartDt)} (총 ${plan.totalEffMins}분 역산)\n`,
       link: '',
       dailyDate: plan.arrivalDateStr,
@@ -11950,7 +12092,7 @@
     if (isHomeMode && paraDashboard) paraDashboard.renderAll();
     if ($('dfp-schedule-modal')) $('dfp-schedule-modal').style.display = 'none';
     const startLabel = `${formatDateYmdLocal(plan.earliestStartDt).slice(5).replace('-', '/')} ${formatHHMM(plan.earliestStartDt)}`;
-    showToast(`📅 역산 모듈 ${plan.steps.length}개 + 도착 일정 카드가 생성되어 일정에 반영되었습니다! (시작: ${startLabel})`);
+    showToast(`📅 역산 카드 ${createdDocs.length}건(모듈 ${plan.steps.length}${plan.travelLeg ? ' + 이동' : ''} + 도착)이 생성되어 일정에 반영되었습니다! (시작: ${startLabel})`);
   }
 
   function renderScheduleModalList() {
@@ -12160,9 +12302,21 @@
     chip.addEventListener('click', () => chip.classList.toggle('active'));
   });
 
-  ['dfp-sched-date', 'dfp-sched-time-once', 'dfp-sched-time-rec', 'dfp-sched-title-once', 'dfp-sched-title-rec', 'dfp-sched-origin', 'dfp-sched-dest'].forEach((id) => {
+  ['dfp-sched-date', 'dfp-sched-time-once', 'dfp-sched-time-rec', 'dfp-sched-title-once', 'dfp-sched-title-rec', 'dfp-sched-origin', 'dfp-sched-dest', 'dfp-sched-travel-mins', 'dfp-sched-travel-margin'].forEach((id) => {
     $(id)?.addEventListener('input', updateScheduleReversePreview);
   });
+
+  $('dfp-sched-travel-mode-group')?.querySelectorAll('[data-travel-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dfpTravelMode = btn.dataset.travelMode || 'transit';
+      $('dfp-sched-travel-mode-group').querySelectorAll('[data-travel-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      const hasBoth = Boolean(String($('dfp-sched-origin')?.value || '').trim() && String($('dfp-sched-dest')?.value || '').trim());
+      if (hasBoth) runDfpRouteCalculation(true);
+      else updateScheduleReversePreview();
+    });
+  });
+
+  $('dfp-calc-route-btn')?.addEventListener('click', () => runDfpRouteCalculation(false));
 
   $('dfp-mod-add-saved-btn')?.addEventListener('click', () => {
     const sel = $('dfp-mod-saved-action-sel');
@@ -12207,10 +12361,9 @@
 
   $('dfp-add-schedule-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    const totalEff = dfpReverseModules.reduce((acc, m) => acc + calcDfpModuleEffMins(m), 0);
-    const moveMod = dfpReverseModules.find((m) => /이동|출발|운전|도보|지하철|버스/.test(String(m.name || '')));
-    const travelMins = moveMod ? calcDfpModuleEffMins(moveMod) : 0;
-    const prepMins = Math.max(0, totalEff - travelMins);
+    const travelMeta = getDfpTravelMeta();
+    const travelMins = travelMeta.effMins;
+    const prepMins = dfpReverseModules.reduce((acc, m) => acc + calcDfpModuleEffMins(m), 0);
     const bufferMins = 0;
     const origin = String($('dfp-sched-origin')?.value || '').trim();
     const dest = String($('dfp-sched-dest')?.value || '').trim();
