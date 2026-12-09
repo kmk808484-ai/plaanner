@@ -13042,27 +13042,163 @@ body.guest-mode #os-mode-badge {
   cursor: pointer;
 }
 body.is-iphone14-preview {
-  background: #0f172a !important;
-  overflow: auto !important;
+  background: radial-gradient(circle at top, #1e293b 0%, #0f172a 70%) !important;
+  overflow: hidden !important;
 }
 body.is-iphone14-preview #os-window {
   display: none !important;
 }
 body.is-iphone14-preview .sbm-shell {
   position: fixed !important;
-  top: 54px !important;
+  top: 52px !important;
   left: 50% !important;
-  transform: translateX(-50%) !important;
-  width: 390px !important;
-  height: min(844px, calc(100vh - 72px)) !important;
-  max-height: 844px !important;
-  border-radius: 44px !important;
-  border: 10px solid #1e293b !important;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.12) !important;
+  transform: translateX(-50%) scale(var(--sbm-preview-scale, 1)) !important;
+  transform-origin: top center !important;
+  width: 393px !important;
+  height: 852px !important;
+  max-height: 852px !important;
+  border-radius: 48px !important;
+  border: 11px solid #18181b !important;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
   overflow: hidden !important;
+  padding-top: 26px !important;
+  -webkit-font-smoothing: antialiased;
+}
+body.is-iphone14-preview .sbm-shell::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 112px;
+  height: 28px;
+  border-radius: 999px;
+  background: #09090b;
+  z-index: 40;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 body.is-iphone14-preview .sbm-bottom-nav {
   position: absolute !important;
+  padding-bottom: 14px !important;
+}
+body.is-iphone14-preview .sbm-bottom-nav::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 120px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.45);
+  pointer-events: none;
+}
+
+/* ---- 간트차트 4방향 연결 포트 & 중간 꺾임 드래그 핸들 ---- */
+.sb-gantt-bar,
+.sb-gantt-bar-seg {
+  overflow: visible !important;
+}
+.sb-gantt-port {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #4f46e5;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 16;
+  cursor: crosshair;
+  transition: opacity 0.12s ease, transform 0.12s ease, background 0.12s ease;
+}
+.sb-gantt-bar:hover .sb-gantt-port,
+.sb-gantt-bar-seg:hover .sb-gantt-port,
+.is-gantt-connecting .sb-gantt-port {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sb-gantt-port:hover,
+.sb-gantt-port.is-selected {
+  background: #4f46e5;
+  border-color: #ffffff;
+  transform: translate(-50%, -50%) scale(1.38) !important;
+  opacity: 1 !important;
+}
+.sb-gantt-port.is-t { left: 50%; top: 0; transform: translate(-50%, -50%); }
+.sb-gantt-port.is-b { left: 50%; top: 100%; transform: translate(-50%, -50%); }
+.sb-gantt-port.is-l { left: 0; top: 50%; transform: translate(-50%, -50%); }
+.sb-gantt-port.is-r { left: 100%; top: 50%; transform: translate(-50%, -50%); }
+
+.sb-gantt-dep-svg {
+  pointer-events: none !important;
+  z-index: 12 !important;
+}
+.sb-gantt-dep-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12px;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.sb-gantt-dep-path {
+  fill: none;
+  stroke: #4f46e5;
+  stroke-width: 1.8px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transition: stroke 0.12s ease, stroke-width 0.12s ease;
+}
+.sb-gantt-dep-group:hover .sb-gantt-dep-path {
+  stroke: #3730a3;
+  stroke-width: 2.4px;
+}
+.sb-gantt-dep-handle {
+  fill: #ffffff;
+  stroke: #4f46e5;
+  stroke-width: 2px;
+  pointer-events: all;
+  opacity: 0.72;
+  transition: opacity 0.12s ease, r 0.12s ease, fill 0.12s ease;
+}
+.sb-gantt-dep-group:hover .sb-gantt-dep-handle,
+.sb-gantt-dep-handle:hover {
+  opacity: 1;
+  fill: #4f46e5;
+  stroke: #ffffff;
+}
+
+/* ---- 대시보드 위젯 월별뷰 주말/공휴일/기념일/연차/이벤트 표시 ---- */
+.gcal-wm-dows span.is-sun { color: #dc2626; font-weight: 700; }
+.gcal-wm-dows span.is-sat { color: #2563eb; font-weight: 700; }
+.gcal-wm-day { display: flex; align-items: center; justify-content: space-between; gap: 3px; flex-wrap: nowrap; }
+.gcal-wm-cell.is-sun { background: rgba(239, 68, 68, 0.045); }
+.gcal-wm-cell.is-sun .gcal-wm-day > span:first-child { color: #dc2626; font-weight: 700; }
+.gcal-wm-cell.is-sat { background: rgba(59, 130, 246, 0.045); }
+.gcal-wm-cell.is-sat .gcal-wm-day > span:first-child { color: #2563eb; font-weight: 700; }
+.gcal-wm-cell.is-mark-holiday { background: rgba(239, 68, 68, 0.10) !important; }
+.gcal-wm-cell.is-mark-holiday .gcal-wm-day > span:first-child { color: #dc2626; font-weight: 800; }
+.gcal-wm-cell.is-mark-anniversary { background: rgba(236, 72, 153, 0.09) !important; }
+.gcal-wm-cell.is-mark-leave { background: rgba(16, 185, 129, 0.10) !important; }
+.gcal-wm-cell.is-mark-event { background: rgba(245, 158, 11, 0.11) !important; }
+
+/* ---- $행동 자동완성 & 24시간 시계 드래그 핸들 ---- */
+.sb-pm-code.is-act {
+  background: rgba(15, 118, 110, 0.14);
+  color: #0f766e;
+}
+.sb-clock-hand-tip {
+  fill: #4f46e5;
+  stroke: #ffffff;
+  stroke-width: 2px;
+}
+.sb-clock-hand-end-tip {
+  fill: #059669;
+  stroke: #ffffff;
+  stroke-width: 2px;
 }
 .sb-cpm-role-row {
   display: flex;

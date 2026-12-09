@@ -483,6 +483,17 @@
     mobileActive = Boolean(enable);
     try { sessionStorage.setItem(MOBILE_MODE_OVERRIDE_KEY, mobileActive ? 'mobile' : 'desktop'); } catch (_) {}
     document.body.classList.toggle('is-mobile-view', mobileActive);
+    if (!mobileActive) {
+      iphone14Preview = false;
+      document.body.classList.remove('is-iphone14-preview');
+      const btn = document.getElementById('btn-iphone14-preview');
+      if (btn) btn.classList.remove('active');
+      if (iphone14BarEl) {
+        iphone14BarEl.remove();
+        iphone14BarEl = null;
+      }
+      document.documentElement.style.removeProperty('--sbm-preview-scale');
+    }
     const shell = document.getElementById('sb-mobile-shell');
     if (shell) shell.style.display = mobileActive ? 'flex' : 'none';
     if (mobileActive) renderMobileShell();
@@ -564,39 +575,53 @@
     }
     if (!Array.isArray(folder.children)) folder.children = [];
 
-    // @프로젝트, #일정(#오늘~#내일, #D0~D10) 및 ![장소] 자동 추출
+    // @프로젝트, #일정(#오늘~#내일, #D0~D10), $행동 및 ![장소] 자동 추출
     const extractProj = global.BrainProjectMention?.extractProjectMentionsAndStrip;
     const extractDates = global.BrainProjectMention?.extractDateHashtagsAndStrip;
+    const extractActs = global.BrainProjectMention?.extractActionMentionsAndStrip;
     const titleP = extractProj ? extractProj(String(title || '')) : { cleanText: String(title || '').trim(), matchedProjects: [] };
     const bodyP = extractProj ? extractProj(String(body || '')) : { cleanText: String(body || ''), matchedProjects: [] };
     const titleD = extractDates ? extractDates(titleP.cleanText, todayStr) : { cleanText: titleP.cleanText, startDate: '', endDate: '' };
     const bodyD = extractDates ? extractDates(bodyP.cleanText, todayStr) : { cleanText: bodyP.cleanText, startDate: '', endDate: '' };
+    const titleA = extractActs ? extractActs(titleD.cleanText) : { cleanText: titleD.cleanText, matchedActions: [], totalSec: 0, totalMins: 0 };
+    const bodyA = extractActs ? extractActs(bodyD.cleanText) : { cleanText: bodyD.cleanText, matchedActions: [], totalSec: 0, totalMins: 0 };
+    const matchedActMap = new Map();
+    [...(titleA.matchedActions || []), ...(bodyA.matchedActions || [])].forEach((a) => matchedActMap.set(a.id, a));
+    const matchedActs = Array.from(matchedActMap.values());
+    const actTotalMins = matchedActs.reduce((acc, a) => acc + Math.max(0, Number(a.totalSec || 0)), 0) > 0
+      ? Math.max(1, Math.round(matchedActs.reduce((acc, a) => acc + Math.max(0, Number(a.totalSec || 0)), 0) / 60))
+      : 0;
     const parsedHashStart = titleD.startDate || bodyD.startDate || '';
     const parsedHashEnd = titleD.endDate || bodyD.endDate || '';
     const bangLocRe = /!\[([^\]]+)\](?!\()/;
-    const tLocM = titleD.cleanText.match(bangLocRe);
-    const bLocM = !tLocM ? bodyD.cleanText.match(bangLocRe) : null;
+    const tLocM = titleA.cleanText.match(bangLocRe);
+    const bLocM = !tLocM ? bodyA.cleanText.match(bangLocRe) : null;
     const rawLoc = String(location || tLocM?.[1] || bLocM?.[1] || '').trim();
     const resolvedLoc = rawLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawLoc) : null;
     const finalLocation = (role === 'L') ? rawLoc : (resolvedLoc?.matched ? resolvedLoc.address : rawLoc);
-    const cleanTitle = (tLocM ? titleD.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() : titleD.cleanText) || rawLoc || String(title || '').trim();
-    const cleanBody = bodyD.cleanText;
+    const cleanTitle = (tLocM ? titleA.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() : titleA.cleanText) || rawLoc || String(title || '').trim();
+    const cleanBody = bodyA.cleanText;
 
     const matchedProjs = new Map();
     [...(titleP.matchedProjects || []), ...(bodyP.matchedProjects || [])].forEach((p) => matchedProjs.set(p.id, p));
 
-    const icon = role === 'L' ? '📍' : (role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝'));
-    const tag = role === 'L' ? `#장소 #${todayStr}` : (role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`));
-    const customTags = role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함']));
-    const cardKind = role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note'));
+    const icon = role === 'A' ? '⏱️' : (role === 'L' ? '📍' : (role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝')));
+    const tag = role === 'A' ? `#행동 #${todayStr}` : (role === 'L' ? `#장소 #${todayStr}` : (role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`)));
+    const customTags = role === 'A' ? ['행동', 'A'] : (role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함'])));
+    const cardKind = role === 'A' ? 'action' : (role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note')));
 
-    // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정 (#일정 해시태그 우선 적용)
+    // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정 ($행동 호출 시 측정 소요시간 우선 적용)
     const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
-    const shouldSetDefaultTime = role === 'T' && (forToday || isCore || matchedProjs.size > 0);
+    const shouldSetDefaultTime = (role === 'T' || matchedActs.length > 0) && (forToday || isCore || matchedProjs.size > 0 || matchedActs.length > 0);
     const finalStartDate = parsedHashStart || (shouldSetDefaultTime ? todayStr : '');
     const finalEndDate = parsedHashEnd || finalStartDate;
     const finalStartTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.startTime : '';
-    const finalEndTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.endTime : '';
+    let finalEndTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.endTime : '';
+    if (finalStartTime && actTotalMins > 0 && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
+      const [hh, mm] = finalStartTime.split(':').map(Number);
+      const endM = Math.min(23 * 60 + 59, hh * 60 + mm + actTotalMins);
+      finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+    }
 
     const doc = Store.touchNode({
       id: Store.genId(),
@@ -2470,13 +2495,22 @@
   let iphone14Preview = false;
   let iphone14BarEl = null;
 
+  function updateIphone14Scale() {
+    if (!iphone14Preview) return;
+    const availH = Math.max(480, window.innerHeight - 80);
+    const availW = Math.max(360, window.innerWidth - 40);
+    // iPhone 14 Pro 실제 논리 해상도: 393 × 852 (+ 베젤 24px)
+    const scale = Math.min(1, availH / 880, availW / 425);
+    document.documentElement.style.setProperty('--sbm-preview-scale', scale.toFixed(3));
+  }
+
   function ensureIphone14Bar() {
     if (iphone14BarEl && document.body.contains(iphone14BarEl)) return iphone14BarEl;
     iphone14BarEl = document.createElement('div');
     iphone14BarEl.id = 'sbm-iphone14-bar';
     iphone14BarEl.className = 'sbm-iphone14-bar';
     iphone14BarEl.innerHTML = `
-      <span>📱 iPhone 14 디버그 뷰 (390 × 844)</span>
+      <span>📱 iPhone 14 Pro 뷰 (393 × 852 · 1:1 비율)</span>
       <button type="button" id="sbm-iphone14-exit">✕ PC 뷰로 복귀 (Alt+M)</button>
     `;
     document.body.appendChild(iphone14BarEl);
@@ -2493,12 +2527,14 @@
     if (btn) btn.classList.toggle('active', iphone14Preview);
     if (iphone14Preview) {
       ensureIphone14Bar();
+      updateIphone14Scale();
       setMobileMode(true);
     } else {
       if (iphone14BarEl) {
         iphone14BarEl.remove();
         iphone14BarEl = null;
       }
+      document.documentElement.style.removeProperty('--sbm-preview-scale');
       setMobileMode(isPhoneDevice());
     }
   }
@@ -2537,7 +2573,10 @@
       setTimeout(() => setMobileMode(true), 120);
     }
     window.addEventListener('resize', () => {
-      if (iphone14Preview) return;
+      if (iphone14Preview) {
+        updateIphone14Scale();
+        return;
+      }
       if (!sessionStorage.getItem(MOBILE_MODE_OVERRIDE_KEY)) {
         setMobileMode(isPhoneDevice());
       }

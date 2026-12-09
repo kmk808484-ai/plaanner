@@ -2592,16 +2592,18 @@
             const rad = ((mins / 1440) * 360 - 90) * (Math.PI / 180);
             const hx = cx + handR * Math.cos(rad);
             const hy = cy + handR * Math.sin(rad);
-            return `<line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="${cls}"></line><circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="4" class="${cls}-tip"></circle>`;
+            return `<line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="${cls}"></line><circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="7.5" class="${cls}-tip" data-clock-handle="${cls === 'sb-clock-hand' ? 'start' : 'end'}" style="cursor:grab;"></circle>`;
           };
 
           const wedgeSvg = (sMins !== null && eMins !== null && sMins !== eMins)
             ? `<path d="${describeSectorPath(cx, cy, handR, sMins, eMins)}" class="sb-clock-wedge"></path>`
             : '';
 
-          const hint = clockStep === 'start'
-            ? '1️⃣ 시계 판을 클릭(또는 드래그)해 <b>시작 시간</b> 지정 (사이사이 5분 단위 · 우클릭: 삭제)'
-            : `2️⃣ <b>시작(${startTimeEl.value || '--:--'})</b> 지정됨 · 클릭해 <b>종료 시간</b> 지정 (우클릭: 삭제)`;
+          const hint = (sMins !== null && eMins !== null)
+            ? '✨ <b>시작/종료 원형 핸들</b>을 드래그해 미세 조정 (5분 단위) · 우클릭: 삭제'
+            : (clockStep === 'start'
+              ? '1️⃣ 시계 판을 클릭(또는 드래그)해 <b>시작 시간</b> 지정 (사이사이 5분 단위 · 우클릭: 삭제)'
+              : `2️⃣ <b>시작(${startTimeEl.value || '--:--'})</b> 지정됨 · 클릭해 <b>종료 시간</b> 지정 (우클릭: 삭제)`);
 
           clockPop.innerHTML = `
             <div class="sb-clock-head">
@@ -2616,14 +2618,18 @@
             </div>
             <div class="sb-mcal-hint" style="text-align:center;">${hint}</div>
             <div class="sb-clock-body">
-              <div class="sb-clock-face sb-clock-face-24" id="cpm-clock-dial-24" style="width:232px; height:232px; cursor:crosshair;" title="좌클릭/드래그: 시간 지정 (5분 단위 연속) · 우클릭: 시간 삭제">
+              <div class="sb-clock-face sb-clock-face-24" id="cpm-clock-dial-24" style="width:232px; height:232px; cursor:crosshair; touch-action:none;" title="좌클릭/드래그: 시간 지정·미세조정 (5분 단위 연속) · 우클릭: 시간 삭제">
                 <svg class="sb-clock-svg" viewBox="0 0 232 232" width="232" height="232">
                   <circle cx="${cx}" cy="${cy}" r="${ringR}" class="sb-clock-ring"></circle>
-                  ${wedgeSvg}
+                  <g data-clock-dynamic>
+                    ${wedgeSvg}
+                  </g>
                   ${ticksSvg}
                   ${numsSvg}
-                  ${handSvg(sMins, 'sb-clock-hand')}
-                  ${handSvg(eMins, 'sb-clock-hand-end')}
+                  <g data-clock-hands>
+                    ${handSvg(sMins, 'sb-clock-hand')}
+                    ${handSvg(eMins, 'sb-clock-hand-end')}
+                  </g>
                   <circle cx="${cx}" cy="${cy}" r="5" class="sb-clock-center"></circle>
                 </svg>
               </div>
@@ -2662,8 +2668,30 @@
             let deg = Math.atan2(dy, dx) * (180 / Math.PI) + 90;
             if (deg < 0) deg += 360;
             const rawMins = (deg / 360) * 1440;
-            // 5분 단위 연속 스냅 (시침 사이사이 세밀하게 지정 가능)
             return (Math.round(rawMins / 5) * 5) % 1440;
+          };
+
+          const updateLiveDialVisuals = () => {
+            const curS = parseHmToMins(startTimeEl.value);
+            const curE = parseHmToMins(endTimeEl.value);
+            const dynG = clockPop.querySelector('[data-clock-dynamic]');
+            if (dynG) {
+              dynG.innerHTML = (curS !== null && curE !== null && curS !== curE)
+                ? `<path d="${describeSectorPath(cx, cy, handR, curS, curE)}" class="sb-clock-wedge"></path>`
+                : '';
+            }
+            const handsG = clockPop.querySelector('[data-clock-hands]');
+            if (handsG) {
+              handsG.innerHTML = `${handSvg(curS, 'sb-clock-hand')}${handSvg(curE, 'sb-clock-hand-end')}`;
+            }
+            const ro = clockPop.querySelector('.sb-clock-readout');
+            if (ro) {
+              ro.innerHTML = `<span>시작</span> <strong>${esc(startTimeEl.value || '--:--')}</strong><span style="margin:0 6px;">~</span><span>종료</span> <strong>${esc(endTimeEl.value || '--:--')}</strong>`;
+            }
+            const startTab = clockPop.querySelector('[data-clock-step="start"]');
+            const endTab = clockPop.querySelector('[data-clock-step="end"]');
+            if (startTab) startTab.textContent = `시작 ${startTimeEl.value || '--:--'}`;
+            if (endTab) endTab.textContent = `종료 ${endTimeEl.value || '--:--'}`;
           };
 
           if (dial) {
@@ -2676,44 +2704,73 @@
               hooks.showToast?.('🕒 설정된 시간이 삭제되었습니다.');
               renderClockPop();
             });
-            let draggingDial = false;
-            const applyDialPoint = (ev, advanceStep) => {
-              const mins = calcMinsFromClient(ev.clientX, ev.clientY);
-              const hm = minsToHm(mins);
-              if (clockStep === 'start') {
-                startTimeEl.value = hm;
-                if (advanceStep) clockStep = 'end';
-              } else {
-                endTimeEl.value = hm;
-                if (advanceStep) clockStep = 'start';
+            const pickDragTarget = (ev) => {
+              const handleEl = ev.target.closest?.('[data-clock-handle]');
+              if (handleEl) return { target: handleEl.dataset.clockHandle, isHandle: true };
+              const curS = parseHmToMins(startTimeEl.value);
+              const curE = parseHmToMins(endTimeEl.value);
+              if (curS !== null && curE !== null) {
+                const rect = dial.getBoundingClientRect();
+                const lx = ((ev.clientX - rect.left) / rect.width) * 232;
+                const ly = ((ev.clientY - rect.top) / rect.height) * 232;
+                const ptDist = (mins) => {
+                  const rad = ((mins / 1440) * 360 - 90) * (Math.PI / 180);
+                  const tx = cx + handR * Math.cos(rad);
+                  const ty = cy + handR * Math.sin(rad);
+                  return Math.hypot(lx - tx, ly - ty);
+                };
+                const ds = ptDist(curS);
+                const de = ptDist(curE);
+                if (Math.min(ds, de) <= 26) {
+                  return { target: ds <= de ? 'start' : 'end', isHandle: true };
+                }
+                // 둘 다 지정된 상태에서 가까운 바늘을 드래그로 미세 조정
+                const clickMins = calcMinsFromClient(ev.clientX, ev.clientY);
+                const angDiff = (a, b) => {
+                  const d = Math.abs(a - b) % 1440;
+                  return Math.min(d, 1440 - d);
+                };
+                return { target: angDiff(clickMins, curS) <= angDiff(clickMins, curE) ? 'start' : 'end', isHandle: false, bothSet: true };
               }
-              renderClockPop();
+              return { target: clockStep, isHandle: false, bothSet: false };
             };
-            dial.addEventListener('mousedown', (ev) => {
+
+            dial.addEventListener('pointerdown', (ev) => {
               if (ev.button !== 0) return;
               ev.preventDefault();
-              draggingDial = true;
-              const onMove = (mv) => {
-                if (!draggingDial) return;
-                const mins = calcMinsFromClient(mv.clientX, mv.clientY);
+              const picked = pickDragTarget(ev);
+              const activeTarget = picked.target;
+              let moved = false;
+              const startX = ev.clientX;
+              const startY = ev.clientY;
+              const applyAt = (clientX, clientY) => {
+                const mins = calcMinsFromClient(clientX, clientY);
                 const hm = minsToHm(mins);
-                if (clockStep === 'start') startTimeEl.value = hm;
+                if (activeTarget === 'start') startTimeEl.value = hm;
                 else endTimeEl.value = hm;
-                // 가볍게 실시간 표시만 업데이트
-                const ro = clockPop.querySelector('.sb-clock-readout');
-                if (ro) {
-                  ro.innerHTML = `<span>시작</span> <strong>${esc(startTimeEl.value || '--:--')}</strong><span style="margin:0 6px;">~</span><span>종료</span> <strong>${esc(endTimeEl.value || '--:--')}</strong>`;
+                updateLiveDialVisuals();
+              };
+              if (picked.isHandle) applyAt(ev.clientX, ev.clientY);
+
+              const onMove = (mv) => {
+                if (!moved && Math.hypot(mv.clientX - startX, mv.clientY - startY) >= 4) moved = true;
+                if (moved || picked.isHandle) {
+                  applyAt(mv.clientX, mv.clientY);
                 }
               };
               const onUp = (up) => {
-                document.removeEventListener('mousemove', onMove);
-                document.removeEventListener('mouseup', onUp);
-                if (!draggingDial) return;
-                draggingDial = false;
-                applyDialPoint(up, true);
+                document.removeEventListener('pointermove', onMove);
+                document.removeEventListener('pointerup', onUp);
+                applyAt(up.clientX, up.clientY);
+                if (!picked.isHandle && !moved && !picked.bothSet) {
+                  clockStep = activeTarget === 'start' ? 'end' : 'start';
+                } else {
+                  clockStep = activeTarget;
+                }
+                renderClockPop();
               };
-              document.addEventListener('mousemove', onMove);
-              document.addEventListener('mouseup', onUp);
+              document.addEventListener('pointermove', onMove);
+              document.addEventListener('pointerup', onUp);
             });
           }
         };

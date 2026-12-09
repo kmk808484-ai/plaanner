@@ -253,6 +253,9 @@
           const remoteLoc = String(ev.location || '').trim();
           const existing = byGoogleId.get(ev.id);
           if (existing) {
+            // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
+            if (existing.link && /calendar\.google\.com/i.test(existing.link)) existing.link = '';
+            if (existing.googleEventLink) existing.googleEventLink = '';
             const localUpdatedMs = Number(existing.updatedAt || 0);
             if (remoteUpdatedMs > localUpdatedMs + 2000) {
               existing.startDate = startDate;
@@ -261,7 +264,6 @@
               existing.endTime = endTime;
               if (startTime) existing.coreTime = startTime;
               existing.location = remoteLoc;
-              existing.link = ev.htmlLink || existing.link || '';
               Store.touchNode(existing);
               pulledUpdated++;
             } else {
@@ -277,9 +279,9 @@
               id: Store.genId(),
               type: 'doc',
               name: safeName,
-              icon: '📅',
-              tag: '#구글캘린더 #일정 #GoogleCalendar',
-              customTags: ['구글캘린더', '일정', 'GoogleCalendar'],
+              icon: '☑️',
+              tag: '#할일',
+              customTags: [],
               sourceGoogleCalendar: true,
               cardRole: 'T',
               cardKind: 'task',
@@ -292,9 +294,9 @@
               coreTime: startTime,
               location: remoteLoc,
               googleEventId: ev.id,
-              googleEventLink: ev.htmlLink || '',
-              link: ev.htmlLink || '',
-              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${remoteLoc ? `- 장소: ${remoteLoc}\n` : ''}- Google Calendar에서 동기화됨`,
+              googleEventLink: '',
+              link: '',
+              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${remoteLoc ? `- 장소: ${remoteLoc}\n` : ''}`,
               dailyDate: startDate
             });
             folder.children.unshift(newDoc);
@@ -2032,15 +2034,24 @@
       let bodyHtml = '';
       if (isMonth) {
         const curMonth = widgetDate.getMonth();
+        const markTypeLabel = { holiday: '공휴일', anniversary: '기념일', leave: '연차', event: '이벤트' };
         const cells = Array.from({ length: 42 }, (_, i) => {
           const d = addDays(monthGridStart, i);
           const ymd = ymdFromDate(d);
           const isToday = ymd === todayYmd;
           const isOther = d.getMonth() !== curMonth;
+          const dow = d.getDay();
+          const mark = Store.getCalendarDateMark ? Store.getCalendarDateMark(ymd) : null;
+          const markCls = mark?.type ? ` is-mark-${mark.type}` : '';
+          const dowCls = dow === 0 ? ' is-sun' : (dow === 6 ? ' is-sat' : '');
+          const markLabel = mark?.label || (mark?.type ? (markTypeLabel[mark.type] || '') : '');
           const dayEvs = events.filter((ev) => ev.startYmd <= ymd && ev.endYmd >= ymd).slice(0, 3);
           return `
-            <div class="gcal-wm-cell${isOther ? ' is-other' : ''}${isToday ? ' is-today' : ''}" data-gw-drop-date="${ymd}">
-              <div class="gcal-wm-day">${d.getDate()}</div>
+            <div class="gcal-wm-cell${isOther ? ' is-other' : ''}${isToday ? ' is-today' : ''}${dowCls}${markCls}" data-gw-drop-date="${ymd}" title="우클릭: 공휴일/기념일/연차/이벤트 지정">
+              <div class="gcal-wm-day">
+                <span>${d.getDate()}</span>
+                ${markLabel ? `<span class="gcal-m-mark-pill is-${esc(mark.type)}" title="${esc(markLabel)}">${esc(markLabel)}</span>` : ''}
+              </div>
               <div class="gcal-wm-evs">
                 ${dayEvs.map((ev) => `
                   <button type="button" class="gcal-wm-pill"
@@ -2055,7 +2066,7 @@
         }).join('');
         bodyHtml = `
           <div class="gcal-wm-wrap">
-            <div class="gcal-wm-dows">${DAY_KO.map((w) => `<span>${w}</span>`).join('')}</div>
+            <div class="gcal-wm-dows">${DAY_KO.map((w, idx) => `<span class="${idx === 0 ? 'is-sun' : (idx === 6 ? 'is-sat' : '')}">${w}</span>`).join('')}</div>
             <div class="gcal-wm-grid">${cells}</div>
           </div>
         `;
@@ -2360,6 +2371,58 @@
           hooks.saveAndRender();
           hooks.showToast?.(`📅 "${String(doc.name || '').replace(/\.md$/i, '')}" → ${dropDate}로 이동됨`);
           hooks.onDataChanged?.();
+        });
+        cell.addEventListener('contextmenu', (e) => {
+          if (e.target.closest('.gcal-wm-pill')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const ymd = cell.dataset.gwDropDate;
+          if (!ymd || !Store.setCalendarDateMark) return;
+          const existing = Store.getCalendarDateMark ? Store.getCalendarDateMark(ymd) : null;
+          let menu = document.getElementById('gcal-date-mark-menu');
+          if (!menu) {
+            menu = document.createElement('div');
+            menu.id = 'gcal-date-mark-menu';
+            menu.className = 'sb-card-ctx-menu';
+            document.body.appendChild(menu);
+            document.addEventListener('click', (ev) => {
+              if (menu && menu.style.display !== 'none' && !menu.contains(ev.target)) menu.style.display = 'none';
+            });
+          }
+          const defs = [
+            { t: 'holiday', ico: '🔴', lbl: '공휴일 지정' },
+            { t: 'anniversary', ico: '🎂', lbl: '기념일 지정' },
+            { t: 'leave', ico: '🌴', lbl: '연차 지정' },
+            { t: 'event', ico: '🎉', lbl: '이벤트 지정' }
+          ];
+          menu.innerHTML = `
+            <div class="sb-ctx-head">📅 ${esc(ymd)} 날짜 표시${existing?.label ? ` (${esc(existing.label)})` : ''}</div>
+            ${defs.map((d) => `<button type="button" class="sb-ctx-item" data-gcal-mark="${d.t}">${d.ico} ${d.lbl}</button>`).join('')}
+            ${existing?.isCustom ? `<div class="sb-ctx-sep"></div><button type="button" class="sb-ctx-item" data-gcal-mark="clear" style="color:#ef4444;">✕ 지정 해제</button>` : ''}
+          `;
+          menu.style.display = 'block';
+          const mw = menu.offsetWidth || 190;
+          const mh = menu.offsetHeight || 180;
+          menu.style.left = `${Math.min(window.innerWidth - mw - 8, Math.max(8, e.clientX))}px`;
+          menu.style.top = `${Math.min(window.innerHeight - mh - 8, Math.max(8, e.clientY))}px`;
+          menu.querySelectorAll('[data-gcal-mark]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const t = btn.dataset.gcalMark;
+              menu.style.display = 'none';
+              if (t === 'clear') {
+                Store.setCalendarDateMark(ymd, null);
+                hooks.showToast?.(`📅 ${ymd} 표시가 해제되었습니다.`);
+              } else {
+                const defaultName = { holiday: '공휴일', anniversary: '기념일', leave: '연차', event: '이벤트' }[t] || '';
+                const label = prompt(`${ymd} ${defaultName} 이름 (비워두면 '${defaultName}'으로 표시):`, existing?.label || defaultName);
+                if (label === null) return;
+                Store.setCalendarDateMark(ymd, { type: t, label: label.trim() || defaultName });
+                hooks.showToast?.(`📅 ${ymd} → ${label.trim() || defaultName} 지정됨 (간트·캘린더 자동 반영)`);
+              }
+              renderDashboardCalendarWidget(container, { onOpenFullCalendar });
+              hooks.onDataChanged?.();
+            });
+          });
         });
       });
 

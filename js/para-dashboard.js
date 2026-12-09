@@ -542,10 +542,15 @@
         const val = String(inputEl.value || '');
         const before = val.slice(0, curTokenStart);
         let after = val.slice(curCaret);
-        if (curMode === 'location' && after.startsWith(']')) after = after.slice(1);
-        const insert = curMode === 'location'
-          ? (locationOnly ? `![${item.name}]` : `![${item.name}] `)
-          : `@[${item.name}] `;
+        if ((curMode === 'location' || curMode === 'action') && after.startsWith(']')) after = after.slice(1);
+        let insert = '';
+        if (curMode === 'location') {
+          insert = locationOnly ? `![${item.name}]` : `![${item.name}] `;
+        } else if (curMode === 'action') {
+          insert = /\s/.test(item.name) ? `$[${item.name}] ` : `$${item.name} `;
+        } else {
+          insert = `@[${item.name}] `;
+        }
         inputEl.value = before + insert + after;
         const nextPos = before.length + insert.length;
         try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
@@ -563,8 +568,19 @@
         const isMobile = window.innerWidth <= 768 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
         const headTitle = curMode === 'location'
           ? `📍 ![장소] 저장된 장소 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`
-          : `🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`;
+          : (curMode === 'action'
+            ? `⏱️ $행동 호출 · 측정 소요시간 자동 반영${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`
+            : `🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`);
         pop.classList.toggle('is-loc-mode', curMode === 'location');
+        pop.classList.toggle('is-act-mode', curMode === 'action');
+        const fmtSecShort = (sec) => {
+          const s = Math.max(0, Math.round(Number(sec || 0)));
+          const m = Math.floor(s / 60);
+          const r = s % 60;
+          if (m > 0 && r > 0) return `${m}분 ${r}초`;
+          if (m > 0) return `${m}분`;
+          return `${r}초`;
+        };
         pop.innerHTML = `
           <div class="sb-pm-head">
             <span>${headTitle}</span>
@@ -576,12 +592,17 @@
                 <span class="sb-pm-code is-loc">📍</span>
                 <span class="sb-pm-name">${esc(item.name)}${item.address && item.address !== item.name ? ` <small style="opacity:0.68; font-weight:400;">(${esc(item.address.slice(0, 26))})</small>` : ''}</span>
               </button>
+            ` : (curMode === 'action' ? `
+              <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
+                <span class="sb-pm-code is-act">⏱️</span>
+                <span class="sb-pm-name">${esc(item.name)} <small style="opacity:0.75; font-weight:600; color:#0f766e;">(${fmtSecShort(item.totalSec)})</small></span>
+              </button>
             ` : `
               <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
                 <span class="sb-pm-code">${esc(Store.getParaCode(item) || 'P')}</span>
                 <span class="sb-pm-name">${esc(item.name)}</span>
               </button>
-            `).join('')}
+            `)).join('')}
           </div>
         `;
         pop.style.display = 'block';
@@ -639,6 +660,26 @@
           return;
         }
 
+        // 1.5) $행동명 또는 $[행동명] 트리거 검사 (저장된 행동(A) 카드 자동완성)
+        const actM = upToCaret.match(/(?:^|[\s(])(\$\[?)([^\s@\[\]\$\n]{0,24})$/);
+        if (actM) {
+          const prefix = actM[1]; // '$' or '$['
+          const q = String(actM[2] || '').trim().toLowerCase();
+          const savedActions = Store.getSavedActions ? Store.getSavedActions(hooks.isItemVisible) : [];
+          const hits = savedActions
+            .filter((a) => !q || String(a.name || '').toLowerCase().includes(q))
+            .slice(0, 12);
+          if (hits.length > 0) {
+            curMode = 'action';
+            curTokenStart = pos - actM[2].length - prefix.length;
+            curCaret = pos;
+            curMatches = hits;
+            activeIdx = 0;
+            renderPop();
+            return;
+          }
+        }
+
         // 2) @프로젝트명 트리거 검사
         const m = upToCaret.match(/(?:^|[\s(\[])@([^\s@\[\]\n]{0,24})$/);
         if (!m) {
@@ -691,10 +732,39 @@
       });
     }
 
+    function extractActionMentionsAndStrip(text) {
+      const raw = String(text || '');
+      const savedActions = Store.getSavedActions ? Store.getSavedActions(hooks.isItemVisible) : [];
+      if (!raw || savedActions.length === 0) {
+        return { cleanText: raw.trim(), matchedActions: [], totalSec: 0, totalMins: 0 };
+      }
+      const matchedMap = new Map();
+      const findAction = (token) => {
+        const q = String(token || '').trim().toLowerCase();
+        if (!q) return null;
+        return savedActions.find((a) => String(a.name || '').toLowerCase() === q)
+          || savedActions.find((a) => String(a.name || '').toLowerCase().startsWith(q))
+          || savedActions.find((a) => String(a.name || '').toLowerCase().includes(q))
+          || null;
+      };
+      const cleaned = raw.replace(/\$\[([^\]]+)\]|(?<=^|[\s(])\$([^\s@\[\]\$\n,.;!?]+)/g, (full, bracketed, bare) => {
+        const tok = String(bracketed || bare || '').trim();
+        const hit = findAction(tok);
+        if (!hit) return full;
+        matchedMap.set(hit.id, hit);
+        return hit.name;
+      }).replace(/\s{2,}/g, ' ').trim();
+      const matchedActions = Array.from(matchedMap.values());
+      const totalSec = matchedActions.reduce((acc, a) => acc + Math.max(0, Number(a.totalSec || 0)), 0);
+      const totalMins = totalSec > 0 ? Math.max(1, Math.round(totalSec / 60)) : 0;
+      return { cleanText: cleaned, matchedActions, totalSec, totalMins };
+    }
+
     global.BrainProjectMention = {
       attach: attachProjectMentionAutocomplete,
       extractProjectMentionsAndStrip,
-      extractDateHashtagsAndStrip
+      extractDateHashtagsAndStrip,
+      extractActionMentionsAndStrip
     };
 
     function rolloverTodayCoreIfNewDay() {
@@ -2425,18 +2495,26 @@
       const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
       const titleDateRes = extractDateHashtagsAndStrip(titleMention.cleanText);
       const bodyDateRes = extractDateHashtagsAndStrip(bodyMention.cleanText);
+      const titleActRes = extractActionMentionsAndStrip(titleDateRes.cleanText);
+      const bodyActRes = extractActionMentionsAndStrip(bodyDateRes.cleanText);
+      const matchedActionMap = new Map();
+      [...titleActRes.matchedActions, ...bodyActRes.matchedActions].forEach((a) => matchedActionMap.set(a.id, a));
+      const matchedActions = Array.from(matchedActionMap.values());
+      const actionTotalSec = matchedActions.reduce((acc, a) => acc + Math.max(0, Number(a.totalSec || 0)), 0);
+      const actionTotalMins = actionTotalSec > 0 ? Math.max(1, Math.round(actionTotalSec / 60)) : 0;
+
       const parsedHashStart = titleDateRes.startDate || bodyDateRes.startDate || '';
       const parsedHashEnd = titleDateRes.endDate || bodyDateRes.endDate || '';
       const bangLocRe = /!\[([^\]]+)\](?!\()/;
-      const titleBangM = titleDateRes.cleanText.match(bangLocRe);
-      const bodyBangM = !titleBangM ? bodyDateRes.cleanText.match(bangLocRe) : null;
+      const titleBangM = titleActRes.cleanText.match(bangLocRe);
+      const bodyBangM = !titleBangM ? bodyActRes.cleanText.match(bangLocRe) : null;
       const rawParsedLoc = (titleBangM?.[1] || bodyBangM?.[1] || '').trim();
       const resolvedLoc = rawParsedLoc && Store.resolveSavedLocation ? Store.resolveSavedLocation(rawParsedLoc) : null;
       const parsedLocation = resolvedLoc?.matched ? resolvedLoc.address : rawParsedLoc;
       const rawTitle = rawParsedLoc && titleBangM
-        ? (titleDateRes.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || rawParsedLoc)
-        : titleDateRes.cleanText;
-      const rawBody = bodyDateRes.cleanText;
+        ? (titleActRes.cleanText.replace(bangLocRe, '').replace(/\s{2,}/g, ' ').trim() || rawParsedLoc)
+        : titleActRes.cleanText;
+      const rawBody = bodyActRes.cleanText;
       const mentionedProjs = new Map();
       [...titleMention.matchedProjects, ...bodyMention.matchedProjects].forEach((p) => mentionedProjs.set(p.id, p));
 
@@ -2454,54 +2532,66 @@
         coreFlag = false;
         hooks.showToast('오늘의 핵심은 최대 3개까지만 등록할 수 있습니다. (수신함에 일반 카드로 저장됨)');
       }
-      const roleVal = ['T', 'N', 'S', 'R', 'M', 'L'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'N');
+      const roleVal = ['T', 'A', 'N', 'S', 'R', 'M', 'L'].includes(cardRole) ? cardRole : (coreFlag ? 'T' : 'N');
       const cleanTags = Array.isArray(customTags)
         ? customTags.map((t) => String(t).trim().replace(/^#+/, '')).filter(Boolean)
         : String(customTags || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
       const effStartIn = parsedHashStart || String(startDate || '').trim();
       const effEndIn = parsedHashEnd || String(endDate || '').trim();
-      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || effStartIn || effEndIn || coreFlag || parentDoc);
+      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || effStartIn || effEndIn || coreFlag || parentDoc || matchedActions.length > 0);
 
-      // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간
+      // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간 (단, $행동 호출 시 측정 소요시간 우선 반영!)
       const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
       const explicitTime = String(coreTime || '').trim();
-      const isTaskWithProjOrToday = roleVal === 'T' && (coreFlag || addToTodo || effStartIn === todayStr || paraType === 'project' || mentionedProjs.size > 0 || (!effStartIn && !effEndIn && !isQuickMemo));
+      const isTaskWithProjOrToday = (roleVal === 'T' || matchedActions.length > 0) && (coreFlag || addToTodo || effStartIn === todayStr || paraType === 'project' || mentionedProjs.size > 0 || matchedActions.length > 0 || (!effStartIn && !effEndIn && !isQuickMemo));
       const finalStartDate = effStartIn || (isTaskWithProjOrToday && defWin ? defWin.startDate : '');
       const finalEndDate = effEndIn || finalStartDate;
       let finalStartTime = explicitTime;
       let finalEndTime = '';
+      const durMinsToUse = actionTotalMins > 0 ? actionTotalMins : 60;
       if (!finalStartTime && isTaskWithProjOrToday && defWin && (!startDate || startDate === todayStr)) {
         finalStartTime = defWin.startTime;
-        finalEndTime = defWin.endTime;
+        if (actionTotalMins > 0 && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
+          const [hh, mm] = finalStartTime.split(':').map(Number);
+          const endM = Math.min(23 * 60 + 59, hh * 60 + mm + durMinsToUse);
+          finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+        } else {
+          finalEndTime = defWin.endTime;
+        }
       } else if (finalStartTime && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
         const [hh, mm] = finalStartTime.split(':').map(Number);
-        const endM = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+        const endM = Math.min(23 * 60 + 59, hh * 60 + mm + durMinsToUse);
         finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
       }
+      const actionSummaryNote = matchedActions.length > 0
+        ? `\n\n- ⏱️ 호출된 행동: ${matchedActions.map((a) => `${a.name} (${Math.max(1, Math.round((a.totalSec || 0) / 60))}분)`).join(', ')}\n`
+        : '';
 
       const newDoc = {
         id: Store.genId(),
         type: 'doc',
         name: fileName,
-        icon: roleVal === 'L' ? '📍' : (roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : (roleVal === 'S' ? '📚' : '📝'))),
+        icon: roleVal === 'A' ? '⏱️' : (roleVal === 'L' ? '📍' : (roleVal === 'T' ? '☑️' : (roleVal === 'R' ? '📦' : (roleVal === 'S' ? '📚' : '📝')))),
         tag: cleanTags.length
           ? cleanTags.map((t) => `#${t}`).join(' ')
-          : (roleVal === 'L' ? `#장소 #${todayStr}` : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : (isQuickMemo ? '#빠른메모' : `#수신함 #${todayStr}`))),
+          : (roleVal === 'A' ? `#행동 #${todayStr}` : (roleVal === 'L' ? `#장소 #${todayStr}` : ((paraId || mentionedProjs.size > 0) ? `#메모 #${todayStr}` : (isQuickMemo ? '#빠른메모' : `#수신함 #${todayStr}`)))),
         customTags: cleanTags,
         cardRole: roleVal,
-        cardKind: roleVal === 'L' ? 'location' : (roleVal === 'T' ? 'task' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : 'note'))),
+        cardKind: roleVal === 'A' ? 'action' : (roleVal === 'L' ? 'location' : (roleVal === 'T' ? 'task' : (roleVal === 'N' ? 'memo' : (roleVal === 'R' ? 'deliverable' : 'note')))),
         isQuickMemo: Boolean(isQuickMemo) && !hasAnyMeta,
         isTodayCore: coreFlag,
         coreAssignedDate: coreFlag ? todayStr : '',
         coreTime: finalStartTime,
         startTime: finalStartTime,
         endTime: finalEndTime,
-        isSchedule: Boolean(explicitTime || parsedLocation),
+        isSchedule: Boolean(explicitTime || parsedLocation || matchedActions.length > 0),
         location: parsedLocation,
+        linkedActionIds: matchedActions.map((a) => a.id),
         completed: false,
         parentCardId: parentDoc ? parentDoc.id : '',
         summary: (rawBody ? (rawTitle ? `# ${rawTitle}\n\n${rawBody}` : rawBody) : `# ${firstLine}`)
-          + (parsedLocation && !rawBody.includes(parsedLocation) ? `\n\n- 장소: ${parsedLocation}\n` : ''),
+          + (parsedLocation && !rawBody.includes(parsedLocation) ? `\n\n- 장소: ${parsedLocation}\n` : '')
+          + actionSummaryNote,
         link: '',
         dailyDate: todayStr,
         createdAt: now,
@@ -4213,7 +4303,7 @@
 
       // Fixed project might be archived/done; ensure it's in projMap if mode === 'project'
       if (fixedProjectId && !projMap.has(fixedProjectId)) {
-        const fixedEnt = Store.getParaEntityById(fixedProjectId);
+        const fixedEnt = Store.findParaEntity(fixedProjectId);
         if (fixedEnt) projMap.set(fixedEnt.id, fixedEnt);
       }
 
@@ -4925,6 +5015,10 @@
                             + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
                             + `<span class="sb-gantt-bar-lbl">${esc(seg.label)}${blkTxt ? `<span class="sb-gantt-bar-blk-txt">${esc(blkTxt)}</span>` : ''}</span>`
                             + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
+                            + `<span class="sb-gantt-port is-t" data-gantt-port="t" data-port-doc="${esc(seg.id)}" title="상단 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                            + `<span class="sb-gantt-port is-b" data-gantt-port="b" data-port-doc="${esc(seg.id)}" title="하단 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                            + `<span class="sb-gantt-port is-l" data-gantt-port="l" data-port-doc="${esc(seg.id)}" title="좌측 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                            + `<span class="sb-gantt-port is-r" data-gantt-port="r" data-port-doc="${esc(seg.id)}" title="우측 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
                             + `</div>`
                             + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(seg.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(it.sl + it.sw).toFixed(2)}% + 6px); top:${topPx}px; height:${laneH}px; line-height:${laneH}px;">${esc(seg.label)}${blkTxt ? ` <span class="sb-gantt-blocked-pill is-inline">🚧 ${esc(seg.blockedReason)}</span>` : ''}</span>`;
                         }).join('');
@@ -4943,6 +5037,10 @@
                           + `<span class="sb-gantt-bar-handle is-left" data-gantt-bar-resize="left" title="드래그하여 시작일 조정"></span>`
                           + `<span class="sb-gantt-bar-lbl">${esc(r.title)}${blkTxt ? `<span class="sb-gantt-bar-blk-txt">${esc(blkTxt)}</span>` : ''}</span>`
                           + `<span class="sb-gantt-bar-handle is-right" data-gantt-bar-resize="right" title="드래그하여 종료일 조정"></span>`
+                          + `<span class="sb-gantt-port is-t" data-gantt-port="t" data-port-doc="${esc(r.id)}" title="상단 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                          + `<span class="sb-gantt-port is-b" data-gantt-port="b" data-port-doc="${esc(r.id)}" title="하단 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                          + `<span class="sb-gantt-port is-l" data-gantt-port="l" data-port-doc="${esc(r.id)}" title="좌측 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
+                          + `<span class="sb-gantt-port is-r" data-gantt-port="r" data-port-doc="${esc(r.id)}" title="우측 중앙 포트 클릭 → 다른 카드 포트 클릭하여 연결"></span>`
                           + `</div>`
                           + `<span class="sb-gantt-bar-ext-lbl" data-ext-for="${esc(r.id)}" style="${isShort ? '' : 'display:none; '}left:calc(${(leftPct + widthPct).toFixed(2)}% + 6px); top:${singleBarTop}px; height:${singleBarH}px; line-height:${singleBarH}px;">${esc(r.title)}${blkTxt ? ` <span class="sb-gantt-blocked-pill is-inline">🚧 ${esc(r.blockedReason)}</span>` : ''}</span>`;
                       }
@@ -4975,16 +5073,58 @@
         rerenderSelf();
       });
 
-      // Bind '🖨️ PDF 출력' button (A4 landscape printable Gantt chart)
+      // Bind '🖨️ PDF 출력' button (A4 landscape printable Gantt chart with pixel-locked row alignment)
       container.querySelector('[data-gantt-print-pdf]')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        const splitClone = container.querySelector('.sb-gantt-split');
-        if (!splitClone) return;
+        const splitSrc = container.querySelector('.sb-gantt-split');
+        if (!splitSrc) return;
         const win = window.open('', '_blank', 'width=1280,height=860');
         if (!win) {
           hooks.showToast?.('⚠️ 팝업이 차단되었습니다. 팝업 허용 후 다시 눌러 주세요.');
           return;
         }
+        const clone = splitSrc.cloneNode(true);
+        // 1) 라이브 DOM에서 각 행의 실제 높이를 측정해 모든 패인(이름/다음행동/타임라인)에 동일 고정 높이 부여
+        const srcPanes = Array.from(splitSrc.querySelectorAll('.sb-gantt-scroll-body > .sb-gantt-pane'));
+        const clonePanes = Array.from(clone.querySelectorAll('.sb-gantt-scroll-body > .sb-gantt-pane'));
+        if (srcPanes.length > 0 && srcPanes.length === clonePanes.length) {
+          const paneChildren = srcPanes.map((p) => Array.from(p.querySelector('.sb-gantt-pane-rows')?.children || []).filter((el) => el.tagName.toLowerCase() !== 'svg'));
+          const cloneChildren = clonePanes.map((p) => Array.from(p.querySelector('.sb-gantt-pane-rows')?.children || []).filter((el) => el.tagName.toLowerCase() !== 'svg'));
+          const rowCount = Math.max(...paneChildren.map((c) => c.length), 0);
+          for (let i = 0; i < rowCount; i++) {
+            let maxH = 0;
+            paneChildren.forEach((list) => {
+              const el = list[i];
+              if (!el) return;
+              const h = Math.ceil(el.getBoundingClientRect().height);
+              if (h > maxH) maxH = h;
+            });
+            if (maxH > 0) {
+              cloneChildren.forEach((list) => {
+                const el = list[i];
+                if (!el) return;
+                el.style.height = `${maxH}px`;
+                el.style.minHeight = `${maxH}px`;
+                el.style.maxHeight = `${maxH}px`;
+                el.style.boxSizing = 'border-box';
+              });
+            }
+          }
+        }
+        // 2) 상단 헤더 높이도 동일하게 잠금
+        const srcTop = splitSrc.querySelector('.sb-gantt-sticky-top');
+        const cloneTop = clone.querySelector('.sb-gantt-sticky-top');
+        if (srcTop && cloneTop) {
+          const topH = Math.ceil(srcTop.getBoundingClientRect().height);
+          if (topH > 0) {
+            cloneTop.style.height = `${topH}px`;
+            cloneTop.style.minHeight = `${topH}px`;
+            cloneTop.style.maxHeight = `${topH}px`;
+          }
+        }
+        // 3) 포트 점/리사이저 등 편집 전용 요소는 출력물에서 숨김
+        clone.querySelectorAll('.sb-gantt-port, .sb-gantt-dep-handle').forEach((el) => el.remove());
+
         const rangeTxt = `${fmtUtcYmd(minMs)} ~ ${fmtUtcYmd(maxEndMs - DAY_MS)}`;
         const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
           .map((l) => `<link rel="stylesheet" href="${l.href}">`)
@@ -4996,16 +5136,23 @@
   <title>간트차트 출력 (${esc(rangeTxt)})</title>
   ${styleLinks}
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
-    body { background: #ffffff !important; color: #0f172a !important; padding: 12px !important; margin: 0 !important; font-family: Pretendard, -apple-system, sans-serif; }
-    .sb-print-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; border-bottom:2px solid #0f172a; padding-bottom:6px; }
-    .sb-print-hdr h2 { margin:0; font-size:16px; }
-    .sb-print-hdr span { font-size:12px; color:#475569; }
-    .sb-gantt-split { height: auto !important; max-height: none !important; overflow: visible !important; border: 1px solid #cbd5e1 !important; }
-    .sb-gantt-scroll-body { overflow: visible !important; height: auto !important; max-height: none !important; }
-    .sb-gantt-sticky-top { position: static !important; }
-    .sb-gantt-bar, .sb-gantt-bar-seg, .sb-gantt-grid-col, .sb-gantt-tick-col { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    .sb-print-bar { margin-bottom: 10px; display:flex; gap:8px; justify-content:flex-end; }
+    @page { size: A4 landscape; margin: 8mm; }
+    * { box-sizing: border-box !important; }
+    body { background: #ffffff !important; color: #0f172a !important; padding: 10px !important; margin: 0 !important; font-family: Pretendard, -apple-system, sans-serif; }
+    .sb-print-hdr { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; border-bottom:2px solid #0f172a; padding-bottom:5px; }
+    .sb-print-hdr h2 { margin:0; font-size:15px; }
+    .sb-print-hdr span { font-size:11px; color:#475569; }
+    .sb-gantt-split { display:flex !important; flex-direction:column !important; height: auto !important; max-height: none !important; overflow: visible !important; border: 1px solid #cbd5e1 !important; width: 100% !important; }
+    .sb-gantt-sticky-top { position: static !important; display: flex !important; flex-direction: row !important; align-items: stretch !important; overflow: visible !important; }
+    .sb-gantt-scroll-body { display: flex !important; flex-direction: row !important; align-items: flex-start !important; overflow: visible !important; height: auto !important; max-height: none !important; }
+    .sb-gantt-pane { flex-shrink: 0 !important; }
+    .sb-gantt-pane-timeline { flex: 1 1 auto !important; min-width: 0 !important; }
+    .sb-gantt-pane-rows { display: block !important; margin: 0 !important; padding: 0 !important; }
+    .sb-gantt-cell-row { display: flex !important; align-items: center !important; margin: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; white-space: nowrap !important; line-height: 1.2 !important; }
+    .sb-gantt-l1-gap { margin: 0 !important; padding: 0 !important; display: block !important; }
+    .sb-gantt-resizer { width: 1px !important; background: #cbd5e1 !important; flex-shrink: 0 !important; }
+    .sb-gantt-bar, .sb-gantt-bar-seg, .sb-gantt-grid-col, .sb-gantt-tick-col, .sb-gantt-cell-row { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .sb-print-bar { margin-bottom: 8px; display:flex; gap:8px; justify-content:flex-end; }
     @media print { .sb-print-bar { display: none !important; } }
   </style>
 </head>
@@ -5018,7 +5165,7 @@
     <h2>📊 ${esc(customTitle)}</h2>
     <span>기간: ${esc(rangeTxt)} · 출력일: ${esc(todayStr)}</span>
   </div>
-  ${splitClone.outerHTML}
+  ${clone.outerHTML}
   <script>setTimeout(() => { try { window.print(); } catch (_) {} }, 350);</script>
 </body>
 </html>`);
@@ -5342,6 +5489,7 @@
       container.querySelectorAll('.sb-gantt-bar[data-doc-id], .sb-gantt-bar-seg[data-doc-id]').forEach((barEl) => {
         barEl.addEventListener('mousedown', (e) => {
           if (e.button !== 0) return;
+          if (e.target.closest('.sb-gantt-port')) return;
           const docId = barEl.dataset.docId;
           const origStartMs = Number(barEl.dataset.startMs || 0);
           const origEndMs = Number(barEl.dataset.endMs || 0);
@@ -5436,17 +5584,120 @@
         });
       });
 
-      // Click bar segment -> open that specific task card!
+      // Click bar segment -> open that specific task card .md directly!
       container.querySelectorAll('[data-seg-doc]').forEach((seg) => {
         seg.addEventListener('click', (e) => {
+          if (e.target.closest('.sb-gantt-port')) return;
           e.stopPropagation();
           if (suppressGanttClick) return;
           const doc = Store.findNodeAndParent(seg.dataset.segDoc)?.node;
-          if (doc) openCardProps(doc);
+          if (doc) hooks.launchItemDirectly(doc);
         });
       });
 
-      // ---- 다음 프로세스(prevStepId -> nextStepId) SVG 연결선 렌더링 ----
+      // ---- 4방향 포트(상/하/좌/우 중앙) 클릭 연결 상태 ----
+      let pendingPort = null; // { docId, side: 't'|'b'|'l'|'r', el }
+      const clearPendingPort = () => {
+        if (pendingPort?.el) pendingPort.el.classList.remove('is-selected');
+        pendingPort = null;
+        container.classList.remove('is-gantt-connecting');
+      };
+      container.querySelectorAll('[data-gantt-port]').forEach((portEl) => {
+        portEl.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const docId = portEl.dataset.portDoc;
+          const side = portEl.dataset.ganttPort;
+          if (!docId || !side) return;
+          if (!pendingPort) {
+            pendingPort = { docId, side, el: portEl };
+            portEl.classList.add('is-selected');
+            container.classList.add('is-gantt-connecting');
+            const fromDoc = Store.findNodeAndParent(docId)?.node;
+            const sideLbl = { t: '위', b: '아래', l: '왼쪽', r: '오른쪽' }[side] || side;
+            hooks.showToast?.(`🔗 "${String(fromDoc?.name || '').replace(/\.md$/i, '')}" (${sideLbl}) 선택됨 → 연결할 카드의 상/하/좌/우 포트를 클릭하세요 (ESC 취소)`);
+            return;
+          }
+          if (pendingPort.docId === docId) {
+            if (pendingPort.side === side) {
+              clearPendingPort();
+              return;
+            }
+            pendingPort.el.classList.remove('is-selected');
+            pendingPort = { docId, side, el: portEl };
+            portEl.classList.add('is-selected');
+            return;
+          }
+          // 연결 완료!
+          const fromDoc = Store.findNodeAndParent(pendingPort.docId)?.node;
+          const toDoc = Store.findNodeAndParent(docId)?.node;
+          if (fromDoc && toDoc) {
+            Store.saveStateForUndo?.();
+            fromDoc.nextStepId = toDoc.id;
+            toDoc.prevStepId = fromDoc.id;
+            fromDoc.ganttLinkMeta = {
+              toId: toDoc.id,
+              fromSide: pendingPort.side,
+              toSide: side,
+              bendOffset: 0
+            };
+            Store.touchNode(fromDoc);
+            Store.touchNode(toDoc);
+            Store.persistFS();
+            hooks.saveAndRender();
+            clearPendingPort();
+            drawGanttDepArrows();
+            hooks.showToast?.(`🔗 "${String(fromDoc.name || '').replace(/\.md$/i, '')}" → "${String(toDoc.name || '').replace(/\.md$/i, '')}" 연결됨 (화살표 중간 점을 드래그해 꺾임 조정 가능)`);
+          } else {
+            clearPendingPort();
+          }
+        });
+      });
+      const onGanttPortEsc = (ev) => {
+        if (ev.key === 'Escape' && pendingPort) clearPendingPort();
+      };
+      if (!container._ganttEscBound) {
+        container._ganttEscBound = true;
+        document.addEventListener('keydown', onGanttPortEsc);
+      }
+
+      // ---- 다음 프로세스(prevStepId -> nextStepId) SVG 꺾임 화살표 + 중간 꺾임 드래그 핸들 ----
+      const buildRoundedOrthoPath = (pts, radius = 7) => {
+        if (!pts || pts.length < 2) return '';
+        // 연속 중복/동일선상 점 정리
+        const clean = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+          const prev = clean[clean.length - 1];
+          if (Math.hypot(pts[i][0] - prev[0], pts[i][1] - prev[1]) > 0.5) {
+            clean.push(pts[i]);
+          }
+        }
+        if (clean.length < 2) return '';
+        let d = `M ${clean[0][0].toFixed(1)} ${clean[0][1].toFixed(1)}`;
+        for (let i = 1; i < clean.length - 1; i++) {
+          const p0 = clean[i - 1];
+          const p1 = clean[i];
+          const p2 = clean[i + 1];
+          const dx1 = p1[0] - p0[0], dy1 = p1[1] - p0[1];
+          const dx2 = p2[0] - p1[0], dy2 = p2[1] - p1[1];
+          const len1 = Math.hypot(dx1, dy1);
+          const len2 = Math.hypot(dx2, dy2);
+          const r = Math.min(radius, len1 / 2, len2 / 2);
+          if (r < 1) {
+            d += ` L ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+          } else {
+            const ax = p1[0] - (dx1 / len1) * r;
+            const ay = p1[1] - (dy1 / len1) * r;
+            const bx = p1[0] + (dx2 / len2) * r;
+            const by = p1[1] + (dy2 / len2) * r;
+            d += ` L ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${p1[0].toFixed(1)} ${p1[1].toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;
+          }
+        }
+        const last = clean[clean.length - 1];
+        d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
+        return d;
+      };
+
       const drawGanttDepArrows = () => {
         const svgEl = container.querySelector('[data-gantt-dep-svg]');
         const rowsHost = svgEl?.parentElement;
@@ -5469,6 +5720,7 @@
             right: r.right - hostRect.left,
             top: r.top - hostRect.top,
             bottom: r.bottom - hostRect.top,
+            midX: (r.left + r.right) / 2 - hostRect.left,
             midY: (r.top + r.bottom) / 2 - hostRect.top
           });
         });
@@ -5496,27 +5748,110 @@
           return;
         }
 
-        const markerId = `sb-gantt-arrow-${Math.random().toString(36).slice(2, 8)}`;
-        const pathsHtml = edges.map(([fromId, toId]) => {
+        const getAnchor = (box, side, inset = 0) => {
+          if (side === 't') return { x: box.midX, y: box.top - inset, dx: 0, dy: -1 };
+          if (side === 'b') return { x: box.midX, y: box.bottom + inset, dx: 0, dy: 1 };
+          if (side === 'l') return { x: box.left - inset, y: box.midY, dx: -1, dy: 0 };
+          return { x: box.right + inset, y: box.midY, dx: 1, dy: 0 };
+        };
+
+        const pickAutoSides = (a, b) => {
+          // 대상이 오른쪽에 떨어져 있으면 우->좌, 세로로 겹치면 하->상 / 상->하로 깔끔하게 자동 선택
+          if (b.left >= a.right + 12) return { fromSide: 'r', toSide: 'l' };
+          if (a.left >= b.right + 12) return { fromSide: 'l', toSide: 'r' };
+          if (b.top >= a.bottom + 4) return { fromSide: 'b', toSide: 't' };
+          if (a.top >= b.bottom + 4) return { fromSide: 't', toSide: 'b' };
+          return { fromSide: 'r', toSide: 'l' };
+        };
+
+        const computeEdgeRoute = (fromId, toId) => {
           const a = posMap.get(fromId);
           const b = posMap.get(toId);
-          const x1 = a.right + 1;
-          const y1 = a.midY;
-          const x2 = b.left - 3;
-          const y2 = b.midY;
-          const gap = 10;
-          let dPath = '';
-          if (x2 >= x1 + gap) {
-            const midX = Math.round(x1 + Math.min(18, (x2 - x1) / 2));
-            dPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${midX} ${y1.toFixed(1)} L ${midX} ${y2.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          const fromDoc = Store.findNodeAndParent(fromId)?.node;
+          const meta = (fromDoc?.ganttLinkMeta && fromDoc.ganttLinkMeta.toId === toId) ? fromDoc.ganttLinkMeta : null;
+          const auto = pickAutoSides(a, b);
+          const fromSide = meta?.fromSide || auto.fromSide;
+          const toSide = meta?.toSide || auto.toSide;
+          const bendOffset = Number(meta?.bendOffset || 0);
+
+          const p1 = getAnchor(a, fromSide, 1);
+          const p2 = getAnchor(b, toSide, 3);
+          const stub = 14;
+          const s1 = [p1.x + p1.dx * stub, p1.y + p1.dy * stub];
+          const s2 = [p2.x + p2.dx * stub, p2.y + p2.dy * stub];
+          const fromHoriz = (fromSide === 'l' || fromSide === 'r');
+          const toHoriz = (toSide === 'l' || toSide === 'r');
+
+          let pts = [];
+          let handleX = 0;
+          let handleY = 0;
+          let bendAxis = 'x'; // 'x' = 좌우로 꺾임 조절, 'y' = 상하로 꺾임 조절
+
+          if (fromHoriz && toHoriz) {
+            const forward = (fromSide === 'r' && toSide === 'l' && s2[0] >= s1[0])
+              || (fromSide === 'l' && toSide === 'r' && s2[0] <= s1[0]);
+            if (forward) {
+              const midX = (s1[0] + s2[0]) / 2 + bendOffset;
+              pts = [[p1.x, p1.y], [midX, p1.y], [midX, p2.y], [p2.x, p2.y]];
+              handleX = midX;
+              handleY = (p1.y + p2.y) / 2;
+              bendAxis = 'x';
+            } else {
+              const midY = (Math.abs(p2.y - p1.y) < 16 ? (p1.y + 20) : (p1.y + p2.y) / 2) + bendOffset;
+              pts = [[p1.x, p1.y], s1, [s1[0], midY], [s2[0], midY], s2, [p2.x, p2.y]];
+              handleX = (s1[0] + s2[0]) / 2;
+              handleY = midY;
+              bendAxis = 'y';
+            }
+          } else if (!fromHoriz && !toHoriz) {
+            const forward = (fromSide === 'b' && toSide === 't' && s2[1] >= s1[1])
+              || (fromSide === 't' && toSide === 'b' && s2[1] <= s1[1]);
+            if (forward) {
+              const midY = (s1[1] + s2[1]) / 2 + bendOffset;
+              pts = [[p1.x, p1.y], [p1.x, midY], [p2.x, midY], [p2.x, p2.y]];
+              handleX = (p1.x + p2.x) / 2;
+              handleY = midY;
+              bendAxis = 'y';
+            } else {
+              const midX = (Math.abs(p2.x - p1.x) < 20 ? (p1.x + 28) : (p1.x + p2.x) / 2) + bendOffset;
+              pts = [[p1.x, p1.y], s1, [midX, s1[1]], [midX, s2[1]], s2, [p2.x, p2.y]];
+              handleX = midX;
+              handleY = (s1[1] + s2[1]) / 2;
+              bendAxis = 'x';
+            }
+          } else if (fromHoriz && !toHoriz) {
+            // 수평 출발 -> 수직 도착: 깔끔한 ㄴ자(또는 중간 꺾임)
+            const cornerX = p2.x + bendOffset;
+            pts = [[p1.x, p1.y], [cornerX, p1.y], [cornerX, s2[1]], [p2.x, s2[1]], [p2.x, p2.y]];
+            handleX = cornerX;
+            handleY = (p1.y + s2[1]) / 2;
+            bendAxis = 'x';
           } else {
-            // 대상이 같은 날이거나 왼쪽에 있을 때 깔끔한 우회 꺾은선
-            const outX = Math.round(x1 + gap);
-            const inX = Math.max(4, Math.round(x2 - gap));
-            const midY = Math.abs(y2 - y1) < 12 ? (y1 + 14) : Math.round((y1 + y2) / 2);
-            dPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${outX} ${y1.toFixed(1)} L ${outX} ${midY} L ${inX} ${midY} L ${inX} ${y2.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+            // 수직 출발 -> 수평 도착
+            const cornerY = p2.y + bendOffset;
+            pts = [[p1.x, p1.y], [p1.x, cornerY], [s2[0], cornerY], [s2[0], p2.y], [p2.x, p2.y]];
+            handleX = (p1.x + s2[0]) / 2;
+            handleY = cornerY;
+            bendAxis = 'y';
           }
-          return `<path class="sb-gantt-dep-path" d="${dPath}" marker-end="url(#${markerId})" />`;
+
+          return { dPath: buildRoundedOrthoPath(pts, 7), handleX, handleY, bendAxis, fromSide, toSide, bendOffset };
+        };
+
+        const markerId = `sb-gantt-arrow-${Math.random().toString(36).slice(2, 8)}`;
+        const pathsHtml = edges.map(([fromId, toId]) => {
+          const rt = computeEdgeRoute(fromId, toId);
+          return `
+            <g class="sb-gantt-dep-group" data-dep-from="${esc(fromId)}" data-dep-to="${esc(toId)}">
+              <path class="sb-gantt-dep-hit" d="${rt.dPath}" data-dep-from="${esc(fromId)}" data-dep-to="${esc(toId)}" title="화살표 중간 점을 드래그해 꺾임 조절 · 우클릭: 연결 해제" />
+              <path class="sb-gantt-dep-path" d="${rt.dPath}" marker-end="url(#${markerId})" />
+              <circle class="sb-gantt-dep-handle" cx="${rt.handleX.toFixed(1)}" cy="${rt.handleY.toFixed(1)}" r="5"
+                data-dep-from="${esc(fromId)}" data-dep-to="${esc(toId)}" data-dep-axis="${rt.bendAxis}"
+                data-dep-fside="${rt.fromSide}" data-dep-tside="${rt.toSide}"
+                style="cursor:${rt.bendAxis === 'x' ? 'ew-resize' : 'ns-resize'};"
+                title="드래그하여 화살표 꺾임 위치 조절 · 더블클릭: 초기화 · 우클릭: 연결 해제"></circle>
+            </g>
+          `;
         }).join('');
 
         svgEl.innerHTML = `
@@ -5527,12 +5862,91 @@
           </defs>
           ${pathsHtml}
         `;
+
+        // 중간 꺾임 핸들 드래그 / 더블클릭 초기화 / 우클릭 해제 바인딩
+        svgEl.querySelectorAll('.sb-gantt-dep-handle').forEach((hEl) => {
+          hEl.addEventListener('mousedown', (ev) => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const fromId = hEl.dataset.depFrom;
+            const toId = hEl.dataset.depTo;
+            const axis = hEl.dataset.depAxis || 'x';
+            const fromDoc = Store.findNodeAndParent(fromId)?.node;
+            if (!fromDoc) return;
+            if (!fromDoc.ganttLinkMeta || fromDoc.ganttLinkMeta.toId !== toId) {
+              fromDoc.ganttLinkMeta = {
+                toId,
+                fromSide: hEl.dataset.depFside || 'r',
+                toSide: hEl.dataset.depTside || 'l',
+                bendOffset: 0
+              };
+            }
+            const origOffset = Number(fromDoc.ganttLinkMeta.bendOffset || 0);
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const onMove = (mv) => {
+              const delta = axis === 'x' ? (mv.clientX - startX) : (mv.clientY - startY);
+              fromDoc.ganttLinkMeta.bendOffset = Math.round(origOffset + delta);
+              const rt = computeEdgeRoute(fromId, toId);
+              const grp = hEl.closest('.sb-gantt-dep-group');
+              grp?.querySelector('.sb-gantt-dep-path')?.setAttribute('d', rt.dPath);
+              grp?.querySelector('.sb-gantt-dep-hit')?.setAttribute('d', rt.dPath);
+              hEl.setAttribute('cx', rt.handleX.toFixed(1));
+              hEl.setAttribute('cy', rt.handleY.toFixed(1));
+            };
+            const onUp = () => {
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+              Store.touchNode(fromDoc);
+              Store.persistFS();
+              hooks.saveAndRender();
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          });
+          hEl.addEventListener('dblclick', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const fromId = hEl.dataset.depFrom;
+            const fromDoc = Store.findNodeAndParent(fromId)?.node;
+            if (fromDoc?.ganttLinkMeta) {
+              fromDoc.ganttLinkMeta.bendOffset = 0;
+              Store.touchNode(fromDoc);
+              Store.persistFS();
+              drawGanttDepArrows();
+              hooks.showToast?.('↩️ 화살표 꺾임 위치가 초기화되었습니다.');
+            }
+          });
+        });
+
+        svgEl.querySelectorAll('.sb-gantt-dep-hit, .sb-gantt-dep-handle').forEach((el) => {
+          el.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const fromId = el.dataset.depFrom;
+            const toId = el.dataset.depTo;
+            const fromDoc = Store.findNodeAndParent(fromId)?.node;
+            const toDoc = Store.findNodeAndParent(toId)?.node;
+            if (!fromDoc) return;
+            if (!confirm(`"${String(fromDoc.name || '').replace(/\.md$/i, '')}" → "${String(toDoc?.name || '').replace(/\.md$/i, '')}" 연결을 해제할까요?`)) return;
+            if (fromDoc.nextStepId === toId) fromDoc.nextStepId = '';
+            if (toDoc && toDoc.prevStepId === fromId) toDoc.prevStepId = '';
+            if (fromDoc.ganttLinkMeta?.toId === toId) delete fromDoc.ganttLinkMeta;
+            Store.touchNode(fromDoc);
+            if (toDoc) Store.touchNode(toDoc);
+            Store.persistFS();
+            hooks.saveAndRender();
+            drawGanttDepArrows();
+            hooks.showToast?.('🔗 프로세스 연결이 해제되었습니다.');
+          });
+        });
       };
       requestAnimationFrame(() => drawGanttDepArrows());
 
       // ---- 간트 프로젝트 행 우클릭 메뉴 (프로젝트에 바로 할일 추가) ----
       const openGanttProjectContextMenu = (e, projId) => {
-        const proj = Store.getParaEntityById(projId);
+        const proj = Store.findParaEntity(projId);
         if (!proj) return;
         e.preventDefault();
         e.stopPropagation();
@@ -5589,7 +6003,7 @@
           const id = row.dataset.ganttId;
           if (kind === 'project') {
             if (mode === 'project' && id === fixedProjectId) {
-              const ent = Store.getParaEntityById(id);
+              const ent = Store.findParaEntity(id);
               if (ent) openProjectModal(ent, 'project');
             } else {
               openProjectDetail(id);
@@ -9564,6 +9978,7 @@
 
       const roleDefs = [
         { k: 'T', lbl: '할일' },
+        { k: 'A', lbl: '행동' },
         { k: 'S', lbl: '소스' },
         { k: 'R', lbl: '자료' },
         { k: 'M', lbl: '마일' },
