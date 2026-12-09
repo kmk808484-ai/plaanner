@@ -5791,6 +5791,9 @@ html, body {
 
 /* Completely hide AI & API features when in Offline Guest Mode OR Local Access */
 body.guest-mode .ai-only,
+body.guest-mode #btn-open-ai-manager,
+body.guest-mode #sb-ai-manager-modal,
+body.guest-mode [data-ctx-act="breakdown"],
 body.guest-mode #tab-chat,
 body.guest-mode #panel-chat,
 body.guest-mode #btn-ask-ai,
@@ -5803,6 +5806,7 @@ body.guest-mode [data-ddcmd="ask-ai"],
 body.is-local-access .ai-only,
 body.is-local-access #btn-open-ai-manager,
 body.is-local-access #sb-ai-manager-modal,
+body.is-local-access [data-ctx-act="breakdown"],
 body.is-local-access #tab-chat,
 body.is-local-access #panel-chat,
 body.is-local-access #btn-ask-ai,
