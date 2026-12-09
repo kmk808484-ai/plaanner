@@ -3471,24 +3471,14 @@
     setHomeMode(true);
     initLocalFolderSyncForWorkspace().catch(() => {});
 
-    // Drive 동기화는 백그라운드에서 자동 수행
-    const shouldSync =
-      (triggerInitialSync || (BrainAuth.hasDriveAccess() && !hasSyncedDriveThisSession)) &&
-      BrainAuth.hasDriveAccess();
-    if (shouldSync && !localFastBoot) {
-      syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: false }).catch(() => {});
-    } else if (shouldSync && localFastBoot) {
-      setTimeout(() => {
-        syncWithDrive({ mode: 'initial', interactive: false, showSuccessToast: false }).catch(() => {});
-      }, 300);
+    // 로그인 시 자동 동기화 금지 — 사용자가 직접 동기화 버튼을 눌렀을 때만 수동 실행
+    const meta = getSyncMeta();
+    if (meta?.lastSyncedAt) {
+      const mins = Math.round((Date.now() - meta.lastSyncedAt) / 60000);
+      const ago = mins < 1 ? '방금 전' : (mins >= 60 ? `${Math.floor(mins / 60)}시간 전` : `${mins}분 전`);
+      updateDriveStatusUI(`로컬 우선 · 마지막 동기화 ${ago} (수동 동기화)`);
     } else {
-      // 오래된 동기화 시각 표시
-      const meta = getSyncMeta();
-      if (meta?.lastSyncedAt && Date.now() - meta.lastSyncedAt > 30 * 60 * 1000) {
-        const mins = Math.round((Date.now() - meta.lastSyncedAt) / 60000);
-        const ago = mins >= 60 ? `${Math.floor(mins / 60)}시간 전` : `${mins}분 전`;
-        updateDriveStatusUI(`로컬 우선 · 마지막 동기화 ${ago}`);
-      }
+      updateDriveStatusUI('로컬 우선 (수동 동기화 대기)');
     }
   }
 
@@ -3728,9 +3718,7 @@
     if (isAuthBusy) return;
     const user = fbUser || BrainAuth.getUser();
     if (user && user.email) {
-      enterWorkspaceForUser(user, { triggerInitialSync: true, waitForSyncBeforeReveal: false });
-    } else if (!isGuestMode && !BrainAuth.getLastAccount() && elOsWindow?.classList.contains('os-locked')) {
-      showLoginScreen('');
+      enterWorkspaceForUser(user, { triggerInitialSync: false, waitForSyncBeforeReveal: false });
     }
     if (elAuthModal.style.display === 'flex') {
       renderAuthModalContent();
@@ -3740,30 +3728,10 @@
     }
   }
 
-  let autoDailyGcalTimer = null;
-  function scheduleDailyAutoGoogleCalendarSync(delayMs = 1000) {
-    if (document.body?.classList?.contains('is-local-access')) return;
-    if (isGuestMode || !isOwnerAuthenticated()) return;
-    if (autoDailyGcalTimer) clearTimeout(autoDailyGcalTimer);
-    autoDailyGcalTimer = setTimeout(() => {
-      autoDailyGcalTimer = null;
-      if (document.body?.classList?.contains('is-local-access')) return;
-      if (isGuestMode || !isOwnerAuthenticated()) return;
-      if (isDriveSyncing) return;
-      if (!BrainAuth.hasDriveAccess()) return;
-      const email = BrainAuth.getUser()?.email || getActiveUserEmail() || '';
-      window.BrainGoogleCalendar?.maybeAutoDailySync?.({ email })?.catch?.(() => {});
-    }, Math.max(200, Number(delayMs) || 1000));
+  // 로그인/포커스 시 자동 구글캘린더 동기화 비활성화 (사용자가 직접 동기화 요청 시에만 실행)
+  function scheduleDailyAutoGoogleCalendarSync() {
+    return;
   }
-
-  window.addEventListener('brain-oauth-token-ready', () => {
-    scheduleDailyAutoGoogleCalendarSync(900);
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      scheduleDailyAutoGoogleCalendarSync(1200);
-    }
-  });
 
   function onAuthStateChanged() {
     updateAuthButtonUI();
@@ -4123,10 +4091,10 @@
       if (user && user.email) {
         closeAuthModal();
         await enterWorkspaceForUser(user, {
-          triggerInitialSync: true,
-          waitForSyncBeforeReveal: fromLoginScreen
+          triggerInitialSync: false,
+          waitForSyncBeforeReveal: false
         });
-        showToast(`🔓 ${user.email} 계정으로 접속했습니다.`);
+        showToast(`🔓 ${user.email} 계정으로 로그인했습니다. (필요 시 동기화 버튼을 눌러 동기화하세요)`);
       }
     } catch (err) {
       if (fromLoginScreen) {
@@ -12403,19 +12371,16 @@
     !BrainAuth.isFileProtocol() &&
     navigator.onLine !== false;
 
+  // 앱 시작 시 잠금/로그인 화면 없이 항상 로컬 워크스페이스로 즉시 진입 (필요 시 상단에서 로그인)
   const lastSavedAccount = BrainAuth.getLastAccount();
-  if (lastSavedAccount && lastSavedAccount.email) {
-    if (lastSavedAccount.isGuest || lastSavedAccount.email === 'guest@local.offline') {
-      enterGuestWorkspace();
-    } else {
-      enterWorkspaceForUser(lastSavedAccount, {
-        triggerInitialSync: false,
-        waitForSyncBeforeReveal: false,
-        localFastBoot: true
-      });
-    }
+  if (lastSavedAccount && lastSavedAccount.email && !lastSavedAccount.isGuest && lastSavedAccount.email !== 'guest@local.offline') {
+    enterWorkspaceForUser(lastSavedAccount, {
+      triggerInitialSync: false,
+      waitForSyncBeforeReveal: false,
+      localFastBoot: true
+    });
   } else {
-    showLoginScreen(canTryOnlineAuth ? '🔐 로그인 상태 확인 중...' : '');
+    enterGuestWorkspace();
   }
 
   if (canTryOnlineAuth) {
