@@ -9557,7 +9557,7 @@
             </div>
             <span class="sb-sboard-col-cnt">${countText || docs.length}</span>
           </header>
-          ${extraHeadHtml}
+          ${extraHeadHtml || `<div class="sb-sboard-dday-bar is-spacer" aria-hidden="true"></div>`}
           <div class="sb-sboard-col-body">
             ${docs.length === 0
               ? `<div class="sb-sboard-empty">${key === 'todo' && hasDdayFilter ? '선택한 D-day 구간에 해당하는 할 일이 없습니다' : '카드를 이곳으로 드래그하세요'}</div>`
@@ -9579,6 +9579,7 @@
                 <button type="button" class="sb-sboard-done-collapse-btn" data-sb-toggle-done-col title="완료 칸 접기">접기 ◂</button>
               </div>
             </header>
+            <div class="sb-sboard-dday-bar is-spacer" aria-hidden="true"></div>
             <div class="sb-sboard-col-body">
               ${buckets.done.length === 0
                 ? `<div class="sb-sboard-empty">완료된 카드가 없습니다</div>`
@@ -9630,6 +9631,20 @@
           </div>
         </div>
       `;
+
+      // 모든 컬럼(할 일 / 진행 중 / 막힘 / 완료)의 첫 번째 카드 시작 줄을 정확히 수평 정렬
+      const syncSboardCardTopBaseline = () => {
+        const todoBar = canvas.querySelector('.sb-sboard-col.is-todo .sb-sboard-dday-bar');
+        if (!todoBar) return;
+        const h = Math.ceil(todoBar.getBoundingClientRect().height);
+        if (h <= 0) return;
+        canvas.querySelectorAll('.sb-sboard-dday-bar.is-spacer').forEach((sp) => {
+          sp.style.height = `${h}px`;
+          sp.style.minHeight = `${h}px`;
+          sp.style.boxSizing = 'border-box';
+        });
+      };
+      requestAnimationFrame(syncSboardCardTopBaseline);
 
       // Todo D-day filter pills (중복 선택 가능: 전체 / 오늘 / D-1 / D-2 / D-3 / D-7 / D-14 / D-30)
       canvas.querySelectorAll('[data-sb-todo-dday]').forEach((btn) => {

@@ -29734,6 +29734,13 @@ body.is-local-access .sb-route-widget-host {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border, #e2e8f0);
   background: rgba(248, 250, 252, 0.85);
+  box-sizing: border-box;
+}
+.sb-sboard-dday-bar.is-spacer {
+  background: transparent;
+  border-bottom-color: transparent;
+  padding: 0;
+  pointer-events: none;
 }
 .sb-sboard-dday-btn {
   padding: 2px 7px;
