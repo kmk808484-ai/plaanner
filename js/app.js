@@ -10675,6 +10675,9 @@
   function openScheduleModal() {
     const modal = $('dfp-schedule-modal');
     if (!modal) return;
+    if (modal.parentElement !== document.body) {
+      document.body.appendChild(modal);
+    }
     if ($('dfp-sched-date') && !$('dfp-sched-date').value) $('dfp-sched-date').value = getTodayYMD();
     if ($('dfp-sched-time-once') && !$('dfp-sched-time-once').value) $('dfp-sched-time-once').value = '09:00';
     if ($('dfp-sched-time-rec') && !$('dfp-sched-time-rec').value) $('dfp-sched-time-rec').value = '09:00';

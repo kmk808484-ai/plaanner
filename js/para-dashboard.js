@@ -5847,10 +5847,20 @@
             if (!doc) return;
             const nextStart = fmtUtcYmd(curStartMs);
             const nextEnd = fmtUtcYmd(curEndMs);
+            const prevBodyTop = container.querySelector('.sb-gantt-scroll-body')?.scrollTop || 0;
+            const prevTimelineLeft = container.querySelector('.sb-gantt-pane-timeline')?.scrollLeft || 0;
             Store.updateCardSchedule(doc, { startDate: nextStart, endDate: nextEnd });
             Store.persistFS();
             hooks.saveAndRender();
             rerenderSelf();
+            requestAnimationFrame(() => {
+              const sb = container.querySelector('.sb-gantt-scroll-body');
+              if (sb) sb.scrollTop = prevBodyTop;
+              const tp = container.querySelector('.sb-gantt-pane-timeline');
+              const th = container.querySelector('.sb-gantt-head-timeline-vp');
+              if (tp) tp.scrollLeft = prevTimelineLeft;
+              if (th) th.scrollLeft = prevTimelineLeft;
+            });
             hooks.showToast?.(`📅 "${String(doc.name || '').replace(/\.md$/i, '')}" 기간: ${nextStart.slice(5)} ~ ${nextEnd.slice(5)}`);
           };
 
@@ -10123,7 +10133,14 @@
       }
       const prevInboxScrollTop = $('sb-home-inbox-list')?.scrollTop || 0;
       const prevMainScrollTop = document.querySelector('#home-screen .sb-home-main')?.scrollTop || 0;
+      const prevCanvasScrollTop = $('para-main-canvas')?.scrollTop || 0;
+      const prevWinScrollY = window.scrollY || 0;
+      const prevTodayTasksScrollTop = $('sb-home-today-tasks-list')?.scrollTop || 0;
+      const prevTodayMemosScrollTop = $('sb-home-today-memos-list')?.scrollTop || 0;
       const prevGanttScrollTop = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-scroll-body')?.scrollTop || 0;
+      const prevGanttScrollLeft = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-pane-timeline')?.scrollLeft || 0;
+      const prevMasterGanttTop = document.querySelector('#sb-master-gantt-unified-host .sb-gantt-scroll-body')?.scrollTop || 0;
+      const prevMasterGanttLeft = document.querySelector('#sb-master-gantt-unified-host .sb-gantt-pane-timeline')?.scrollLeft || 0;
       bindProjectModalOnce();
       renderSidebar();
       const canvas = $('para-main-canvas');
@@ -10192,14 +10209,34 @@
       } else {
         renderParaStageView(canvas, (activeView === 'project-detail' || activeView === 'task-detail') ? 'project' : activeView);
       }
-      if (prevInboxScrollTop > 0 || prevMainScrollTop > 0 || prevGanttScrollTop > 0) {
+      const hasAnySavedScroll = prevInboxScrollTop > 0 || prevMainScrollTop > 0 || prevCanvasScrollTop > 0
+        || prevWinScrollY > 0 || prevTodayTasksScrollTop > 0 || prevTodayMemosScrollTop > 0
+        || prevGanttScrollTop > 0 || prevGanttScrollLeft > 0 || prevMasterGanttTop > 0 || prevMasterGanttLeft > 0;
+      if (hasAnySavedScroll) {
         requestAnimationFrame(() => {
           const inboxEl = $('sb-home-inbox-list');
           if (inboxEl && prevInboxScrollTop > 0) inboxEl.scrollTop = prevInboxScrollTop;
           const mainEl = document.querySelector('#home-screen .sb-home-main');
           if (mainEl && prevMainScrollTop > 0) mainEl.scrollTop = prevMainScrollTop;
+          const canvasEl = $('para-main-canvas');
+          if (canvasEl && prevCanvasScrollTop > 0) canvasEl.scrollTop = prevCanvasScrollTop;
+          if (prevWinScrollY > 0) window.scrollTo(0, prevWinScrollY);
+          const ttEl = $('sb-home-today-tasks-list');
+          if (ttEl && prevTodayTasksScrollTop > 0) ttEl.scrollTop = prevTodayTasksScrollTop;
+          const tmEl = $('sb-home-today-memos-list');
+          if (tmEl && prevTodayMemosScrollTop > 0) tmEl.scrollTop = prevTodayMemosScrollTop;
           const ganttBody = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-scroll-body');
           if (ganttBody && prevGanttScrollTop > 0) ganttBody.scrollTop = prevGanttScrollTop;
+          const ganttTp = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-pane-timeline');
+          const ganttTh = document.querySelector('#sb-home-gantt-widget-host .sb-gantt-head-timeline-vp');
+          if (ganttTp && prevGanttScrollLeft > 0) ganttTp.scrollLeft = prevGanttScrollLeft;
+          if (ganttTh && prevGanttScrollLeft > 0) ganttTh.scrollLeft = prevGanttScrollLeft;
+          const mgBody = document.querySelector('#sb-master-gantt-unified-host .sb-gantt-scroll-body');
+          if (mgBody && prevMasterGanttTop > 0) mgBody.scrollTop = prevMasterGanttTop;
+          const mgTp = document.querySelector('#sb-master-gantt-unified-host .sb-gantt-pane-timeline');
+          const mgTh = document.querySelector('#sb-master-gantt-unified-host .sb-gantt-head-timeline-vp');
+          if (mgTp && prevMasterGanttLeft > 0) mgTp.scrollLeft = prevMasterGanttLeft;
+          if (mgTh && prevMasterGanttLeft > 0) mgTh.scrollLeft = prevMasterGanttLeft;
         });
       }
     }

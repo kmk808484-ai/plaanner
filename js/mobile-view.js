@@ -1106,10 +1106,12 @@
     `;
   }
 
-  function renderMobileShell() {
+  function renderMobileShell(opts = {}) {
     const shell = ensureShellElement();
     const Store = global.BrainStore;
     if (!Store || !Store.state?.fileSystem) return;
+    const prevMainScrollTop = opts?.resetScroll ? 0 : (shell.querySelector('.sbm-main')?.scrollTop || 0);
+    const prevWinScrollY = opts?.resetScroll ? 0 : (window.scrollY || 0);
 
     const layout = loadMobileLayout();
     const visibleMods = layout.filter((m) => m.visible);
@@ -1229,7 +1231,7 @@
       }
       if (mod.id === 'today') {
         const tomorrowStr = shiftMobYmd(todayStr, 1);
-        const dayTaskList = mobTodayDayOffset === 1 ? (buckets.tomorrowDocs || []) : todayDocs;
+        const dayTaskList = mobTodayDayOffset === 1 ? (sharedBuckets?.tomorrowDocs || []) : todayDocs;
         const moveTaskToOffset = mobTodayDayOffset === 1 ? 0 : 1;
         const todayProjFilterSet = loadTodayProjFilterSet();
         const filteredTodayDocs = filterMobileTodayDocs(dayTaskList, todayProjFilterSet);
@@ -1841,15 +1843,6 @@
       renderMobileShell();
     });
 
-    // Mount Mobile Route Map widget if visible
-    const routeHost = shell.querySelector('#sbm-route-host');
-    if (routeHost && global.BrainRouteWidget?.renderRouteWidget) {
-      global.BrainRouteWidget.renderRouteWidget(routeHost, {
-        dateYmd: todayStr,
-        compact: true
-      });
-    }
-
     // Mobile Today / Tomorrow toggles & move-to-tomorrow/today buttons
     shell.querySelectorAll('[data-m-td-day]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -2322,8 +2315,8 @@
     shell.querySelectorAll('[data-m-open]').forEach((el) => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        const doc = Store.findNodeAndParent(el.dataset.mOpen)?.node;
-        if (doc) openCardPropsSafe(doc);
+        const docId = el.dataset.mOpen;
+        if (docId) openMobileDocReader(docId);
       });
     });
     shell.querySelectorAll('[data-m-today]').forEach((btn) => {
@@ -2627,11 +2620,36 @@
     });
     const gcalHost = shell.querySelector('#sbm-gcal-host');
     if (gcalHost && global.BrainGoogleCalendar?.renderDashboardCalendarWidget) {
-      global.BrainGoogleCalendar.renderDashboardCalendarWidget(gcalHost, {
-        onOpenFullCalendar: () => {
-          activeTab = 'calendar';
-          renderMobileShell();
-        }
+      try {
+        global.BrainGoogleCalendar.renderDashboardCalendarWidget(gcalHost, {
+          onOpenFullCalendar: () => {
+            activeTab = 'calendar';
+            renderMobileShell({ resetScroll: true });
+          }
+        });
+      } catch (e) {
+        console.warn('[MobileGcal]', e);
+      }
+    }
+    const routeHost = shell.querySelector('#sbm-route-host');
+    if (routeHost && global.BrainRouteWidget?.renderRouteWidget) {
+      try {
+        global.BrainRouteWidget.renderRouteWidget(routeHost, {
+          dateYmd: todayStr,
+          compact: true
+        });
+      } catch (e) {
+        console.warn('[MobileRoute]', e);
+      }
+    }
+    if (!opts?.resetScroll && (prevMainScrollTop > 0 || prevWinScrollY > 0)) {
+      const nextMain = shell.querySelector('.sbm-main');
+      if (nextMain && prevMainScrollTop > 0) nextMain.scrollTop = prevMainScrollTop;
+      if (prevWinScrollY > 0) window.scrollTo(0, prevWinScrollY);
+      requestAnimationFrame(() => {
+        const nm = shell.querySelector('.sbm-main');
+        if (nm && prevMainScrollTop > 0) nm.scrollTop = prevMainScrollTop;
+        if (prevWinScrollY > 0) window.scrollTo(0, prevWinScrollY);
       });
     }
   }
@@ -2724,7 +2742,7 @@
           const menuEl = document.getElementById('sb-card-ctx-menu');
           if (menuEl) menuEl.style.zIndex = '30000';
           setTimeout(() => { lpFired = false; }, 450);
-        }, 2000);
+        }, 1000);
       };
 
       document.addEventListener('touchstart', (e) => {
