@@ -30251,3 +30251,31 @@ body.dark-mode .md-time-pill.is-clock {
 .sb-move-day-btn:hover {
   background: rgba(79, 70, 229, 0.18);
 }
+
+/* 모바일에서 카드속성/프로젝트 모달이 모바일 셸 위로 뜨도록 보장 */
+#card-props-modal,
+#para-entity-modal {
+  z-index: 25000 !important;
+}
+
+/* 모바일 PC 동일 간트차트 호스트 반응형 조정 */
+.sbm-gantt-unified-card {
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+.sbm-unified-gantt-host {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.sbm-unified-gantt-host .sb-gantt-toolbar {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sbm-unified-gantt-host .sb-gantt-split {
+  min-width: 640px;
+}
+.sbm-unified-gantt-host .sb-gantt-scroll-body {
+  max-height: 58vh;
+  -webkit-overflow-scrolling: touch;
+}

@@ -1550,12 +1550,12 @@
       }
       if (mod.id === 'gantt') {
         return `
-          <section class="sbm-card" data-m-mod="gantt">
+          <section class="sbm-card sbm-gantt-unified-card" data-m-mod="gantt">
             <div class="sbm-card-head">
-              <span>📊 간트차트</span>
-              <span class="sbm-cnt">좌우 스크롤</span>
+              <span>📊 간트차트 (PC 동일 뷰)</span>
+              <span class="sbm-cnt">좌우·상하 스크롤</span>
             </div>
-            ${renderMobileGanttHtml(activeProjects, todayStr)}
+            <div id="sbm-gantt-unified-host" class="sb-gantt-widget-host sbm-unified-gantt-host"></div>
           </section>
         `;
       }
@@ -2642,6 +2642,14 @@
         console.warn('[MobileRoute]', e);
       }
     }
+    const ganttHost = shell.querySelector('#sbm-gantt-unified-host');
+    if (ganttHost && global.BrainParaDashboard?.renderUnifiedGantt) {
+      try {
+        global.BrainParaDashboard.renderUnifiedGantt(ganttHost, { mode: 'home' });
+      } catch (e) {
+        console.warn('[MobileGantt]', e);
+      }
+    }
     if (!opts?.resetScroll && (prevMainScrollTop > 0 || prevWinScrollY > 0)) {
       const nextMain = shell.querySelector('.sbm-main');
       if (nextMain && prevMainScrollTop > 0) nextMain.scrollTop = prevMainScrollTop;
@@ -2704,18 +2712,41 @@
   function installMobileLongPressToContextMenu(shell) {
     if (!document.body.dataset.sbmLongPressBound) {
       document.body.dataset.sbmLongPressBound = '1';
-      let lpTimer = null;
+      let lpTimer1 = null;
+      let lpTimer2 = null;
       let lpFired = false;
       let lpTarget = null;
       let startX = 0;
       let startY = 0;
 
       const cancelLp = () => {
-        if (lpTimer) {
-          clearTimeout(lpTimer);
-          lpTimer = null;
-        }
+        if (lpTimer1) { clearTimeout(lpTimer1); lpTimer1 = null; }
+        if (lpTimer2) { clearTimeout(lpTimer2); lpTimer2 = null; }
         lpTarget = null;
+      };
+
+      const openDirectPropsForTarget = (targetEl) => {
+        if (!targetEl) return false;
+        const Store = global.BrainStore;
+        const docEl = targetEl.closest?.('[data-m-doc], [data-m-open], [data-m-open-md], [data-doc-id], [data-tdoc]');
+        const docId = docEl?.dataset?.mDoc || docEl?.dataset?.mOpen || docEl?.dataset?.mOpenMd || docEl?.dataset?.docId || docEl?.dataset?.tdoc || '';
+        if (docId && Store) {
+          const doc = Store.findNodeAndParent(docId)?.node;
+          if (doc) {
+            openCardPropsSafe(doc);
+            return true;
+          }
+        }
+        const projEl = targetEl.closest?.('[data-m-proj], [data-proj-id]');
+        const projId = projEl?.dataset?.mProj || projEl?.dataset?.projId || '';
+        if (projId && Store && global.BrainParaDashboard?.openProjectModal) {
+          const proj = Store.findParaEntity?.(projId);
+          if (proj) {
+            global.BrainParaDashboard.openProjectModal(proj, 'project');
+            return true;
+          }
+        }
+        return false;
       };
 
       const startLp = (target, x, y) => {
@@ -2725,12 +2756,14 @@
         startX = x;
         startY = y;
         lpFired = false;
-        lpTimer = setTimeout(() => {
-          lpTimer = null;
+
+        // 1단계 (1초): PC 우클릭 컨텍스트 메뉴 열기
+        lpTimer1 = setTimeout(() => {
+          lpTimer1 = null;
           if (!lpTarget) return;
           lpFired = true;
           try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
-          try { navigator.vibrate?.(35); } catch (_) {}
+          try { navigator.vibrate?.(25); } catch (_) {}
           const evt = new MouseEvent('contextmenu', {
             bubbles: true,
             cancelable: true,
@@ -2741,8 +2774,22 @@
           lpTarget.dispatchEvent(evt);
           const menuEl = document.getElementById('sb-card-ctx-menu');
           if (menuEl) menuEl.style.zIndex = '30000';
-          setTimeout(() => { lpFired = false; }, 450);
         }, 1000);
+
+        // 2단계 (2초): 계속 누르고 있으면 우클릭 메뉴 닫고 카드/프로젝트 속성 바로가기
+        lpTimer2 = setTimeout(() => {
+          lpTimer2 = null;
+          const heldTarget = lpTarget;
+          if (!heldTarget) return;
+          lpFired = true;
+          try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
+          const menuEl = document.getElementById('sb-card-ctx-menu');
+          if (menuEl) menuEl.remove();
+          if (openDirectPropsForTarget(heldTarget)) {
+            try { navigator.vibrate?.([30, 40, 55]); } catch (_) {}
+          }
+          setTimeout(() => { lpFired = false; }, 450);
+        }, 2000);
       };
 
       document.addEventListener('touchstart', (e) => {
@@ -2758,7 +2805,7 @@
       });
 
       document.addEventListener('touchmove', (e) => {
-        if (!lpTimer || !e.touches || !e.touches[0]) return;
+        if ((!lpTimer1 && !lpTimer2) || !e.touches || !e.touches[0]) return;
         const t = e.touches[0];
         if (Math.hypot(t.clientX - startX, t.clientY - startY) > 12) {
           cancelLp();
@@ -2770,23 +2817,27 @@
           e.preventDefault();
           e.stopPropagation();
           try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
+          setTimeout(() => { lpFired = false; }, 350);
         }
         cancelLp();
       }, { passive: false });
 
       document.addEventListener('touchcancel', cancelLp, { passive: true });
 
-      // PC iPhone 14 Pro 디버그 뷰에서도 마우스 2초 꾹 누르기 테스트 지원
+      // PC iPhone 14 Pro 디버그 뷰에서도 마우스 1초(우클릭)/2초(속성) 테스트 지원
       document.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || !iphone14Preview) return;
         if (!e.target?.closest?.('#sb-mobile-shell')) return;
         startLp(e.target, e.clientX, e.clientY);
       });
       document.addEventListener('mousemove', (e) => {
-        if (!lpTimer || !iphone14Preview) return;
+        if ((!lpTimer1 && !lpTimer2) || !iphone14Preview) return;
         if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) cancelLp();
       });
-      document.addEventListener('mouseup', cancelLp);
+      document.addEventListener('mouseup', () => {
+        if (lpFired) setTimeout(() => { lpFired = false; }, 350);
+        cancelLp();
+      });
 
       document.addEventListener('click', (e) => {
         if (lpFired) {
