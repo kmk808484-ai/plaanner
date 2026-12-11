@@ -305,14 +305,25 @@
       console.warn('[BrainAuth] getRedirectResult warning:', redirErr?.code || redirErr?.message || redirErr);
     }
 
-    unsubscribeAuth = firebaseAuth.onAuthStateChanged((fbUser) => {
-      currentUser = formatFirebaseUser(fbUser);
-      if (currentUser && currentUser.email) {
-        saveLastAccount({ ...currentUser, isGuest: false });
-      }
-      if (typeof stateChangeCallback === 'function') {
-        stateChangeCallback(currentUser);
-      }
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const timer = setTimeout(done, 1500);
+      unsubscribeAuth = firebaseAuth.onAuthStateChanged((fbUser) => {
+        currentUser = formatFirebaseUser(fbUser);
+        if (currentUser && currentUser.email) {
+          saveLastAccount({ ...currentUser, isGuest: false });
+        }
+        if (typeof stateChangeCallback === 'function') {
+          stateChangeCallback(currentUser);
+        }
+        clearTimeout(timer);
+        done();
+      });
     });
 
     return true;

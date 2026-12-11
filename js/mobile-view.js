@@ -127,9 +127,12 @@
     return narrow || ua;
   }
 
-  // ---- Lightweight Markdown Renderer for Mobile Reader (supports headings, tables, checklists, code, [[wiki links]]) ----
+  // ---- Lightweight Markdown Renderer for Mobile Reader (delegates to BrainMarkdown when available) ----
   function renderSimpleMarkdown(mdText) {
     const raw = String(mdText || '');
+    if (global.BrainMarkdown && typeof global.BrainMarkdown.render === 'function') {
+      return global.BrainMarkdown.render(raw);
+    }
     const lines = raw.replace(/\r\n/g, '\n').split('\n');
     const out = [];
     let inCode = false;
@@ -2567,6 +2570,7 @@
           lpTimer = null;
           if (!lpTarget) return;
           lpFired = true;
+          try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
           try { navigator.vibrate?.(35); } catch (_) {}
           const evt = new MouseEvent('contextmenu', {
             bubbles: true,
@@ -2588,6 +2592,12 @@
         startLp(e.target, t.clientX, t.clientY);
       }, { passive: true });
 
+      document.addEventListener('selectstart', (e) => {
+        if (!e.target?.closest?.('#sb-mobile-shell')) return;
+        if (e.target.closest('input, textarea, [contenteditable="true"], .sbm-reader-body')) return;
+        e.preventDefault();
+      });
+
       document.addEventListener('touchmove', (e) => {
         if (!lpTimer || !e.touches || !e.touches[0]) return;
         const t = e.touches[0];
@@ -2600,6 +2610,7 @@
         if (lpFired) {
           e.preventDefault();
           e.stopPropagation();
+          try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
         }
         cancelLp();
       }, { passive: false });

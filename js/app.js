@@ -3786,7 +3786,10 @@
     if (isAuthBusy) return;
     const user = fbUser || BrainAuth.getUser();
     if (user && user.email) {
-      enterWorkspaceForUser(user, { triggerInitialSync: false, waitForSyncBeforeReveal: false });
+      enterWorkspaceForUser(user, {
+        triggerInitialSync: !hasSyncedDriveThisSession && !IS_LOCAL_HOST_ENV && BrainAuth.hasDriveAccess(),
+        waitForSyncBeforeReveal: false
+      });
     }
     if (elAuthModal.style.display === 'flex') {
       renderAuthModalContent();
@@ -5837,12 +5840,14 @@
           } catch (_) {}
         }
         applyCloudPayload(cloud.data, cloud.fileId);
+        if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
         setLastSyncAccount(userEmail);
         const scanResult = await syncDriveFolderContents(token, userEmail, {
           removeDefaultWelcomeIfImported: false
         });
         hasSyncedDriveThisSession = true;
         driveSyncStatus = 'synced';
+        if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
         if (showSuccessToast) {
           const extra = scanResult.importedCount > 0 ? ` (+ 새 파일 ${scanResult.importedCount}개)` : '';
           showToast(`☁️⬇️ Google Drive 서버에서 최신 DB를 받아왔습니다.${extra}`);
@@ -6536,14 +6541,6 @@
         }
       }
     });
-
-    // MD 에디터 텍스트 영역에서도 @프로젝트 / !장소 / $행동 자동완성 지원
-    setTimeout(() => {
-      const mdTa = hostEl.querySelector('textarea.zed-textarea');
-      if (mdTa && window.BrainProjectMention?.attach) {
-        window.BrainProjectMention.attach(mdTa);
-      }
-    }, 60);
 
     const win = WinManager.openWindow({
       id: winId,
@@ -12667,11 +12664,15 @@
         const curUser = BrainAuth.getUser();
         if (curUser && curUser.email) {
           // PC 및 모바일: 이전 로그인 세션이 자동 복원되면 서버에서 최신 데이터를 받아옴
+          const canPullNow = !hasSyncedDriveThisSession && BrainAuth.hasDriveAccess();
           await enterWorkspaceForUser(curUser, {
-            triggerInitialSync: !hasSyncedDriveThisSession && BrainAuth.hasDriveAccess(),
+            triggerInitialSync: canPullNow,
             waitForSyncBeforeReveal: false,
             localFastBoot: false
           });
+          if (!canPullNow && !hasSyncedDriveThisSession && !BrainAuth.hasDriveAccess()) {
+            showToast('☁️ 드라이브 동기화 토큰이 만료되었습니다. 상단 계정을 눌러 다시 로그인하면 서버 최신 데이터를 받아옵니다.');
+          }
           if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
           return;
         }

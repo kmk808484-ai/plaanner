@@ -289,16 +289,48 @@
         );
       };
 
+      const buildZedPlaceMapCardHtml = (rawPlace, syntax = 'bracket') => {
+        const clean = String(rawPlace || '').trim();
+        const resolved = global.BrainStore?.resolveSavedLocation ? global.BrainStore.resolveSavedLocation(clean) : null;
+        const addr = resolved?.matched ? resolved.address : clean;
+        const label = resolved?.matched && resolved.label ? resolved.label : clean;
+        const mapUrl = `https://map.naver.com/p/search/${encodeURIComponent(addr)}`;
+        const svgThumb = `<svg viewBox="0 0 120 72" width="120" height="72" aria-hidden="true">` +
+          `<rect width="120" height="72" rx="6" fill="#e0f2fe"/>` +
+          `<path d="M0 18 L120 12 M0 46 L120 52 M32 0 L28 72 M84 0 L92 72" stroke="#bae6fd" stroke-width="4" fill="none"/>` +
+          `<path d="M10 62 Q48 34 110 20" stroke="#38bdf8" stroke-width="3" stroke-dasharray="4 3" fill="none"/>` +
+          `<circle cx="60" cy="30" r="10" fill="#ef4444" opacity="0.22"/>` +
+          `<path d="M60 16 C54 16 50 20.5 50 26 C50 33 60 44 60 44 C60 44 70 33 70 26 C70 20.5 66 16 60 16 Z" fill="#ef4444"/>` +
+          `<circle cx="60" cy="25.5" r="3.6" fill="#ffffff"/>` +
+          `</svg>`;
+        return (
+          `<span class="md-place-map-card" contenteditable="false" data-md-place="${esc(clean)}" data-md-place-syntax="${esc(syntax)}">` +
+          `<span class="md-place-map-thumb">${svgThumb}</span>` +
+          `<span class="md-place-map-info">` +
+          `<span class="md-place-map-title">📍 ${esc(label)}</span>` +
+          (addr !== label ? `<span class="md-place-map-addr">${esc(addr)}</span>` : '') +
+          `<a class="md-place-map-link" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer">🗺️ 네이버 지도 보기 ↗</a>` +
+          `</span></span>`
+        );
+      };
+
       // @@[Card Title] -> clickable card badge + core summary box below
       s = s.replace(/@@\[([^\]]+)\]/g, (_, title) => {
         const i = inlineTokens.length;
         inlineTokens.push(buildZedCardRefHtml(title));
         return `@@ZINL${i}@@`;
       });
-      // @[Wiki Title] -> clickable Digital Garden wiki link
+      // @[Project Name] -> clickable Project pill (wiki/namuwiki removed)
       s = s.replace(/(?<!@)@\[([^\]]+)\]/g, (_, title) => {
+        const clean = title.trim();
         const i = inlineTokens.length;
-        inlineTokens.push(`<button type="button" class="zed-wiki-link" contenteditable="false" data-zed-wiki="${esc(title.trim())}">🏡 ${esc(title.trim())}</button>`);
+        inlineTokens.push(`<button type="button" class="zed-proj-link md-proj-pill" contenteditable="false" data-zed-proj="${esc(clean)}">🚀 @${esc(clean)}</button>`);
+        return `@@ZINL${i}@@`;
+      });
+      // ![장소명] (not followed by '(' image syntax) -> inline mini map card
+      s = s.replace(/!\[([^\]]+)\](?!\()/g, (_, placeName) => {
+        const i = inlineTokens.length;
+        inlineTokens.push(buildZedPlaceMapCardHtml(placeName, 'bracket'));
         return `@@ZINL${i}@@`;
       });
       // Markdown links [Title](https://...) — YouTube becomes inline player card!
@@ -321,17 +353,35 @@
         }
         return `@@ZINL${i}@@`;
       });
+      // Bare !장소명 -> inline mini map card
+      s = s.replace(/(^|[\s(])!([가-힣A-Za-z0-9_.-]{1,24})(?=$|[\s.,;:?)])/g, (_, lead, placeName) => {
+        const i = inlineTokens.length;
+        inlineTokens.push(`${lead}${buildZedPlaceMapCardHtml(placeName, 'bare')}`);
+        return `@@ZINL${i}@@`;
+      });
+      // #(261211)-#(261220), #(261211)~#(261220), #(261211) -> date badge
+      s = s.replace(/(^|[\s(])(#\(\d{4,8}\)(?:\s*[-~]\s*#?\(\d{4,8}\))?)/g, (_, lead, rawTok) => {
+        const i = inlineTokens.length;
+        inlineTokens.push(`${lead}<span class="md-time-pill" contenteditable="false" data-md-raw="${esc(rawTok)}">📅 ${esc(rawTok)}</span>`);
+        return `@@ZINL${i}@@`;
+      });
+      // #09:30~11:00, #09:30-11:00, #09:30, #(09:30), #9시30분, #14시~16시 -> time badge
+      s = s.replace(/(^|[\s(])(#\(?\d{1,2}:\d{2}\)?(?:\s*[~-]\s*#?\(?\d{1,2}:\d{2}\)?)?|#\d{1,2}시(?:\s*\d{1,2}분)?(?:\s*[~-]\s*#?\d{1,2}시(?:\s*\d{1,2}분)?)?)/g, (_, lead, rawTok) => {
+        const i = inlineTokens.length;
+        inlineTokens.push(`${lead}<span class="md-time-pill is-clock" contenteditable="false" data-md-raw="${esc(rawTok)}">🕒 ${esc(rawTok)}</span>`);
+        return `@@ZINL${i}@@`;
+      });
 
       s = esc(s)
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
         .replace(/~~(.+?)~~/g, '<del>$1</del>')
-        // Single-word @@Card and @Wiki
+        // Single-word @@Card and @Project
         .replace(/(?:^|(\s))@@([가-힣A-Za-z0-9_]{2,30})(?=$|[\s.,;:!?)])/g, (_, sp, t) =>
           `${sp || ''}${buildZedCardRefHtml(t)}`)
         .replace(/(?:^|(\s))@([가-힣A-Za-z0-9_]{2,30})(?=$|[\s.,;:!?)])/g, (full, sp, t) => {
           if (/^(PC|폰|외출|집|회의|15분|30분|1시간|2시간|높음|중간|낮음)$/i.test(t)) return full;
-          return `${sp || ''}<button type="button" class="zed-wiki-link" data-zed-wiki="${esc(t)}">🏡 ${esc(t)}</button>`;
+          return `${sp || ''}<button type="button" class="zed-proj-link md-proj-pill" contenteditable="false" data-zed-proj="${esc(t)}">🚀 @${esc(t)}</button>`;
         });
 
       inlineTokens.forEach((h, i) => { s = s.replace(`@@ZINL${i}@@`, h); });
@@ -593,8 +643,8 @@
               <span class="zed-nb-ico">{ }</span><span class="zed-nb-lbl">소스코드</span>
             </button>
             <span class="zed-nb-vsep"></span>
-            <button type="button" class="zed-nb-tool" data-zact="wiki-hint" title="@자료(위키) 링크">
-              <span class="zed-nb-ico">🏡</span><span class="zed-nb-lbl">@자료</span>
+            <button type="button" class="zed-nb-tool" data-zact="wiki-hint" title="@프로젝트 연결">
+              <span class="zed-nb-ico">🚀</span><span class="zed-nb-lbl">@프로젝트</span>
             </button>
             <button type="button" class="zed-nb-tool" data-zact="card-hint" title="@@할일·마일스톤 카드 링크">
               <span class="zed-nb-ico">🃏</span><span class="zed-nb-lbl">@@할일</span>
@@ -693,7 +743,7 @@
         <!-- Bottom Zed Dark Markdown & Instant LaTeX Editor -->
         <div class="zed-editor-pane" data-zrole="editor-pane">
           <div class="zed-gutter" data-zrole="gutter">1</div>
-          <textarea class="zed-textarea" data-zrole="textarea" wrap="off" spellcheck="false" placeholder="여기에 마크다운과 LaTeX 수식(\\int, \\frac, \\sum, \\mathcal{L}, ^, _)을 작성하세요.&#10;@ 입력 → 나무위키 링크 · @@ 입력 → 카드 링크 · @@@ 입력 → 그림/표 참조 · 이미지 Ctrl+V 붙여넣기 지원"></textarea>
+          <textarea class="zed-textarea" data-zrole="textarea" wrap="off" spellcheck="false" placeholder="여기에 마크다운과 LaTeX 수식(\\int, \\frac, \\sum, \\mathcal{L}, ^, _)을 작성하세요.&#10;@ 입력 → 프로젝트 연결 · ! 입력 → 장소 지도 · #(261211) #09:30 → 날짜/시간 배지 · @@ 입력 → 카드 링크 · 이미지 Ctrl+V 붙여넣기 지원"></textarea>
         </div>
       </div>
       <div class="zed-ac-pop" data-zrole="ac-pop" style="display:none;"></div>
@@ -926,7 +976,15 @@
       if (el.classList.contains('zed-math-block')) return `\n$$\n${el.dataset.rawTex || ''}\n$$\n`;
       if (el.classList.contains('zed-math-inline')) return `$${el.dataset.rawTex || ''}$`;
       if (el.classList.contains('zed-xref-link')) return `@@@[${el.dataset.zedXref || ''}]`;
+      if (el.classList.contains('zed-proj-link')) return `@[${el.dataset.zedProj || ''}]`;
       if (el.classList.contains('zed-wiki-link')) return `@[${el.dataset.zedWiki || ''}]`;
+      if (el.classList.contains('md-place-map-card')) {
+        const place = el.dataset.mdPlace || '';
+        return el.dataset.mdPlaceSyntax === 'bare' ? `!${place}` : `![${place}]`;
+      }
+      if (el.classList.contains('md-time-pill')) {
+        return el.dataset.mdRaw || String(el.textContent || '').replace(/^[📅🕒]\s*/, '').trim();
+      }
       if (el.classList.contains('zed-card-ref-wrap')) return `@@[${el.dataset.zedCard || ''}]`;
       if (el.classList.contains('zed-card-link')) return `@@[${el.dataset.zedCard || ''}]`;
       if (el.classList.contains('zed-fn-ref')) return `[^${el.dataset.fnKey || el.dataset.fnText || '1'}]`;
@@ -1991,7 +2049,21 @@
         return;
       }
 
-      // 4) @Wiki & @@Card links
+      // 4) @Project & @@Card links
+      const projBtn = target.closest('[data-zed-proj]');
+      if (projBtn) {
+        ev.stopPropagation();
+        const pName = String(projBtn.dataset.zedProj || '').trim().toLowerCase();
+        const projs = global.BrainStore?.getParaEntities?.('project') || [];
+        const hit = projs.find((p) => String(p.name || '').trim().toLowerCase() === pName)
+          || projs.find((p) => String(p.name || '').trim().toLowerCase().includes(pName));
+        if (hit && global.BrainParaDashboard?.openProjectDetail) {
+          global.BrainParaDashboard.openProjectDetail(hit.id);
+        } else {
+          onToast(`🚀 프로젝트 "${projBtn.dataset.zedProj}"을(를) 찾지 못했습니다.`);
+        }
+        return;
+      }
       const wikiBtn = target.closest('[data-zed-wiki]');
       if (wikiBtn) {
         ev.stopPropagation();
@@ -2498,14 +2570,46 @@
         renderAc();
         return;
       }
-      const wikiM = before.match(/(?:^|[\s(])@([^\s@\[\]\n]{0,24})$/);
-      if (wikiM && global.BrainWiki) {
-        const q = wikiM[1].toLowerCase();
-        const wPages = global.BrainWiki.getAllPages()
-          .filter((p) => !q || p.title.toLowerCase().includes(q))
+      const getProjectAcItems = (qStr) => {
+        const q = String(qStr || '').trim().toLowerCase();
+        const projs = (global.BrainStore?.getParaEntities?.('project') || [])
+          .filter((p) => p && !p.archived)
+          .filter((p) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.code || '').toLowerCase().includes(q))
+          .slice(0, 12)
+          .map((p) => ({
+            title: p.name,
+            code: p.code || '🚀',
+            category: `프로젝트${p.level ? ` L${p.level}` : ''}`
+          }));
+        return projs;
+      };
+
+      const getPlaceAcItems = (qStr) => {
+        const rawQ = String(qStr || '').trim();
+        const q = rawQ.toLowerCase();
+        const locs = (global.BrainStore?.getSavedLocations?.() || [])
+          .filter((l) => !q || String(l.name || '').toLowerCase().includes(q) || String(l.address || '').toLowerCase().includes(q))
           .slice(0, 10)
-          .map((p) => ({ title: p.title, code: p.code || '', category: p.category || '' }));
-        acState = { kind: 'wiki', source: 'preview', textNode: range.startContainer, offset: range.startOffset, matchLen: wikiM[1].length + 1, query: wikiM[1], items: wPages, selIdx: 0 };
+          .map((l) => ({
+            title: l.name,
+            code: '📍',
+            category: l.address || '저장된 장소'
+          }));
+        if (rawQ && !locs.some((l) => l.title.toLowerCase() === q)) {
+          locs.push({ title: rawQ, code: '🗺️', category: '지도 카드로 바로 삽입' });
+        }
+        return locs;
+      };
+
+      const projM = before.match(/(?:^|[\s(])@([^\s@\[\]\n]{0,24})$/);
+      if (projM) {
+        acState = { kind: 'project', source: 'preview', textNode: range.startContainer, offset: range.startOffset, matchLen: projM[1].length + 1, query: projM[1], items: getProjectAcItems(projM[1]), selIdx: 0 };
+        renderAc();
+        return;
+      }
+      const placeM = before.match(/(?:^|[\s(])!([^\s!\[\]()\n]{0,24})$/);
+      if (placeM) {
+        acState = { kind: 'place', source: 'preview', textNode: range.startContainer, offset: range.startOffset, matchLen: placeM[1].length + 1, query: placeM[1], items: getPlaceAcItems(placeM[1]), selIdx: 0 };
         renderAc();
         return;
       }
@@ -2527,17 +2631,34 @@
         renderAc();
         return;
       }
-      const wikiM = before.match(/(?:^|[\s(])@([^\s@\[\]\n]{0,24})$/);
-      if (wikiM && global.BrainWiki) {
-        const q = wikiM[1].toLowerCase();
-        const wPages = global.BrainWiki.getAllPages()
-          .filter((p) => !q || p.title.toLowerCase().includes(q))
+      const projM = before.match(/(?:^|[\s(])@([^\s@\[\]\n]{0,24})$/);
+      if (projM && global.BrainStore) {
+        const q = projM[1].toLowerCase();
+        const projs = (global.BrainStore.getParaEntities?.('project') || [])
+          .filter((p) => p && !p.archived)
+          .filter((p) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.code || '').toLowerCase().includes(q))
+          .slice(0, 12)
+          .map((p) => ({
+            title: p.name,
+            code: p.code || '🚀',
+            category: `프로젝트${p.level ? ` L${p.level}` : ''}`
+          }));
+        acState = { kind: 'project', source: 'ta', start: pos - projM[1].length - 1, query: projM[1], items: projs, selIdx: 0 };
+        renderAc();
+        return;
+      }
+      const placeM = before.match(/(?:^|[\s(])!([^\s!\[\]()\n]{0,24})$/);
+      if (placeM) {
+        const rawQ = placeM[1].trim();
+        const q = rawQ.toLowerCase();
+        const locs = (global.BrainStore?.getSavedLocations?.() || [])
+          .filter((l) => !q || String(l.name || '').toLowerCase().includes(q) || String(l.address || '').toLowerCase().includes(q))
           .slice(0, 10)
-          .map((p) => ({ title: p.title, code: p.code || '', category: p.category || '' }));
-        if (q && !wPages.some((p) => p.title.toLowerCase() === q)) {
-          wPages.push({ title: wikiM[1], code: 'NEW', category: '새 자료(위키) 생성' });
+          .map((l) => ({ title: l.name, code: '📍', category: l.address || '저장된 장소' }));
+        if (rawQ && !locs.some((l) => l.title.toLowerCase() === q)) {
+          locs.push({ title: rawQ, code: '🗺️', category: '지도 카드로 바로 삽입' });
         }
-        acState = { kind: 'wiki', source: 'ta', start: pos - wikiM[1].length - 1, query: wikiM[1], items: wPages, selIdx: 0 };
+        acState = { kind: 'place', source: 'ta', start: pos - placeM[1].length - 1, query: placeM[1], items: locs, selIdx: 0 };
         renderAc();
         return;
       }
@@ -2587,13 +2708,39 @@
               `</span>`;
           }
           insertedEl = wrap;
+        } else if (acState.kind === 'place') {
+          const clean = String(it.title || '').trim();
+          const resolved = global.BrainStore?.resolveSavedLocation ? global.BrainStore.resolveSavedLocation(clean) : null;
+          const addr = resolved?.matched ? resolved.address : clean;
+          const label = resolved?.matched && resolved.label ? resolved.label : clean;
+          const mapUrl = `https://map.naver.com/p/search/${encodeURIComponent(addr)}`;
+          const wrap = document.createElement('span');
+          wrap.className = 'md-place-map-card';
+          wrap.contentEditable = 'false';
+          wrap.dataset.mdPlace = clean;
+          wrap.dataset.mdPlaceSyntax = 'bracket';
+          wrap.innerHTML =
+            `<span class="md-place-map-thumb"><svg viewBox="0 0 120 72" width="120" height="72" aria-hidden="true">` +
+            `<rect width="120" height="72" rx="6" fill="#e0f2fe"/>` +
+            `<path d="M0 18 L120 12 M0 46 L120 52 M32 0 L28 72 M84 0 L92 72" stroke="#bae6fd" stroke-width="4" fill="none"/>` +
+            `<path d="M10 62 Q48 34 110 20" stroke="#38bdf8" stroke-width="3" stroke-dasharray="4 3" fill="none"/>` +
+            `<circle cx="60" cy="30" r="10" fill="#ef4444" opacity="0.22"/>` +
+            `<path d="M60 16 C54 16 50 20.5 50 26 C50 33 60 44 60 44 C60 44 70 33 70 26 C70 20.5 66 16 60 16 Z" fill="#ef4444"/>` +
+            `<circle cx="60" cy="25.5" r="3.6" fill="#ffffff"/>` +
+            `</svg></span>` +
+            `<span class="md-place-map-info">` +
+            `<span class="md-place-map-title">📍 ${esc(label)}</span>` +
+            (addr !== label ? `<span class="md-place-map-addr">${esc(addr)}</span>` : '') +
+            `<a class="md-place-map-link" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer">🗺️ 네이버 지도 보기 ↗</a>` +
+            `</span>`;
+          insertedEl = wrap;
         } else {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.contentEditable = 'false';
-          btn.className = 'zed-wiki-link';
-          btn.dataset.zedWiki = it.title;
-          btn.textContent = `🏡 ${it.title}`;
+          btn.className = 'zed-proj-link md-proj-pill';
+          btn.dataset.zedProj = it.title;
+          btn.textContent = `🚀 @${it.title}`;
           insertedEl = btn;
         }
         const parent = tn.parentNode;
@@ -2612,11 +2759,12 @@
         }
         hideAc();
         previewBody.dispatchEvent(new Event('input'));
-        global.BrainWiki?.attachWikiCoreHover?.(previewBody);
         return;
       }
       const pos = ta.selectionStart;
-      const prefix = acState.kind === 'xref' ? '@@@' : (acState.kind === 'card' ? '@@' : '@');
+      const prefix = acState.kind === 'xref'
+        ? '@@@'
+        : (acState.kind === 'card' ? '@@' : (acState.kind === 'place' ? '!' : '@'));
       const ins = `${prefix}[${it.refVal || it.title}] `;
       ta.value = ta.value.slice(0, acState.start) + ins + ta.value.slice(pos);
       const nextPos = acState.start + ins.length;
@@ -2630,7 +2778,9 @@
       if (!acState) { hideAc(); return; }
       const title = acState.kind === 'xref'
         ? '그림 · 표 상호참조 (@@@)'
-        : (acState.kind === 'card' ? '할일 · 마일스톤 연결 (@@)' : '자료 · 나무위키 연결 (@)');
+        : (acState.kind === 'card'
+          ? '할일 · 마일스톤 연결 (@@)'
+          : (acState.kind === 'place' ? '📍 저장 장소 지도 연결 (!)' : '🚀 프로젝트 연결 (@)'));
       const filtersHtml = acState.kind === 'card' ? `
         <div class="zed-ac-filters">
           ${[

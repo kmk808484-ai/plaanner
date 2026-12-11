@@ -30152,3 +30152,20 @@ body.dark-mode .md-time-pill.is-clock {
   background: rgba(251, 191, 36, 0.18);
   color: #fde68a;
 }
+
+/* 모바일 2초 꾹 누르기 시 네이티브 텍스트 선택·콜아웃 방지 (입력창/본문 제외) */
+#sb-mobile-shell,
+#sb-mobile-shell * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#sb-mobile-shell input,
+#sb-mobile-shell textarea,
+#sb-mobile-shell [contenteditable="true"],
+#sb-mobile-shell .sbm-reader-body,
+#sb-mobile-shell .sbm-reader-body * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
