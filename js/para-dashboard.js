@@ -1496,6 +1496,28 @@
     function saveTodayMemoGroupMode() {
       try { localStorage.setItem(TODAY_MEMO_GROUP_MODE_KEY, todayMemoGroupMode ? '1' : '0'); } catch (_) {}
     }
+    let todayTasksDayOffset = 0; // 0 = 오늘, 1 = 내일
+    let todayMemosDayOffset = 0; // 0 = 오늘, 1 = 내일
+    function shiftYmdByDays(ymd, deltaDays = 0) {
+      const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+      d.setDate(d.getDate() + Number(deltaDays || 0));
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function moveCardBetweenTodayTomorrow(doc, targetOffset, { isMemo = false } = {}) {
+      if (!doc) return;
+      const targetYmd = shiftYmdByDays(hooks.getTodayYMD(), targetOffset);
+      Store.saveStateForUndo();
+      Store.updateCardSchedule(doc, { startDate: targetYmd, endDate: targetYmd });
+      if (isMemo) doc.dailyDate = targetYmd;
+      if (targetOffset === 1 && doc.isTodayCore) Store.setCardTodayCore(doc, false);
+      Store.touchNode(doc);
+      hooks.saveAndRender();
+      renderAll();
+      const title = String(doc.name || '').replace(/\.md$/i, '');
+      const lbl = targetOffset === 1 ? (isMemo ? '내일 메모' : '내일 할일') : (isMemo ? '오늘 메모' : '오늘 할일');
+      hooks.showToast(`📅 "${title}" → ${lbl}(${targetYmd})로 이동했습니다.`);
+    }
     const todayMemoGroupCollapsed = new Set((() => {
       try {
         const raw = localStorage.getItem(TODAY_MEMO_GROUP_COLLAPSED_KEY);
@@ -3395,6 +3417,12 @@
           `);
         }
         if (w.id === 'top3') {
+          const tmrYmd = shiftYmdByDays(hooks.getTodayYMD(), 1);
+          const activeDayTaskDocs = todayTasksDayOffset === 1 ? (periodBuckets.tomorrowDocs || []) : (periodBuckets.todayDocs || []);
+          const allVisibleDocsForMemo = Store.getAllDocs ? Store.getAllDocs() : [];
+          const activeDayMemoDocs = todayMemosDayOffset === 1
+            ? (global.BrainViewEngine?.getTodayMemoDocs ? global.BrainViewEngine.getTodayMemoDocs(allVisibleDocsForMemo, tmrYmd) : [])
+            : (periodBuckets.todayMemoDocs || []);
           return wrap('top3', `
             <div class="sb-card sb-top3-card${cols >= 10 ? ' is-wide-top3' : ''}">
               <div class="sb-card-head">
@@ -3412,33 +3440,45 @@
               <div class="sb-top3-list" id="sb-home-top3-list"></div>
               <div class="sb-today-sub-sec">
                 <div class="sb-today-sub-head">
-                  <span>📌 오늘 할일</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px;">
+                    <span>📌 ${todayTasksDayOffset === 1 ? '내일 할일' : '오늘 할일'}</span>
+                    <span class="sb-day-seg">
+                      <button type="button" class="sb-day-seg-btn${todayTasksDayOffset === 0 ? ' active' : ''}" data-td-day="0">오늘</button>
+                      <button type="button" class="sb-day-seg-btn${todayTasksDayOffset === 1 ? ' active' : ''}" data-td-day="1">내일</button>
+                    </span>
+                  </span>
                   <div style="display:flex; align-items:center; gap:8px;">
                     <button type="button" class="sb-link-btn sb-tpf-trigger${todayProjGroupMode ? ' is-active' : ''}" id="sb-today-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
-                    ${renderTodayProjFilterPopoverHtml(periodBuckets.todayDocs)}
+                    ${renderTodayProjFilterPopoverHtml(activeDayTaskDocs)}
                     ${renderTodayTaskOptsPopoverHtml()}
-                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(periodBuckets.todayDocs).length} / ${periodBuckets.todayDocs.length}건` : `${periodBuckets.todayDocs.length}건`}</span>
+                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(activeDayTaskDocs).length} / ${activeDayTaskDocs.length}건` : `${activeDayTaskDocs.length}건`}</span>
                   </div>
                 </div>
                 ${renderTodayProjActiveChipsHtml()}
                 <div class="sb-today-sub-list" id="sb-home-today-tasks-list"></div>
                 <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-task-quick-form">
-                  <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="오늘 할일 입력 (@로 프로젝트 호출) 후 Enter...">
+                  <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="${todayTasksDayOffset === 1 ? '내일 할일' : '오늘 할일'} 입력 (@로 프로젝트 호출) 후 Enter...">
                   <input type="time" id="sb-today-task-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
                   <button type="submit" class="sb-btn-subtle">추가</button>
                 </form>
               </div>
               <div class="sb-today-memo-sec" id="sb-today-memo-sec">
                 <div class="sb-today-sub-head">
-                  <span>📝 오늘 메모</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px;">
+                    <span>📝 ${todayMemosDayOffset === 1 ? '내일 메모' : '오늘 메모'}</span>
+                    <span class="sb-day-seg">
+                      <button type="button" class="sb-day-seg-btn${todayMemosDayOffset === 0 ? ' active' : ''}" data-tm-day="0">오늘</button>
+                      <button type="button" class="sb-day-seg-btn${todayMemosDayOffset === 1 ? ' active' : ''}" data-tm-day="1">내일</button>
+                    </span>
+                  </span>
                   <div style="display:flex; align-items:center; gap:8px;">
                     <button type="button" class="sb-link-btn sb-tpf-trigger${todayMemoGroupMode ? ' is-active' : ''}" id="sb-today-memo-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
-                    <span class="sb-muted-sm">${(periodBuckets.todayMemoDocs || []).length}건</span>
+                    <span class="sb-muted-sm">${activeDayMemoDocs.length}건</span>
                   </div>
                 </div>
                 <div class="sb-today-sub-list sb-today-memo-list" id="sb-home-today-memos-list"></div>
                 <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-memo-quick-form">
-                  <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="오늘 메모 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
+                  <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="${todayMemosDayOffset === 1 ? '내일 메모' : '오늘 메모'} 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
                   <button type="submit" class="sb-btn-subtle">추가</button>
                 </form>
               </div>
@@ -3868,7 +3908,30 @@
 
       // Fill Top 3 (Unified Inbox/Project MD Cards with isTodayCore: true) + Today Tasks below it
       renderHomeTop3Into($('sb-home-top3-list'), dfp);
-      renderHomeTodayTasksInto($('sb-home-today-tasks-list'), periodBuckets.todayDocs);
+      renderHomeTodayTasksInto(
+        $('sb-home-today-tasks-list'),
+        todayTasksDayOffset === 1 ? (periodBuckets.tomorrowDocs || []) : (periodBuckets.todayDocs || [])
+      );
+      canvas.querySelectorAll('[data-td-day]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = Number(btn.dataset.tdDay || 0) === 1 ? 1 : 0;
+          if (todayTasksDayOffset !== next) {
+            todayTasksDayOffset = next;
+            renderAll();
+          }
+        });
+      });
+      canvas.querySelectorAll('[data-tm-day]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = Number(btn.dataset.tmDay || 0) === 1 ? 1 : 0;
+          if (todayMemosDayOffset !== next) {
+            todayMemosDayOffset = next;
+            renderAll();
+          }
+        });
+      });
 
       $('sb-top3-opts-btn')?.addEventListener('click', (e) => { e.stopPropagation(); showTop3OptsPop = !showTop3OptsPop; showTodayTaskOptsPop = false; showTodayProjFilterPop = false; renderAll(); });
       canvas.querySelectorAll('[data-top3-opt]').forEach((chk) => {
@@ -4036,15 +4099,15 @@
         const coreTime = String(timeInp?.value || '').trim();
         if (inp) inp.value = '';
         if (timeInp) timeInp.value = '';
-        const todayYmd = hooks.getTodayYMD();
+        const targetYmd = shiftYmdByDays(hooks.getTodayYMD(), todayTasksDayOffset);
         captureQuickMemo({
           title,
           body: `# ${title}\n\n`,
           cardRole: 'T',
           isTodayCore: false,
           coreTime,
-          startDate: todayYmd,
-          endDate: todayYmd
+          startDate: targetYmd,
+          endDate: targetYmd
         });
       });
 
@@ -4054,15 +4117,21 @@
         const title = String(inp?.value || '').trim();
         if (!title) return;
         if (inp) inp.value = '';
-        const todayYmd = hooks.getTodayYMD();
-        captureQuickMemo({
+        const targetYmd = shiftYmdByDays(hooks.getTodayYMD(), todayMemosDayOffset);
+        const created = captureQuickMemo({
           title,
           body: `# ${title}\n\n`,
           cardRole: 'N',
           isTodayCore: false,
-          startDate: todayYmd,
-          endDate: todayYmd
+          startDate: targetYmd,
+          endDate: targetYmd
         });
+        if (created && todayMemosDayOffset === 1) {
+          created.dailyDate = targetYmd;
+          Store.touchNode(created);
+          hooks.saveAndRender();
+          renderAll();
+        }
       });
 
       // Fill Quick Memo Composer
@@ -4267,12 +4336,16 @@
       bindCardDropZone(canvas.querySelector('.sb-today-sub-sec'), 'task');
       bindCardDropZone(canvas.querySelector('.sb-today-memo-sec'), 'memo');
 
-      // Fill Today Memos List (오늘 메모 — 오늘 할일과 동일한 카드·L1컬러·묶음 인터페이스 + 통합 우클릭 메뉴)
+      // Fill Today/Tomorrow Memos List (오늘/내일 메모 — 오늘 할일과 동일한 카드·L1컬러·묶음 인터페이스 + 통합 우클릭 메뉴)
       const todayMemoListEl = $('sb-home-today-memos-list');
       if (todayMemoListEl) {
-        const memos = periodBuckets.todayMemoDocs || [];
+        const tmrYmdMemo = shiftYmdByDays(hooks.getTodayYMD(), 1);
+        const allDocsMemo = Store.getAllDocs ? Store.getAllDocs() : [];
+        const memos = todayMemosDayOffset === 1
+          ? (global.BrainViewEngine?.getTodayMemoDocs ? global.BrainViewEngine.getTodayMemoDocs(allDocsMemo, tmrYmdMemo) : [])
+          : (periodBuckets.todayMemoDocs || []);
         if (memos.length === 0) {
-          todayMemoListEl.innerHTML = `<div class="sb-empty-line sb-today-memo-empty"><span>오늘 메모가 없습니다 · 미분류함에서 카드를 드래그하거나 아래에서 바로 입력하세요</span></div>`;
+          todayMemoListEl.innerHTML = `<div class="sb-empty-line sb-today-memo-empty"><span>${todayMemosDayOffset === 1 ? '내일 메모가 없습니다 · 아래에서 바로 입력하거나 오늘 메모에서 [내일→]로 이동하세요' : '오늘 메모가 없습니다 · 미분류함에서 카드를 드래그하거나 아래에서 바로 입력하세요'}</span></div>`;
         } else {
           const activeProjs = getActiveProjects();
           const renderOneMemoRow = (doc, l1Meta = null, { grouped = false } = {}) => {
@@ -4292,7 +4365,7 @@
               ? ` style="--l1-color:${esc(l1Meta.l1Color)}; border-left:${grouped ? '3px' : '4px'} solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} ${grouped ? '5%' : '7%'}, var(--bg-surface, transparent));"`
               : '';
             return `
-              <div class="sb-today-sub-row sb-today-memo-item${isCompact ? ' is-compact-row' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-doc-id="${esc(doc.id)}" data-memo-doc-id="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭: 카드 속성 · 더블클릭: 문서 열기 · 우클릭: 분류/지정">
+              <div class="sb-today-sub-row sb-today-memo-item${isCompact ? ' is-compact-row' : ''}${l1Meta ? ' has-l1-color' : ''}"${rowStyle} draggable="true" data-doc-id="${esc(doc.id)}" data-memo-doc-id="${esc(doc.id)}" title="${l1Meta ? `[L1: ${esc(l1Meta.l1Name)}] ` : ''}클릭: 문서 열기 · 우클릭: 속성/분류">
                 <div class="sb-today-sub-headrow">
                   <span class="sb-role-pill-xs is-role-n">메모</span>
                   <div class="sb-today-sub-main" data-memo-open-props="1">
@@ -4302,6 +4375,7 @@
                     </div>
                     ${metaHtml}
                   </div>
+                  <button type="button" class="sb-move-day-btn" data-memo-move-day="1" title="${todayMemosDayOffset === 1 ? '오늘 메모로 이동' : '내일 메모로 이동'}">${todayMemosDayOffset === 1 ? '←오늘' : '내일→'}</button>
                   <button type="button" class="sb-mini-icon-act" data-memo-open-doc="1" title="문서 바로 열기">↗</button>
                 </div>
               </div>
@@ -4388,6 +4462,10 @@
             row.addEventListener('dragend', () => {
               row.classList.remove('is-dragging');
               setTimeout(() => { dragInboxDocId = null; }, 50);
+            });
+            row.querySelector('[data-memo-move-day]')?.addEventListener('click', (e) => {
+              e.stopPropagation();
+              moveCardBetweenTodayTomorrow(doc, todayMemosDayOffset === 1 ? 0 : 1, { isMemo: true });
             });
             row.querySelector('[data-memo-open-doc]')?.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -7034,6 +7112,7 @@
                 ${subNaText ? `<div class="sb-card-sub-na">▶ ${esc(subNaText)}</div>` : ''}
                 ${metaHtml}
               </div>
+              <button type="button" class="sb-move-day-btn" data-tact="move-day" title="${todayTasksDayOffset === 1 ? '오늘 할일로 이동' : '내일 할일로 이동'}">${todayTasksDayOffset === 1 ? '←오늘' : '내일→'}</button>
               <button type="button" class="sb-mini-icon-act${doc.isTodayCore ? ' is-star-on' : ''}" data-tact="toggle-core" title="${doc.isTodayCore ? '주요업무(오늘의 핵심)에서 내리기' : '주요업무(오늘의 핵심)로 올리기'}">${doc.isTodayCore ? '★' : '☆'}</button>
             </div>
             ${hierHtml}
@@ -7145,6 +7224,10 @@
             const relDoc = Store.findNodeAndParent(el.dataset.openRelDoc)?.node;
             if (relDoc) openCardProps(relDoc);
           });
+        });
+        row.querySelector('[data-tact="move-day"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveCardBetweenTodayTomorrow(doc, todayTasksDayOffset === 1 ? 0 : 1, { isMemo: false });
         });
         row.querySelector('[data-tact="toggle-core"]')?.addEventListener('click', (e) => {
           e.stopPropagation();

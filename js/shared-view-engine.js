@@ -602,7 +602,8 @@
       (childrenMap.get(pid) || []).forEach((p) => {
         if (visited.has(p.id)) return;
         visited.add(p.id);
-        out.push({ proj: p, level });
+        const kids = childrenMap.get(p.id) || [];
+        out.push({ proj: p, level, depth: level - 1, childCount: kids.length });
         walk(p.id, level + 1);
       });
     };

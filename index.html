@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=141">
+  <link rel="stylesheet" href="css/style.css?v=142">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
@@ -160,9 +160,18 @@
               <span class="sb-more-badge" id="more-google-auth-badge">로그인</span>
             </button>
             <div class="os-nav-divider"></div>
-            <button type="button" class="sb-more-item" id="btn-theme">
-              <span id="theme-menu-label">다크 모드로 전환</span>
+            <button type="button" class="sb-more-item" id="btn-open-reverse-schedule">
+              <span>⏰ 일정 역산</span>
+              <span class="sb-more-badge">역산</span>
             </button>
+            <div class="sb-more-item sb-font-scale-row" id="sb-font-scale-row">
+              <span>🔤 글자 크기</span>
+              <div class="sb-font-scale-ctrls">
+                <button type="button" class="sb-fs-btn" id="btn-font-scale-down" title="글자 작게">가-</button>
+                <span class="sb-fs-val" id="font-scale-val">100%</span>
+                <button type="button" class="sb-fs-btn" id="btn-font-scale-up" title="글자 크게">가+</button>
+              </div>
+            </div>
             <button type="button" class="sb-more-item" id="btn-settings">
               <span id="settings-btn-text">설정 · 백업 · 보안</span>
             </button>
@@ -1516,7 +1525,7 @@
   <script src="js/markdown.js?v=52"></script>
   <script src="js/security-backup.js?v=41"></script>
   <script src="js/store.js?v=124"></script>
-  <script src="js/shared-view-engine.js?v=11"></script>
+  <script src="js/shared-view-engine.js?v=12"></script>
   <script src="js/ai-guard.js?v=7"></script>
   <script src="js/ai-client.js?v=43"></script>
   <script src="js/auth.js?v=45"></script>
@@ -1538,10 +1547,10 @@
   <script src="js/google-calendar.js?v=78"></script>
   <script src="js/naver-route-widget.js?v=15"></script>
   <script src="js/project-workspace.js?v=79"></script>
-  <script src="js/para-dashboard.js?v=136"></script>
+  <script src="js/para-dashboard.js?v=137"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=103"></script>
-  <script src="js/mobile-view.js?v=5"></script>
+  <script src="js/app.js?v=104"></script>
+  <script src="js/mobile-view.js?v=6"></script>
 </body>
 </html>
 

@@ -28,9 +28,13 @@
     { id: 'projects', icon: '🚀', name: '프로젝트', visible: true },
     { id: 'gantt', icon: '📊', name: '간트차트', visible: true },
     { id: 'calendar', icon: '📅', name: '구글 캘린더', visible: true },
+    { id: 'route', icon: '🗺️', name: '일정 루트', visible: true },
     { id: 'wiki', icon: '🏡', name: '나만의 위키', visible: true },
     { id: 'markdown', icon: '✍️', name: '마크다운 편집기', visible: true }
   ];
+
+  let mobTodayDayOffset = 0; // 0 = 오늘, 1 = 내일
+  let mobMemoDayOffset = 0;  // 0 = 오늘, 1 = 내일
 
   const INBOX_ALLOWED_EXT_RE = /\.(pptx?|xlsx?|xlsm|csv|md|markdown|docx?|hwpx?|pdf|html?)$/i;
 
@@ -44,6 +48,13 @@
 
   function getTodayYMD() {
     const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function shiftMobYmd(ymd, deltaDays = 0) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+    d.setDate(d.getDate() + Number(deltaDays || 0));
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
@@ -564,7 +575,7 @@
     renderMobileShell();
   }
 
-  function quickCreateDoc({ title, body = '', role = 'T', isCore = false, forToday = false, location = '' }) {
+  function quickCreateDoc({ title, body = '', role = 'T', isCore = false, forToday = false, location = '', targetDate = '' }) {
     const Store = global.BrainStore;
     if (!Store || !String(title || '').trim()) return null;
     const todayStr = getTodayYMD();
@@ -608,18 +619,19 @@
     const matchedProjs = new Map();
     [...(titleP.matchedProjects || []), ...(bodyP.matchedProjects || [])].forEach((p) => matchedProjs.set(p.id, p));
 
-    const icon = role === 'A' ? '⏱️' : (role === 'L' ? '📍' : (role === 'T' ? '☑️' : (role === 'R' ? '📚' : '📝')));
-    const tag = role === 'A' ? `#행동 #${todayStr}` : (role === 'L' ? `#장소 #${todayStr}` : (role === 'T' ? `#T #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`)));
-    const customTags = role === 'A' ? ['행동', 'A'] : (role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'R' ? ['자료', 'R'] : ['수신함'])));
-    const cardKind = role === 'A' ? 'action' : (role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'R' ? 'doc' : 'note')));
+    const icon = role === 'A' ? '⏱️' : (role === 'L' ? '📍' : (role === 'T' ? '☑️' : (role === 'N' ? '📝' : (role === 'R' ? '📚' : '📝'))));
+    const tag = role === 'A' ? `#행동 #${todayStr}` : (role === 'L' ? `#장소 #${todayStr}` : (role === 'T' ? `#T #${todayStr}` : (role === 'N' ? `#메모 #${todayStr}` : (role === 'R' ? `#자료 #R #${todayStr}` : `#수신함 #${todayStr}`))));
+    const customTags = role === 'A' ? ['행동', 'A'] : (role === 'L' ? ['장소', 'L'] : (role === 'T' ? ['T'] : (role === 'N' ? ['메모'] : (role === 'R' ? ['자료', 'R'] : ['수신함']))));
+    const cardKind = role === 'A' ? 'action' : (role === 'L' ? 'location' : (role === 'T' ? 'task' : (role === 'N' ? 'memo' : (role === 'R' ? 'doc' : 'note'))));
 
     // 오늘 할일 / 프로젝트 할일 기본 생성 시각 ~ +1시간 자동 지정 ($행동 호출 시 측정 소요시간 우선 적용)
     const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
+    const baseDate = String(targetDate || todayStr).trim() || todayStr;
     const shouldSetDefaultTime = (role === 'T' || matchedActs.length > 0) && (forToday || isCore || matchedProjs.size > 0 || matchedActs.length > 0);
-    const finalStartDate = parsedHashStart || (shouldSetDefaultTime ? todayStr : '');
+    const finalStartDate = parsedHashStart || (forToday ? baseDate : (shouldSetDefaultTime ? baseDate : ''));
     const finalEndDate = parsedHashEnd || finalStartDate;
-    const finalStartTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.startTime : '';
-    let finalEndTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && defWin) ? defWin.endTime : '';
+    const finalStartTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && baseDate === todayStr && defWin) ? defWin.startTime : '';
+    let finalEndTime = (shouldSetDefaultTime && (!parsedHashStart || parsedHashStart === todayStr) && baseDate === todayStr && defWin) ? defWin.endTime : '';
     if (finalStartTime && actTotalMins > 0 && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
       const [hh, mm] = finalStartTime.split(':').map(Number);
       const endM = Math.min(23 * 60 + 59, hh * 60 + mm + actTotalMins);
@@ -646,7 +658,7 @@
       isSchedule: Boolean(finalLocation),
       summary: (cleanBody || `# ${cleanTitle}\n\n`) + (finalLocation && !cleanBody.includes(finalLocation) ? `\n- 장소: ${finalLocation}\n` : ''),
       link: '',
-      dailyDate: todayStr
+      dailyDate: finalStartDate || baseDate
     });
     folder.children.unshift(doc);
     matchedProjs.forEach((p) => {
@@ -737,7 +749,7 @@
     return rows.length ? `<div class="sbm-hier-wrap">${rows.join('')}</div>` : '';
   }
 
-  function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false, l1Meta = null } = {}) {
+  function renderCardListItem(doc, opts, todayStr, { showPromoteToday = false, l1Meta = null, moveDayOffset = null, moveIsMemo = false } = {}) {
     const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
     const primaryNa = getPrimaryNextAction(doc);
     const nextStep = global.BrainViewEngine?.getNextStepInfo?.(doc) || null;
@@ -758,6 +770,9 @@
     const l1Style = l1Meta?.l1Color
       ? ` style="border-left:4px solid ${esc(l1Meta.l1Color)}; background:color-mix(in srgb, ${esc(l1Meta.l1Color)} 7%, var(--bg-surface, transparent));"`
       : '';
+    const moveDayBtnHtml = (moveDayOffset === 0 || moveDayOffset === 1)
+      ? `<button type="button" class="sb-move-day-btn" data-m-move-day="${esc(doc.id)}" data-m-move-offset="${moveDayOffset}" data-m-move-memo="${moveIsMemo ? '1' : '0'}" title="${moveDayOffset === 1 ? '내일로 이동' : '오늘로 이동'}">${moveDayOffset === 1 ? '내일→' : '←오늘'}</button>`
+      : '';
     return `
       <div class="sbm-item${l1Meta ? ' has-l1-color' : ''}"${l1Style} data-m-doc="${esc(doc.id)}">
         <button type="button" class="sbm-chk${doc.completed ? ' is-done' : ''}" data-m-done="${esc(doc.id)}" title="완료">${doc.completed ? '✓' : ''}</button>
@@ -768,6 +783,7 @@
           ${snippetHtml}
           ${hierHtml}
         </div>
+        ${moveDayBtnHtml}
         ${showPromoteToday ? `<button type="button" class="sbm-mini-btn" data-m-today="${esc(doc.id)}" title="오늘 할일로 이동">오늘</button>` : ''}
       </div>
     `;
@@ -1179,7 +1195,7 @@
             <div class="sbm-qm-acts sbm-qm-acts-4">
               <button type="button" class="sbm-btn" id="sbm-qm-inbox">📥 수신함</button>
               <button type="button" class="sbm-btn is-primary" id="sbm-qm-today">📌 오늘할일</button>
-              <button type="button" class="sbm-btn is-res" id="sbm-qm-res">📚 자료</button>
+              <button type="button" class="sbm-btn is-res" id="sbm-qm-res">📝 메모</button>
               <button type="button" class="sbm-btn is-loc" id="sbm-qm-place">📍 장소</button>
             </div>
           </section>
@@ -1212,8 +1228,11 @@
         `;
       }
       if (mod.id === 'today') {
+        const tomorrowStr = shiftMobYmd(todayStr, 1);
+        const dayTaskList = mobTodayDayOffset === 1 ? (buckets.tomorrowDocs || []) : todayDocs;
+        const moveTaskToOffset = mobTodayDayOffset === 1 ? 0 : 1;
         const todayProjFilterSet = loadTodayProjFilterSet();
-        const filteredTodayDocs = filterMobileTodayDocs(todayDocs, todayProjFilterSet);
+        const filteredTodayDocs = filterMobileTodayDocs(dayTaskList, todayProjFilterSet);
         const isGroupMode = loadTodayProjGroupMode();
         const collapsedGroups = loadTodayProjGroupCollapsedSet();
         const sortedPack = Engine?.sortTodayDocsByL1
@@ -1224,9 +1243,9 @@
 
         let todayBodyHtml = '';
         if (filteredTodayDocs.length === 0) {
-          todayBodyHtml = (todayProjFilterSet.size > 0 && todayDocs.length > 0)
-            ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
-            : `<div class="sbm-empty">오늘 예정된 할일이 없습니다.</div>`;
+          todayBodyHtml = (todayProjFilterSet.size > 0 && dayTaskList.length > 0)
+            ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 ${mobTodayDayOffset === 1 ? '내일' : '오늘'} 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
+            : `<div class="sbm-empty">${mobTodayDayOffset === 1 ? '내일 예정된 할일이 없습니다.' : '오늘 예정된 할일이 없습니다.'}</div>`;
         } else if (isGroupMode && Engine?.buildTodayTasksProjectTree) {
           const tree = Engine.buildTodayTasksProjectTree(filteredTodayDocs, activeProjects);
           const renderMobGroupNode = (node) => {
@@ -1247,7 +1266,7 @@
                 </div>
                 ${!isCol ? `
                   <div class="sb-tg-body"${bodyStyle}>
-                    ${node.directDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: tree.l1MetaByDocId.get(d.id) || null })).join('')}
+                    ${node.directDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: tree.l1MetaByDocId.get(d.id) || null, moveDayOffset: moveTaskToOffset })).join('')}
                     ${node.children.map((ch) => renderMobGroupNode(ch)).join('')}
                   </div>
                 ` : ''}
@@ -1264,29 +1283,41 @@
               </div>
               ${!unCol ? `
                 <div class="sb-tg-body">
-                  ${tree.unassignedDocs.map((d) => renderCardListItem(d, todayOpts, todayStr)).join('')}
+                  ${tree.unassignedDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { moveDayOffset: moveTaskToOffset })).join('')}
                 </div>
               ` : ''}
             </div>
           ` : '';
           todayBodyHtml = tree.roots.map(renderMobGroupNode).join('') + unHtml;
         } else {
-          todayBodyHtml = sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null })).join('');
+          todayBodyHtml = sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null, moveDayOffset: moveTaskToOffset })).join('');
         }
+
+        const memoTargetStr = mobMemoDayOffset === 1 ? tomorrowStr : todayStr;
+        const dayMemoDocs = Engine?.getTodayMemoDocs
+          ? Engine.getTodayMemoDocs(allDocs, memoTargetStr)
+          : [];
+        const moveMemoToOffset = mobMemoDayOffset === 1 ? 0 : 1;
 
         return `
           <section class="sbm-card" data-m-mod="today">
             <div class="sbm-card-head">
-              <span>📌 오늘 할일</span>
+              <span style="display:inline-flex; align-items:center; gap:5px;">
+                <span>📌 ${mobTodayDayOffset === 1 ? '내일 할일' : '오늘 할일'}</span>
+                <span class="sb-day-seg">
+                  <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 0 ? ' active' : ''}" data-m-td-day="0">오늘</button>
+                  <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 1 ? ' active' : ''}" data-m-td-day="1">내일</button>
+                </span>
+              </span>
               <div class="sbm-head-right">
-                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${todayDocs.length}건` : `${todayDocs.length}건`}</span>
+                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${dayTaskList.length}건` : `${dayTaskList.length}건`}</span>
                 <button type="button" class="sbm-mini-btn${isGroupMode ? ' active' : ''}" id="sbm-today-group-toggle" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 접기·펼치기">📂 묶음</button>
                 <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링 · L1 컬러 설정">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
                 <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
                 <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
               </div>
             </div>
-            ${renderMobileTodayProjFilterHtml(activeProjects, todayDocs, todayProjFilterSet)}
+            ${renderMobileTodayProjFilterHtml(activeProjects, dayTaskList, todayProjFilterSet)}
             ${renderOptsPanelHtml('today', todayOpts, [
               { k: 'taskTitle', lbl: '할일제목' }, { k: 'nextAction', lbl: '다음행동' },
               { k: 'parentCard', lbl: '상위카드' }, { k: 'subCards', lbl: '하위카드' },
@@ -1298,9 +1329,31 @@
               ${todayBodyHtml}
             </div>
             <form class="sbm-add-row" id="sbm-today-add-form">
-              <input type="text" id="sbm-today-add-inp" placeholder="오늘 할일 바로 추가...">
+              <input type="text" id="sbm-today-add-inp" placeholder="${mobTodayDayOffset === 1 ? '내일 할일' : '오늘 할일'} 바로 추가...">
               <button type="submit" class="sbm-btn is-primary">추가</button>
             </form>
+
+            <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border, rgba(148,163,184,0.35));">
+              <div class="sbm-card-head" style="margin-bottom:6px;">
+                <span style="display:inline-flex; align-items:center; gap:5px;">
+                  <span>📝 ${mobMemoDayOffset === 1 ? '내일 메모' : '오늘 메모'}</span>
+                  <span class="sb-day-seg">
+                    <button type="button" class="sb-day-seg-btn${mobMemoDayOffset === 0 ? ' active' : ''}" data-m-tm-day="0">오늘</button>
+                    <button type="button" class="sb-day-seg-btn${mobMemoDayOffset === 1 ? ' active' : ''}" data-m-tm-day="1">내일</button>
+                  </span>
+                </span>
+                <span class="sbm-cnt">${dayMemoDocs.length}건</span>
+              </div>
+              <div class="sbm-list">
+                ${dayMemoDocs.length
+                  ? dayMemoDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { moveDayOffset: moveMemoToOffset, moveIsMemo: true })).join('')
+                  : `<div class="sbm-empty">${mobMemoDayOffset === 1 ? '내일 메모가 없습니다.' : '오늘 메모가 없습니다.'}</div>`}
+              </div>
+              <form class="sbm-add-row" id="sbm-memo-add-form">
+                <input type="text" id="sbm-memo-add-inp" placeholder="${mobMemoDayOffset === 1 ? '내일 메모' : '오늘 메모'} 바로 추가...">
+                <button type="submit" class="sbm-btn">추가</button>
+              </form>
+            </div>
           </section>
         `;
       }
@@ -1443,7 +1496,7 @@
                   ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
                   <strong>${esc(p.name)}</strong>
                   ${projOpts.code ? `<span class="sb-proj-code-quiet">${esc(Store.getParaCode(p))}</span>` : ''}
-                  ${projOpts.level ? `<span class="sb-proj-lv-quiet">L${depth + 1}</span>` : ''}
+                  ${projOpts.level ? `<span class="sb-proj-lv-quiet">L${Number.isFinite(Number(depth)) ? depth + 1 : 1}</span>` : ''}
                   ${isCollapsed && childCount > 0 ? `<span class="sbm-pill">+${childCount}</span>` : ''}
                 </div>
                 ${projOpts.progress ? `<span class="sbm-cnt">${Number(p.progress || 0)}%</span>` : ''}
@@ -1597,6 +1650,17 @@
           </section>
         `;
       }
+      if (mod.id === 'route') {
+        return `
+          <section class="sbm-card" data-m-mod="route">
+            <div class="sbm-card-head">
+              <span>🗺️ 일정 루트 · 지도</span>
+              <span class="sbm-cnt">${esc(todayStr)}</span>
+            </div>
+            <div id="sbm-route-host" class="sbm-route-host" style="min-height:280px;"></div>
+          </section>
+        `;
+      }
       return '';
     };
 
@@ -1605,15 +1669,14 @@
     const hasDrive = Boolean(global.BrainAuth?.hasDriveAccess?.());
     const isInApp = Boolean(global.BrainAuth?.isInAppBrowser?.());
     const signedInEmail = authUser?.email || (lastAcc && !lastAcc.isGuest ? lastAcc.email : '');
-
-    const isDarkTheme = (Store.getTheme ? Store.getTheme() : document.documentElement.dataset.theme) === 'dark';
+    const curFontScalePct = Math.round((global.BrainFontScale?.get?.() || 1) * 100);
 
     shell.innerHTML = `
       <header class="sbm-topbar">
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
           <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI비서 열기">🤖 AI비서</button>
-          <button type="button" class="sbm-top-btn" id="sbm-toggle-theme" title="${isDarkTheme ? '화이트(라이트) 화면으로 전환' : '다크 화면으로 전환'}">${isDarkTheme ? '☀️' : '🌙'}</button>
+          <button type="button" class="sbm-top-btn" id="sbm-open-reverse" title="일정 역산 (출발·준비·이동시간 계산)">⏰ 역산</button>
           <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
             ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
           </button>
@@ -1692,8 +1755,17 @@
       ${layoutEditorOpen ? `
         <div class="sbm-layout-editor">
           <div class="sbm-le-head">
-            <strong>📱 모바일 화면 배치 조절</strong>
+            <strong>📱 모바일 화면 배치 · 글자 크기</strong>
             <button type="button" class="sbm-mini-btn" id="sbm-le-reset">↺ 기본값</button>
+          </div>
+          <div class="sb-font-scale-row" style="padding:8px 4px; border-bottom:1px solid var(--border, rgba(148,163,184,0.25)); margin-bottom:6px;">
+            <span style="font-size:0.82rem; font-weight:700;">🔤 글자 크기</span>
+            <div class="sb-font-scale-ctrls">
+              <button type="button" class="sb-fs-btn" id="sbm-fs-down">가-</button>
+              <span class="sb-fs-val" id="sbm-fs-val">${curFontScalePct}%</span>
+              <button type="button" class="sb-fs-btn" id="sbm-fs-up">가+</button>
+              <button type="button" class="sb-fs-btn" id="sbm-fs-reset" title="기본 크기">↺</button>
+            </div>
           </div>
           <div class="sbm-le-list">
             ${layout.map((m, idx) => `
@@ -1750,17 +1822,84 @@
     shell.querySelector('#sbm-open-ai-manager')?.addEventListener('click', openMobileAiManager);
     shell.querySelector('#sbm-nav-ai-manager')?.addEventListener('click', openMobileAiManager);
 
-    shell.querySelector('#sbm-toggle-theme')?.addEventListener('click', () => {
-      const cur = (Store.getTheme ? Store.getTheme() : document.documentElement.dataset.theme) === 'dark' ? 'dark' : 'light';
-      const next = cur === 'dark' ? 'light' : 'dark';
-      if (typeof Store.setTheme === 'function') {
-        Store.setTheme(next);
-      } else {
-        document.documentElement.dataset.theme = next;
+    shell.querySelector('#sbm-open-reverse')?.addEventListener('click', () => {
+      if (global.BrainAppSchedule?.openReverseSchedule) {
+        global.BrainAppSchedule.openReverseSchedule();
       }
-      const lbl = document.getElementById('theme-menu-label');
-      if (lbl) lbl.textContent = next === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환';
+    });
+
+    shell.querySelector('#sbm-fs-down')?.addEventListener('click', () => {
+      global.BrainFontScale?.step?.(-1);
       renderMobileShell();
+    });
+    shell.querySelector('#sbm-fs-up')?.addEventListener('click', () => {
+      global.BrainFontScale?.step?.(1);
+      renderMobileShell();
+    });
+    shell.querySelector('#sbm-fs-reset')?.addEventListener('click', () => {
+      global.BrainFontScale?.reset?.();
+      renderMobileShell();
+    });
+
+    // Mount Mobile Route Map widget if visible
+    const routeHost = shell.querySelector('#sbm-route-host');
+    if (routeHost && global.BrainRouteWidget?.renderRouteWidget) {
+      global.BrainRouteWidget.renderRouteWidget(routeHost, {
+        dateYmd: todayStr,
+        compact: true
+      });
+    }
+
+    // Mobile Today / Tomorrow toggles & move-to-tomorrow/today buttons
+    shell.querySelectorAll('[data-m-td-day]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = Number(btn.dataset.mTdDay || 0) === 1 ? 1 : 0;
+        if (mobTodayDayOffset !== next) {
+          mobTodayDayOffset = next;
+          renderMobileShell();
+        }
+      });
+    });
+    shell.querySelectorAll('[data-m-tm-day]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = Number(btn.dataset.mTmDay || 0) === 1 ? 1 : 0;
+        if (mobMemoDayOffset !== next) {
+          mobMemoDayOffset = next;
+          renderMobileShell();
+        }
+      });
+    });
+    shell.querySelectorAll('[data-m-move-day]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = btn.dataset.mMoveDay;
+        const targetOffset = Number(btn.dataset.mMoveOffset || 1) === 1 ? 1 : 0;
+        const isMemo = btn.dataset.mMoveMemo === '1';
+        const doc = Store.findNodeAndParent(docId)?.node;
+        if (!doc) return;
+        const targetYmd = shiftMobYmd(todayStr, targetOffset);
+        Store.saveStateForUndo?.();
+        Store.updateCardSchedule(doc, { startDate: targetYmd, endDate: targetYmd });
+        if (isMemo) doc.dailyDate = targetYmd;
+        if (targetOffset === 1 && doc.isTodayCore) Store.setCardTodayCore?.(doc, false);
+        Store.touchNode(doc);
+        Store.persistFS();
+        global.BrainParaDashboard?.renderAll?.();
+        renderMobileShell();
+      });
+    });
+    shell.querySelector('#sbm-memo-add-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = shell.querySelector('#sbm-memo-add-inp');
+      const v = String(inp?.value || '').trim();
+      if (!v) return;
+      const targetYmd = shiftMobYmd(todayStr, mobMemoDayOffset);
+      quickCreateDoc({ title: v, role: 'N', forToday: true, targetDate: targetYmd });
+      if (inp) inp.value = '';
+      renderMobileShell();
+      global.BrainParaDashboard?.renderAll?.();
     });
     shell.querySelector('#sbm-open-auth')?.addEventListener('click', openMobileAuthModal);
     shell.querySelector('#sbm-banner-cfg')?.addEventListener('click', openMobileAuthModal);
@@ -2130,6 +2269,7 @@
       attachMention(shell.querySelector('#sbm-qm-loc'), { locationOnly: true });
       attachMention(shell.querySelector('#sbm-core-add-inp'));
       attachMention(shell.querySelector('#sbm-today-add-inp'));
+      attachMention(shell.querySelector('#sbm-memo-add-inp'));
     }
 
     const saveQuickMemo = (role, forToday, label) => {
@@ -2145,9 +2285,9 @@
         if (el) el.remove();
       }, 2200);
     };
-    shell.querySelector('#sbm-qm-inbox')?.addEventListener('click', () => saveQuickMemo('S', false, '수신함 저장됨'));
+    shell.querySelector('#sbm-qm-inbox')?.addEventListener('click', () => saveQuickMemo('N', false, '수신함(메모) 저장됨'));
     shell.querySelector('#sbm-qm-today')?.addEventListener('click', () => saveQuickMemo('T', true, '오늘할일 저장됨'));
-    shell.querySelector('#sbm-qm-res')?.addEventListener('click', () => saveQuickMemo('R', false, '자료로 저장됨'));
+    shell.querySelector('#sbm-qm-res')?.addEventListener('click', () => saveQuickMemo('N', true, '오늘 메모로 저장됨'));
     shell.querySelector('#sbm-qm-place')?.addEventListener('click', () => saveQuickMemo('L', false, '저장 장소로 등록됨'));
 
     shell.querySelector('#sbm-core-add-form')?.addEventListener('submit', (e) => {
@@ -2161,7 +2301,8 @@
       e.preventDefault();
       const val = String(shell.querySelector('#sbm-today-add-inp')?.value || '').trim();
       if (!val) return;
-      quickCreateDoc({ title: val, role: 'T', isCore: false, forToday: true });
+      const targetYmd = shiftMobYmd(todayStr, mobTodayDayOffset);
+      quickCreateDoc({ title: val, role: 'T', isCore: false, forToday: true, targetDate: targetYmd });
       renderMobileShell();
     });
 

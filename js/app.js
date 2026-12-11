@@ -170,16 +170,65 @@
   }
 
   function initTheme() {
-    const current = getTheme();
-    setTheme(current);
-    updateThemeMenuLabel(current);
+    setTheme('light');
+    updateThemeMenuLabel('light');
   }
 
-  $('btn-theme')?.addEventListener('click', () => {
-    const next = getTheme() === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    updateThemeMenuLabel(next);
+  // ================= Global Font Size Scaler (PC & Mobile) =================
+  const FONT_SCALE_KEY = 'brainOS_font_scale_v1';
+  const FONT_SCALE_STEPS = [0.85, 0.92, 1.0, 1.1, 1.2, 1.35];
+  function getFontScale() {
+    try {
+      const v = Number(localStorage.getItem(FONT_SCALE_KEY) || 1);
+      return Number.isFinite(v) && v >= 0.75 && v <= 1.6 ? v : 1.0;
+    } catch (_) {
+      return 1.0;
+    }
+  }
+  function applyFontScale(scale) {
+    const clamped = Math.max(0.85, Math.min(1.35, Number(scale) || 1.0));
+    try { localStorage.setItem(FONT_SCALE_KEY, String(clamped)); } catch (_) {}
+    document.documentElement.style.fontSize = `${Math.round(16 * clamped * 10) / 10}px`;
+    const pct = `${Math.round(clamped * 100)}%`;
+    const valEl = $('font-scale-val');
+    if (valEl) valEl.textContent = pct;
+    return clamped;
+  }
+  function stepFontScale(dir) {
+    const cur = getFontScale();
+    let idx = FONT_SCALE_STEPS.findIndex((s) => Math.abs(s - cur) < 0.03);
+    if (idx < 0) idx = FONT_SCALE_STEPS.findIndex((s) => s >= cur);
+    if (idx < 0) idx = 2;
+    const nextIdx = Math.max(0, Math.min(FONT_SCALE_STEPS.length - 1, idx + (dir > 0 ? 1 : -1)));
+    return applyFontScale(FONT_SCALE_STEPS[nextIdx]);
+  }
+  window.BrainFontScale = {
+    get: getFontScale,
+    set: applyFontScale,
+    step: stepFontScale,
+    reset: () => applyFontScale(1.0)
+  };
+  applyFontScale(getFontScale());
+
+  $('btn-font-scale-down')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = stepFontScale(-1);
+    showToast(`🔤 글자 크기 ${Math.round(next * 100)}%`);
+  });
+  $('btn-font-scale-up')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = stepFontScale(1);
+    showToast(`🔤 글자 크기 ${Math.round(next * 100)}%`);
+  });
+  $('font-scale-val')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyFontScale(1.0);
+    showToast('🔤 글자 크기 기본(100%)으로 초기화');
+  });
+
+  $('btn-open-reverse-schedule')?.addEventListener('click', () => {
     closeMoreMenu();
+    window.BrainAppSchedule?.openReverseSchedule?.();
   });
 
   $('btn-more-menu')?.addEventListener('click', (e) => {
@@ -12336,6 +12385,9 @@
   });
 
   // Schedule Modal Events
+  window.BrainAppSchedule = {
+    openReverseSchedule: openScheduleModal
+  };
   $('dfp-open-schedule-btn')?.addEventListener('click', openScheduleModal);
   $('dfp-close-schedule-modal')?.addEventListener('click', () => {
     if ($('dfp-schedule-modal')) $('dfp-schedule-modal').style.display = 'none';
