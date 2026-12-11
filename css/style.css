@@ -30001,3 +30001,154 @@ body.is-local-access .sb-route-widget-host {
 }
 
 
+
+/* =========================================================
+   루틴 실패 표시 · 시간 엄수류 완료시각/차이 · MD !장소/@프로젝트/#시간
+   ========================================================= */
+.sb-rw-chk.is-failed {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #dc2626;
+  font-weight: 800;
+}
+.sb-routine-fail-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.13);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.32);
+}
+.sb-routine-pdelta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  background: rgba(99, 102, 241, 0.09);
+  color: #4338ca;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+.sb-routine-pdelta-btn:hover {
+  filter: brightness(0.95);
+  transform: translateY(-0.5px);
+}
+.sb-routine-pdelta-btn.is-early,
+.sb-routine-pdelta-btn.is-ontime {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #047857;
+}
+.sb-routine-pdelta-btn.is-late {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #b91c1c;
+}
+
+/* MD 본문 내 !장소 지도 미니카드 · @프로젝트 · #날짜/#시간 배지 */
+.md-place-map-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 4px 4px 0;
+  padding: 6px 10px 6px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(2, 132, 199, 0.28);
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.92), rgba(224, 242, 254, 0.72));
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  vertical-align: middle;
+  max-width: 100%;
+}
+body.dark-mode .md-place-map-card {
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.85), rgba(30, 41, 59, 0.85));
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.md-place-map-thumb {
+  display: inline-flex;
+  width: 96px;
+  height: 58px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(2, 132, 199, 0.22);
+  flex-shrink: 0;
+}
+.md-place-map-thumb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.md-place-map-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.md-place-map-title {
+  font-size: 0.82rem;
+  font-weight: 750;
+  color: var(--text-primary, #0f172a);
+  line-height: 1.25;
+}
+.md-place-map-addr {
+  font-size: 0.72rem;
+  color: var(--text-secondary, #475569);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+.md-place-map-link {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #0284c7;
+  text-decoration: none;
+}
+.md-place-map-link:hover {
+  text-decoration: underline;
+}
+.md-proj-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(99, 102, 241, 0.13);
+  color: #4338ca;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+body.dark-mode .md-proj-pill {
+  background: rgba(129, 140, 248, 0.2);
+  color: #c7d2fe;
+}
+.md-time-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  border: 1px solid rgba(14, 165, 233, 0.3);
+}
+.md-time-pill.is-clock {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+body.dark-mode .md-time-pill {
+  background: rgba(56, 189, 248, 0.18);
+  color: #bae6fd;
+}
+body.dark-mode .md-time-pill.is-clock {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}

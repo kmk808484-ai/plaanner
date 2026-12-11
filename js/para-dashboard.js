@@ -377,7 +377,8 @@
       const baseYear = Number(todayYmd.slice(0, 4)) || new Date().getFullYear();
 
       const resolveDateAtom = (rawAtom) => {
-        const tok = String(rawAtom || '').trim().replace(/^#+/, '');
+        let tok = String(rawAtom || '').trim().replace(/^#+/, '');
+        if (tok.startsWith('(') && tok.endsWith(')')) tok = tok.slice(1, -1).trim();
         if (!tok) return '';
         if (tok === '오늘') return todayYmd;
         if (tok === '내일') return shiftYmd(todayYmd, 1);
@@ -388,6 +389,34 @@
         if (dm) {
           const sign = dm[1] === '-' ? -1 : 1;
           return shiftYmd(todayYmd, sign * Number(dm[2]));
+        }
+        // 6자리 YYMMDD (예: 261211 -> 2026-12-11)
+        const yymmdd = tok.match(/^(\d{2})(\d{2})(\d{2})$/);
+        if (yymmdd) {
+          const yy = 2000 + Number(yymmdd[1]);
+          const mm = Number(yymmdd[2]);
+          const dd = Number(yymmdd[3]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
+        }
+        // 8자리 YYYYMMDD (예: 20261211 -> 2026-12-11)
+        const yyyymmdd = tok.match(/^(\d{4})(\d{2})(\d{2})$/);
+        if (yyyymmdd) {
+          const mm = Number(yyyymmdd[2]);
+          const dd = Number(yyyymmdd[3]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${yyyymmdd[1]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
+        }
+        // 4자리 MMDD (예: 1211 -> 올해-12-11)
+        const mmdd4 = tok.match(/^(\d{2})(\d{2})$/);
+        if (mmdd4) {
+          const mm = Number(mmdd4[1]);
+          const dd = Number(mmdd4[2]);
+          if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            return `${baseYear}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+          }
         }
         const ymdM = tok.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
         if (ymdM) {
@@ -416,14 +445,47 @@
         return '';
       };
 
-      const atomPat = '(?:오늘|내일|모레|글피|어제|[dD][+-]?\\d{1,3}|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}월\\d{1,2}일)';
+      const innerDatePat = '(?:\\d{8}|\\d{6}|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{4}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}월\\d{1,2}일|오늘|내일|모레|글피|어제|[dD][+-]?\\d{1,3})';
+      const parenAtomPat = `\\(${innerDatePat}\\)`;
+      const bareAtomPat = '(?:오늘|내일|모레|글피|어제|[dD][+-]?\\d{1,3}|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}월\\d{1,2}일)';
       let startDate = '';
       let endDate = '';
       let matchedRaw = '';
       let out = text;
 
-      // 1) 범위 형식 우선: #오늘~#내일, #오늘~내일, #D0~D10, #D0~#D10, #오늘 ~ #D3 등
-      const rangeRe = new RegExp(`(^|\\s)#(${atomPat})\\s*~\\s*#?(${atomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      // 0) 괄호 날짜 범위 우선: #(261211)-#(261220), #(261211)~#(261220), #(261211)-(261220)
+      const parenRangeRe = new RegExp(`(^|\\s)#(${parenAtomPat})\\s*[-~]\\s*#?(${parenAtomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(parenRangeRe, (full, lead, leftAtom, rightAtom) => {
+        const s = resolveDateAtom(leftAtom);
+        const e = resolveDateAtom(rightAtom);
+        if (s && e) {
+          if (!startDate) {
+            if (e >= s) { startDate = s; endDate = e; }
+            else { startDate = e; endDate = s; }
+            matchedRaw = full.trim();
+          }
+          return lead;
+        }
+        return full;
+      });
+
+      // 0-b) 괄호 단일 날짜: #(261211), #(20261211), #(1211)
+      const parenSingleRe = new RegExp(`(^|\\s)#(${parenAtomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(parenSingleRe, (full, lead, atom) => {
+        const d = resolveDateAtom(atom);
+        if (d) {
+          if (!startDate) {
+            startDate = d;
+            endDate = d;
+            matchedRaw = full.trim();
+          }
+          return lead;
+        }
+        return full;
+      });
+
+      // 1) 기존 범위 형식: #오늘~#내일, #오늘~내일, #D0~D10, #D0~#D10, #오늘 ~ #D3 등
+      const rangeRe = new RegExp(`(^|\\s)#(${bareAtomPat})\\s*~\\s*#?(${bareAtomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
       out = out.replace(rangeRe, (full, lead, leftAtom, rightAtom) => {
         const s = resolveDateAtom(leftAtom);
         const e = resolveDateAtom(rightAtom);
@@ -443,8 +505,8 @@
         return full;
       });
 
-      // 2) 단일 형식: #오늘, #내일, #D0, #D3, #D+5, #12/25 등
-      const singleRe = new RegExp(`(^|\\s)#(${atomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      // 2) 기존 단일 형식: #오늘, #내일, #D0, #D3, #D+5, #12/25 등
+      const singleRe = new RegExp(`(^|\\s)#(${bareAtomPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
       out = out.replace(singleRe, (full, lead, atom) => {
         const d = resolveDateAtom(atom);
         if (d) {
@@ -462,6 +524,59 @@
         cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
         startDate,
         endDate,
+        matchedRaw
+      };
+    }
+
+    function extractTimeHashtagsAndStrip(rawText) {
+      const text = String(rawText || '');
+      if (!text.includes('#')) return { cleanText: text, startTime: '', endTime: '', matchedRaw: '' };
+      const parseTimeAtom = (raw) => {
+        let tok = String(raw || '').trim().replace(/^#+/, '');
+        if (tok.startsWith('(') && tok.endsWith(')')) tok = tok.slice(1, -1).trim();
+        let m = tok.match(/^(\d{1,2}):(\d{2})$/);
+        if (m) {
+          const hh = Number(m[1]), mm = Number(m[2]);
+          if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+        }
+        m = tok.match(/^(\d{1,2})시(?:(\d{1,2})분?)?$/);
+        if (m) {
+          const hh = Number(m[1]), mm = Number(m[2] || 0);
+          if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+        }
+        return '';
+      };
+      const tPat = '(?:\\(?\\d{1,2}:\\d{2}\\)?|\\(?\\d{1,2}시(?:\\d{1,2}분?)?\\)?)';
+      let startTime = '';
+      let endTime = '';
+      let matchedRaw = '';
+      let out = text;
+
+      const tRangeRe = new RegExp(`(^|\\s)#(${tPat})\\s*[-~]\\s*#?(${tPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(tRangeRe, (full, lead, a, b) => {
+        const st = parseTimeAtom(a);
+        const en = parseTimeAtom(b);
+        if (st && en) {
+          if (!startTime) { startTime = st; endTime = en; matchedRaw = full.trim(); }
+          return lead;
+        }
+        return full;
+      });
+
+      const tSingleRe = new RegExp(`(^|\\s)#(${tPat})(?=\\s|$|[,.;:!?\\)\\]])`, 'g');
+      out = out.replace(tSingleRe, (full, lead, a) => {
+        const st = parseTimeAtom(a);
+        if (st) {
+          if (!startTime) { startTime = st; matchedRaw = full.trim(); }
+          return lead;
+        }
+        return full;
+      });
+
+      return {
+        cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
+        startTime,
+        endTime,
         matchedRaw
       };
     }
@@ -764,6 +879,7 @@
       attach: attachProjectMentionAutocomplete,
       extractProjectMentionsAndStrip,
       extractDateHashtagsAndStrip,
+      extractTimeHashtagsAndStrip,
       extractActionMentionsAndStrip
     };
 
@@ -2495,8 +2611,10 @@
       const bodyMention = extractProjectMentionsAndStrip(rawBodyIn);
       const titleDateRes = extractDateHashtagsAndStrip(titleMention.cleanText);
       const bodyDateRes = extractDateHashtagsAndStrip(bodyMention.cleanText);
-      const titleActRes = extractActionMentionsAndStrip(titleDateRes.cleanText);
-      const bodyActRes = extractActionMentionsAndStrip(bodyDateRes.cleanText);
+      const titleTimeRes = extractTimeHashtagsAndStrip(titleDateRes.cleanText);
+      const bodyTimeRes = extractTimeHashtagsAndStrip(bodyDateRes.cleanText);
+      const titleActRes = extractActionMentionsAndStrip(titleTimeRes.cleanText);
+      const bodyActRes = extractActionMentionsAndStrip(bodyTimeRes.cleanText);
       const matchedActionMap = new Map();
       [...titleActRes.matchedActions, ...bodyActRes.matchedActions].forEach((a) => matchedActionMap.set(a.id, a));
       const matchedActions = Array.from(matchedActionMap.values());
@@ -2505,6 +2623,8 @@
 
       const parsedHashStart = titleDateRes.startDate || bodyDateRes.startDate || '';
       const parsedHashEnd = titleDateRes.endDate || bodyDateRes.endDate || '';
+      const parsedHashStartTime = titleTimeRes.startTime || bodyTimeRes.startTime || '';
+      const parsedHashEndTime = titleTimeRes.endTime || bodyTimeRes.endTime || '';
       const bangLocRe = /!\[([^\]]+)\](?!\()/;
       const titleBangM = titleActRes.cleanText.match(bangLocRe);
       const bodyBangM = !titleBangM ? bodyActRes.cleanText.match(bangLocRe) : null;
@@ -2538,16 +2658,16 @@
         : String(customTags || '').split(/[,\s]+/).map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
       const effStartIn = parsedHashStart || String(startDate || '').trim();
       const effEndIn = parsedHashEnd || String(endDate || '').trim();
-      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || effStartIn || effEndIn || coreFlag || parentDoc || matchedActions.length > 0);
+      const hasAnyMeta = Boolean(paraId || mentionedProjs.size > 0 || effStartIn || effEndIn || parsedHashStartTime || coreFlag || parentDoc || matchedActions.length > 0);
 
-      // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간 (단, $행동 호출 시 측정 소요시간 우선 반영!)
+      // 오늘 할일 / 프로젝트 할일 기본값: 별도 시간 지시 없으면 오늘 + 생성시각 ~ +1시간 (단, #시간 또는 $행동 호출 시 우선 반영!)
       const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
-      const explicitTime = String(coreTime || '').trim();
+      const explicitTime = String(parsedHashStartTime || coreTime || '').trim();
       const isTaskWithProjOrToday = (roleVal === 'T' || matchedActions.length > 0) && (coreFlag || addToTodo || effStartIn === todayStr || paraType === 'project' || mentionedProjs.size > 0 || matchedActions.length > 0 || (!effStartIn && !effEndIn && !isQuickMemo));
-      const finalStartDate = effStartIn || (isTaskWithProjOrToday && defWin ? defWin.startDate : '');
+      const finalStartDate = effStartIn || ((isTaskWithProjOrToday || parsedHashStartTime) && defWin ? defWin.startDate : '');
       const finalEndDate = effEndIn || finalStartDate;
       let finalStartTime = explicitTime;
-      let finalEndTime = '';
+      let finalEndTime = String(parsedHashEndTime || '').trim();
       const durMinsToUse = actionTotalMins > 0 ? actionTotalMins : 60;
       if (!finalStartTime && isTaskWithProjOrToday && defWin && (!startDate || startDate === todayStr)) {
         finalStartTime = defWin.startTime;
@@ -2558,7 +2678,7 @@
         } else {
           finalEndTime = defWin.endTime;
         }
-      } else if (finalStartTime && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
+      } else if (finalStartTime && !finalEndTime && /^\d{1,2}:\d{2}$/.test(finalStartTime)) {
         const [hh, mm] = finalStartTime.split(':').map(Number);
         const endM = Math.min(23 * 60 + 59, hh * 60 + mm + durMinsToUse);
         finalEndTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
@@ -6045,16 +6165,19 @@
           <button type="button" class="sb-ctx-item" data-gp-act="add-task" style="font-weight:700; color:#4f46e5;">➕ 이 프로젝트에 할일 추가</button>
           <button type="button" class="sb-ctx-item" data-gp-act="open-detail">📂 프로젝트 상세 열기</button>
           <button type="button" class="sb-ctx-item" data-gp-act="edit-proj">⚙️ 프로젝트 속성 편집</button>
+          <div class="sb-ctx-sep"></div>
+          <button type="button" class="sb-ctx-item" data-gp-act="rename-proj">✏️ 이름 변경</button>
+          <button type="button" class="sb-ctx-item" data-gp-act="delete-proj" style="color:#dc2626; font-weight:700;">🗑️ 삭제</button>
         `;
         cardCtxMenuEl.style.display = 'block';
         const menuW = cardCtxMenuEl.offsetWidth || 220;
-        const menuH = cardCtxMenuEl.offsetHeight || 150;
+        const menuH = cardCtxMenuEl.offsetHeight || 210;
         cardCtxMenuEl.style.left = `${Math.min(window.innerWidth - menuW - 8, Math.max(8, e.clientX))}px`;
         cardCtxMenuEl.style.top = `${Math.min(window.innerHeight - menuH - 8, Math.max(8, e.clientY))}px`;
 
         cardCtxMenuEl.querySelector('[data-gp-act="add-task"]')?.addEventListener('click', () => {
           closeCardCtxMenu();
-          const rawTitle = prompt(`🚀 [${proj.name}]에 추가할 할일 제목을 입력하세요:\n(![장소명] 입력 시 장소도 자동 연결 · 기본 일정: 오늘 · 현재시각~+1시간)`);
+          const rawTitle = prompt(`🚀 [${proj.name}]에 추가할 할일 제목을 입력하세요:\n(![장소명], #(261211)-#(261220), $행동명 지원 · 기본 일정: 오늘 · 현재시각~+1시간)`);
           if (!rawTitle || !rawTitle.trim()) return;
           const defWin = Store.getDefaultTaskTimeWindow ? Store.getDefaultTaskTimeWindow() : null;
           const todayYmd = defWin ? defWin.startDate : hooks.getTodayYMD();
@@ -6076,6 +6199,25 @@
         cardCtxMenuEl.querySelector('[data-gp-act="edit-proj"]')?.addEventListener('click', () => {
           closeCardCtxMenu();
           openProjectModal(proj, 'project');
+        });
+        cardCtxMenuEl.querySelector('[data-gp-act="rename-proj"]')?.addEventListener('click', () => {
+          closeCardCtxMenu();
+          const nextName = prompt('✏️ 프로젝트 새 이름을 입력하세요:', proj.name || '');
+          if (!nextName || !nextName.trim() || nextName.trim() === proj.name) return;
+          Store.saveStateForUndo?.();
+          Store.renameParaEntity?.(proj.id, nextName.trim());
+          hooks.saveAndRender();
+          renderAll();
+          hooks.showToast(`✏️ 프로젝트 이름이 "${nextName.trim()}"(으)로 변경되었습니다.`);
+        });
+        cardCtxMenuEl.querySelector('[data-gp-act="delete-proj"]')?.addEventListener('click', () => {
+          closeCardCtxMenu();
+          if (!confirm(`🗑️ "${proj.name}" 프로젝트를 삭제할까요?\n(연결된 카드는 삭제되지 않고 미배정 상태로 남습니다.)`)) return;
+          Store.saveStateForUndo?.();
+          Store.removeParaEntity?.(proj.id);
+          hooks.saveAndRender();
+          renderAll();
+          hooks.showToast(`🗑️ "${proj.name}" 프로젝트가 삭제되었습니다.`);
         });
       };
 
@@ -8613,15 +8755,27 @@
               const untilTxt = doc.routine?.calendarSyncedUntil ? `📅 ~${doc.routine.calendarSyncedUntil.slice(5)}` : '📅 미반영';
               const timerSets = Array.isArray(doc.routine?.timer?.sets) ? doc.routine.timer.sets : [];
               const timerLabel = timerSets.length > 0 ? `⏱️ ${timerSets.length}세트` : '⏱️ 타이머';
-              const rKindMeta = Engine?.getRoutineKindMeta ? Engine.getRoutineKindMeta(doc) : { icon: '🏋️', short: '운동/공부류 · 할당량', color: '#059669', bg: 'rgba(16,185,129,0.12)' };
+              const rKindMeta = Engine?.getRoutineKindMeta ? Engine.getRoutineKindMeta(doc) : { kind: 'quota', icon: '🏋️', short: '운동/공부류 · 할당량', color: '#059669', bg: 'rgba(16,185,129,0.12)' };
+              const todayYmd = hooks.getTodayYMD();
+              // 시간 엄수류(punctual): 오늘 또는 이번 주 가장 최근 완료일의 완료 시각 & 목표 대비 차이 표시
+              let pDelta = null;
+              let pDeltaYmd = '';
+              if (rKindMeta.kind === 'punctual' && Engine?.getRoutinePunctualDelta) {
+                const candidates = [todayYmd, ...weekDays.map((w) => w.ymd).reverse()];
+                for (const candYmd of candidates) {
+                  const dlt = Engine.getRoutinePunctualDelta(doc, candYmd);
+                  if (dlt) { pDelta = dlt; pDeltaYmd = candYmd; break; }
+                }
+              }
               return `
                 <div class="sb-routine-row" draggable="true" data-rdoc="${esc(doc.id)}">
-                  <div class="sb-routine-col-name" data-ract="open" title="클릭: MD 내용 열기 · 우클릭: 루틴 속성·요일·종류 편집 · 좌측 손잡이 드래그로 순서 변경">
+                  <div class="sb-routine-col-name" data-ract="open" title="클릭: MD 내용 열기 · 우클릭: 루틴 속성·이름변경·삭제 · 좌측 손잡이 드래그로 순서 변경">
                     <div class="sb-routine-name-line">
                       <span class="sb-routine-grip" title="드래그하여 루틴 순서 변경">⋮⋮</span>
                       <strong>${esc(cleanTitle)}</strong>
                       <span class="sb-routine-kind-pill" style="background:${rKindMeta.bg}; color:${rKindMeta.color};" title="${esc(rKindMeta.label || rKindMeta.short)}">${rKindMeta.icon} ${esc(rKindMeta.short)}</span>
                       ${rTime ? `<span class="sb-routine-time-tag">⏰ ${esc(rTime)}</span>` : ''}
+                      ${pDelta ? `<button type="button" class="sb-routine-pdelta-btn is-${pDelta.status}" data-ract="edit-ptime" data-ymd="${esc(pDeltaYmd)}" title="완료 시각 클릭하여 임의로 수정 (목표 ${esc(pDelta.targetHm || '미지정')})">${esc(pDelta.badgeText)}</button>` : ''}
                       <button type="button" class="sb-routine-timer-btn${timerSets.length > 0 ? ' is-set' : ''}" data-ract="timer" title="루틴 세트 타이머 실행·설정">${timerLabel}</button>
                       <span class="sb-muted-sm" style="font-size:11px;">${esc(untilTxt)}</span>
                     </div>
@@ -8631,17 +8785,20 @@
                     ${weekDays.map((w) => {
                       const isSched = schedSet.has(w.dayNum);
                       const isChecked = Engine.isRoutineCheckedOnDate(doc, w.ymd);
+                      const isFailed = !isChecked && Engine.isRoutineFailedOnDate?.(doc, w.ymd, todayYmd);
+                      const dayDelta = (isChecked && rKindMeta.kind === 'punctual') ? Engine.getRoutinePunctualDelta?.(doc, w.ymd) : null;
                       return `
-                        <button type="button" class="sb-rw-chk${isChecked ? ' is-checked' : ''}${isSched ? ' is-sched' : ' is-off'}${w.isToday ? ' is-today' : ''}"
+                        <button type="button" class="sb-rw-chk${isChecked ? ' is-checked' : ''}${isFailed ? ' is-failed' : ''}${isSched ? ' is-sched' : ' is-off'}${w.isToday ? ' is-today' : ''}"
                           data-ract="toggle-day" data-ymd="${w.ymd}"
-                          title="${w.ymd} (${w.label}) ${isChecked ? '완료됨 · 클릭해 취소' : (isSched ? '예정된 루틴 · 클릭해 완료 체크' : '비예정 요일 · 클릭해 추가 체크')}">
-                          ${isChecked ? '✓' : (isSched ? '○' : '·')}
+                          title="${w.ymd} (${w.label}) ${isChecked ? (dayDelta ? `완료됨 (${dayDelta.badgeText}) · 클릭해 취소` : '완료됨 · 클릭해 취소') : (isFailed ? '자정 경과 실패 처리됨 · 클릭 시 완료로 변경' : (isSched ? '예정된 루틴 · 클릭해 완료 체크' : '비예정 요일 · 클릭해 추가 체크'))}">
+                          ${isChecked ? '✓' : (isFailed ? '✕' : (isSched ? '○' : '·'))}
                         </button>
                       `;
                     }).join('')}
                   </div>
                   <div class="sb-routine-col-prog">
                     <span class="sb-routine-prog-pill${prog.scheduled > 0 && prog.done >= prog.scheduled ? ' is-all-done' : ''}">${prog.done}/${prog.scheduled}</span>
+                    ${prog.failed > 0 ? `<span class="sb-routine-fail-pill" title="자정 경과 미완료 실패 ${prog.failed}회">실패 ${prog.failed}</span>` : ''}
                   </div>
                 </div>
               `;
@@ -8738,6 +8895,22 @@
           e.stopPropagation();
           openRoutineTimerModal(doc, { onComplete: () => renderRoutineBoxInto(container, { compact }) });
         });
+        row.querySelector('[data-ract="edit-ptime"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const ymd = e.currentTarget.dataset.ymd || hooks.getTodayYMD();
+          const curHm = doc.routine?.completedTimes?.[ymd] || '';
+          const targetHm = doc.routine?.time || doc.startTime || '';
+          const nextHm = prompt(`⏰ [${String(doc.name || '').replace(/\.md$/i, '')}] (${ymd}) 실제 완료 시각을 HH:MM 형식으로 입력하세요:\n(목표 시각: ${targetHm || '미지정'})`, curHm);
+          if (nextHm === null) return;
+          if (!Engine?.setRoutineCompletedTime?.(doc, ymd, nextHm.trim())) {
+            hooks.showToast?.('⚠️ 올바른 시간 형식(예: 08:55)으로 입력해 주세요.');
+            return;
+          }
+          hooks.saveAndRender();
+          renderRoutineBoxInto(container, { compact });
+          const updated = Engine.getRoutinePunctualDelta?.(doc, ymd);
+          hooks.showToast?.(`⏰ 완료 시각 수정됨: ${updated?.badgeText || nextHm}`);
+        });
         row.querySelector('[data-ract="open"]')?.addEventListener('click', () => hooks.launchItemDirectly(doc));
         row.addEventListener('contextmenu', (e) => openCardContextMenu(e, doc.id));
         row.querySelectorAll('[data-ract="toggle-day"]').forEach((btn) => {
@@ -8745,9 +8918,13 @@
             e.stopPropagation();
             const ymd = btn.dataset.ymd;
             if (!ymd) return;
-            Engine?.toggleRoutineCheckedOnDate?.(doc, ymd);
+            const checked = Engine?.toggleRoutineCheckedOnDate?.(doc, ymd);
             hooks.saveAndRender();
             renderRoutineBoxInto(container, { compact });
+            if (checked && String(doc.routine?.kind || 'quota') === 'punctual') {
+              const dlt = Engine?.getRoutinePunctualDelta?.(doc, ymd);
+              if (dlt) hooks.showToast?.(`⏰ 완료 기록됨: ${dlt.badgeText} (배지 클릭 시 시간 수정 가능)`);
+            }
           });
         });
       });
@@ -10155,6 +10332,8 @@
           </div>
         </div>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
+        ${targetIds.length === 1 ? `<button type="button" class="sb-ctx-item" data-ctx-act="rename">✏️ 이름 변경</button>` : ''}
+        <button type="button" class="sb-ctx-item" data-ctx-act="delete" style="color:#dc2626; font-weight:700;">🗑️ ${targetIds.length > 1 ? `선택한 ${targetIds.length}개 삭제` : '삭제'}</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="workspace" style="font-weight:700; color:#0284c7;">📊 할일 워크스페이스 · 간트</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="breakdown" style="font-weight:700; color:#6366f1;">🧩 AI 업무 쪼개기</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="toggle-sel">${selectedCardIds.has(docId) ? '☑ 복수 선택에서 제거' : '☐ 복수 선택에 추가'}</button>
@@ -10385,6 +10564,52 @@
         closeCardCtxMenu();
         openCardProps(doc);
       });
+      cardCtxMenuEl.querySelector('[data-ctx-act="rename"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        const curTitle = String(doc.name || '').replace(/\.md$/i, '');
+        const nextTitle = prompt('✏️ 새 이름을 입력하세요:', curTitle);
+        if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === curTitle) return;
+        const cleanNext = nextTitle.trim();
+        Store.saveStateForUndo?.();
+        doc.name = cleanNext.endsWith('.md') ? cleanNext : `${cleanNext}.md`;
+        if (typeof doc.summary === 'string' && doc.summary.startsWith(`# ${curTitle}`)) {
+          doc.summary = `# ${cleanNext}${doc.summary.slice(curTitle.length + 2)}`;
+        }
+        Store.touchNode(doc);
+        Store.persistFS();
+        hooks.saveAndRender();
+        renderAll();
+        if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+        hooks.showToast(`✏️ 이름이 "${cleanNext}"(으)로 변경되었습니다.`);
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-act="delete"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        const msg = targetIds.length > 1
+          ? `🗑️ 선택한 ${targetIds.length}개 카드를 삭제할까요?`
+          : `🗑️ "${cleanName}" 카드를 삭제할까요?`;
+        if (!confirm(msg)) return;
+        Store.saveStateForUndo?.();
+        let removed = 0;
+        targetIds.forEach((did) => {
+          const found = Store.findNodeAndParent(did);
+          if (found && found.parent && Array.isArray(found.parent.children)) {
+            const idx = found.parent.children.findIndex((c) => c && c.id === did);
+            if (idx >= 0) {
+              found.parent.children.splice(idx, 1);
+              removed++;
+            }
+          }
+        });
+        if (removed > 0) {
+          selectedCardIds.clear();
+          syncSelectedCardVisuals();
+          Store.persistFS();
+          hooks.saveAndRender();
+          renderAll();
+          if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+          hooks.showToast(removed > 1 ? `🗑️ ${removed}개 카드가 삭제되었습니다.` : `🗑️ "${cleanName}" 카드가 삭제되었습니다.`);
+        }
+      });
       cardCtxMenuEl.querySelector('[data-ctx-act="workspace"]')?.addEventListener('click', () => {
         closeCardCtxMenu();
         openTaskDetail(doc.id, 'cards');
@@ -10466,6 +10691,9 @@
         <button type="button" class="sb-ctx-item" data-pctx-act="open">📂 상세 워크스페이스 열기</button>
         <button type="button" class="sb-ctx-item" data-pctx-act="edit">⚙️ 속성 편집</button>
         <button type="button" class="sb-ctx-item" data-pctx-act="important">${ent.isImportant ? '⭐ 중요 해제' : '⭐ 중요 표시'}</button>
+        <div class="sb-ctx-sep"></div>
+        <button type="button" class="sb-ctx-item" data-pctx-act="rename">✏️ 이름 변경</button>
+        <button type="button" class="sb-ctx-item" data-pctx-act="delete" style="color:#dc2626; font-weight:700;">🗑️ 삭제</button>
       `;
 
       cardCtxMenuEl.style.display = 'block';
@@ -10540,6 +10768,27 @@
         hooks.saveAndRender();
         renderAll();
       });
+      cardCtxMenuEl.querySelector('[data-pctx-act="rename"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        const nextName = prompt('✏️ 새 이름을 입력하세요:', ent.name || '');
+        if (!nextName || !nextName.trim() || nextName.trim() === ent.name) return;
+        Store.saveStateForUndo?.();
+        Store.renameParaEntity?.(ent.id, nextName.trim());
+        hooks.saveAndRender();
+        renderAll();
+        if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+        hooks.showToast(`✏️ 이름이 "${nextName.trim()}"(으)로 변경되었습니다.`);
+      });
+      cardCtxMenuEl.querySelector('[data-pctx-act="delete"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        if (!confirm(`🗑️ "${ent.name}" 항목을 삭제할까요?\n(연결된 카드는 삭제되지 않고 미배정 상태로 남습니다.)`)) return;
+        Store.saveStateForUndo?.();
+        Store.removeParaEntity?.(ent.id);
+        hooks.saveAndRender();
+        renderAll();
+        if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+        hooks.showToast(`🗑️ "${ent.name}" 항목이 삭제되었습니다.`);
+      });
     }
 
     const homeCanvasRoot = $('para-main-canvas');
@@ -10606,6 +10855,8 @@
     };
 
     global.BrainParaDashboard.openCardProps = openCardProps;
+    global.BrainParaDashboard.openCardContextMenu = openCardContextMenu;
+    global.BrainParaDashboard.openProjectTagColorMenu = openProjectTagColorMenu;
     global.BrainParaDashboard.openProjectModal = openProjectModal;
     global.BrainParaDashboard.openProjectDetail = openProjectDetail;
     global.BrainParaDashboard.openTaskDetail = openTaskDetail;

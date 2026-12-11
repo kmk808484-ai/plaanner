@@ -2539,8 +2539,117 @@
     }
   }
 
+  function installMobileLongPressToContextMenu(shell) {
+    if (!document.body.dataset.sbmLongPressBound) {
+      document.body.dataset.sbmLongPressBound = '1';
+      let lpTimer = null;
+      let lpFired = false;
+      let lpTarget = null;
+      let startX = 0;
+      let startY = 0;
+
+      const cancelLp = () => {
+        if (lpTimer) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+        }
+        lpTarget = null;
+      };
+
+      const startLp = (target, x, y) => {
+        cancelLp();
+        if (!target || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+        lpTarget = target;
+        startX = x;
+        startY = y;
+        lpFired = false;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          if (!lpTarget) return;
+          lpFired = true;
+          try { navigator.vibrate?.(35); } catch (_) {}
+          const evt = new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: startX,
+            clientY: startY,
+            button: 2
+          });
+          lpTarget.dispatchEvent(evt);
+          const menuEl = document.getElementById('sb-card-ctx-menu');
+          if (menuEl) menuEl.style.zIndex = '30000';
+          setTimeout(() => { lpFired = false; }, 450);
+        }, 2000);
+      };
+
+      document.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) { cancelLp(); return; }
+        const t = e.touches[0];
+        startLp(e.target, t.clientX, t.clientY);
+      }, { passive: true });
+
+      document.addEventListener('touchmove', (e) => {
+        if (!lpTimer || !e.touches || !e.touches[0]) return;
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - startX, t.clientY - startY) > 12) {
+          cancelLp();
+        }
+      }, { passive: true });
+
+      document.addEventListener('touchend', (e) => {
+        if (lpFired) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        cancelLp();
+      }, { passive: false });
+
+      document.addEventListener('touchcancel', cancelLp, { passive: true });
+
+      // PC iPhone 14 Pro 디버그 뷰에서도 마우스 2초 꾹 누르기 테스트 지원
+      document.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || !iphone14Preview) return;
+        if (!e.target?.closest?.('#sb-mobile-shell')) return;
+        startLp(e.target, e.clientX, e.clientY);
+      });
+      document.addEventListener('mousemove', (e) => {
+        if (!lpTimer || !iphone14Preview) return;
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) cancelLp();
+      });
+      document.addEventListener('mouseup', cancelLp);
+
+      document.addEventListener('click', (e) => {
+        if (lpFired) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+    }
+
+    if (shell && !shell.dataset.sbmCtxBound) {
+      shell.dataset.sbmCtxBound = '1';
+      shell.addEventListener('contextmenu', (e) => {
+        const projEl = e.target.closest?.('[data-m-proj]');
+        if (projEl && projEl.dataset.mProj && global.BrainParaDashboard?.openProjectTagColorMenu) {
+          global.BrainParaDashboard.openProjectTagColorMenu(e, projEl.dataset.mProj);
+          const menuEl = document.getElementById('sb-card-ctx-menu');
+          if (menuEl) menuEl.style.zIndex = '30000';
+          return;
+        }
+        const docEl = e.target.closest?.('[data-m-doc], [data-m-open], [data-m-open-md]');
+        const docId = docEl?.dataset?.mDoc || docEl?.dataset?.mOpen || docEl?.dataset?.mOpenMd || '';
+        if (docId && global.BrainParaDashboard?.openCardContextMenu) {
+          global.BrainParaDashboard.openCardContextMenu(e, docId);
+          const menuEl = document.getElementById('sb-card-ctx-menu');
+          if (menuEl) menuEl.style.zIndex = '30000';
+        }
+      });
+    }
+  }
+
   function initMobileView() {
-    ensureShellElement();
+    const shell = ensureShellElement();
+    installMobileLongPressToContextMenu(shell);
     ['btn-toggle-mobile-view', 'btn-sidebar-mobile-view'].forEach((id) => {
       const btn = document.getElementById(id);
       if (btn && !btn.dataset.bound) {

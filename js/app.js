@@ -3534,14 +3534,19 @@
     setHomeMode(true);
     initLocalFolderSyncForWorkspace().catch(() => {});
 
-    // 로그인 시 자동 동기화 금지 — 사용자가 직접 동기화 버튼을 눌렀을 때만 수동 실행
-    const meta = getSyncMeta();
-    if (meta?.lastSyncedAt) {
-      const mins = Math.round((Date.now() - meta.lastSyncedAt) / 60000);
-      const ago = mins < 1 ? '방금 전' : (mins >= 60 ? `${Math.floor(mins / 60)}시간 전` : `${mins}분 전`);
-      updateDriveStatusUI(`로컬 우선 · 마지막 동기화 ${ago} (수동 동기화)`);
+    // 새롭게 로그인한 경우 항상 서버로부터 최신 데이터 받아오기
+    if (triggerInitialSync && !IS_LOCAL_HOST_ENV && BrainAuth.hasDriveAccess()) {
+      updateDriveStatusUI('☁️ 서버에서 최신 데이터 불러오는 중...');
+      syncWithDrive({ mode: 'pull', interactive: false, showSuccessToast: true }).catch(() => {});
     } else {
-      updateDriveStatusUI('로컬 우선 (수동 동기화 대기)');
+      const meta = getSyncMeta();
+      if (meta?.lastSyncedAt) {
+        const mins = Math.round((Date.now() - meta.lastSyncedAt) / 60000);
+        const ago = mins < 1 ? '방금 전' : (mins >= 60 ? `${Math.floor(mins / 60)}시간 전` : `${mins}분 전`);
+        updateDriveStatusUI(`☁️ 자동 백업 활성 · 마지막 동기화 ${ago}`);
+      } else {
+        updateDriveStatusUI(BrainAuth.hasDriveAccess() ? '☁️ 변경 시 자동 백업 대기' : '로컬 모드');
+      }
     }
   }
 
@@ -4154,10 +4159,10 @@
       if (user && user.email) {
         closeAuthModal();
         await enterWorkspaceForUser(user, {
-          triggerInitialSync: false,
+          triggerInitialSync: true,
           waitForSyncBeforeReveal: false
         });
-        showToast(`🔓 ${user.email} 계정으로 로그인했습니다. (필요 시 동기화 버튼을 눌러 동기화하세요)`);
+        showToast(`🔓 ${user.email} 로그인 완료 · ☁️ 서버에서 최신 데이터를 불러옵니다.`);
       }
     } catch (err) {
       if (fromLoginScreen) {
@@ -6348,12 +6353,14 @@
   }
 
   function scheduleDriveSync() {
+    if (IS_LOCAL_HOST_ENV || isDriveSyncing) return;
     if (!isOwnerAuthenticated() || !BrainAuth.hasDriveAccess()) return;
     if (driveSyncTimer) clearTimeout(driveSyncTimer);
     driveSyncTimer = setTimeout(() => {
       driveSyncTimer = null;
+      if (IS_LOCAL_HOST_ENV || isDriveSyncing) return;
       syncWithDrive({ mode: 'push', interactive: false, showSuccessToast: false });
-    }, 2200);
+    }, 1600);
   }
 
   // ================= OS Floating Windows: MD Viewer, HTML & Drive Files =================
@@ -6472,6 +6479,46 @@
         if (newVal === (item.summary || '') && silent) return;
         saveStateForUndo();
         item.summary = newVal;
+        // MD 파일 본문에서 @프로젝트, !장소/![장소], #(날짜), #시간 메타데이터 자동 반영
+        try {
+          const PM = window.BrainProjectMention;
+          if (PM?.extractProjectMentionsAndStrip) {
+            const pRes = PM.extractProjectMentionsAndStrip(newVal);
+            (pRes.matchedProjects || []).forEach((p) => {
+              addRelation({ sourceId: item.id, targetId: p.id, type: 'project' });
+            });
+          }
+          if (PM?.extractDateHashtagsAndStrip) {
+            const dRes = PM.extractDateHashtagsAndStrip(newVal, getTodayYMD());
+            if (dRes.startDate) {
+              window.BrainStore?.updateCardSchedule?.(item, {
+                startDate: dRes.startDate,
+                endDate: dRes.endDate || dRes.startDate
+              });
+            }
+          }
+          if (PM?.extractTimeHashtagsAndStrip) {
+            const tRes = PM.extractTimeHashtagsAndStrip(newVal);
+            if (tRes.startTime) {
+              item.startTime = tRes.startTime;
+              item.coreTime = tRes.startTime;
+              if (tRes.endTime) {
+                item.endTime = tRes.endTime;
+              } else if (!item.endTime) {
+                const [hh, mm] = tRes.startTime.split(':').map(Number);
+                const endM = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+                item.endTime = `${String(Math.floor(endM / 60)).padStart(2, '0')}:${String(endM % 60).padStart(2, '0')}`;
+              }
+              item.isSchedule = true;
+            }
+          }
+          const locMatch = newVal.match(/!\[([^\]]+)\](?!\()/) || newVal.match(/(?:^|[\s(])!([^\s!@\[\]\(\)\n<>&]{2,24})(?=$|[\s,.;:!?])/);
+          if (locMatch && locMatch[1]) {
+            const rawLoc = locMatch[1].trim();
+            const resolved = window.BrainStore?.resolveSavedLocation ? window.BrainStore.resolveSavedLocation(rawLoc) : null;
+            item.location = resolved?.matched ? resolved.address : rawLoc;
+          }
+        } catch (_) {}
         touchNode(item);
         saveAndRender();
         scheduleDocFileSyncToDrive(item, true);
@@ -6480,6 +6527,7 @@
           selectItem(item);
         }
         window.BrainWiki?.refreshMounted?.();
+        if (isHomeMode && paraDashboard) paraDashboard.renderAll();
         if (!silent) {
           const lf = BrainLocalFolder?.getStatus();
           if (lf?.connected) showToast(`📂 "${item.name}" 로컬 폴더(${lf.folderName})에 저장됨`);
@@ -6488,6 +6536,14 @@
         }
       }
     });
+
+    // MD 에디터 텍스트 영역에서도 @프로젝트 / !장소 / $행동 자동완성 지원
+    setTimeout(() => {
+      const mdTa = hostEl.querySelector('textarea.zed-textarea');
+      if (mdTa && window.BrainProjectMention?.attach) {
+        window.BrainProjectMention.attach(mdTa);
+      }
+    }, 60);
 
     const win = WinManager.openWindow({
       id: winId,
@@ -12600,8 +12656,42 @@
   }
 
   if (canTryOnlineAuth) {
+    const hadPreviousLogin = Boolean(
+      lastSavedAccount &&
+      lastSavedAccount.email &&
+      !lastSavedAccount.isGuest &&
+      lastSavedAccount.email !== 'guest@local.offline'
+    );
     BrainAuth.init(state.settings.firebaseConfig, handleAuthUserChanged)
-      .then(() => {
+      .then(async () => {
+        const curUser = BrainAuth.getUser();
+        if (curUser && curUser.email) {
+          // PC 및 모바일: 이전 로그인 세션이 자동 복원되면 서버에서 최신 데이터를 받아옴
+          await enterWorkspaceForUser(curUser, {
+            triggerInitialSync: !hasSyncedDriveThisSession && BrainAuth.hasDriveAccess(),
+            waitForSyncBeforeReveal: false,
+            localFastBoot: false
+          });
+          if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+          return;
+        }
+        // 이전 로그인 기록은 있는데 세션이 만료된 경우 자동 로그인 1회 시도 (팝업 차단 시 로컬 유지)
+        if (hadPreviousLogin && !isAuthBusy && !sessionStorage.getItem('brainOS_auto_login_tried_v1')) {
+          try { sessionStorage.setItem('brainOS_auto_login_tried_v1', '1'); } catch (_) {}
+          try {
+            const restored = await BrainAuth.signInWithGoogle(state.settings.firebaseConfig, { switchAccount: false });
+            if (restored && restored.email) {
+              await enterWorkspaceForUser(restored, {
+                triggerInitialSync: true,
+                waitForSyncBeforeReveal: false
+              });
+              showToast(`🔓 이전 계정(${restored.email})으로 자동 로그인되었습니다.`);
+              if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+            }
+          } catch (_) {
+            // 팝업 차단/사용자 취소 시 로컬 워크스페이스 그대로 유지
+          }
+        }
         if (!BrainAuth.getUser() && !isAuthBusy && elLoginStatusText) {
           elLoginStatusText.textContent = '';
         }

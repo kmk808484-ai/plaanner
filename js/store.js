@@ -72,6 +72,7 @@
     } catch (_) {}
     if (!options.silent) {
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      global.BrainAppAuth?.scheduleDriveSync?.();
     }
   }
 
@@ -1518,6 +1519,7 @@
     } catch (_) {}
     if (!options.silent) {
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      global.BrainAppAuth?.scheduleDriveSync?.();
     }
   }
 
@@ -1552,6 +1554,7 @@
     } catch (_) {}
     if (!options.silent) {
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      global.BrainAppAuth?.scheduleDriveSync?.();
     }
   }
 

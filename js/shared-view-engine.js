@@ -85,18 +85,97 @@
     return Boolean(doc.routine.checkedDates[ymd]);
   }
 
-  function toggleRoutineCheckedOnDate(doc, ymd) {
+  function nowLocalHHMM() {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function parseHmToMinsSimple(hm) {
+    const m = String(hm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const hh = Number(m[1]), mm = Number(m[2]);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+    return hh * 60 + mm;
+  }
+
+  function isRoutineFailedOnDate(doc, ymd, todayYmd = toLocalYmd()) {
+    if (!doc?.routine || !ymd) return false;
+    if (isRoutineCheckedOnDate(doc, ymd)) return false;
+    if (doc.routine.failedDates && doc.routine.failedDates[ymd]) return true;
+    if (ymd < todayYmd && isRoutineActiveOnYmd(doc, ymd)) return true;
+    return false;
+  }
+
+  function getRoutinePunctualDelta(doc, ymd) {
+    if (!doc?.routine || !ymd) return null;
+    if (!isRoutineCheckedOnDate(doc, ymd)) return null;
+    const actualHm = String(doc.routine.completedTimes?.[ymd] || '').trim();
+    if (!actualHm) return null;
+    const targetHm = String(doc.routine.time || doc.startTime || doc.coreTime || '').trim();
+    const actM = parseHmToMinsSimple(actualHm);
+    const tgtM = parseHmToMinsSimple(targetHm);
+    if (actM === null) return null;
+    if (tgtM === null) {
+      return { actualHm, targetHm: '', diffMins: 0, status: 'ontime', badgeText: `🕒 ${actualHm}` };
+    }
+    const diffMins = actM - tgtM;
+    let status = 'ontime';
+    let diffTxt = '정시';
+    if (diffMins < 0) {
+      status = 'early';
+      diffTxt = `-${Math.abs(diffMins)}분 일찍`;
+    } else if (diffMins > 0) {
+      status = 'late';
+      diffTxt = `+${diffMins}분 지각`;
+    }
+    return { actualHm, targetHm, diffMins, status, badgeText: `🕒 ${actualHm} (${diffTxt})` };
+  }
+
+  function setRoutineCompletedTime(doc, ymd, hhmm) {
+    const Store = global.BrainStore;
+    if (!doc || !doc.routine || !ymd) return false;
+    const clean = String(hhmm || '').trim();
+    if (parseHmToMinsSimple(clean) === null) return false;
+    const [h, m] = clean.split(':');
+    const norm = `${String(Number(h)).padStart(2, '0')}:${String(Number(m)).padStart(2, '0')}`;
+    if (!doc.routine.checkedDates || typeof doc.routine.checkedDates !== 'object') doc.routine.checkedDates = {};
+    if (!doc.routine.completedTimes || typeof doc.routine.completedTimes !== 'object') doc.routine.completedTimes = {};
+    doc.routine.checkedDates[ymd] = true;
+    doc.routine.completedTimes[ymd] = norm;
+    if (doc.routine.failedDates && doc.routine.failedDates[ymd]) delete doc.routine.failedDates[ymd];
+    Store?.touchNode?.(doc);
+    Store?.persistFS?.();
+    return true;
+  }
+
+  function toggleRoutineCheckedOnDate(doc, ymd, customTime = '') {
     const Store = global.BrainStore;
     if (!doc || !doc.routine || !ymd) return false;
     if (!doc.routine.checkedDates || typeof doc.routine.checkedDates !== 'object') {
       doc.routine.checkedDates = {};
     }
+    if (!doc.routine.completedTimes || typeof doc.routine.completedTimes !== 'object') {
+      doc.routine.completedTimes = {};
+    }
+    if (!doc.routine.failedDates || typeof doc.routine.failedDates !== 'object') {
+      doc.routine.failedDates = {};
+    }
     const nextVal = !doc.routine.checkedDates[ymd];
     if (nextVal) {
       doc.routine.checkedDates[ymd] = true;
       doc.routine.lastCompletedDate = ymd;
+      delete doc.routine.failedDates[ymd];
+      if (String(doc.routine.kind || 'quota') === 'punctual') {
+        const tm = parseHmToMinsSimple(customTime) !== null ? customTime : nowLocalHHMM();
+        doc.routine.completedTimes[ymd] = tm;
+      }
     } else {
       delete doc.routine.checkedDates[ymd];
+      delete doc.routine.completedTimes[ymd];
+      const todayYmd = toLocalYmd();
+      if (ymd < todayYmd && isRoutineActiveOnYmd(doc, ymd)) {
+        doc.routine.failedDates[ymd] = true;
+      }
     }
     // 루틴은 하루 완료해도 사라지지 않도록 completed는 항상 false 유지
     doc.completed = false;
@@ -108,15 +187,18 @@
 
   function getRoutineWeekProgress(doc, weekDays = getCurrentWeekDays()) {
     const schedDays = new Set(normalizeRoutineDays(doc?.routine?.days || []));
+    const todayYmd = toLocalYmd();
     let scheduled = 0;
     let done = 0;
+    let failed = 0;
     weekDays.forEach((w) => {
       if (schedDays.has(w.dayNum)) {
         scheduled += 1;
         if (isRoutineCheckedOnDate(doc, w.ymd)) done += 1;
+        else if (isRoutineFailedOnDate(doc, w.ymd, todayYmd)) failed += 1;
       }
     });
-    return { done, scheduled };
+    return { done, scheduled, failed };
   }
 
   function getRoutineDocs(allDocs) {
@@ -153,22 +235,39 @@
     return true;
   }
 
-  // 루틴 카드가 기존에 completed=true로 잘못 닫혀있던 경우 사라지지 않도록 보정
+  // 자정(12시) 경과 시 미완료 루틴은 기간지남에서 제거하고 실패(failedDates)로 기록 + completed 보정
   function syncRoutinesForToday(allDocs, todayYmd = toLocalYmd()) {
     const Store = global.BrainStore;
+    const weekDays = getCurrentWeekDays(new Date());
     let changed = false;
     (allDocs || []).forEach((d) => {
       if (!isRoutineEnabled(d)) return;
+      if (!d.routine.checkedDates || typeof d.routine.checkedDates !== 'object') d.routine.checkedDates = {};
+      if (!d.routine.failedDates || typeof d.routine.failedDates !== 'object') d.routine.failedDates = {};
       if (d.completed) {
-        if (!d.routine.checkedDates || typeof d.routine.checkedDates !== 'object') d.routine.checkedDates = {};
         const compYmd = d.completedAt ? toLocalYmd(d.completedAt) : (d.routine.lastCompletedDate || todayYmd);
         if (compYmd) d.routine.checkedDates[compYmd] = true;
         d.completed = false;
         d.completedAt = 0;
         changed = true;
       }
+      // 자정(12시) 지난 미완료 예정일은 실패 기록으로 남기고, 카드 날짜가 과거에 묶여있지 않도록 정리
+      weekDays.forEach((w) => {
+        if (w.ymd < todayYmd && isRoutineActiveOnYmd(d, w.ymd) && !d.routine.checkedDates[w.ymd]) {
+          if (!d.routine.failedDates[w.ymd]) {
+            d.routine.failedDates[w.ymd] = true;
+            changed = true;
+          }
+        }
+      });
+      if ((d.endDate && d.endDate < todayYmd) || (d.startDate && d.startDate < todayYmd)) {
+        d.startDate = isRoutineActiveOnYmd(d, todayYmd) ? todayYmd : '';
+        d.endDate = d.startDate;
+        if (d.docStatus === 'blocked') d.docStatus = 'todo';
+        changed = true;
+      }
     });
-    if (changed && Store?.persistFS) Store.persistFS();
+    if (changed && Store?.persistFS) Store.persistFS({ silent: true });
   }
 
   function toLocalYmd(ts) {
@@ -799,6 +898,9 @@
     getRoutineKindMeta,
     getCurrentWeekDays,
     isRoutineCheckedOnDate,
+    isRoutineFailedOnDate,
+    getRoutinePunctualDelta,
+    setRoutineCompletedTime,
     toggleRoutineCheckedOnDate,
     getRoutineWeekProgress,
     getRoutineDocs,

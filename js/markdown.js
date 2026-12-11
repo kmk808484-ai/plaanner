@@ -488,6 +488,51 @@
       '<img src="$2" alt="$1" class="md-inline-img">'
     );
 
+    // Location map card: ![장소명] (not followed by '(') or !장소명
+    const renderPlaceMapCard = (rawPlace) => {
+      const place = String(rawPlace || '').trim();
+      if (!place) return '';
+      const resolved = window.BrainStore?.resolveSavedLocation ? window.BrainStore.resolveSavedLocation(place) : null;
+      const addr = resolved?.matched ? resolved.address : place;
+      const naverSearchUrl = `https://map.naver.com/p/search/${encodeURIComponent(addr)}`;
+      return (
+        `<span class="md-place-map-card" data-md-place="${escapeHtml(addr)}">` +
+        `<span class="md-place-map-thumb" aria-hidden="true">` +
+        `<svg viewBox="0 0 120 64" width="96" height="52">` +
+        `<rect width="120" height="64" rx="6" fill="#e0f2fe"/>` +
+        `<path d="M0 44 L40 28 L82 40 L120 18" stroke="#93c5fd" stroke-width="5" fill="none"/>` +
+        `<path d="M22 0 L48 64 M78 0 L95 64" stroke="#ffffff" stroke-width="4" fill="none"/>` +
+        `<circle cx="60" cy="28" r="10" fill="rgba(239,68,68,0.22)"/>` +
+        `<path d="M60 12 C53 12 48 17 48 24 C48 33 60 44 60 44 C60 44 72 33 72 24 C72 17 67 12 60 12 Z" fill="#ef4444"/>` +
+        `<circle cx="60" cy="24" r="4" fill="#ffffff"/>` +
+        `</svg>` +
+        `</span>` +
+        `<span class="md-place-map-info">` +
+        `<span class="md-place-map-title">📍 ${escapeHtml(place)}</span>` +
+        `<span class="md-place-map-addr">${escapeHtml(addr)}</span>` +
+        `<a class="md-place-map-link" href="${naverSearchUrl}" target="_blank" rel="noopener noreferrer">🗺️ 네이버 지도 보기 ↗</a>` +
+        `</span>` +
+        `</span>`
+      );
+    };
+    text = text.replace(/!\[([^\]]+)\](?!\()/g, (_, p) => renderPlaceMapCard(p));
+    text = text.replace(/(^|[\s(])!([^\s!@\[\]\(\)\n<>&]{2,24})(?=$|[\s,.;:!?)<])/g, (full, lead, p) => {
+      return `${lead}${renderPlaceMapCard(p)}`;
+    });
+
+    // Project mention badge: @[프로젝트명] or @프로젝트명
+    text = text.replace(/@\[([^\]]+)\]/g, (_, p) => `<span class="md-proj-pill">🚀 ${p}</span>`);
+
+    // Schedule date/time hashtag badges: #(261211)-#(261220), #(261211), #09:30~11:00, #09:30, #9시30분
+    text = text.replace(
+      /(^|[\s(])(#\(\d{4,8}\)(?:\s*[-~]\s*#?\(\d{4,8}\))?)/g,
+      '$1<span class="md-time-pill">📅 $2</span>'
+    );
+    text = text.replace(
+      /(^|[\s(])(#(?:\(?\d{1,2}:\d{2}\)?|\(?\d{1,2}시(?:\d{1,2}분?)?\)?)(?:\s*[-~]\s*#?(?:\(?\d{1,2}:\d{2}\)?|\(?\d{1,2}시(?:\d{1,2}분?)?\)?))?)/g,
+      '$1<span class="md-time-pill is-clock">⏰ $2</span>'
+    );
+
     // Links [label](https://...)
     text = text.replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
