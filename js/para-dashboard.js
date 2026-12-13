@@ -1401,6 +1401,7 @@
     let showLifeExpanded = true;
     let lifeUserToggled = false;
     let sidebarAppsOpen = false;
+    let sidebarMoreOpen = false;
     let openClassifyPopover = null; // { itemId, paraType }
     let inlineSubTargetId = null;
     const expandedDashIds = new Set();
@@ -2790,65 +2791,90 @@
         ? global.BrainViewEngine.getRoutineDocs(getAllVisibleDocs()).length
         : 0;
       const boardIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>`;
-      const items = [
-        { id: 'home', label: '홈', icon: 'home', badge: 0 },
+      const moreIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>`;
+
+      // 핵심 5개 메뉴만 기본 노출 (오늘 · 수신함 · 캘린더 · 프로젝트 · 진행 상태)
+      const primaryItems = [
+        { id: 'home', label: '오늘', icon: 'home', badge: 0 },
         { id: 'inbox', label: '수신함', icon: 'inbox', badge: kpis.inboxCount },
+        { id: 'calendar', label: '캘린더', icon: 'calendar', badge: 0 },
+        { id: 'project', label: '프로젝트', icon: 'project', badge: kpis.activeProjects, subtle: true },
+        { id: 'status-board', label: '진행 상태', customSvg: boardIconSvg, badge: 0 }
+      ];
+
+      // 나머지 메뉴는 '더보기' 안에 정리
+      const secondaryItems = [
         { id: 'routine', label: '루틴함', icon: 'clock', badge: routineCnt },
         { id: 'next-actions', label: '다음 행동', icon: 'check', badge: nextActCnt },
-        { id: 'calendar', label: '캘린더', icon: 'calendar', badge: 0 },
-        { id: 'status-board', label: '진행 상태', customSvg: boardIconSvg, badge: 0 },
         { id: 'wiki', label: '나만의 위키', icon: 'resource', badge: global.BrainWiki ? global.BrainWiki.getAllPages().length : 0, subtle: true },
-        { id: 'project', label: '프로젝트', icon: 'project', badge: kpis.activeProjects, subtle: true },
         { id: 'master-gantt', label: '전체 간트', icon: 'chart', badge: 0 },
         { id: 'area', label: '영역', icon: 'area', badge: areaCnt, subtle: true },
         { id: 'resource', label: '자료', icon: 'resource', badge: resCnt, subtle: true },
         { id: 'archive', label: '보관', icon: 'archive', badge: archCnt, subtle: true }
       ];
 
-      navEl.innerHTML =
-        items.map((it) => `
-          <button type="button" class="sb-nav-item${activeView === it.id ? ' active' : ''}" data-pnav="${it.id}">
-            <span class="sb-nav-ico">${it.customSvg || svg(it.icon, 16)}</span>
-            <span class="sb-nav-lbl">${it.label}</span>
-            ${it.badge > 0 ? `<span class="sb-nav-badge${it.subtle ? ' subtle' : ''}">${it.badge}</span>` : ''}
+      const secondaryViewIds = new Set([...secondaryItems.map((x) => x.id), 'review', 'stats', 'security', 'history']);
+      const isSecondaryActive = secondaryViewIds.has(activeView);
+
+      const renderNavBtn = (it) => `
+        <button type="button" class="sb-nav-item${activeView === it.id ? ' active' : ''}" data-pnav="${it.id}">
+          <span class="sb-nav-ico">${it.customSvg || svg(it.icon, 16)}</span>
+          <span class="sb-nav-lbl">${it.label}</span>
+          ${it.badge > 0 ? `<span class="sb-nav-badge${it.subtle ? ' subtle' : ''}">${it.badge}</span>` : ''}
+        </button>
+      `;
+
+      const restrictedCnt = [
+        ...Store.getParaEntities('project', { onlyActive: true }),
+        ...Store.getParaEntities('area', { onlyActive: true }),
+        ...Store.getParaEntities('resource', { onlyActive: true })
+      ].filter((e) => (Store.getParaAiVisibility ? Store.getParaAiVisibility(e) : (e.aiVisibility || 'open')) !== 'open').length;
+
+      const moreBodyHtml = sidebarMoreOpen ? `
+        <div class="sb-nav-more-group">
+          ${secondaryItems.map(renderNavBtn).join('')}
+          <div class="sb-nav-sep"></div>
+          <button type="button" class="sb-nav-item${activeView === 'review' ? ' active' : ''}" data-pnav="review">
+            <span class="sb-nav-ico">${svg('review', 16)}</span>
+            <span class="sb-nav-lbl">주간 리뷰</span>
+            ${reviewAlertCnt > 0 ? `<span class="sb-nav-dot" title="정리가 필요한 항목 ${reviewAlertCnt}건"></span>` : ''}
           </button>
-        `).join('') +
+          <button type="button" class="sb-nav-item${activeView === 'stats' ? ' active' : ''}" data-pnav="stats">
+            <span class="sb-nav-ico">${svg('chart', 16)}</span>
+            <span class="sb-nav-lbl">관심도 통계</span>
+          </button>
+          <button type="button" class="sb-nav-item${activeView === 'security' ? ' active' : ''}" data-pnav="security">
+            <span class="sb-nav-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+            <span class="sb-nav-lbl">보안</span>
+            ${restrictedCnt > 0 ? `<span class="sb-nav-badge subtle" title="AI 노출 제한(제목만/비공개) 항목 수">${restrictedCnt}</span>` : ''}
+          </button>
+          <button type="button" class="sb-nav-item${activeView === 'history' ? ' active' : ''}" data-pnav="history">
+            <span class="sb-nav-ico">${svg('clock', 16)}</span>
+            <span class="sb-nav-lbl">변경 이력</span>
+          </button>
+          <button type="button" class="sb-nav-item" data-paction="explorer">
+            <span class="sb-nav-ico">${svg('explorer', 16)}</span>
+            <span class="sb-nav-lbl">탐색기</span>
+          </button>
+          <button type="button" class="sb-nav-item" data-paction="toggle-apps">
+            <span class="sb-nav-ico">${svg('apps', 16)}</span>
+            <span class="sb-nav-lbl">앱</span>
+            <span class="sb-nav-chev">${svg(sidebarAppsOpen ? 'chevronDown' : 'chevronRight', 13)}</span>
+          </button>
+          ${sidebarAppsOpen ? renderSidebarAppsHtml() : ''}
+        </div>
+      ` : '';
+
+      navEl.innerHTML =
+        primaryItems.map(renderNavBtn).join('') +
         `<div class="sb-nav-sep"></div>` +
-        `<button type="button" class="sb-nav-item${activeView === 'review' ? ' active' : ''}" data-pnav="review">` +
-        `  <span class="sb-nav-ico">${svg('review', 16)}</span>` +
-        `  <span class="sb-nav-lbl">주간 리뷰</span>` +
-        (reviewAlertCnt > 0 ? `<span class="sb-nav-dot" title="정리가 필요한 항목 ${reviewAlertCnt}건"></span>` : '') +
+        `<button type="button" class="sb-nav-item sb-nav-more-btn${isSecondaryActive && !sidebarMoreOpen ? ' is-has-active' : ''}" data-paction="toggle-more" aria-expanded="${sidebarMoreOpen ? 'true' : 'false'}">` +
+        `  <span class="sb-nav-ico">${moreIconSvg}</span>` +
+        `  <span class="sb-nav-lbl">더보기</span>` +
+        (isSecondaryActive && !sidebarMoreOpen ? `<span class="sb-nav-dot" title="더보기 안에 현재 열린 메뉴가 있습니다"></span>` : '') +
+        `  <span class="sb-nav-chev">${svg(sidebarMoreOpen ? 'chevronDown' : 'chevronRight', 13)}</span>` +
         `</button>` +
-        `<button type="button" class="sb-nav-item${activeView === 'stats' ? ' active' : ''}" data-pnav="stats">` +
-        `  <span class="sb-nav-ico">${svg('chart', 16)}</span>` +
-        `  <span class="sb-nav-lbl">관심도 통계</span>` +
-        `</button>` +
-        `<button type="button" class="sb-nav-item${activeView === 'security' ? ' active' : ''}" data-pnav="security">` +
-        `  <span class="sb-nav-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>` +
-        `  <span class="sb-nav-lbl">보안</span>` +
-        (() => {
-          const restrictedCnt = [
-            ...Store.getParaEntities('project', { onlyActive: true }),
-            ...Store.getParaEntities('area', { onlyActive: true }),
-            ...Store.getParaEntities('resource', { onlyActive: true })
-          ].filter((e) => (Store.getParaAiVisibility ? Store.getParaAiVisibility(e) : (e.aiVisibility || 'open')) !== 'open').length;
-          return restrictedCnt > 0 ? `<span class="sb-nav-badge subtle" title="AI 노출 제한(제목만/비공개) 항목 수">${restrictedCnt}</span>` : '';
-        })() +
-        `</button>` +
-        `<button type="button" class="sb-nav-item${activeView === 'history' ? ' active' : ''}" data-pnav="history">` +
-        `  <span class="sb-nav-ico">${svg('clock', 16)}</span>` +
-        `  <span class="sb-nav-lbl">변경 이력</span>` +
-        `</button>` +
-        `<button type="button" class="sb-nav-item" data-paction="explorer">` +
-        `  <span class="sb-nav-ico">${svg('explorer', 16)}</span>` +
-        `  <span class="sb-nav-lbl">탐색기</span>` +
-        `</button>` +
-        `<button type="button" class="sb-nav-item" data-paction="toggle-apps">` +
-        `  <span class="sb-nav-ico">${svg('apps', 16)}</span>` +
-        `  <span class="sb-nav-lbl">앱</span>` +
-        `  <span class="sb-nav-chev">${svg(sidebarAppsOpen ? 'chevronDown' : 'chevronRight', 13)}</span>` +
-        `</button>` +
-        (sidebarAppsOpen ? renderSidebarAppsHtml() : '');
+        moreBodyHtml;
 
       navEl.querySelectorAll('[data-pnav]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -2866,6 +2892,10 @@
         });
       });
 
+      navEl.querySelector('[data-paction="toggle-more"]')?.addEventListener('click', () => {
+        sidebarMoreOpen = !sidebarMoreOpen;
+        renderSidebar();
+      });
       navEl.querySelector('[data-paction="explorer"]')?.addEventListener('click', () => {
         hooks.setHomeMode(false);
       });
@@ -2885,6 +2915,16 @@
       navEl.querySelector('[data-paction="add-app"]')?.addEventListener('click', () => {
         hooks.openPinAppModal();
       });
+
+      // Mini PARA Tree & Folders are tucked inside '더보기' so primary sidebar stays clean
+      if (miniTreeEl) {
+        const treeSec = miniTreeEl.closest('.sb-sidebar-section') || miniTreeEl.parentElement;
+        if (treeSec && treeSec !== navEl) treeSec.style.display = sidebarMoreOpen ? '' : 'none';
+      }
+      if (foldersEl) {
+        const folderSec = foldersEl.closest('.sb-sidebar-section') || foldersEl.parentElement;
+        if (folderSec && folderSec !== navEl) folderSec.style.display = sidebarMoreOpen ? '' : 'none';
+      }
 
       // Mini PARA Tree
       if (miniTreeEl) {
@@ -3017,9 +3057,78 @@
       }
     });
 
+    // ---- ADHD-Friendly Focus Helpers (Friendly D-Day, Remaining Time, Donut Ring, 30m Timer) ----
+    function formatFriendlyDday(diffDays) {
+      const d = Number(diffDays);
+      if (!Number.isFinite(d)) return '';
+      if (d === 0) return '오늘까지';
+      if (d === 1) return '내일까지';
+      if (d === 2) return '모레까지';
+      if (d > 2) return `${d}일 남음`;
+      if (d === -1) return '어제 마감';
+      return `${Math.abs(d)}일 지남`;
+    }
+
+    function getRemainingDayInfo(now = new Date()) {
+      const daysKo = ['일', '월', '화', '수', '목', '금', '토'];
+      const dateLabel = `${now.getMonth() + 1}월 ${now.getDate()}일 ${daysKo[now.getDay()]}요일`;
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const timeLabel = `${hh}:${mm}`;
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const remMin = Math.max(0, 24 * 60 - nowMin);
+      const rH = Math.floor(remMin / 60);
+      const rM = remMin % 60;
+      const remainLabel = remMin <= 0
+        ? '오늘 하루 마감'
+        : (rH > 0 && rM > 0 ? `오늘 남은 시간 ${rH}시간 ${rM}분` : (rH > 0 ? `오늘 남은 시간 ${rH}시간` : `오늘 남은 시간 ${rM}분`));
+      return { dateLabel, timeLabel, remainLabel, nowMin, remMin };
+    }
+
+    function buildDonutRingSvg(done, total, { size = 66, stroke = 6.5 } = {}) {
+      const d = Math.max(0, Number(done) || 0);
+      const t = Math.max(0, Number(total) || 0);
+      const ratio = t > 0 ? Math.max(0, Math.min(1, d / t)) : 0;
+      const r = (size - stroke) / 2;
+      const circ = 2 * Math.PI * r;
+      const offset = circ * (1 - ratio);
+      const color = ratio >= 1 && t > 0 ? '#10b981' : '#4f46e5';
+      return `
+        <div class="sb-ring-wrap" style="width:${size}px; height:${size}px;" title="완료 ${d} / 전체 ${t}">
+          <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="sb-ring-svg" aria-hidden="true">
+            <circle cx="${size / 2}" cy="${size / 2}" r="${r.toFixed(2)}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="${stroke}"/>
+            <circle cx="${size / 2}" cy="${size / 2}" r="${r.toFixed(2)}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"
+              stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+              transform="rotate(-90 ${size / 2} ${size / 2})"/>
+          </svg>
+          <div class="sb-ring-center">
+            <span class="sb-ring-frac">${d}/${t}</span>
+            <span class="sb-ring-lbl">완료</span>
+          </div>
+        </div>
+      `;
+    }
+
+    let focusTimerDocId = '';
+    let focusTimerEndMs = 0;
+    let focusTimerInterval = null;
+    const focusDeferredOrder = []; // docIds pushed to back of focus queue
+    let focusRestExpanded = false;
+
+    function stopFocusNowTimer() {
+      if (focusTimerInterval) {
+        clearInterval(focusTimerInterval);
+        focusTimerInterval = null;
+      }
+      focusTimerDocId = '';
+      focusTimerEndMs = 0;
+    }
+
     // ---- Customizable Drag-and-Drop & Asymmetric (RowSpan + ColSpan) Dashboard Layout ----
     const DASH_LAYOUT_KEY = 'brainOS_dash_layout_v4';
+    const DASH_FOCUS_NOW_MIGRATED_KEY = 'brainOS_dash_added_focus_now_v1';
     const DEFAULT_DASH_LAYOUT = [
+      { id: 'focus-now', cols: 12, rows: 1, heightPx: 0 },
       { id: 'top3', cols: 6, rows: 2, heightPx: 0 },
       { id: 'inbox', cols: 6, rows: 1, heightPx: 0 },
       { id: 'routine-widget', cols: 6, rows: 1, heightPx: 0 },
@@ -3134,10 +3243,19 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map(normalizeDashItem).filter((x) => x.id && x.id !== 'life');
+            const cleaned = parsed.map(normalizeDashItem).filter((x) => x.id && x.id !== 'life');
+            if (!localStorage.getItem(DASH_FOCUS_NOW_MIGRATED_KEY)) {
+              localStorage.setItem(DASH_FOCUS_NOW_MIGRATED_KEY, '1');
+              if (!cleaned.some((x) => x.id === 'focus-now')) {
+                cleaned.unshift({ id: 'focus-now', cols: 12, rows: 1, heightPx: 0 });
+                saveDashLayout(cleaned);
+              }
+            }
+            return cleaned;
           }
         }
       } catch (_) {}
+      try { localStorage.setItem(DASH_FOCUS_NOW_MIGRATED_KEY, '1'); } catch (_) {}
       return DEFAULT_DASH_LAYOUT.map((x) => ({ ...x }));
     }
 
@@ -3389,6 +3507,233 @@
           `, true);
         }
 
+        if (w.id === 'focus-now') {
+          const allVis = getAllVisibleDocs();
+          const dayInfo = getRemainingDayInfo(now);
+          const todayYmd = todayStr;
+          const todayMsLocal = (() => {
+            const m = String(todayYmd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : new Date().setHours(0, 0, 0, 0);
+          })();
+          const DAY_MS_FN = 86400000;
+          const parseHmMin = (hm) => {
+            const m = String(hm || '').match(/^(\d{1,2}):(\d{2})$/);
+            if (!m) return null;
+            return Number(m[1]) * 60 + Number(m[2]);
+          };
+
+          // 후보 수집: 오늘의 핵심 + 오늘 할일 (미완료 우선, 완료도 링 계산용으로 집계)
+          const coreOpen = getTodayCoreCards().filter((d) => d && !d.completed);
+          const todayOpenRaw = (periodBuckets.todayDocs || []).filter((d) => d && !d.completed);
+          const seenOpen = new Set();
+          const openPool = [];
+          [...coreOpen, ...todayOpenRaw].forEach((d) => {
+            if (!d || seenOpen.has(d.id)) return;
+            seenOpen.add(d.id);
+            openPool.push(d);
+          });
+          // 사용자가 '다음으로 미루기' 누른 카드는 뒤로 배치
+          openPool.sort((a, b) => {
+            const da = focusDeferredOrder.indexOf(a.id);
+            const db = focusDeferredOrder.indexOf(b.id);
+            if (da === -1 && db === -1) return 0;
+            if (da === -1) return -1;
+            if (db === -1) return 1;
+            return da - db;
+          });
+
+          const todayDoneDocs = allVis.filter((d) => {
+            if (!d || !d.completed) return false;
+            const compTs = Number(d.completedAt || 0);
+            if (compTs > 0) {
+              const cd = new Date(compTs);
+              const cYmd = `${cd.getFullYear()}-${String(cd.getMonth() + 1).padStart(2, '0')}-${String(cd.getDate()).padStart(2, '0')}`;
+              if (cYmd === todayYmd) return true;
+            }
+            return d.coreAssignedDate === todayYmd || d.endDate === todayYmd;
+          });
+
+          const focusThree = openPool.slice(0, 3);
+          const heroDoc = focusThree[0] || null;
+          const nextTwo = focusThree.slice(1, 3);
+          const restOpen = openPool.slice(3);
+
+          const ringTotal = Math.max(focusThree.length + todayDoneDocs.length, Math.min(3, openPool.length + todayDoneDocs.length));
+          const ringDone = todayDoneDocs.length;
+
+          const getDocProjLabel = (doc) => {
+            const rels = Store.getRelationsForNode(doc.id);
+            const p = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+            return p ? { name: p.name, color: p.color || '#4f46e5' } : null;
+          };
+          const getFirstStepLine = (doc) => {
+            const nas = Array.isArray(doc?.nextActions) ? doc.nextActions : [];
+            const firstOpen = nas.find((a) => a && !a.done && String(a.text || '').trim());
+            if (firstOpen) return String(firstOpen.text).trim();
+            const anyNa = nas.find((a) => a && String(a.text || '').trim());
+            if (anyNa) return String(anyNa.text).trim();
+            const firstBody = String(doc?.summary || '')
+              .replace(/^#+\s*[^\n]*\n?/, '')
+              .split('\n')
+              .map((l) => l.replace(/^[-*>\s\[\]xX]+/, '').trim())
+              .find((l) => l.length >= 2);
+            return firstBody ? firstBody.slice(0, 56) : '문서 열고 첫 5분만 시작하기';
+          };
+          const getFriendlyDueForDoc = (doc) => {
+            const due = doc?.endDate || '';
+            if (!due) return '';
+            const m = String(due).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return '';
+            const dueMs = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+            const diff = Math.round((dueMs - todayMsLocal) / DAY_MS_FN);
+            return formatFriendlyDday(diff);
+          };
+
+          // Hero Card HTML
+          let heroHtml = '';
+          if (heroDoc) {
+            const hTitle = String(heroDoc.name || '').replace(/\.md$/i, '');
+            const hProj = getDocProjLabel(heroDoc);
+            const hMins = Math.max(5, Number(heroDoc.estimatedMinutes || 30));
+            const hFirstStep = getFirstStepLine(heroDoc);
+            const hDueText = getFriendlyDueForDoc(heroDoc);
+            const isTimerActive = focusTimerDocId === heroDoc.id && focusTimerEndMs > Date.now();
+            const remSec = isTimerActive ? Math.max(0, Math.ceil((focusTimerEndMs - Date.now()) / 1000)) : 0;
+            const timerTxt = isTimerActive
+              ? `⏸ ${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+              : `▶ ${hMins}분 시작`;
+            heroHtml = `
+              <div class="sb-fn-hero" data-fn-hero-id="${esc(heroDoc.id)}">
+                <div class="sb-fn-hero-eyebrow">▶ 지금 할 일 1개</div>
+                <div class="sb-fn-hero-title" data-fn-open="${esc(heroDoc.id)}" title="클릭하여 마크다운 문서 열기">${esc(hTitle)}</div>
+                <div class="sb-fn-hero-meta">
+                  ${hProj ? `<span class="sb-fn-chip is-proj"><span class="sb-fn-dot" style="background:${esc(hProj.color)};"></span>${esc(hProj.name)}</span>` : ''}
+                  <span class="sb-fn-chip is-time">⏱ ${hMins}분</span>
+                  ${hDueText ? `<span class="sb-fn-chip is-due">📅 ${esc(hDueText)}</span>` : ''}
+                  <span class="sb-fn-chip is-step">첫 단계: ${esc(hFirstStep)}</span>
+                </div>
+                <div class="sb-fn-hero-actions">
+                  <button type="button" class="sb-fn-btn-start${isTimerActive ? ' is-running' : ''}" id="sb-fn-start-btn" data-fn-start="${esc(heroDoc.id)}" data-fn-mins="${hMins}">${timerTxt}</button>
+                  <button type="button" class="sb-fn-btn-done" data-fn-done="${esc(heroDoc.id)}">✓ 완료</button>
+                  <button type="button" class="sb-fn-btn-defer" data-fn-defer="${esc(heroDoc.id)}">다음으로 미루기</button>
+                </div>
+              </div>
+            `;
+          } else {
+            heroHtml = `
+              <div class="sb-fn-hero is-empty">
+                <div class="sb-fn-hero-eyebrow">🎉 오늘 할 일 완료</div>
+                <div class="sb-fn-hero-title">지금 남아 있는 핵심 할 일이 없습니다</div>
+                <div class="sb-muted-sm">아래 '오늘 할일'에서 새 할일을 추가하거나 편안히 쉬어가세요.</div>
+              </div>
+            `;
+          }
+
+          // Next 2 compact rows
+          const nextTwoHtml = nextTwo.length > 0 ? `
+            <div class="sb-fn-next-sec">
+              <div class="sb-fn-sec-lbl">다음 ${nextTwo.length}개</div>
+              <div class="sb-fn-next-list">
+                ${nextTwo.map((d, idx) => {
+                  const t = String(d.name || '').replace(/\.md$/i, '');
+                  const p = getDocProjLabel(d);
+                  const mins = Math.max(5, Number(d.estimatedMinutes || 30));
+                  const dueTxt = getFriendlyDueForDoc(d);
+                  const dotCol = idx === 0 ? '#f59e0b' : '#10b981';
+                  return `
+                    <div class="sb-fn-next-row" data-fn-promote="${esc(d.id)}" title="클릭하면 '지금 할 일 1개'로 바로 올립니다">
+                      <span class="sb-fn-dot" style="background:${dotCol};"></span>
+                      <span class="sb-fn-next-title">${esc(t)}</span>
+                      <span class="sb-fn-next-meta">⏱ ${mins}분${p ? ` · ${esc(p.name)}` : ''}${dueTxt ? ` · ${esc(dueTxt)}` : ''}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : '';
+
+          // Today Timeline & Remaining Time Bar (09:00 ~ 24:00, or 06:00 if earlier)
+          const tlStartMin = 9 * 60;
+          const tlEndMin = 24 * 60;
+          const tlSpan = tlEndMin - tlStartMin;
+          const toTlPct = (m) => Math.max(0, Math.min(100, ((m - tlStartMin) / tlSpan) * 100));
+          const nowPct = toTlPct(dayInfo.nowMin);
+
+          const tlSegments = [];
+          todayDoneDocs.forEach((d) => {
+            const sm = parseHmMin(d.startTime || d.coreTime);
+            const em = parseHmMin(d.endTime);
+            if (sm !== null) {
+              const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + Math.max(20, Number(d.estimatedMinutes || 30)));
+              const lp = toTlPct(sm);
+              const wp = Math.max(4, toTlPct(eVal) - lp);
+              tlSegments.push(`<div class="sb-fn-tl-seg is-done" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="✓ ${esc(String(d.name || '').replace(/\.md$/i, ''))}">✓ 완료한 일</div>`);
+            }
+          });
+          if (heroDoc) {
+            const sm = parseHmMin(heroDoc.startTime || heroDoc.coreTime);
+            const em = parseHmMin(heroDoc.endTime);
+            const dur = Math.max(25, Number(heroDoc.estimatedMinutes || 30));
+            const sVal = sm !== null ? sm : Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
+            const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
+            const lp = toTlPct(sVal);
+            const wp = Math.max(6, toTlPct(eVal) - lp);
+            tlSegments.push(`<div class="sb-fn-tl-seg is-now" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="지금 할 일: ${esc(String(heroDoc.name || '').replace(/\.md$/i, ''))}">지금 할 일</div>`);
+          }
+
+          const timelineHtml = `
+            <div class="sb-fn-timeline">
+              <div class="sb-fn-tl-head">
+                <span><strong>오늘 타임라인</strong> · <span class="sb-fn-tl-now-txt">지금 ${esc(dayInfo.timeLabel)}</span></span>
+                <span class="sb-fn-tl-rem">${esc(dayInfo.remainLabel)}</span>
+              </div>
+              <div class="sb-fn-tl-bar">
+                ${tlSegments.join('')}
+                <div class="sb-fn-tl-now-line" style="left:${nowPct.toFixed(2)}%;" title="현재 시각 ${esc(dayInfo.timeLabel)}"></div>
+              </div>
+              <div class="sb-fn-tl-ticks">
+                <span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span>
+              </div>
+            </div>
+          `;
+
+          const restListHtml = focusRestExpanded && restOpen.length > 0 ? `
+            <div class="sb-fn-rest-list">
+              ${restOpen.map((d) => {
+                const t = String(d.name || '').replace(/\.md$/i, '');
+                const dueTxt = getFriendlyDueForDoc(d);
+                return `
+                  <div class="sb-fn-next-row" data-fn-promote="${esc(d.id)}" title="클릭하면 '지금 할 일 1개'로 올립니다">
+                    <span class="sb-fn-dot" style="background:#94a3b8;"></span>
+                    <span class="sb-fn-next-title">${esc(t)}</span>
+                    ${dueTxt ? `<span class="sb-fn-next-meta">${esc(dueTxt)}</span>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : '';
+
+          return wrap('focus-now', `
+            <div class="sb-card sb-fn-card">
+              <div class="sb-fn-head">
+                <div>
+                  <h2 class="sb-fn-title">오늘의 핵심 3가지</h2>
+                  <div class="sb-fn-sub">${esc(dayInfo.dateLabel)} · ${esc(dayInfo.timeLabel)} · <strong>${esc(dayInfo.remainLabel)}</strong></div>
+                </div>
+                ${buildDonutRingSvg(ringDone, ringTotal, { size: 66, stroke: 6.5 })}
+              </div>
+              ${heroHtml}
+              ${nextTwoHtml}
+              ${timelineHtml}
+              <div class="sb-fn-foot">
+                ${restOpen.length > 0 ? `<button type="button" class="sb-fn-foot-link" id="sb-fn-toggle-rest">${focusRestExpanded ? '▾' : '▸'} 나머지 할 일 ${restOpen.length}개 보기</button>` : ''}
+                <button type="button" class="sb-fn-foot-link" data-jump-view="status-board">▸ 진행 중 · 막힘 · 완료 보드 보기</button>
+              </div>
+              ${restListHtml}
+            </div>
+          `);
+        }
+
         if (w.id === 'projects') {
           const allActiveProjs = getActiveProjects();
           const runningCnt = allActiveProjs.filter((p) => p.status !== 'hold').length;
@@ -3590,10 +3935,123 @@
 
       if (dashGridEl) dashGridEl.innerHTML = dashLayout.map(buildWidgetHtml).join('');
 
+      // ---- Bind 'focus-now' ADHD Focus Widget Interactions ----
+      if (dashGridEl) {
+        dashGridEl.querySelectorAll('[data-fn-open]').forEach((el) => {
+          el.addEventListener('click', () => {
+            const doc = Store.findNodeAndParent(el.dataset.fnOpen)?.node;
+            if (doc) hooks.launchItemDirectly(doc);
+          });
+        });
+        dashGridEl.querySelectorAll('[data-fn-start]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.dataset.fnStart;
+            const mins = Math.max(5, Number(btn.dataset.fnMins || 30));
+            if (focusTimerDocId === docId && focusTimerEndMs > Date.now()) {
+              stopFocusNowTimer();
+              hooks.showToast('⏸ 집중 타이머를 중지했습니다.');
+              renderAll();
+              return;
+            }
+            stopFocusNowTimer();
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (doc) {
+              if (Store.setCardStatus) Store.setCardStatus(doc, 'doing');
+              Store.touchNode(doc);
+              hooks.saveAndRender();
+            }
+            focusTimerDocId = docId;
+            focusTimerEndMs = Date.now() + mins * 60 * 1000;
+            hooks.showToast(`🔥 ${mins}분 집중 타이머를 시작합니다!`);
+            focusTimerInterval = setInterval(() => {
+              const liveBtn = $('sb-fn-start-btn');
+              const remSec = Math.max(0, Math.ceil((focusTimerEndMs - Date.now()) / 1000));
+              if (remSec <= 0) {
+                stopFocusNowTimer();
+                hooks.showToast('🎉 집중 타이머가 완료되었습니다! 수고하셨습니다.');
+                renderAll();
+                return;
+              }
+              if (liveBtn && liveBtn.dataset.fnStart === focusTimerDocId) {
+                liveBtn.textContent = `⏸ ${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`;
+                liveBtn.classList.add('is-running');
+              }
+            }, 1000);
+            renderAll();
+          });
+        });
+        dashGridEl.querySelectorAll('[data-fn-done]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.dataset.fnDone;
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (!doc) return;
+            if (focusTimerDocId === docId) stopFocusNowTimer();
+            Store.saveStateForUndo();
+            doc.completed = true;
+            doc.completedAt = Date.now();
+            if (Store.setCardStatus) Store.setCardStatus(doc, 'done');
+            Store.touchNode(doc);
+            hooks.saveAndRender();
+            renderAll();
+            hooks.showToast(`✅ "${String(doc.name || '').replace(/\.md$/i, '')}" 완료! 링이 한 칸 채워졌습니다.`);
+          });
+        });
+        dashGridEl.querySelectorAll('[data-fn-defer]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.dataset.fnDefer;
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (!doc) return;
+            if (focusTimerDocId === docId) stopFocusNowTimer();
+            const idx = focusDeferredOrder.indexOf(docId);
+            if (idx >= 0) focusDeferredOrder.splice(idx, 1);
+            focusDeferredOrder.push(docId);
+            // 오늘 남은 다른 포커스 후보가 없으면 내일로 이동
+            const otherOpen = [...getTodayCoreCards(), ...(periodBuckets.todayDocs || [])]
+              .filter((d) => d && !d.completed && d.id !== docId);
+            if (otherOpen.length === 0) {
+              moveCardBetweenTodayTomorrow(doc, 1, { isMemo: false });
+              return;
+            }
+            hooks.showToast(`⏭️ "${String(doc.name || '').replace(/\.md$/i, '')}"을(를) 다음 순서로 미뤘습니다.`);
+            renderAll();
+          });
+        });
+        dashGridEl.querySelectorAll('[data-fn-promote]').forEach((row) => {
+          row.addEventListener('click', () => {
+            const docId = row.dataset.fnPromote;
+            if (!docId) return;
+            const idx = focusDeferredOrder.indexOf(docId);
+            if (idx >= 0) focusDeferredOrder.splice(idx, 1);
+            // 현재 hero를 뒤로 밀어 선택한 카드가 맨 위로 오게 처리
+            const heroEl = dashGridEl.querySelector('[data-fn-hero-id]');
+            const curHeroId = heroEl?.dataset?.fnHeroId || '';
+            if (curHeroId && curHeroId !== docId) {
+              const hi = focusDeferredOrder.indexOf(curHeroId);
+              if (hi >= 0) focusDeferredOrder.splice(hi, 1);
+              focusDeferredOrder.push(curHeroId);
+            }
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (doc && !doc.isTodayCore && getTodayCoreCards().length < 3) {
+              Store.setCardTodayCore(doc, true);
+              hooks.saveAndRender();
+            }
+            renderAll();
+          });
+        });
+        dashGridEl.querySelector('#sb-fn-toggle-rest')?.addEventListener('click', () => {
+          focusRestExpanded = !focusRestExpanded;
+          renderAll();
+        });
+      }
+
       const wpGrid = $('sb-wp-grid');
       if (wpGrid) {
         const activeIds = new Set(dashLayout.map((x) => x.id));
         const catalog = [
+          { id: 'focus-now', icon: '🎯', name: '오늘의 핵심 3가지 (지금 할 1개 포커스 · 타임라인)' },
           { id: 'status-board-widget', icon: '📌', name: '카드 진행 상태 (할 일 · 진행 중 · 막힘 · 완료)' },
           { id: 'top3', icon: '⭐', name: '오늘의 핵심 · 오늘 할일' },
           { id: 'routine-widget', icon: '🔁', name: '루틴함 (주간 체크 · 캘린더 1개월)' },
@@ -3624,7 +4082,7 @@
               if (!cur.some((x) => x.id === wid)) {
                 cur.push({
                   id: wid,
-                  cols: (wid === 'life' || wid === 'gantt-widget' || wid === 'status-board-widget') ? 12 : 6,
+                  cols: (wid === 'life' || wid === 'focus-now' || wid === 'gantt-widget' || wid === 'status-board-widget') ? 12 : 6,
                   heightPx: (wid === 'calendar-widget' || wid === 'route-widget' || wid === 'wiki-graph' || wid === 'project-graph' || wid === 'gantt-widget') ? 420 : (wid === 'status-board-widget' ? 520 : 0)
                 });
               }
@@ -9741,22 +10199,34 @@
       });
       const weekDoneCount = weekDoneDocs.length;
 
+      const todayDoneCount = buckets.done.filter((d) => {
+        const ts = Number(d.completedAt || 0);
+        if (ts > 0) {
+          const cd = new Date(ts);
+          const cYmd = `${cd.getFullYear()}-${String(cd.getMonth() + 1).padStart(2, '0')}-${String(cd.getDate()).padStart(2, '0')}`;
+          if (cYmd === todayStr) return true;
+        }
+        return d.coreAssignedDate === todayStr || d.endDate === todayStr;
+      }).length;
+      const todayTotalCount = todayTodoCount + todayDoneCount;
+
       const formatDueBadge = (doc) => {
         const due = doc.endDate || '';
         if (!due) return '';
         const dueMs = parseLocalYmdMs(due);
         if (dueMs === null) return '';
         const diff = Math.round((dueMs - todayMs) / DAY_MS);
+        const label = formatFriendlyDday(diff);
         if (diff < 0) {
-          return `<span class="sb-sboard-due is-overdue">D+${Math.abs(diff)}</span>`;
+          return `<span class="sb-sboard-due is-overdue">${esc(label)}</span>`;
         }
         if (diff === 0) {
-          return `<span class="sb-sboard-due is-today">오늘</span>`;
+          return `<span class="sb-sboard-due is-today">${esc(label)}</span>`;
         }
         if (diff <= 2) {
-          return `<span class="sb-sboard-due is-soon">D-${diff}</span>`;
+          return `<span class="sb-sboard-due is-soon">${esc(label)}</span>`;
         }
-        return `<span class="sb-sboard-due">D-${diff}</span>`;
+        return `<span class="sb-sboard-due">${esc(label)}</span>`;
       };
 
       const renderCardHtml = (doc, statusKey) => {
@@ -9868,25 +10338,27 @@
           </aside>
         `;
 
+      const sbDayInfo = getRemainingDayInfo(new Date());
+      const sbActiveChips = [
+        buckets.doing.length > 0 ? `<span class="sb-sboard-chip is-doing"><span class="sb-sboard-dot is-doing"></span>진행 중 ${buckets.doing.length}</span>` : '',
+        buckets.blocked.length > 0 ? `<span class="sb-sboard-chip is-blocked"><span class="sb-sboard-dot is-blocked"></span>막힘 ${buckets.blocked.length}</span>` : '',
+        weekDoneCount > 0 ? `<span class="sb-sboard-chip is-done"><span class="sb-sboard-dot is-done"></span>이번 주 완료 ${weekDoneCount}</span>` : ''
+      ].filter(Boolean).join('');
+      const sbProgressHeadline = todayTotalCount === 0
+        ? '오늘 예정된 할 일이 아직 없어요'
+        : (todayDoneCount >= todayTotalCount
+          ? `오늘 할 일 ${todayTotalCount}개를 모두 끝냈어요!`
+          : `오늘 할 일 ${todayTotalCount}개 중 ${todayDoneCount}개 완료`);
+
       canvas.innerHTML = `
         <div class="sb-sboard-shell${isCompact ? ' is-compact' : ''} is-size-${statusBoardCardSize}">
           ${headerHtml}
-          <div class="sb-sboard-summary">
-            <div class="sb-sboard-stat">
-              <div class="sb-sboard-stat-lbl"><span class="sb-sboard-dot is-todo"></span>오늘 할 일</div>
-              <div class="sb-sboard-stat-val">${todayTodoCount}</div>
-            </div>
-            <div class="sb-sboard-stat">
-              <div class="sb-sboard-stat-lbl"><span class="sb-sboard-dot is-doing"></span>진행 중</div>
-              <div class="sb-sboard-stat-val">${buckets.doing.length}</div>
-            </div>
-            <div class="sb-sboard-stat">
-              <div class="sb-sboard-stat-lbl"><span class="sb-sboard-dot is-blocked"></span>막힘</div>
-              <div class="sb-sboard-stat-val">${buckets.blocked.length}</div>
-            </div>
-            <div class="sb-sboard-stat">
-              <div class="sb-sboard-stat-lbl"><span class="sb-sboard-dot is-done"></span>이번 주 완료</div>
-              <div class="sb-sboard-stat-val">${weekDoneCount}</div>
+          <div class="sb-sboard-ring-banner">
+            ${buildDonutRingSvg(todayDoneCount, todayTotalCount, { size: 74, stroke: 7 })}
+            <div class="sb-sboard-ring-info">
+              <div class="sb-sboard-ring-title">${esc(sbProgressHeadline)}</div>
+              <div class="sb-sboard-ring-sub">${esc(sbDayInfo.dateLabel)} · 지금 ${esc(sbDayInfo.timeLabel)} · <strong>${esc(sbDayInfo.remainLabel)}</strong></div>
+              ${sbActiveChips ? `<div class="sb-sboard-ring-chips">${sbActiveChips}</div>` : ''}
             </div>
           </div>
 
