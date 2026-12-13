@@ -20,6 +20,7 @@
   const DEFAULT_PROJ_OPTS = { level: true, code: true, progress: true, dday: true, status: true, linkedCount: true, overdue: true };
 
   const DEFAULT_MOBILE_MODULES = [
+    { id: 'focus-now', icon: '🎯', name: '지금 할 1개', visible: true },
     { id: 'quickmemo', icon: '📝', name: '빠른 메모', visible: true },
     { id: 'top3', icon: '⭐', name: '핵심 3가지', visible: true },
     { id: 'today', icon: '📌', name: '오늘 할일', visible: true },
@@ -35,6 +36,69 @@
 
   let mobTodayDayOffset = 0; // 0 = 오늘, 1 = 내일
   let mobMemoDayOffset = 0;  // 0 = 오늘, 1 = 내일
+  let mobFocusTimerDocId = '';
+  let mobFocusTimerEndMs = 0;
+  let mobFocusTimerInterval = null;
+  const mobFocusDeferredOrder = [];
+  let mobFocusRestExpanded = false;
+
+  function stopMobFocusTimer() {
+    if (mobFocusTimerInterval) {
+      clearInterval(mobFocusTimerInterval);
+      mobFocusTimerInterval = null;
+    }
+    mobFocusTimerDocId = '';
+    mobFocusTimerEndMs = 0;
+  }
+
+  function formatMobFriendlyDday(diffDays) {
+    const d = Number(diffDays);
+    if (!Number.isFinite(d)) return '';
+    if (d === 0) return '오늘까지';
+    if (d === 1) return '내일까지';
+    if (d === 2) return '모레까지';
+    if (d > 2) return `${d}일 남음`;
+    if (d === -1) return '어제 마감';
+    return `${Math.abs(d)}일 지남`;
+  }
+
+  function getMobRemainingDayInfo(now = new Date()) {
+    const daysKo = ['일', '월', '화', '수', '목', '금', '토'];
+    const dateLabel = `${now.getMonth() + 1}월 ${now.getDate()}일 ${daysKo[now.getDay()]}요일`;
+    const timeLabel = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const remMin = Math.max(0, 24 * 60 - nowMin);
+    const rH = Math.floor(remMin / 60);
+    const rM = remMin % 60;
+    const remainLabel = remMin <= 0
+      ? '오늘 하루 마감'
+      : (rH > 0 && rM > 0 ? `오늘 남은 시간 ${rH}시간 ${rM}분` : (rH > 0 ? `오늘 남은 시간 ${rH}시간` : `오늘 남은 시간 ${rM}분`));
+    return { dateLabel, timeLabel, remainLabel, nowMin, remMin };
+  }
+
+  function buildMobDonutRingSvg(done, total, { size = 60, stroke = 6 } = {}) {
+    const d = Math.max(0, Number(done) || 0);
+    const t = Math.max(0, Number(total) || 0);
+    const ratio = t > 0 ? Math.max(0, Math.min(1, d / t)) : 0;
+    const r = (size - stroke) / 2;
+    const circ = 2 * Math.PI * r;
+    const offset = circ * (1 - ratio);
+    const color = ratio >= 1 && t > 0 ? '#10b981' : '#4f46e5';
+    return `
+      <div class="sb-ring-wrap" style="width:${size}px; height:${size}px;">
+        <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="sb-ring-svg" aria-hidden="true">
+          <circle cx="${size / 2}" cy="${size / 2}" r="${r.toFixed(2)}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="${stroke}"/>
+          <circle cx="${size / 2}" cy="${size / 2}" r="${r.toFixed(2)}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"
+            stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+            transform="rotate(-90 ${size / 2} ${size / 2})"/>
+        </svg>
+        <div class="sb-ring-center">
+          <span class="sb-ring-frac">${d}/${t}</span>
+          <span class="sb-ring-lbl">완료</span>
+        </div>
+      </div>
+    `;
+  }
 
   const INBOX_ALLOWED_EXT_RE = /\.(pptx?|xlsx?|xlsm|csv|md|markdown|docx?|hwpx?|pdf|html?)$/i;
 
@@ -119,7 +183,10 @@
             }
           });
           DEFAULT_MOBILE_MODULES.forEach((def) => {
-            if (!seen.has(def.id)) out.push({ ...def });
+            if (!seen.has(def.id)) {
+              if (def.id === 'focus-now') out.unshift({ ...def });
+              else out.push({ ...def });
+            }
           });
           return out;
         }
@@ -1183,6 +1250,203 @@
       : layout.filter((m) => m.id === activeTab);
 
     const renderModuleCard = (mod) => {
+      if (mod.id === 'focus-now') {
+        const dayInfo = getMobRemainingDayInfo(new Date());
+        const todayMsLocal = (() => {
+          const m = String(todayStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : new Date().setHours(0, 0, 0, 0);
+        })();
+        const DAY_MS_M = 86400000;
+        const parseHmMin = (hm) => {
+          const m = String(hm || '').match(/^(\d{1,2}):(\d{2})$/);
+          return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        };
+        const seenOpen = new Set();
+        const openPool = [];
+        [...coreDocs.filter((d) => d && !d.completed), ...todayDocs.filter((d) => d && !d.completed)].forEach((d) => {
+          if (!d || seenOpen.has(d.id)) return;
+          seenOpen.add(d.id);
+          openPool.push(d);
+        });
+        openPool.sort((a, b) => {
+          const da = mobFocusDeferredOrder.indexOf(a.id);
+          const db = mobFocusDeferredOrder.indexOf(b.id);
+          if (da === -1 && db === -1) return 0;
+          if (da === -1) return -1;
+          if (db === -1) return 1;
+          return da - db;
+        });
+        const todayDoneDocs = allDocs.filter((d) => {
+          if (!d || !d.completed) return false;
+          const compTs = Number(d.completedAt || 0);
+          if (compTs > 0) {
+            const cd = new Date(compTs);
+            const cYmd = `${cd.getFullYear()}-${String(cd.getMonth() + 1).padStart(2, '0')}-${String(cd.getDate()).padStart(2, '0')}`;
+            if (cYmd === todayStr) return true;
+          }
+          return d.coreAssignedDate === todayStr || d.endDate === todayStr;
+        });
+
+        const focusThree = openPool.slice(0, 3);
+        const heroDoc = focusThree[0] || null;
+        const nextTwo = focusThree.slice(1, 3);
+        const restOpen = openPool.slice(3);
+        const ringTotal = Math.max(focusThree.length + todayDoneDocs.length, Math.min(3, openPool.length + todayDoneDocs.length));
+        const ringDone = todayDoneDocs.length;
+
+        const getProjInfo = (doc) => {
+          const rels = Store.getRelationsForNode(doc.id);
+          const p = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+          return p ? { name: p.name, color: p.color || '#4f46e5' } : null;
+        };
+        const getFirstStep = (doc) => {
+          const na = getPrimaryNextAction(doc);
+          if (na) return na;
+          const line = String(doc?.summary || '')
+            .replace(/^#+\s*[^\n]*\n?/, '')
+            .split('\n')
+            .map((l) => l.replace(/^[-*>\s\[\]xX]+/, '').trim())
+            .find((l) => l.length >= 2);
+          return line ? line.slice(0, 48) : '문서 열고 5분만 시작하기';
+        };
+        const getFriendlyDue = (doc) => {
+          const due = doc?.endDate || '';
+          const m = String(due).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (!m) return '';
+          const diff = Math.round((new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() - todayMsLocal) / DAY_MS_M);
+          return formatMobFriendlyDday(diff);
+        };
+
+        let heroHtml = '';
+        if (heroDoc) {
+          const hTitle = String(heroDoc.name || '').replace(/\.md$/i, '');
+          const hProj = getProjInfo(heroDoc);
+          const hMins = Math.max(5, Number(heroDoc.estimatedMinutes || 30));
+          const hFirst = getFirstStep(heroDoc);
+          const hDue = getFriendlyDue(heroDoc);
+          const isRunning = mobFocusTimerDocId === heroDoc.id && mobFocusTimerEndMs > Date.now();
+          const remSec = isRunning ? Math.max(0, Math.ceil((mobFocusTimerEndMs - Date.now()) / 1000)) : 0;
+          const timerTxt = isRunning
+            ? `⏸ ${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+            : `▶ ${hMins}분 시작`;
+          heroHtml = `
+            <div class="sb-fn-hero" data-mfn-hero-id="${esc(heroDoc.id)}" data-m-doc="${esc(heroDoc.id)}">
+              <div class="sb-fn-hero-eyebrow">▶ 지금 할 일 1개</div>
+              <div class="sb-fn-hero-title" data-mfn-open="${esc(heroDoc.id)}">${esc(hTitle)}</div>
+              <div class="sb-fn-hero-meta">
+                ${hProj ? `<span class="sb-fn-chip is-proj"><span class="sb-fn-dot" style="background:${esc(hProj.color)};"></span>${esc(hProj.name)}</span>` : ''}
+                <span class="sb-fn-chip is-time">⏱ ${hMins}분</span>
+                ${hDue ? `<span class="sb-fn-chip is-due">📅 ${esc(hDue)}</span>` : ''}
+                <span class="sb-fn-chip is-step">첫 단계: ${esc(hFirst)}</span>
+              </div>
+              <div class="sb-fn-hero-actions">
+                <button type="button" class="sb-fn-btn-start${isRunning ? ' is-running' : ''}" id="sbm-fn-start-btn" data-mfn-start="${esc(heroDoc.id)}" data-mfn-mins="${hMins}">${timerTxt}</button>
+                <button type="button" class="sb-fn-btn-done" data-mfn-done="${esc(heroDoc.id)}">✓ 완료</button>
+                <button type="button" class="sb-fn-btn-defer" data-mfn-defer="${esc(heroDoc.id)}">다음으로</button>
+                <button type="button" class="sb-fn-btn-defer" data-mfn-tomorrow="${esc(heroDoc.id)}">📅 내일로</button>
+              </div>
+            </div>
+          `;
+        } else {
+          heroHtml = `
+            <div class="sb-fn-hero is-empty">
+              <div class="sb-fn-hero-eyebrow">🎉 오늘 할 일 완료</div>
+              <div class="sb-fn-hero-title">남아 있는 핵심 할 일이 없습니다</div>
+            </div>
+          `;
+        }
+
+        const nextTwoHtml = nextTwo.length > 0 ? `
+          <div class="sb-fn-next-sec">
+            <div class="sb-fn-sec-lbl">다음 ${nextTwo.length}개</div>
+            <div class="sb-fn-next-list">
+              ${nextTwo.map((d, idx) => {
+                const t = String(d.name || '').replace(/\.md$/i, '');
+                const p = getProjInfo(d);
+                const mins = Math.max(5, Number(d.estimatedMinutes || 30));
+                const due = getFriendlyDue(d);
+                const dotCol = idx === 0 ? '#f59e0b' : '#10b981';
+                return `
+                  <div class="sb-fn-next-row" data-mfn-promote="${esc(d.id)}" data-m-doc="${esc(d.id)}">
+                    <span class="sb-fn-dot" style="background:${dotCol};"></span>
+                    <span class="sb-fn-next-title">${esc(t)}</span>
+                    <span class="sb-fn-next-meta">⏱ ${mins}분${p ? ` · ${esc(p.name)}` : ''}${due ? ` · ${esc(due)}` : ''}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : '';
+
+        const tlStartMin = 9 * 60;
+        const tlEndMin = 24 * 60;
+        const toTlPct = (m) => Math.max(0, Math.min(100, ((m - tlStartMin) / (tlEndMin - tlStartMin)) * 100));
+        const nowPct = toTlPct(dayInfo.nowMin);
+        const tlSegs = [];
+        todayDoneDocs.forEach((d) => {
+          const sm = parseHmMin(d.startTime || d.coreTime);
+          const em = parseHmMin(d.endTime);
+          if (sm !== null) {
+            const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + Math.max(20, Number(d.estimatedMinutes || 30)));
+            const lp = toTlPct(sm);
+            const wp = Math.max(5, toTlPct(eVal) - lp);
+            tlSegs.push(`<div class="sb-fn-tl-seg is-done" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">✓ 완료</div>`);
+          }
+        });
+        if (heroDoc) {
+          const sm = parseHmMin(heroDoc.startTime || heroDoc.coreTime);
+          const em = parseHmMin(heroDoc.endTime);
+          const dur = Math.max(25, Number(heroDoc.estimatedMinutes || 30));
+          const sVal = sm !== null ? sm : Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
+          const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
+          const lp = toTlPct(sVal);
+          const wp = Math.max(8, toTlPct(eVal) - lp);
+          tlSegs.push(`<div class="sb-fn-tl-seg is-now" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">지금 할 일</div>`);
+        }
+
+        const restHtml = mobFocusRestExpanded && restOpen.length > 0 ? `
+          <div class="sb-fn-rest-list">
+            ${restOpen.map((d) => `
+              <div class="sb-fn-next-row" data-mfn-promote="${esc(d.id)}" data-m-doc="${esc(d.id)}">
+                <span class="sb-fn-dot" style="background:#94a3b8;"></span>
+                <span class="sb-fn-next-title">${esc(String(d.name || '').replace(/\.md$/i, ''))}</span>
+                ${getFriendlyDue(d) ? `<span class="sb-fn-next-meta">${esc(getFriendlyDue(d))}</span>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : '';
+
+        return `
+          <section class="sbm-card sb-fn-card" data-m-mod="focus-now">
+            <div class="sb-fn-head">
+              <div>
+                <h2 class="sb-fn-title" style="font-size:1.05rem;">오늘의 핵심 3가지</h2>
+                <div class="sb-fn-sub">${esc(dayInfo.dateLabel)} · ${esc(dayInfo.timeLabel)}<br><strong>${esc(dayInfo.remainLabel)}</strong></div>
+              </div>
+              ${buildMobDonutRingSvg(ringDone, ringTotal, { size: 60, stroke: 6 })}
+            </div>
+            ${heroHtml}
+            ${nextTwoHtml}
+            <div class="sb-fn-timeline">
+              <div class="sb-fn-tl-head">
+                <span><strong>오늘 타임라인</strong> · <span class="sb-fn-tl-now-txt">지금 ${esc(dayInfo.timeLabel)}</span></span>
+                <span class="sb-fn-tl-rem">${esc(dayInfo.remainLabel)}</span>
+              </div>
+              <div class="sb-fn-tl-bar">
+                ${tlSegs.join('')}
+                <div class="sb-fn-tl-now-line" style="left:${nowPct.toFixed(2)}%;"></div>
+              </div>
+              <div class="sb-fn-tl-ticks"><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+            </div>
+            ${restOpen.length > 0 ? `
+              <div class="sb-fn-foot">
+                <button type="button" class="sb-fn-foot-link" id="sbm-fn-toggle-rest">${mobFocusRestExpanded ? '▾' : '▸'} 나머지 할 일 ${restOpen.length}개 보기</button>
+              </div>
+              ${restHtml}
+            ` : ''}
+          </section>
+        `;
+      }
       if (mod.id === 'quickmemo') {
         return `
           <section class="sbm-card" data-m-mod="quickmemo">
@@ -1482,8 +1746,8 @@
           let ddayHtml = '';
           if (projOpts.dday && due) {
             const diff = Math.round((new Date(due) - new Date(todayStr)) / 86400000);
-            const dText = diff === 0 ? 'D-Day' : (diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`);
-            ddayHtml = `<span class="sbm-pill${diff < 0 && projOpts.overdue ? ' is-urgent' : ''}">${dText}</span>`;
+            const dText = formatMobFriendlyDday(diff);
+            ddayHtml = `<span class="sbm-pill${diff < 0 && projOpts.overdue ? ' is-urgent' : ''}">${esc(dText)}</span>`;
           }
           const statusMap = { active: '진행', hold: '대기', completed: '완료' };
           const lifeGoal = isRoot && p.lifeGoalId && Store.getLifeGoalById ? Store.getLifeGoalById(p.lifeGoalId) : null;
@@ -1894,6 +2158,117 @@
       if (inp) inp.value = '';
       renderMobileShell();
       global.BrainParaDashboard?.renderAll?.();
+    });
+
+    // ---- Mobile 'focus-now' ADHD Focus Card Bindings ----
+    shell.querySelectorAll('[data-mfn-open]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (el.dataset.mfnOpen) openMobileDocReader(el.dataset.mfnOpen);
+      });
+    });
+    shell.querySelectorAll('[data-mfn-start]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = btn.dataset.mfnStart;
+        const mins = Math.max(5, Number(btn.dataset.mfnMins || 30));
+        if (mobFocusTimerDocId === docId && mobFocusTimerEndMs > Date.now()) {
+          stopMobFocusTimer();
+          renderMobileShell();
+          return;
+        }
+        stopMobFocusTimer();
+        const doc = Store.findNodeAndParent(docId)?.node;
+        if (doc) {
+          Store.setDocStatus?.(doc, 'doing');
+          Store.touchNode(doc);
+          Store.persistFS();
+        }
+        mobFocusTimerDocId = docId;
+        mobFocusTimerEndMs = Date.now() + mins * 60 * 1000;
+        mobFocusTimerInterval = setInterval(() => {
+          const liveBtn = document.getElementById('sbm-fn-start-btn');
+          const remSec = Math.max(0, Math.ceil((mobFocusTimerEndMs - Date.now()) / 1000));
+          if (remSec <= 0) {
+            stopMobFocusTimer();
+            renderMobileShell();
+            return;
+          }
+          if (liveBtn && liveBtn.dataset.mfnStart === mobFocusTimerDocId) {
+            liveBtn.textContent = `⏸ ${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`;
+            liveBtn.classList.add('is-running');
+          }
+        }, 1000);
+        renderMobileShell();
+        global.BrainParaDashboard?.renderAll?.();
+      });
+    });
+    shell.querySelectorAll('[data-mfn-done]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = btn.dataset.mfnDone;
+        const doc = Store.findNodeAndParent(docId)?.node;
+        if (!doc) return;
+        if (mobFocusTimerDocId === docId) stopMobFocusTimer();
+        Store.saveStateForUndo?.();
+        doc.completed = true;
+        doc.completedAt = Date.now();
+        Store.setDocStatus?.(doc, 'done');
+        Store.touchNode(doc);
+        Store.persistFS();
+        renderMobileShell();
+        global.BrainParaDashboard?.renderAll?.();
+      });
+    });
+    shell.querySelectorAll('[data-mfn-defer]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = btn.dataset.mfnDefer;
+        const doc = Store.findNodeAndParent(docId)?.node;
+        if (!doc) return;
+        if (mobFocusTimerDocId === docId) stopMobFocusTimer();
+        const idx = mobFocusDeferredOrder.indexOf(docId);
+        if (idx >= 0) mobFocusDeferredOrder.splice(idx, 1);
+        mobFocusDeferredOrder.push(docId);
+        renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-mfn-tomorrow]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const docId = btn.dataset.mfnTomorrow;
+        const doc = Store.findNodeAndParent(docId)?.node;
+        if (!doc) return;
+        if (mobFocusTimerDocId === docId) stopMobFocusTimer();
+        const tmrYmd = shiftMobYmd(todayStr, 1);
+        Store.saveStateForUndo?.();
+        Store.updateCardSchedule(doc, { startDate: tmrYmd, endDate: tmrYmd });
+        if (doc.isTodayCore) Store.setCardTodayCore?.(doc, false);
+        Store.touchNode(doc);
+        Store.persistFS();
+        renderMobileShell();
+        global.BrainParaDashboard?.renderAll?.();
+      });
+    });
+    shell.querySelectorAll('[data-mfn-promote]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const docId = row.dataset.mfnPromote;
+        if (!docId) return;
+        const idx = mobFocusDeferredOrder.indexOf(docId);
+        if (idx >= 0) mobFocusDeferredOrder.splice(idx, 1);
+        const heroEl = shell.querySelector('[data-mfn-hero-id]');
+        const curHeroId = heroEl?.dataset?.mfnHeroId || '';
+        if (curHeroId && curHeroId !== docId) {
+          const hi = mobFocusDeferredOrder.indexOf(curHeroId);
+          if (hi >= 0) mobFocusDeferredOrder.splice(hi, 1);
+          mobFocusDeferredOrder.push(curHeroId);
+        }
+        renderMobileShell();
+      });
+    });
+    shell.querySelector('#sbm-fn-toggle-rest')?.addEventListener('click', () => {
+      mobFocusRestExpanded = !mobFocusRestExpanded;
+      renderMobileShell();
     });
     shell.querySelector('#sbm-open-auth')?.addEventListener('click', openMobileAuthModal);
     shell.querySelector('#sbm-banner-cfg')?.addEventListener('click', openMobileAuthModal);
