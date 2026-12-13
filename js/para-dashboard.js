@@ -3616,6 +3616,7 @@
                   <button type="button" class="sb-fn-btn-start${isTimerActive ? ' is-running' : ''}" id="sb-fn-start-btn" data-fn-start="${esc(heroDoc.id)}" data-fn-mins="${hMins}">${timerTxt}</button>
                   <button type="button" class="sb-fn-btn-done" data-fn-done="${esc(heroDoc.id)}">✓ 완료</button>
                   <button type="button" class="sb-fn-btn-defer" data-fn-defer="${esc(heroDoc.id)}">다음으로 미루기</button>
+                  <button type="button" class="sb-fn-btn-defer" data-fn-tomorrow="${esc(heroDoc.id)}" title="이 할 일을 내일 날짜로 이동합니다">📅 내일로 미루기</button>
                 </div>
               </div>
             `;
@@ -4017,6 +4018,16 @@
             }
             hooks.showToast(`⏭️ "${String(doc.name || '').replace(/\.md$/i, '')}"을(를) 다음 순서로 미뤘습니다.`);
             renderAll();
+          });
+        });
+        dashGridEl.querySelectorAll('[data-fn-tomorrow]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.dataset.fnTomorrow;
+            const doc = Store.findNodeAndParent(docId)?.node;
+            if (!doc) return;
+            if (focusTimerDocId === docId) stopFocusNowTimer();
+            moveCardBetweenTodayTomorrow(doc, 1, { isMemo: false });
           });
         });
         dashGridEl.querySelectorAll('[data-fn-promote]').forEach((row) => {
@@ -7339,9 +7350,10 @@
           b.addEventListener('click', () => openProjectModal(ent, 'project'));
         });
         row.querySelector('[data-pact="step-prog"]')?.addEventListener('click', () => {
-          const next = ent.progress >= 100 ? 0 : Math.min(100, Math.round((ent.progress || 0) / 10) * 10 + 10);
-          Store.updateParaEntity(ent.id, { progress: next });
+          const stats = Store.getProjectTaskStats ? Store.getProjectTaskStats(ent.id) : { done: 0, total: 0, progress: Number(ent.progress || 0) };
+          Store.recalcProjectProgress?.(ent.id, { persist: true });
           renderAll();
+          hooks.showToast(`📊 "${ent.name}" 진행률은 완료된 할 일 비율(${stats.done}/${stats.total} · ${stats.progress}%)로 자동 계산됩니다.`);
         });
         row.querySelector('[data-pact="toggle-status"]')?.addEventListener('click', () => {
           const nextStatus = ent.status === 'hold' ? 'active' : 'hold';
@@ -10580,6 +10592,7 @@
     }
 
     function renderAll() {
+      Store.recalcAllProjectProgress?.();
       rolloverTodayCoreIfNewDay();
       processUrlQuickCaptureOnce();
       if (typeof window !== 'undefined' && !window.__brainTaskPromoteBound) {

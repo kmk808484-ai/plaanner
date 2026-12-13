@@ -1514,6 +1514,7 @@
   function persistFS(options = {}) {
     if (!activeUserEmail) return;
     normalizeAllDocStatuses();
+    recalcAllProjectProgress({ persist: true });
     try {
       localStorage.setItem(getUserKeys(activeUserEmail).db, JSON.stringify(state.fileSystem));
     } catch (_) {}
@@ -1521,6 +1522,50 @@
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
       global.BrainAppAuth?.scheduleDriveSync?.();
     }
+  }
+
+  function getProjectTaskStats(projOrId) {
+    const pid = typeof projOrId === 'string' ? projOrId : projOrId?.id;
+    if (!pid) return { total: 0, done: 0, progress: 0 };
+    const rels = getRelationsForNode(pid);
+    const seen = new Set();
+    const tasks = [];
+    (rels.projects || []).forEach(({ node }) => {
+      if (!node || node.type !== 'doc' || seen.has(node.id)) return;
+      seen.add(node.id);
+      if (getCardRole(node) === 'T') {
+        tasks.push(node);
+      }
+    });
+    const total = tasks.length;
+    const done = tasks.filter((d) => Boolean(d.completed) || getDocStatus(d) === 'done').length;
+    const progress = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, progress };
+  }
+
+  function recalcProjectProgress(projOrId, { persist = false } = {}) {
+    const ent = typeof projOrId === 'string' ? findParaEntity(projOrId) : projOrId;
+    if (!ent || ent.paraType !== 'project') return 0;
+    const stats = getProjectTaskStats(ent.id);
+    if (ent.progress !== stats.progress) {
+      ent.progress = stats.progress;
+      if (persist) persistParaEntities({ silent: true });
+    }
+    return ent.progress;
+  }
+
+  function recalcAllProjectProgress({ persist = false } = {}) {
+    let changed = false;
+    (state.paraEntities || []).forEach((ent) => {
+      if (!ent || ent.paraType !== 'project') return;
+      const stats = getProjectTaskStats(ent.id);
+      if (ent.progress !== stats.progress) {
+        ent.progress = stats.progress;
+        changed = true;
+      }
+    });
+    if (changed && persist) persistParaEntities({ silent: true });
+    return changed;
   }
 
   function persistSettings() {
@@ -1549,6 +1594,7 @@
 
   function persistRelations(options = {}) {
     if (!activeUserEmail) return;
+    recalcAllProjectProgress({ persist: true });
     try {
       localStorage.setItem(getUserKeys(activeUserEmail).relations, JSON.stringify(state.relations));
     } catch (_) {}
@@ -6199,6 +6245,9 @@
     addRelation,
     removeRelation,
     getRelationsForNode,
+    getProjectTaskStats,
+    recalcProjectProgress,
+    recalcAllProjectProgress,
     collectAllNodes,
     getSortMode,
     setSortMode,

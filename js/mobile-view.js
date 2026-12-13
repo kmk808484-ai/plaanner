@@ -1110,6 +1110,7 @@
     const shell = ensureShellElement();
     const Store = global.BrainStore;
     if (!Store || !Store.state?.fileSystem) return;
+    Store.recalcAllProjectProgress?.();
     const prevMainScrollTop = opts?.resetScroll ? 0 : (shell.querySelector('.sbm-main')?.scrollTop || 0);
     const prevWinScrollY = opts?.resetScroll ? 0 : (window.scrollY || 0);
 
