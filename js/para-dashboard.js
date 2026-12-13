@@ -3653,7 +3653,7 @@
             </div>
           ` : '';
 
-          // Today Timeline & Remaining Time Bar (09:00 ~ 24:00, or 06:00 if earlier)
+          // Today Timeline & Remaining Time Bar (09:00 ~ 24:00)
           const tlStartMin = 9 * 60;
           const tlEndMin = 24 * 60;
           const tlSpan = tlEndMin - tlStartMin;
@@ -3664,11 +3664,12 @@
           todayDoneDocs.forEach((d) => {
             const sm = parseHmMin(d.startTime || d.coreTime);
             const em = parseHmMin(d.endTime);
+            const dName = String(d.name || '').replace(/\.md$/i, '');
             if (sm !== null) {
               const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + Math.max(20, Number(d.estimatedMinutes || 30)));
               const lp = toTlPct(sm);
-              const wp = Math.max(4, toTlPct(eVal) - lp);
-              tlSegments.push(`<div class="sb-fn-tl-seg is-done" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="✓ ${esc(String(d.name || '').replace(/\.md$/i, ''))}">✓ 완료한 일</div>`);
+              const wp = Math.max(6, toTlPct(eVal) - lp);
+              tlSegments.push(`<div class="sb-fn-tl-seg is-done" data-fn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="✓ ${esc(dName)}">✓ ${esc(dName)}</div>`);
             }
           });
           if (heroDoc) {
@@ -3678,9 +3679,38 @@
             const sVal = sm !== null ? sm : Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
             const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
             const lp = toTlPct(sVal);
-            const wp = Math.max(6, toTlPct(eVal) - lp);
-            tlSegments.push(`<div class="sb-fn-tl-seg is-now" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="지금 할 일: ${esc(String(heroDoc.name || '').replace(/\.md$/i, ''))}">지금 할 일</div>`);
+            const wp = Math.max(8, toTlPct(eVal) - lp);
+            const hName = String(heroDoc.name || '').replace(/\.md$/i, '');
+            tlSegments.push(`<div class="sb-fn-tl-seg is-now" data-fn-open="${esc(heroDoc.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="지금 할 일: ${esc(hName)}">${esc(hName)}</div>`);
           }
+
+          // Tomorrow Timeline (내일 타임라인 — 각 블록과 칩에 실제 할 일 이름 표기)
+          const tmrDateObj = new Date(todayMsLocal + DAY_MS_FN);
+          const daysKoTmr = ['일', '월', '화', '수', '목', '금', '토'];
+          const tmrDateLbl = `${tmrDateObj.getMonth() + 1}월 ${tmrDateObj.getDate()}일 ${daysKoTmr[tmrDateObj.getDay()]}요일`;
+          const tmrDocs = (periodBuckets.tomorrowDocs || []).filter((d) => d && !d.completed);
+          const tmrSegments = [];
+          let nextAutoMin = 10 * 60; // 시간 미지정 내일 할 일은 10:00부터 순차 배치
+          tmrDocs.forEach((d) => {
+            const dName = String(d.name || '').replace(/\.md$/i, '');
+            const sm = parseHmMin(d.startTime || d.coreTime);
+            const em = parseHmMin(d.endTime);
+            const dur = Math.max(30, Number(d.estimatedMinutes || 60));
+            const sVal = sm !== null ? sm : Math.min(tlEndMin - dur, nextAutoMin);
+            const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
+            if (sm === null) nextAutoMin = Math.min(tlEndMin - 30, eVal + 15);
+            const lp = toTlPct(sVal);
+            const wp = Math.max(8, toTlPct(eVal) - lp);
+            const tmPrefix = sm !== null ? `${d.startTime || d.coreTime} ` : '';
+            tmrSegments.push(`<div class="sb-fn-tl-seg is-tmr" data-fn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;" title="${esc(tmPrefix + dName)}">${esc(dName)}</div>`);
+          });
+          const tmrChipsHtml = tmrDocs.length > 0
+            ? `<div class="sb-fn-tmr-chips">${tmrDocs.slice(0, 8).map((d) => {
+                const dName = String(d.name || '').replace(/\.md$/i, '');
+                const tm = String(d.startTime || d.coreTime || '').trim();
+                return `<button type="button" class="sb-fn-tmr-chip" data-fn-open="${esc(d.id)}" title="클릭하여 마크다운 열기">${tm ? `<span class="sb-fn-tmr-chip-time">🕒 ${esc(tm)}</span>` : '<span>📌</span>'}<span>${esc(dName)}</span></button>`;
+              }).join('')}</div>`
+            : `<div class="sb-muted-sm" style="margin-top:2px;">내일 예정된 할 일이 아직 없습니다.</div>`;
 
           const timelineHtml = `
             <div class="sb-fn-timeline">
@@ -3695,6 +3725,19 @@
               <div class="sb-fn-tl-ticks">
                 <span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span>
               </div>
+            </div>
+            <div class="sb-fn-timeline is-tomorrow">
+              <div class="sb-fn-tl-head">
+                <span><strong>내일 타임라인</strong> · ${esc(tmrDateLbl)}</span>
+                <span class="sb-muted-sm">${tmrDocs.length}건 예정</span>
+              </div>
+              <div class="sb-fn-tl-bar">
+                ${tmrSegments.join('')}
+              </div>
+              <div class="sb-fn-tl-ticks">
+                <span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span>
+              </div>
+              ${tmrChipsHtml}
             </div>
           `;
 
@@ -3856,6 +3899,7 @@
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'all' ? ' active' : ''}" data-hitab="all" title="모든 미완료 카드 전체 보기">전체 <span>${allCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'unclassified' ? ' active' : ''}${unclassCount > 0 ? ' is-accent' : ''}" data-hitab="unclassified" title="빠른 메모로 입력된 미분류 카드 (오늘 할일·오늘 메모로 드래그 가능)">📥 미분류함 <span>${unclassCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'todayAdded' ? ' active' : ''}" data-hitab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 메모">📝 오늘 추가 <span>${periodBuckets.todayAddedDocs.length}</span></button>
+                <button type="button" class="sb-hi-tab${homeInboxTab === 'todayDone' ? ' active' : ''}" data-hitab="todayDone" title="오늘 완료한 할 일 목록">✅ 오늘 완료 <span>${(periodBuckets.todayDoneDocs || []).length}</span></button>
                 <button type="button" class="sb-hi-tab${(homeInboxTab === 'noDateOrOverdue' || homeInboxTab === 'overdue' || homeInboxTab === 'missingPlan') ? ' active' : ''}${periodBuckets.overdueDocs.length > 0 ? ' is-danger' : ''}" data-hitab="noDateOrOverdue" title="기간이 지난 할일과 기간이 미지정인 할일을 한곳에서 관리">⏰ 기간미지정/기간지남 <span>${noDateOverdueCount}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'today' ? ' active' : ''}" data-hitab="today">오늘 할일 <span>${periodBuckets.todayDocs.length}</span></button>
                 <button type="button" class="sb-hi-tab${homeInboxTab === 'tomorrow' ? ' active' : ''}" data-hitab="tomorrow">내일 할일 <span>${periodBuckets.tomorrowDocs.length}</span></button>
@@ -7957,6 +8001,7 @@
       let listSource = b.allDocsList || inbox.unassignedDocs || [];
       if (homeInboxTab === 'unclassified') listSource = b.unclassifiedDocs || [];
       else if (homeInboxTab === 'todayAdded') listSource = b.todayAddedDocs || [];
+      else if (homeInboxTab === 'todayDone') listSource = b.todayDoneDocs || [];
       else if (homeInboxTab === 'noDateOrOverdue' || homeInboxTab === 'overdue' || homeInboxTab === 'missingPlan') listSource = b.noDateOrOverdueDocs || [];
       else if (homeInboxTab === 'today') listSource = b.todayDocs || [];
       else if (homeInboxTab === 'tomorrow') listSource = b.tomorrowDocs || [];
@@ -8267,7 +8312,7 @@
         (resources.length ? `<optgroup label="자료">${resources.map((e) => `<option value="resource::${esc(e.id)}">${esc(e.name)}</option>`).join('')}</optgroup>` : '');
 
       const buckets = computeInboxPeriodBuckets();
-      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs, todayAddedDocs, missingPlanDocs } = buckets;
+      const { todayYmd, tomorrowYmd, weekEndYmd, overdueDocs, todayDocs: todayTaskDocs, tomorrowDocs: tomorrowTaskDocs, weekDocs: weekTaskDocs, todayAddedDocs, todayDoneDocs = [], missingPlanDocs } = buckets;
 
       canvas.innerHTML = `
         <header class="sb-page-header">
@@ -8320,6 +8365,7 @@
           <div class="sb-subtabs">
             <button type="button" class="sb-subtab${inboxTab === 'all' ? ' active' : ''}" data-itab="all">전체 <span>${inbox.totalCount}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'todayAdded' ? ' active' : ''}" data-itab="todayAdded" title="PARA 지정 여부와 관계없이 오늘 새로 추가된 모든 메모">📝 오늘 추가 <span>${todayAddedDocs.length}</span></button>
+            <button type="button" class="sb-subtab${inboxTab === 'todayDone' ? ' active' : ''}" data-itab="todayDone" title="오늘 완료한 할 일 목록">✅ 오늘 완료 <span>${todayDoneDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'missingPlan' ? ' active' : ''}" data-itab="missingPlan" title="진행 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목">⚡ 계획미지정 <span>${missingPlanDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'overdue' ? ' active' : ''}${overdueDocs.length > 0 ? ' is-danger' : ''}" data-itab="overdue">⚠️ 기간지남 <span>${overdueDocs.length}</span></button>
             <button type="button" class="sb-subtab${inboxTab === 'today' ? ' active' : ''}" data-itab="today">오늘 할일 <span>${todayTaskDocs.length}</span></button>
@@ -8451,7 +8497,9 @@
 
       const docsToShow = inboxTab === 'todayAdded'
         ? todayAddedDocs
-        : (inboxTab === 'missingPlan'
+        : (inboxTab === 'todayDone'
+          ? todayDoneDocs
+          : (inboxTab === 'missingPlan'
           ? missingPlanDocs
           : (inboxTab === 'overdue'
             ? overdueDocs
@@ -8463,7 +8511,7 @@
                   ? weekTaskDocs
                   : (inboxTab === 'memos'
                     ? inbox.memos
-                    : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : []))))))));
+                    : (inboxTab === 'files' ? inbox.files : (inboxTab === 'all' ? inbox.unassignedDocs : [])))))))));
       const tasksToShow = (inboxTab === 'tasks' || inboxTab === 'all') ? inbox.backlogTasks : [];
 
       if (docsToShow.length === 0 && tasksToShow.length === 0) {

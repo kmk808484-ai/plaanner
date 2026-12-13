@@ -566,6 +566,16 @@
       noDateOrOverdueDocs.push(d);
     });
 
+    // 오늘 완료한 일 (completedAt이 오늘이거나, 오늘 핵심/마감일 중 완료된 문서)
+    const todayDoneDocs = visibleDocs
+      .filter((d) => {
+        if (!d || !d.completed) return false;
+        const ts = Number(d.completedAt || 0);
+        if (ts > 0 && toLocalYmd(ts) === todayYmd) return true;
+        return d.coreAssignedDate === todayYmd || d.endDate === todayYmd;
+      })
+      .sort((a, b) => Number(b.completedAt || b.updatedAt || 0) - Number(a.completedAt || a.updatedAt || 0));
+
     return {
       todayYmd,
       tomorrowYmd,
@@ -577,6 +587,7 @@
       noDateOrOverdueDocs,
       todayDocs,
       todayMemoDocs,
+      todayDoneDocs,
       tomorrowDocs,
       weekDocs,
       todayAddedDocs,

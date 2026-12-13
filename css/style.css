@@ -30639,3 +30639,45 @@ body.dark-mode .md-time-pill.is-clock {
 .sb-fn-foot-link:hover {
   color: #4f46e5;
 }
+
+/* 내일 타임라인 블록 & 일정 라벨 칩 */
+.sb-fn-timeline.is-tomorrow {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+}
+.sb-fn-tl-seg.is-tmr {
+  background: linear-gradient(135deg, #0ea5e9, #3b82f6);
+  cursor: pointer;
+}
+.sb-fn-tl-seg.is-done,
+.sb-fn-tl-seg.is-now {
+  cursor: pointer;
+}
+.sb-fn-tmr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.sb-fn-tmr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(14, 165, 233, 0.28);
+  color: #0369a1;
+  cursor: pointer;
+  max-width: 100%;
+}
+.sb-fn-tmr-chip:hover {
+  background: rgba(14, 165, 233, 0.2);
+}
+.sb-fn-tmr-chip-time {
+  font-size: 0.68rem;
+  opacity: 0.85;
+}

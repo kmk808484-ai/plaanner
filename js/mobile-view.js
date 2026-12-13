@@ -1386,11 +1386,12 @@
         todayDoneDocs.forEach((d) => {
           const sm = parseHmMin(d.startTime || d.coreTime);
           const em = parseHmMin(d.endTime);
+          const dName = String(d.name || '').replace(/\.md$/i, '');
           if (sm !== null) {
             const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + Math.max(20, Number(d.estimatedMinutes || 30)));
             const lp = toTlPct(sm);
-            const wp = Math.max(5, toTlPct(eVal) - lp);
-            tlSegs.push(`<div class="sb-fn-tl-seg is-done" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">✓ 완료</div>`);
+            const wp = Math.max(7, toTlPct(eVal) - lp);
+            tlSegs.push(`<div class="sb-fn-tl-seg is-done" data-mfn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">✓ ${esc(dName)}</div>`);
           }
         });
         if (heroDoc) {
@@ -1400,9 +1401,36 @@
           const sVal = sm !== null ? sm : Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
           const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
           const lp = toTlPct(sVal);
-          const wp = Math.max(8, toTlPct(eVal) - lp);
-          tlSegs.push(`<div class="sb-fn-tl-seg is-now" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">지금 할 일</div>`);
+          const wp = Math.max(9, toTlPct(eVal) - lp);
+          const hName = String(heroDoc.name || '').replace(/\.md$/i, '');
+          tlSegs.push(`<div class="sb-fn-tl-seg is-now" data-mfn-open="${esc(heroDoc.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">${esc(hName)}</div>`);
         }
+
+        const tmrDateObj = new Date(todayMsLocal + DAY_MS_M);
+        const daysKoTmr = ['일', '월', '화', '수', '목', '금', '토'];
+        const tmrDateLbl = `${tmrDateObj.getMonth() + 1}월 ${tmrDateObj.getDate()}일 ${daysKoTmr[tmrDateObj.getDay()]}요일`;
+        const tmrDocs = (sharedBuckets?.tomorrowDocs || []).filter((d) => d && !d.completed);
+        const tmrSegs = [];
+        let nextAutoMin = 10 * 60;
+        tmrDocs.forEach((d) => {
+          const dName = String(d.name || '').replace(/\.md$/i, '');
+          const sm = parseHmMin(d.startTime || d.coreTime);
+          const em = parseHmMin(d.endTime);
+          const dur = Math.max(30, Number(d.estimatedMinutes || 60));
+          const sVal = sm !== null ? sm : Math.min(tlEndMin - dur, nextAutoMin);
+          const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
+          if (sm === null) nextAutoMin = Math.min(tlEndMin - 30, eVal + 15);
+          const lp = toTlPct(sVal);
+          const wp = Math.max(9, toTlPct(eVal) - lp);
+          tmrSegs.push(`<div class="sb-fn-tl-seg is-tmr" data-mfn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">${esc(dName)}</div>`);
+        });
+        const tmrChipsHtml = tmrDocs.length > 0
+          ? `<div class="sb-fn-tmr-chips">${tmrDocs.slice(0, 8).map((d) => {
+              const dName = String(d.name || '').replace(/\.md$/i, '');
+              const tm = String(d.startTime || d.coreTime || '').trim();
+              return `<button type="button" class="sb-fn-tmr-chip" data-mfn-open="${esc(d.id)}">${tm ? `<span class="sb-fn-tmr-chip-time">🕒 ${esc(tm)}</span>` : '<span>📌</span>'}<span>${esc(dName)}</span></button>`;
+            }).join('')}</div>`
+          : `<div class="sbm-empty" style="padding:6px 0; text-align:left; font-size:0.75rem;">내일 예정된 할 일이 아직 없습니다.</div>`;
 
         const restHtml = mobFocusRestExpanded && restOpen.length > 0 ? `
           <div class="sb-fn-rest-list">
@@ -1437,6 +1465,17 @@
                 <div class="sb-fn-tl-now-line" style="left:${nowPct.toFixed(2)}%;"></div>
               </div>
               <div class="sb-fn-tl-ticks"><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+            </div>
+            <div class="sb-fn-timeline is-tomorrow">
+              <div class="sb-fn-tl-head">
+                <span><strong>내일 타임라인</strong> · ${esc(tmrDateLbl)}</span>
+                <span class="sbm-cnt">${tmrDocs.length}건</span>
+              </div>
+              <div class="sb-fn-tl-bar">
+                ${tmrSegs.join('')}
+              </div>
+              <div class="sb-fn-tl-ticks"><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+              ${tmrChipsHtml}
             </div>
             ${restOpen.length > 0 ? `
               <div class="sb-fn-foot">
@@ -1686,9 +1725,12 @@
         `;
       }
       if (mod.id === 'inbox') {
+        const todayDoneInboxDocs = sharedBuckets?.todayDoneDocs || [];
         const displayInboxDocs = inboxSubTab === 'todayAdded'
           ? todayAddedDocs
-          : (inboxSubTab === 'missingPlan' ? missingPlanDocs : inboxDocs);
+          : (inboxSubTab === 'todayDone'
+            ? todayDoneInboxDocs
+            : (inboxSubTab === 'missingPlan' ? missingPlanDocs : inboxDocs));
         return `
           <section class="sbm-card" data-m-mod="inbox">
             <div class="sbm-card-head">
@@ -1702,6 +1744,7 @@
             <div class="sbm-wiki-tabs" style="margin-bottom:8px;">
               <button type="button" class="sbm-wiki-tab${inboxSubTab === 'unassigned' ? ' active' : ''}" data-m-inbox-tab="unassigned">📥 미분류 (${inboxDocs.length})</button>
               <button type="button" class="sbm-wiki-tab${inboxSubTab === 'todayAdded' ? ' active' : ''}" data-m-inbox-tab="todayAdded">📝 오늘 추가 (${todayAddedDocs.length})</button>
+              <button type="button" class="sbm-wiki-tab${inboxSubTab === 'todayDone' ? ' active' : ''}" data-m-inbox-tab="todayDone">✅ 오늘 완료 (${todayDoneInboxDocs.length})</button>
               <button type="button" class="sbm-wiki-tab${inboxSubTab === 'missingPlan' ? ' active' : ''}" data-m-inbox-tab="missingPlan">⚡ 계획미지정 (${missingPlanDocs.length})</button>
             </div>
             ${renderOptsPanelHtml('inbox', inboxOpts, [
@@ -1711,7 +1754,7 @@
               { k: 'period', lbl: '기간' }, { k: 'snippet', lbl: '본문요약' }
             ])}
             <div class="sbm-list sbm-scroll-list">
-              ${displayInboxDocs.length ? displayInboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: true })).join('') : `<div class="sbm-empty">${inboxSubTab === 'todayAdded' ? '오늘 새로 추가된 메모가 없습니다.' : (inboxSubTab === 'missingPlan' ? '프로젝트 내 다음행동·기간 미지정 항목이 없습니다.' : '수신함이 비어 있습니다.')}</div>`}
+              ${displayInboxDocs.length ? displayInboxDocs.map((d) => renderCardListItem(d, inboxOpts, todayStr, { showPromoteToday: inboxSubTab !== 'todayDone' })).join('') : `<div class="sbm-empty">${inboxSubTab === 'todayAdded' ? '오늘 새로 추가된 메모가 없습니다.' : (inboxSubTab === 'todayDone' ? '오늘 완료한 일이 아직 없습니다.' : (inboxSubTab === 'missingPlan' ? '프로젝트 내 다음행동·기간 미지정 항목이 없습니다.' : '수신함이 비어 있습니다.'))}</div>`}
             </div>
           </section>
         `;
