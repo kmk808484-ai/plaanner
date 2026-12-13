@@ -5373,18 +5373,236 @@
     };
   }
 
+  const RECENT_LOCAL_PRESERVE_MS = 24 * 60 * 60 * 1000;
+
+  function normalizeMergeName(name) {
+    return String(name || '').replace(/\.md$/i, '').trim().toLowerCase();
+  }
+
+  function getItemFreshTs(item) {
+    if (!item || typeof item !== 'object') return 0;
+    return Math.max(Number(item.updatedAt || 0), Number(item.createdAt || 0));
+  }
+
+  function collectDocsWithFolderPath(rootNode) {
+    const out = [];
+    const walk = (node, folderPath) => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'doc') {
+        out.push({ doc: node, folderPath: folderPath.slice() });
+        return;
+      }
+      if (node.type === 'folder' && Array.isArray(node.children)) {
+        const nextPath = node.id === 'root' ? folderPath : [...folderPath, String(node.name || '').trim()];
+        node.children.forEach((child) => walk(child, nextPath));
+      }
+    };
+    walk(rootNode, []);
+    return out;
+  }
+
+  function ensureFolderByPath(rootNode, folderPath) {
+    if (!rootNode) return rootNode;
+    if (!Array.isArray(rootNode.children)) rootNode.children = [];
+    let cur = rootNode;
+    for (const seg of (folderPath || [])) {
+      const clean = String(seg || '').trim();
+      if (!clean) continue;
+      if (!Array.isArray(cur.children)) cur.children = [];
+      let next = cur.children.find((c) => c && c.type === 'folder' && String(c.name || '').trim() === clean);
+      if (!next) {
+        next = {
+          id: genId(),
+          type: 'folder',
+          name: clean,
+          icon: '📁',
+          children: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        cur.children.push(next);
+      }
+      cur = next;
+    }
+    if (!Array.isArray(cur.children)) cur.children = [];
+    return cur;
+  }
+
+  function mergeRecentLocalChangesIntoCloud(prevFS, prevEntities, prevRelations, cloudFS, cloudEntities, cloudRelations, nowMs = Date.now()) {
+    const cutoff = nowMs - RECENT_LOCAL_PRESERVE_MS;
+    const stats = { preserved: 0, prioritized: 0, total: 0 };
+    if (!prevFS || !cloudFS) return stats;
+
+    const idRemap = new Map(); // replacedCloudId -> winningLocalId
+    const keptLocalIds = new Set();
+
+    // 1) 하루(24시간) 이내에 로컬에서 추가·수정된 문서 보존 (같은 ID 또는 같은 이름이면 로컬 우선 덮어쓰기)
+    const localDocs = collectDocsWithFolderPath(prevFS).filter(({ doc }) => {
+      if (!doc || !doc.id) return false;
+      if (doc.id === 'welcome-doc' || doc.id === 'welcome-folder') return false;
+      return getItemFreshTs(doc) >= cutoff;
+    });
+
+    const findDocSlotInFS = (root, predicate) => {
+      let hit = null;
+      const walk = (folder) => {
+        if (hit || !folder || !Array.isArray(folder.children)) return;
+        for (let i = 0; i < folder.children.length; i++) {
+          const ch = folder.children[i];
+          if (!ch) continue;
+          if (ch.type === 'doc' && predicate(ch)) {
+            hit = { parent: folder, index: i, node: ch };
+            return;
+          }
+          if (ch.type === 'folder') walk(ch);
+          if (hit) return;
+        }
+      };
+      walk(root);
+      return hit;
+    };
+
+    localDocs.forEach(({ doc: localDoc, folderPath }) => {
+      const localTs = getItemFreshTs(localDoc);
+      const localNormName = normalizeMergeName(localDoc.name);
+      const clonedLocal = JSON.parse(JSON.stringify(localDoc));
+
+      // 1-a) 같은 ID 매칭
+      const byId = findDocSlotInFS(cloudFS, (d) => d.id === localDoc.id);
+      if (byId) {
+        const cloudTs = getItemFreshTs(byId.node);
+        const samePayload = cloudTs === localTs && String(byId.node.summary || '') === String(localDoc.summary || '') && String(byId.node.name || '') === String(localDoc.name || '');
+        if (!samePayload) {
+          byId.parent.children[byId.index] = clonedLocal;
+          keptLocalIds.add(clonedLocal.id);
+          stats.prioritized += 1;
+        }
+        return;
+      }
+
+      // 1-b) 같은 이름 매칭 (수정되어 이름이 같다면 로컬을 우선으로 덮어쓰기)
+      if (localNormName) {
+        const byName = findDocSlotInFS(cloudFS, (d) => normalizeMergeName(d.name) === localNormName);
+        if (byName) {
+          if (byName.node.id && byName.node.id !== clonedLocal.id) {
+            idRemap.set(byName.node.id, clonedLocal.id);
+          }
+          byName.parent.children[byName.index] = clonedLocal;
+          keptLocalIds.add(clonedLocal.id);
+          stats.prioritized += 1;
+          return;
+        }
+      }
+
+      // 1-c) 서버에 없는 최근 24시간 신규 로컬 문서 보존
+      const targetFolder = ensureFolderByPath(cloudFS, folderPath.length ? folderPath : ['일일 메모']);
+      targetFolder.children.unshift(clonedLocal);
+      keptLocalIds.add(clonedLocal.id);
+      stats.preserved += 1;
+    });
+
+    // 2) 하루(24시간) 이내에 로컬에서 추가·수정된 PARA 엔티티(프로젝트/영역/자료/보관함) 보존 및 로컬 우선
+    if (Array.isArray(prevEntities) && Array.isArray(cloudEntities)) {
+      const recentLocalEnts = prevEntities.filter((e) => e && e.id && getItemFreshTs(e) >= cutoff);
+      recentLocalEnts.forEach((localEnt) => {
+        const localTs = getItemFreshTs(localEnt);
+        const localNormName = normalizeMergeName(localEnt.name);
+        const clonedEnt = JSON.parse(JSON.stringify(localEnt));
+
+        const idxById = cloudEntities.findIndex((e) => e && e.id === localEnt.id);
+        if (idxById >= 0) {
+          const cloudTs = getItemFreshTs(cloudEntities[idxById]);
+          if (cloudTs !== localTs || String(cloudEntities[idxById].name || '') !== String(localEnt.name || '')) {
+            cloudEntities[idxById] = clonedEnt;
+            keptLocalIds.add(clonedEnt.id);
+            stats.prioritized += 1;
+          }
+          return;
+        }
+
+        if (localNormName) {
+          const idxByName = cloudEntities.findIndex(
+            (e) => e && e.paraType === localEnt.paraType && normalizeMergeName(e.name) === localNormName
+          );
+          if (idxByName >= 0) {
+            const oldCloudId = cloudEntities[idxByName].id;
+            if (oldCloudId && oldCloudId !== clonedEnt.id) {
+              idRemap.set(oldCloudId, clonedEnt.id);
+            }
+            cloudEntities[idxByName] = clonedEnt;
+            keptLocalIds.add(clonedEnt.id);
+            stats.prioritized += 1;
+            return;
+          }
+        }
+
+        cloudEntities.push(clonedEnt);
+        keptLocalIds.add(clonedEnt.id);
+        stats.preserved += 1;
+      });
+    }
+
+    // 3) 이름 충돌로 교체된 ID 리매핑 + 보존된 로컬 항목의 관계(relations) 유지
+    if (Array.isArray(cloudRelations)) {
+      if (idRemap.size > 0) {
+        cloudRelations.forEach((r) => {
+          if (!r) return;
+          if (idRemap.has(r.sourceId)) r.sourceId = idRemap.get(r.sourceId);
+          if (idRemap.has(r.targetId)) r.targetId = idRemap.get(r.targetId);
+        });
+        if (Array.isArray(cloudEntities)) {
+          cloudEntities.forEach((e) => {
+            if (e && e.parentProjectId && idRemap.has(e.parentProjectId)) {
+              e.parentProjectId = idRemap.get(e.parentProjectId);
+            }
+          });
+        }
+      }
+      if (Array.isArray(prevRelations) && keptLocalIds.size > 0) {
+        const relKey = (r) => `${r.sourceId}::${r.targetId}::${r.type || ''}`;
+        const existingKeys = new Set(cloudRelations.filter(Boolean).map(relKey));
+        prevRelations.forEach((r) => {
+          if (!r || !r.sourceId || !r.targetId) return;
+          if (!keptLocalIds.has(r.sourceId) && !keptLocalIds.has(r.targetId)) return;
+          const k = relKey(r);
+          if (!existingKeys.has(k)) {
+            existingKeys.add(k);
+            cloudRelations.push(JSON.parse(JSON.stringify(r)));
+          }
+        });
+      }
+    }
+
+    stats.total = stats.preserved + stats.prioritized;
+    return stats;
+  }
+
+  window.BrainCloudMerge = { mergeRecentLocalChangesIntoCloud };
+
   function applyCloudPayload(data, driveFileId) {
     if (!data || !data.fileSystem || !data.fileSystem.id) return false;
     const prevFolderId = state.currentFolder?.id;
     const prevSelectedId = state.selectedItem?.id;
+    const prevLocalFS = state.fileSystem;
+    const prevLocalEntities = Array.isArray(state.paraEntities) ? state.paraEntities : [];
+    const prevLocalRelations = Array.isArray(state.relations) ? state.relations : [];
 
-    state.fileSystem = data.fileSystem;
-    if (Array.isArray(data.paraEntities)) {
-      state.paraEntities = data.paraEntities;
-    }
-    if (Array.isArray(data.relations)) {
-      state.relations = data.relations;
-    }
+    const nextCloudFS = JSON.parse(JSON.stringify(data.fileSystem));
+    const nextCloudEntities = Array.isArray(data.paraEntities) ? JSON.parse(JSON.stringify(data.paraEntities)) : (state.paraEntities || []);
+    const nextCloudRelations = Array.isArray(data.relations) ? JSON.parse(JSON.stringify(data.relations)) : (state.relations || []);
+
+    const mergeStats = mergeRecentLocalChangesIntoCloud(
+      prevLocalFS,
+      prevLocalEntities,
+      prevLocalRelations,
+      nextCloudFS,
+      nextCloudEntities,
+      nextCloudRelations
+    );
+
+    state.fileSystem = nextCloudFS;
+    state.paraEntities = nextCloudEntities;
+    state.relations = nextCloudRelations;
     if (Array.isArray(data.changeLogs)) {
       state.changeLogs = data.changeLogs.slice(0, 400);
       BrainStore.persistChangeLogs?.();
@@ -5431,7 +5649,7 @@
 
     persistFS({ silent: true });
     setSyncMeta({
-      updatedAt: Number(data.updatedAt) || Date.now(),
+      updatedAt: mergeStats.total > 0 ? Date.now() : (Number(data.updatedAt) || Date.now()),
       lastSyncedAt: Date.now(),
       driveDbFileId: driveFileId || '',
       hasUserEdits: true
@@ -5451,6 +5669,14 @@
     }
     if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
     if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+
+    if (mergeStats.total > 0) {
+      const parts = [];
+      if (mergeStats.prioritized > 0) parts.push(`로컬 우선 반영 ${mergeStats.prioritized}건`);
+      if (mergeStats.preserved > 0) parts.push(`신규 보존 ${mergeStats.preserved}건`);
+      showToast(`🛡️ 최근 24시간 내 로컬 변경사항 ${mergeStats.total}건 보존 (${parts.join(' · ')})`);
+      setTimeout(() => { scheduleDriveSync(); }, 1000);
+    }
     return true;
   }
 
