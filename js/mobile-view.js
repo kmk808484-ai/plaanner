@@ -1378,11 +1378,39 @@
           </div>
         ` : '';
 
-        const tlStartMin = 9 * 60;
+        const tlStartMin = 0;
         const tlEndMin = 24 * 60;
         const toTlPct = (m) => Math.max(0, Math.min(100, ((m - tlStartMin) / (tlEndMin - tlStartMin)) * 100));
         const nowPct = toTlPct(dayInfo.nowMin);
-        const tlSegs = [];
+
+        const buildMobTlSegments = (entries) => {
+          const segs = [];
+          let hasAbove = false;
+          let hasRow2 = false;
+          let lastAbovePct = -999;
+          let useRow2 = false;
+          entries.sort((a, b) => a.lp - b.lp);
+          entries.forEach((it) => {
+            const isNarrow = it.wp < 14 || (it.label.length * 1.3 > it.wp);
+            const insideTxt = isNarrow ? '' : esc(it.label);
+            segs.push(`<div class="sb-fn-tl-seg ${it.cls}" data-mfn-open="${esc(it.id)}" style="left:${it.lp.toFixed(2)}%; width:${Math.max(2, it.wp).toFixed(2)}%;" title="${esc(it.tooltip)}">${insideTxt}</div>`);
+            if (isNarrow) {
+              hasAbove = true;
+              if (it.lp - lastAbovePct < 20) {
+                useRow2 = !useRow2;
+              } else {
+                useRow2 = false;
+              }
+              if (useRow2) hasRow2 = true;
+              lastAbovePct = it.lp;
+              const alignRight = it.lp > 76 ? ' is-align-right' : '';
+              segs.push(`<div class="sb-fn-tl-above-lbl ${it.cls}${useRow2 ? ' is-row2' : ''}${alignRight}" data-mfn-open="${esc(it.id)}" style="left:${it.lp.toFixed(2)}%;" title="${esc(it.tooltip)}">${esc(it.label)}</div>`);
+            }
+          });
+          return { html: segs.join(''), hasAbove, hasRow2 };
+        };
+
+        const todayEntries = [];
         todayDoneDocs.forEach((d) => {
           const sm = parseHmMin(d.startTime || d.coreTime);
           const em = parseHmMin(d.endTime);
@@ -1390,28 +1418,41 @@
           if (sm !== null) {
             const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + Math.max(20, Number(d.estimatedMinutes || 30)));
             const lp = toTlPct(sm);
-            const wp = Math.max(7, toTlPct(eVal) - lp);
-            tlSegs.push(`<div class="sb-fn-tl-seg is-done" data-mfn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">✓ ${esc(dName)}</div>`);
+            const wp = Math.max(2, toTlPct(eVal) - lp);
+            todayEntries.push({ id: d.id, lp, wp, cls: 'is-done', label: '✓ 완료한 일', tooltip: `✓ 완료한 일: ${dName}` });
           }
         });
-        if (heroDoc) {
-          const sm = parseHmMin(heroDoc.startTime || heroDoc.coreTime);
-          const em = parseHmMin(heroDoc.endTime);
+        const shownTodayIds = new Set();
+        openPool.forEach((d) => {
+          const sm = parseHmMin(d.startTime || d.coreTime);
+          const em = parseHmMin(d.endTime);
+          if (sm !== null) {
+            shownTodayIds.add(d.id);
+            const dur = Math.max(25, Number(d.estimatedMinutes || 30));
+            const eVal = em !== null && em > sm ? em : Math.min(tlEndMin, sm + dur);
+            const lp = toTlPct(sm);
+            const wp = Math.max(2.2, toTlPct(eVal) - lp);
+            const dName = String(d.name || '').replace(/\.md$/i, '');
+            todayEntries.push({ id: d.id, lp, wp, cls: 'is-now', label: dName, tooltip: `${d.startTime || d.coreTime} ${dName}` });
+          }
+        });
+        if (heroDoc && !shownTodayIds.has(heroDoc.id)) {
           const dur = Math.max(25, Number(heroDoc.estimatedMinutes || 30));
-          const sVal = sm !== null ? sm : Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
-          const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
+          const sVal = Math.max(tlStartMin, Math.min(tlEndMin - dur, dayInfo.nowMin + 5));
+          const eVal = Math.min(tlEndMin, sVal + dur);
           const lp = toTlPct(sVal);
-          const wp = Math.max(9, toTlPct(eVal) - lp);
+          const wp = Math.max(2.4, toTlPct(eVal) - lp);
           const hName = String(heroDoc.name || '').replace(/\.md$/i, '');
-          tlSegs.push(`<div class="sb-fn-tl-seg is-now" data-mfn-open="${esc(heroDoc.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">${esc(hName)}</div>`);
+          todayEntries.push({ id: heroDoc.id, lp, wp, cls: 'is-now', label: hName, tooltip: `지금 할 일: ${hName}` });
         }
+        const todayTl = buildMobTlSegments(todayEntries);
 
         const tmrDateObj = new Date(todayMsLocal + DAY_MS_M);
         const daysKoTmr = ['일', '월', '화', '수', '목', '금', '토'];
         const tmrDateLbl = `${tmrDateObj.getMonth() + 1}월 ${tmrDateObj.getDate()}일 ${daysKoTmr[tmrDateObj.getDay()]}요일`;
         const tmrDocs = (sharedBuckets?.tomorrowDocs || []).filter((d) => d && !d.completed);
-        const tmrSegs = [];
-        let nextAutoMin = 10 * 60;
+        const tmrEntries = [];
+        let nextAutoMin = 9 * 60;
         tmrDocs.forEach((d) => {
           const dName = String(d.name || '').replace(/\.md$/i, '');
           const sm = parseHmMin(d.startTime || d.coreTime);
@@ -1421,9 +1462,11 @@
           const eVal = em !== null && em > sVal ? em : Math.min(tlEndMin, sVal + dur);
           if (sm === null) nextAutoMin = Math.min(tlEndMin - 30, eVal + 15);
           const lp = toTlPct(sVal);
-          const wp = Math.max(9, toTlPct(eVal) - lp);
-          tmrSegs.push(`<div class="sb-fn-tl-seg is-tmr" data-mfn-open="${esc(d.id)}" style="left:${lp.toFixed(2)}%; width:${wp.toFixed(2)}%;">${esc(dName)}</div>`);
+          const wp = Math.max(2.4, toTlPct(eVal) - lp);
+          const tmPrefix = sm !== null ? `${d.startTime || d.coreTime} ` : '';
+          tmrEntries.push({ id: d.id, lp, wp, cls: 'is-tmr', label: dName, tooltip: `${tmPrefix}${dName}` });
         });
+        const tmrTl = buildMobTlSegments(tmrEntries);
         const tmrChipsHtml = tmrDocs.length > 0
           ? `<div class="sb-fn-tmr-chips">${tmrDocs.slice(0, 8).map((d) => {
               const dName = String(d.name || '').replace(/\.md$/i, '');
@@ -1460,21 +1503,21 @@
                 <span><strong>오늘 타임라인</strong> · <span class="sb-fn-tl-now-txt">지금 ${esc(dayInfo.timeLabel)}</span></span>
                 <span class="sb-fn-tl-rem">${esc(dayInfo.remainLabel)}</span>
               </div>
-              <div class="sb-fn-tl-bar">
-                ${tlSegs.join('')}
+              <div class="sb-fn-tl-bar${todayTl.hasAbove ? ' has-above-lbls' : ''}${todayTl.hasRow2 ? ' has-above-row2' : ''}">
+                ${todayTl.html}
                 <div class="sb-fn-tl-now-line" style="left:${nowPct.toFixed(2)}%;"></div>
               </div>
-              <div class="sb-fn-tl-ticks"><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+              <div class="sb-fn-tl-ticks"><span>00</span><span>04</span><span>08</span><span>12</span><span>16</span><span>20</span><span>24</span></div>
             </div>
             <div class="sb-fn-timeline is-tomorrow">
               <div class="sb-fn-tl-head">
                 <span><strong>내일 타임라인</strong> · ${esc(tmrDateLbl)}</span>
                 <span class="sbm-cnt">${tmrDocs.length}건</span>
               </div>
-              <div class="sb-fn-tl-bar">
-                ${tmrSegs.join('')}
+              <div class="sb-fn-tl-bar${tmrTl.hasAbove ? ' has-above-lbls' : ''}${tmrTl.hasRow2 ? ' has-above-row2' : ''}">
+                ${tmrTl.html}
               </div>
-              <div class="sb-fn-tl-ticks"><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+              <div class="sb-fn-tl-ticks"><span>00</span><span>04</span><span>08</span><span>12</span><span>16</span><span>20</span><span>24</span></div>
               ${tmrChipsHtml}
             </div>
             ${restOpen.length > 0 ? `
