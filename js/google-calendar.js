@@ -557,6 +557,14 @@
             || /#루틴(?:\s|$)/.test(String(d.tag || ''))
           )
         );
+        const isMemoOrNoteDoc = (d) => {
+          if (!d) return false;
+          const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
+          if (role === 'N' || role === 'S' || role === 'R' || role === 'L' || role === 'A') return true;
+          if (d.cardKind === 'memo' || d.cardKind === 'note' || d.cardKind === 'location' || d.cardKind === 'action') return true;
+          if (d.isQuickMemo) return true;
+          return false;
+        };
         const routineNameSet = new Set();
         const routineSeriesIdSet = new Set();
         allDocs.forEach((d) => {
@@ -718,6 +726,10 @@
               || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null);
 
             if (existing) {
+              // 메모/노트로 전환된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호
+              if (isMemoOrNoteDoc(existing)) {
+                return;
+              }
               // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
               if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
               if (existing.googleEventLink) existing.googleEventLink = '';
@@ -881,6 +893,8 @@
         const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
           .filter((d) => {
             if (!d || d.type !== 'doc' || d.completed) return false;
+            // 메모/노트/소스/자료/장소/행동 카드는 구글 캘린더로 보내지 않음 (할일 T · 마일스톤 M만 반영)
+            if (isMemoOrNoteDoc(d)) return false;
             // 루틴 카드는 syncRoutinesToGoogleCalendarInternal에서만 반복 일정으로 반영 (일반 일정 중복 푸시 방지)
             if (isRoutineDoc(d)) return false;
             // 보조/공유/구독 캘린더에서 가져온 일정은 primary로 중복 푸시하지 않음

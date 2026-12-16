@@ -427,6 +427,11 @@
       const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
         .filter((d) => {
           if (!d || d.type !== 'doc') return false;
+          // 메모/노트/소스/자료/장소/행동 카드는 Google Tasks로 보내지 않음
+          const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
+          if (role === 'N' || role === 'S' || role === 'R' || role === 'L' || role === 'A' || d.cardKind === 'memo' || d.cardKind === 'note' || d.isQuickMemo) {
+            return false;
+          }
           // 루틴 카드는 Google Tasks로 중복 푸시하지 않음
           if (d.routine?.enabled || global.BrainViewEngine?.isRoutineEnabled?.(d)) return false;
           // 구글 캘린더에서 가져온 일정은 Google Tasks로 중복 푸시하지 않음
