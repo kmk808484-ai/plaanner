@@ -235,9 +235,23 @@
       const defaultList = taskLists[0] || { id: '@default', title: '내 할 일' };
 
       const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      const normTaskKey = (raw) => String(raw || '')
+        .replace(/\.md$/i, '')
+        .replace(/^[🔁✓☑️✅\s]+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
       const byTaskId = new Map();
+      const byTitleDate = new Map();
       allDocs.forEach((d) => {
         if (d.googleTaskId) byTaskId.set(d.googleTaskId, d);
+        const tk = normTaskKey(d.name);
+        const dd = d.endDate || d.startDate || '';
+        if (tk) {
+          const keyWithDate = `${tk}::${dd}`;
+          if (!byTitleDate.has(keyWithDate) || !d.sourceGoogleTasks) byTitleDate.set(keyWithDate, d);
+          if (!byTitleDate.has(`${tk}::*`) || !d.sourceGoogleTasks) byTitleDate.set(`${tk}::*`, d);
+        }
       });
 
       const remoteTaskIdSet = new Set();
@@ -302,12 +316,22 @@
             const dueYmd = extractDueYmd(t.due);
             const remoteUpdatedMs = t.updated ? Date.parse(t.updated) : 0;
             const detailBlock = buildGoogleTaskDetailMarkdown(t, listTitle);
-            const existing = byTaskId.get(t.id);
+            const tk = normTaskKey(title);
+            const existing = byTaskId.get(t.id)
+              || (tk && dueYmd ? byTitleDate.get(`${tk}::${dueYmd}`) : null)
+              || (tk && !dueYmd ? byTitleDate.get(`${tk}::*`) : null);
 
             if (existing) {
+              if (!existing.googleTaskId) existing.googleTaskId = t.id;
+              existing.googleTaskListId = list.id;
+              existing.googleTaskListTitle = listTitle;
+              byTaskId.set(t.id, existing);
+
               const localUpdatedMs = Number(existing.updatedAt || 0);
+              const lastSyncedMs = Number(existing.googleTasksSyncedAt || 0);
+              const hasLocalEdits = lastSyncedMs > 0 && localUpdatedMs > lastSyncedMs + 1500;
               const needsDetailUpgrade = Number(existing.gtasksDetailVer || 0) < GTASKS_DETAIL_VER;
-              if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
+              if (!hasLocalEdits && (remoteUpdatedMs > Math.max(localUpdatedMs, lastSyncedMs) + 2000 || needsDetailUpgrade)) {
                 existing.completed = isDone;
                 if (isDone && t.completed) {
                   const cMs = Date.parse(t.completed);
@@ -318,8 +342,6 @@
                   existing.endDate = dueYmd;
                   if (!existing.dailyDate) existing.dailyDate = dueYmd;
                 }
-                existing.googleTaskListId = list.id;
-                existing.googleTaskListTitle = listTitle;
                 existing.summary = mergeGoogleTaskSummary(existing.summary, title, detailBlock);
                 existing.gtasksDetailVer = GTASKS_DETAIL_VER;
                 Store.touchNode(existing);
@@ -357,6 +379,7 @@
               });
               folder.children.unshift(newDoc);
               byTaskId.set(t.id, newDoc);
+              if (tk) byTitleDate.set(`${tk}::${dueYmd}`, newDoc);
               if (projExt.matchedProjects.length > 0) {
                 linkDocToProjects(newDoc, projExt.matchedProjects);
               }

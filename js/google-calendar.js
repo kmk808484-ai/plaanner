@@ -581,12 +581,35 @@
 
         const byCompositeKey = new Map();
         const byLegacyEventId = new Map();
+        const bySignature = new Map();
+        const makeEventSig = (rawTitle, sDate, sTime) => {
+          const t = normalizeRoutineTitleKey(rawTitle);
+          if (!t || !sDate) return '';
+          return `${t}::${sDate}::${String(sTime || '').trim()}`;
+        };
+        const makeDateOnlySig = (rawTitle, sDate) => {
+          const t = normalizeRoutineTitleKey(rawTitle);
+          if (!t || !sDate) return '';
+          return `${t}::${sDate}`;
+        };
         allDocs.forEach((d) => {
-          if (!d.googleEventId) return;
-          const calKey = String(d.googleCalendarId || 'primary');
-          byCompositeKey.set(`${calKey}::${d.googleEventId}`, d);
-          if (!d.googleCalendarId || d.googleCalendarId === 'primary') {
-            byLegacyEventId.set(d.googleEventId, d);
+          if (d.googleEventId) {
+            const calKey = String(d.googleCalendarId || 'primary');
+            byCompositeKey.set(`${calKey}::${d.googleEventId}`, d);
+            if (!d.googleCalendarId || d.googleCalendarId === 'primary') {
+              byLegacyEventId.set(d.googleEventId, d);
+            }
+          }
+          const dDate = d.startDate || d.endDate || '';
+          const dTime = String(d.startTime || d.coreTime || '').trim();
+          const sig = makeEventSig(d.name, dDate, dTime);
+          // 로컬 원본(비-구글캘린더) 카드를 우선 매칭 대상으로 등록
+          if (sig && (!bySignature.has(sig) || !isGoogleCalendarImportedDoc(d))) {
+            bySignature.set(sig, d);
+          }
+          const dOnlySig = makeDateOnlySig(d.name, dDate);
+          if (dOnlySig && !dTime && (!bySignature.has(`dateonly::${dOnlySig}`) || !isGoogleCalendarImportedDoc(d))) {
+            bySignature.set(`dateonly::${dOnlySig}`, d);
           }
         });
 
@@ -686,46 +709,49 @@
               remoteLoc,
               calendarName: cal.name
             });
-            const existing = byCompositeKey.get(compKey) || (cal.primary ? byLegacyEventId.get(ev.id) : null);
+            const sig = makeEventSig(title, startDate, startTime);
+            const dOnlySig = makeDateOnlySig(title, startDate);
+            const existing = byCompositeKey.get(compKey)
+              || (cal.primary ? byLegacyEventId.get(ev.id) : null)
+              || (sig ? bySignature.get(sig) : null)
+              || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null);
+
             if (existing) {
               // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
               if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
               if (existing.googleEventLink) existing.googleEventLink = '';
+              if (!existing.googleEventId) existing.googleEventId = ev.id;
               existing.googleCalendarId = calKey;
               existing.googleCalendarName = cal.name;
+              byCompositeKey.set(compKey, existing);
+              if (cal.primary) byLegacyEventId.set(ev.id, existing);
+
               const localUpdatedMs = Number(existing.updatedAt || 0);
+              const lastSyncedMs = Number(existing.googleSyncedAt || 0);
+              // 세컨드 브레인에서 마지막 동기화 이후 직접 수정한 카드인지 확인 (로컬 수정 우선!)
+              const hasLocalEdits = lastSyncedMs > 0 && localUpdatedMs > lastSyncedMs + 1500;
               const needsDetailUpgrade = Number(existing.gcalDetailVer || 0) < GCAL_DETAIL_VER;
-              if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
+
+              if (hasLocalEdits) {
+                // 로컬에서 수정한 내용은 PULL로 덮어쓰지 않고, 이어지는 PUSH 단계에서 구글 캘린더로 보냄!
+                if (needsDetailUpgrade) {
+                  existing.summary = mergeGoogleCalendarSummary(existing.summary, title, detailBlock, ev.description, remoteLoc);
+                  existing.gcalDetailVer = GCAL_DETAIL_VER;
+                }
+              } else if (remoteUpdatedMs > Math.max(localUpdatedMs, lastSyncedMs) + 2000 || needsDetailUpgrade) {
+                // 구글 캘린더 쪽이 더 최신이거나 상세내역 최초 업그레이드인 경우만 PULL 반영
                 existing.startDate = startDate;
                 existing.endDate = endDate;
                 existing.startTime = startTime;
                 existing.endTime = endTime;
                 if (startTime) existing.coreTime = startTime;
+                else existing.coreTime = '';
                 existing.location = remoteLoc;
                 existing.summary = mergeGoogleCalendarSummary(existing.summary, title, detailBlock, ev.description, remoteLoc);
                 existing.gcalDetailVer = GCAL_DETAIL_VER;
                 Store.touchNode(existing);
                 existing.googleSyncedAt = Date.now();
                 pulledUpdated++;
-              } else {
-                let minorChanged = false;
-                if (remoteLoc && existing.location !== remoteLoc) {
-                  existing.location = remoteLoc;
-                  minorChanged = true;
-                }
-                if (startTime && (!existing.startTime || existing.endTime !== endTime)) {
-                  existing.startDate = startDate;
-                  existing.endDate = endDate;
-                  existing.startTime = startTime;
-                  existing.endTime = endTime;
-                  existing.coreTime = startTime;
-                  minorChanged = true;
-                }
-                if (minorChanged) {
-                  Store.touchNode(existing);
-                  existing.googleSyncedAt = Date.now();
-                  pulledUpdated++;
-                }
               }
               if (projExt.matchedProjects.length > 0) {
                 linkDocToProjects(existing, projExt.matchedProjects);
@@ -763,6 +789,7 @@
               folder.children.unshift(newDoc);
               byCompositeKey.set(compKey, newDoc);
               if (cal.primary) byLegacyEventId.set(ev.id, newDoc);
+              if (sig) bySignature.set(sig, newDoc);
               if (projExt.matchedProjects.length > 0) {
                 linkDocToProjects(newDoc, projExt.matchedProjects);
               }
@@ -774,7 +801,7 @@
           Store.persistRelations?.();
         }
 
-        // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목 및 루틴 중복 복제 카드 정리
+        // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목 및 루틴/중복 복제 카드 정리
         allDocs.forEach((d) => {
           if (!isGoogleCalendarImportedDoc(d)) return;
           if (isRoutineDoc(d)) return; // 루틴 본체 카드는 절대 삭제하지 않음
@@ -797,6 +824,51 @@
           if (!d.googleEventId || !remoteKeySet.has(compKey)) {
             if (removeDocFromFileSystem(d.id)) {
               pulledDeleted++;
+            }
+          }
+        });
+
+        // 1-C) DEDUPE: 같은 (제목 + 날짜 + 시간)으로 중복 생성된 구글 캘린더/태스크 복제 카드 자동 정리 (1개만 유지)
+        const currentDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+        const dupGroups = new Map();
+        currentDocs.forEach((d) => {
+          if (isRoutineDoc(d)) return;
+          const dDate = d.startDate || d.endDate || '';
+          const dTime = String(d.startTime || d.coreTime || '').trim();
+          const sig = makeEventSig(d.name, dDate, dTime);
+          if (!sig) return;
+          if (!dupGroups.has(sig)) dupGroups.set(sig, []);
+          dupGroups.get(sig).push(d);
+        });
+        dupGroups.forEach((group) => {
+          if (group.length <= 1) return;
+          // 유지 우선순위: 1) 로컬 원본(비-구글가져오기) 2) 프로젝트 연결 있음 3) 최근 수정됨
+          const scoreDoc = (d) => {
+            let s = 0;
+            if (!isGoogleCalendarImportedDoc(d) && !d.sourceGoogleTasks) s += 1000;
+            const rels = Store.getRelationsForNode ? Store.getRelationsForNode(d.id) : { projects: [] };
+            if ((rels.projects || []).length > 0) s += 100;
+            if (d.googleEventId) s += 20;
+            if (d.completed) s += 5;
+            return s;
+          };
+          group.sort((a, b) => (scoreDoc(b) - scoreDoc(a)) || (Number(b.updatedAt || 0) - Number(a.updatedAt || 0)));
+          const keeper = group[0];
+          for (let i = 1; i < group.length; i++) {
+            const dup = group[i];
+            // 구글에서 가져온 복제본만 자동 정리 (사용자가 직접 만든 별도 로컬 노트는 보호)
+            if (isGoogleCalendarImportedDoc(dup) || dup.sourceGoogleTasks) {
+              if (!keeper.googleEventId && dup.googleEventId) {
+                keeper.googleEventId = dup.googleEventId;
+                keeper.googleCalendarId = dup.googleCalendarId || 'primary';
+              }
+              if (!keeper.googleTaskId && dup.googleTaskId) {
+                keeper.googleTaskId = dup.googleTaskId;
+                keeper.googleTaskListId = dup.googleTaskListId || '@default';
+              }
+              if (removeDocFromFileSystem(dup.id)) {
+                pulledDeleted++;
+              }
             }
           }
         });
