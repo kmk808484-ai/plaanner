@@ -144,7 +144,9 @@
       return '';
     }
     if (cfg.localOnlyMode) {
-      const kName = kind === 'drive' ? 'Google Drive' : (kind === 'calendar' ? 'Google 캘린더' : '외부 AI');
+      const kName = kind === 'drive'
+        ? 'Google Drive'
+        : (kind === 'calendar' ? 'Google 캘린더' : (kind === 'tasks' ? 'Google Tasks' : '외부 AI'));
       return `로컬 전용 모드가 켜져 있어 ${kName} 외부 전송이 차단되었습니다.`;
     }
     if (kind === 'ai' && !cfg.egressEnabled) {

@@ -182,6 +182,261 @@
       return true;
     }
 
+    const GCAL_DETAIL_VER = 2;
+    const GCAL_DETAIL_START = '<!-- gcal-details:start -->';
+    const GCAL_DETAIL_END = '<!-- gcal-details:end -->';
+
+    function decodeHtmlEntities(str) {
+      return String(str || '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&#(\d+);/g, (_, n) => {
+          const code = Number(n);
+          return Number.isFinite(code) ? String.fromCharCode(code) : _;
+        });
+    }
+
+    function gcalHtmlToMarkdown(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (!/<[a-z][\s\S]*>/i.test(s)) {
+        return decodeHtmlEntities(s).replace(/\r\n?/g, '\n').trim();
+      }
+      let out = s.replace(/\r\n?/g, '\n');
+      // <a href="url">label</a> -> [label](url)
+      out = out.replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
+        const cleanHref = decodeHtmlEntities(href).trim();
+        const cleanLabel = decodeHtmlEntities(String(label || '').replace(/<[^>]+>/g, '')).trim();
+        if (!cleanHref) return cleanLabel;
+        if (!cleanLabel || cleanLabel === cleanHref) return cleanHref;
+        return `[${cleanLabel}](${cleanHref})`;
+      });
+      out = out.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, '**$1**');
+      out = out.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, '*$1*');
+      out = out.replace(/<br\s*\/?>/gi, '\n');
+      out = out.replace(/<li\b[^>]*>/gi, '\n- ');
+      out = out.replace(/<\/li>/gi, '');
+      out = out.replace(/<\/(?:p|div|h[1-6]|tr|ul|ol|blockquote)>/gi, '\n\n');
+      out = out.replace(/<(?:p|div|h[1-6]|tr|ul|ol|blockquote)\b[^>]*>/gi, '');
+      out = out.replace(/<[^>]+>/g, '');
+      out = decodeHtmlEntities(out);
+      return out
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
+
+    function formatGcalDurationLabel(startIso, endIso) {
+      const sMs = Date.parse(startIso || '');
+      const eMs = Date.parse(endIso || '');
+      if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return '';
+      const totalMin = Math.round((eMs - sMs) / 60000);
+      if (totalMin <= 0) return '';
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+      if (h > 0) return `${h}시간`;
+      return `${m}분`;
+    }
+
+    function formatGcalDayOfWeek(ymd) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return '';
+      const d = parseYmd(ymd);
+      const days = ['일', '월', '화', '수', '목', '금', '토'];
+      return days[d.getDay()] || '';
+    }
+
+    function formatGcalIsoDateTime(isoStr) {
+      const ms = Date.parse(isoStr || '');
+      if (!Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      const ymd = ymdFromDate(d);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `${ymd} ${hh}:${mm}`;
+    }
+
+    function buildGoogleCalendarDetailMarkdown(ev, meta) {
+      const { startDate, endDate, startTime, endTime, remoteLoc } = meta || {};
+      const lines = [GCAL_DETAIL_START, '## 📅 Google Calendar 상세 내역', ''];
+
+      // 1) 일시
+      const sDow = formatGcalDayOfWeek(startDate);
+      const eDow = formatGcalDayOfWeek(endDate);
+      if (startTime) {
+        const dur = formatGcalDurationLabel(ev.start?.dateTime, ev.end?.dateTime);
+        const sameDay = !endDate || endDate === startDate;
+        const whenStr = sameDay
+          ? `${startDate} (${sDow}) ${startTime}${endTime ? ` ~ ${endTime}` : ''}${dur ? ` (${dur})` : ''}`
+          : `${startDate} (${sDow}) ${startTime} ~ ${endDate} (${eDow}) ${endTime || ''}${dur ? ` (${dur})` : ''}`;
+        const tzName = ev.start?.timeZone || '';
+        lines.push(`- **일시**: ${whenStr}${tzName ? ` · \`${tzName}\`` : ''}`);
+      } else {
+        const sameDay = !endDate || endDate === startDate;
+        const whenStr = sameDay
+          ? `${startDate} (${sDow}) 종일`
+          : `${startDate} (${sDow}) ~ ${endDate} (${eDow}) 종일`;
+        lines.push(`- **일시**: ${whenStr}`);
+      }
+
+      // 2) 장소
+      if (remoteLoc) {
+        lines.push(`- **장소**: ${remoteLoc}`);
+      }
+
+      // 3) 화상회의 / 접속 링크
+      const confLinks = [];
+      const seenConfUri = new Set();
+      const confName = String(ev.conferenceData?.conferenceSolution?.name || '').trim();
+      const entryPoints = Array.isArray(ev.conferenceData?.entryPoints) ? ev.conferenceData.entryPoints : [];
+      entryPoints.forEach((ep) => {
+        if (!ep) return;
+        const uri = String(ep.uri || '').trim();
+        const typeLabelMap = { video: confName || '화상회의', phone: '전화', sip: 'SIP', more: '추가 정보' };
+        const typeLbl = typeLabelMap[ep.entryPointType] || ep.entryPointType || '링크';
+        const extras = [];
+        if (ep.meetingCode) extras.push(`코드: \`${ep.meetingCode}\``);
+        if (ep.pin) extras.push(`PIN: \`${ep.pin}\``);
+        if (ep.passcode) extras.push(`암호: \`${ep.passcode}\``);
+        if (uri && !seenConfUri.has(uri)) {
+          seenConfUri.add(uri);
+          const lbl = ep.label && ep.label !== uri ? `${typeLbl} (${ep.label})` : typeLbl;
+          confLinks.push(`[${lbl}](${uri})${extras.length ? ` (${extras.join(', ')})` : ''}`);
+        } else if (!uri && extras.length) {
+          confLinks.push(`${typeLbl}: ${extras.join(', ')}`);
+        }
+      });
+      if (ev.hangoutLink && !seenConfUri.has(ev.hangoutLink)) {
+        seenConfUri.add(ev.hangoutLink);
+        confLinks.push(`[Google Meet 참여](${ev.hangoutLink})`);
+      }
+      if (confLinks.length > 0) {
+        lines.push(`- **화상회의**: ${confLinks.join(' · ')}`);
+      }
+
+      // 4) 주최자 / 작성자
+      const fmtPerson = (p) => {
+        if (!p) return '';
+        const name = String(p.displayName || '').trim();
+        const email = String(p.email || '').trim();
+        if (name && email && name !== email) return `${name} (\`${email}\`)`;
+        return name || (email ? `\`${email}\`` : '');
+      };
+      const orgStr = fmtPerson(ev.organizer);
+      const creatorStr = fmtPerson(ev.creator);
+      if (orgStr) lines.push(`- **주최자**: ${orgStr}`);
+      if (creatorStr && creatorStr !== orgStr) lines.push(`- **작성자**: ${creatorStr}`);
+
+      // 5) 상태 / 공개 / 유형 / 반복
+      const statusMap = { confirmed: '확정', tentative: '미정', cancelled: '취소됨' };
+      const visMap = { default: '', public: '공개', private: '비공개', confidential: '비공개' };
+      const transpMap = { opaque: '바쁨', transparent: '한가함' };
+      const evTypeMap = { outOfOffice: '부재중', focusTime: '집중 시간', workingLocation: '근무 위치', fromGmail: 'Gmail 자동 등록' };
+      const metaChips = [];
+      if (ev.status && statusMap[ev.status]) metaChips.push(statusMap[ev.status]);
+      if (ev.transparency && transpMap[ev.transparency]) metaChips.push(transpMap[ev.transparency]);
+      if (ev.visibility && visMap[ev.visibility]) metaChips.push(visMap[ev.visibility]);
+      if (ev.eventType && evTypeMap[ev.eventType]) metaChips.push(evTypeMap[ev.eventType]);
+      if (ev.recurringEventId || (Array.isArray(ev.recurrence) && ev.recurrence.length > 0)) metaChips.push('반복 일정');
+      if (metaChips.length > 0) {
+        lines.push(`- **상태**: ${metaChips.join(' · ')}`);
+      }
+
+      // 6) 알림
+      if (ev.reminders) {
+        if (ev.reminders.useDefault) {
+          lines.push('- **알림**: 기본 알림 사용');
+        } else if (Array.isArray(ev.reminders.overrides) && ev.reminders.overrides.length > 0) {
+          const remStr = ev.reminders.overrides
+            .map((r) => {
+              const method = r.method === 'email' ? '이메일' : '팝업';
+              const mins = Number(r.minutes || 0);
+              const tLbl = mins >= 1440 && mins % 1440 === 0
+                ? `${mins / 1440}일 전`
+                : (mins >= 60 && mins % 60 === 0 ? `${mins / 60}시간 전` : `${mins}분 전`);
+              return `${method} ${tLbl}`;
+            })
+            .join(', ');
+          lines.push(`- **알림**: ${remStr}`);
+        }
+      }
+
+      // 7) 원본 링크 & 갱신 시각
+      if (ev.htmlLink) {
+        lines.push(`- **원본 일정**: [Google Calendar에서 보기](${ev.htmlLink})`);
+      }
+      const updatedFmt = formatGcalIsoDateTime(ev.updated);
+      if (updatedFmt) {
+        lines.push(`- **캘린더 수정시각**: ${updatedFmt}`);
+      }
+
+      // 8) 참석자
+      const attendees = Array.isArray(ev.attendees) ? ev.attendees : [];
+      if (attendees.length > 0) {
+        const rsvpIcon = { accepted: '✅', declined: '❌', tentative: '❓', needsAction: '⏳' };
+        const rsvpText = { accepted: '수락', declined: '거절', tentative: '미정', needsAction: '미응답' };
+        lines.push('', `### 👥 참석자 (${attendees.length}명)`);
+        attendees.forEach((a) => {
+          if (!a) return;
+          const ico = rsvpIcon[a.responseStatus] || '•';
+          const stLbl = rsvpText[a.responseStatus] || '';
+          const who = fmtPerson(a) || '(알 수 없음)';
+          const roles = [];
+          if (a.organizer) roles.push('주최자');
+          if (a.optional) roles.push('선택');
+          if (a.resource) roles.push('회의실/리소스');
+          if (stLbl) roles.push(stLbl);
+          const roleSuffix = roles.length ? ` *(${roles.join(' · ')})*` : '';
+          const commentSuffix = a.comment ? ` — "${String(a.comment).trim()}"` : '';
+          lines.push(`- ${ico} ${who}${roleSuffix}${commentSuffix}`);
+        });
+      }
+
+      // 9) 상세 설명 (HTML -> Markdown 변환)
+      const cleanDesc = gcalHtmlToMarkdown(ev.description);
+      if (cleanDesc) {
+        lines.push('', '### 📝 상세 설명', '', cleanDesc);
+      }
+
+      // 10) 첨부파일
+      const attachments = Array.isArray(ev.attachments) ? ev.attachments : [];
+      if (attachments.length > 0) {
+        lines.push('', `### 📎 첨부파일 (${attachments.length}개)`);
+        attachments.forEach((att) => {
+          if (!att) return;
+          const attTitle = String(att.title || att.fileUrl || '첨부파일').trim();
+          const attUrl = String(att.fileUrl || '').trim();
+          lines.push(attUrl ? `- [${attTitle}](${attUrl})` : `- ${attTitle}`);
+        });
+      }
+
+      lines.push('', GCAL_DETAIL_END);
+      return lines.join('\n');
+    }
+
+    function mergeGoogleCalendarSummary(existingSummary, title, detailBlock, legacyDesc, legacyLoc) {
+      const cur = String(existingSummary || '').trim();
+      const sIdx = cur.indexOf(GCAL_DETAIL_START);
+      const eIdx = cur.indexOf(GCAL_DETAIL_END);
+      if (sIdx >= 0 && eIdx > sIdx) {
+        const before = cur.slice(0, sIdx).trimEnd();
+        const after = cur.slice(eIdx + GCAL_DETAIL_END.length).trim();
+        const head = before || `# ${title}`;
+        return `${head}\n\n${detailBlock}${after ? `\n\n${after}` : ''}\n`;
+      }
+      // 이전 단순 포맷(`# title\n\n(description)\n\n- 장소: ...`)과 동일하면 깔끔히 업그레이드
+      const legacyPlain = `# ${title}\n\n${legacyDesc ? `${legacyDesc}\n\n` : ''}${legacyLoc ? `- 장소: ${legacyLoc}\n` : ''}`.trim();
+      if (!cur || cur === `# ${title}` || cur === legacyPlain) {
+        return `# ${title}\n\n${detailBlock}\n`;
+      }
+      // 사용자가 기존 본문에 직접 메모를 작성해둔 경우, 사용자 메모를 보존하고 아래에 상세 내역 병합
+      return `${cur}\n\n${detailBlock}\n`;
+    }
+
     async function syncTwoWayGoogleCalendar({ onDone, interactive = true, silent = false, skipDriveSync = false } = {}) {
       if (isGcalSyncing) return { ok: false, skipped: 'busy' };
       const preToken = !interactive ? (global.BrainAuth?.getDriveAccessToken?.() || '') : '';
@@ -251,20 +506,32 @@
 
           const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
           const remoteLoc = String(ev.location || '').trim();
+          const detailBlock = buildGoogleCalendarDetailMarkdown(ev, {
+            title,
+            startDate,
+            endDate,
+            startTime,
+            endTime,
+            remoteLoc
+          });
           const existing = byGoogleId.get(ev.id);
           if (existing) {
             // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
             if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
             if (existing.googleEventLink) existing.googleEventLink = '';
             const localUpdatedMs = Number(existing.updatedAt || 0);
-            if (remoteUpdatedMs > localUpdatedMs + 2000) {
+            const needsDetailUpgrade = Number(existing.gcalDetailVer || 0) < GCAL_DETAIL_VER;
+            if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
               existing.startDate = startDate;
               existing.endDate = endDate;
               existing.startTime = startTime;
               existing.endTime = endTime;
               if (startTime) existing.coreTime = startTime;
               existing.location = remoteLoc;
+              existing.summary = mergeGoogleCalendarSummary(existing.summary, title, detailBlock, ev.description, remoteLoc);
+              existing.gcalDetailVer = GCAL_DETAIL_VER;
               Store.touchNode(existing);
+              existing.googleSyncedAt = Date.now();
               pulledUpdated++;
             } else {
               if (remoteLoc && existing.location !== remoteLoc) existing.location = remoteLoc;
@@ -296,7 +563,9 @@
               googleEventId: ev.id,
               googleEventLink: '',
               link: '',
-              summary: `# ${title}\n\n${ev.description ? `${ev.description}\n\n` : ''}${remoteLoc ? `- 장소: ${remoteLoc}\n` : ''}`,
+              gcalDetailVer: GCAL_DETAIL_VER,
+              googleSyncedAt: Date.now(),
+              summary: `# ${title}\n\n${detailBlock}\n`,
               dailyDate: startDate
             });
             folder.children.unshift(newDoc);
@@ -1434,6 +1703,7 @@
             <div class="gcal-topbar-right">
               ${renderCalL1FilterSelectHtml('gcal-l1-filter-full')}
               <button type="button" class="gcal-today-btn" id="gcal-btn-sync-2way" title="구글 캘린더와 내 일정 양방향 동기화 (받기 + 보내기)">🔄 구글 동기화</button>
+              <button type="button" class="gcal-today-btn" id="gcal-btn-sync-tasks" title="Google Tasks와 내 할일 양방향 동기화 (받기 + 보내기)">✅ 태스크 동기화</button>
               <div class="gcal-view-switch">
                 <button type="button" class="gcal-vbtn${viewMode === 'day' ? ' active' : ''}" data-gcal-mode="day">일</button>
                 <button type="button" class="gcal-vbtn${viewMode === '3day' ? ' active' : ''}" data-gcal-mode="3day">3일</button>
@@ -1789,6 +2059,14 @@
       });
       canvas.querySelector('#gcal-btn-sync-2way')?.addEventListener('click', () => {
         syncTwoWayGoogleCalendar({ onDone: () => renderCalendarView(canvas) });
+      });
+      canvas.querySelector('#gcal-btn-sync-tasks')?.addEventListener('click', () => {
+        global.BrainGoogleTasks?.syncTwoWayGoogleTasks?.({
+          interactive: true,
+          silent: false,
+          showToast: hooks.showToast,
+          onDone: () => renderCalendarView(canvas)
+        });
       });
       canvas.querySelector('#gcal-btn-today')?.addEventListener('click', () => {
         cursorDate = new Date();

@@ -1,0 +1,498 @@
+/* ==========================================================================
+   Second Brain OS — Google Tasks 양방향 동기화 모듈 (REST API v1)
+   - PULL: Google Tasks 전체 목록/할일 -> 세컨드 브레인 할일(.md) 카드 (상세내역 포함)
+   - PUSH: 세컨드 브레인 할일 변경사항(완료 상태·제목·마감일·메모) -> Google Tasks 반영
+   ========================================================================== */
+(function (global) {
+  'use strict';
+
+  const GTASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
+  const GTASKS_DETAIL_VER = 1;
+  const GTASKS_DETAIL_START = '<!-- gtasks-details:start -->';
+  const GTASKS_DETAIL_END = '<!-- gtasks-details:end -->';
+
+  let isSyncing = false;
+  let lastSyncAt = 0;
+
+  function ymdFromDate(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function addDays(base, delta) {
+    const d = new Date(base.getTime());
+    d.setDate(d.getDate() + delta);
+    return d;
+  }
+
+  function formatIsoLocal(isoStr) {
+    const ms = Date.parse(isoStr || '');
+    if (!Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    return `${ymdFromDate(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function extractDueYmd(dueStr) {
+    const s = String(dueStr || '').trim();
+    const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : '';
+  }
+
+  function toGoogleTasksDueIso(ymd) {
+    const s = String(ymd || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+    return `${s}T00:00:00.000Z`;
+  }
+
+  async function gtasksFetch(url, token, options = {}) {
+    if (global.AIGuard && !global.AIGuard.canEgress('tasks')) {
+      const err = new Error(global.AIGuard.getEgressBlockReason('tasks') || '로컬 전용 모드에서는 Google Tasks 외부 전송이 차단됩니다.');
+      err.status = 403;
+      err.reason = 'EGRESS_BLOCKED';
+      throw err;
+    }
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {})
+    };
+    const res = await fetch(url, { ...options, headers });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const msg = data?.error?.message || `Google Tasks HTTP ${res.status}`;
+      const reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
+      const err = new Error(msg);
+      err.status = res.status;
+      err.reason = reason;
+      throw err;
+    }
+    if (res.status === 204) return {};
+    return res.json();
+  }
+
+  async function ensureTasksToken(forceConsent = false) {
+    const Auth = global.BrainAuth;
+    const Store = global.BrainStore;
+    if (!Auth) throw new Error('Google 인증 모듈을 찾을 수 없습니다.');
+    if (!forceConsent) {
+      const existing = Auth.getDriveAccessToken();
+      if (existing) return existing;
+    }
+    const fbCfg = Store?.state?.settings?.firebaseConfig;
+    if (!fbCfg || !Auth.isConfigComplete(fbCfg)) {
+      throw new Error('Firebase 설정이 완료되지 않았습니다. 먼저 Google 로그인을 설정해 주세요.');
+    }
+    await Auth.signInWithGoogle(fbCfg, {
+      requestDrive: true,
+      requestCalendar: true,
+      requestTasks: true,
+      forceConsent
+    });
+    const token = Auth.getDriveAccessToken();
+    if (!token) throw new Error('Google Tasks 접근 토큰을 받지 못했습니다.');
+    return token;
+  }
+
+  function isGoogleTasksImportedDoc(doc) {
+    if (!doc || doc.type !== 'doc') return false;
+    if (doc.sourceGoogleTasks) return true;
+    const tagStr = String(doc.tag || '');
+    if (/#구글태스크(?:\s|$)|#GoogleTasks(?:\s|$)/i.test(tagStr)) return true;
+    if (Array.isArray(doc.customTags)) {
+      return doc.customTags.some((t) => {
+        const clean = String(t || '').trim().replace(/^#+/, '').toLowerCase();
+        return clean === '구글태스크' || clean === 'googletasks';
+      });
+    }
+    return false;
+  }
+
+  function removeDocFromFileSystem(Store, docId) {
+    const found = Store.findNodeAndParent(docId);
+    if (!found || !found.parent || !Array.isArray(found.parent.children)) return false;
+    const idx = found.parent.children.findIndex((c) => c && c.id === docId);
+    if (idx < 0) return false;
+    found.parent.children.splice(idx, 1);
+    if (Array.isArray(Store.state.relations)) {
+      Store.state.relations = Store.state.relations.filter((r) => r.sourceId !== docId && r.targetId !== docId);
+    }
+    return true;
+  }
+
+  function getOrCreateDailyMemoFolder(Store) {
+    const root = Store.state.fileSystem;
+    if (!root) return null;
+    if (!Array.isArray(root.children)) root.children = [];
+    let folder = root.children.find((c) => c && c.type === 'folder' && (c.id === 'daily-memos' || c.name === '일일 메모' || c.name === '수신함'));
+    if (!folder) {
+      folder = Store.touchNode({
+        id: 'daily-memos',
+        type: 'folder',
+        name: '일일 메모',
+        icon: '📝',
+        children: []
+      });
+      root.children.unshift(folder);
+    }
+    if (!Array.isArray(folder.children)) folder.children = [];
+    return folder;
+  }
+
+  function buildGoogleTaskDetailMarkdown(task, listTitle) {
+    const lines = [GTASKS_DETAIL_START, '## ✅ Google Tasks 상세 내역', ''];
+    const isDone = task.status === 'completed';
+    if (listTitle) lines.push(`- **목록**: ${listTitle}`);
+    lines.push(`- **상태**: ${isDone ? '완료됨 ✅' : '진행중 ⬜'}`);
+    const dueYmd = extractDueYmd(task.due);
+    if (dueYmd) lines.push(`- **마감일**: ${dueYmd}`);
+    if (isDone && task.completed) {
+      const doneFmt = formatIsoLocal(task.completed);
+      if (doneFmt) lines.push(`- **완료시각**: ${doneFmt}`);
+    }
+    const updFmt = formatIsoLocal(task.updated);
+    if (updFmt) lines.push(`- **수정시각**: ${updFmt}`);
+    if (task.webViewLink) {
+      lines.push(`- **원본 링크**: [Google Tasks에서 보기](${task.webViewLink})`);
+    }
+
+    const notes = String(task.notes || '').trim();
+    if (notes) {
+      lines.push('', '### 📝 메모', '', notes);
+    }
+
+    const links = Array.isArray(task.links) ? task.links : [];
+    if (links.length > 0) {
+      lines.push('', `### 🔗 관련 링크 (${links.length}개)`);
+      links.forEach((lk) => {
+        if (!lk) return;
+        const desc = String(lk.description || lk.type || lk.link || '링크').trim();
+        const url = String(lk.link || '').trim();
+        lines.push(url ? `- [${desc}](${url})` : `- ${desc}`);
+      });
+    }
+
+    lines.push('', GTASKS_DETAIL_END);
+    return lines.join('\n');
+  }
+
+  function mergeGoogleTaskSummary(existingSummary, title, detailBlock) {
+    const cur = String(existingSummary || '').trim();
+    const sIdx = cur.indexOf(GTASKS_DETAIL_START);
+    const eIdx = cur.indexOf(GTASKS_DETAIL_END);
+    if (sIdx >= 0 && eIdx > sIdx) {
+      const before = cur.slice(0, sIdx).trimEnd();
+      const after = cur.slice(eIdx + GTASKS_DETAIL_END.length).trim();
+      const head = before || `# ${title}`;
+      return `${head}\n\n${detailBlock}${after ? `\n\n${after}` : ''}\n`;
+    }
+    if (!cur || cur === `# ${title}`) {
+      return `# ${title}\n\n${detailBlock}\n`;
+    }
+    return `${cur}\n\n${detailBlock}\n`;
+  }
+
+  function buildPushNotesForDoc(doc) {
+    const lines = [];
+    const openNa = (Array.isArray(doc.nextActions) ? doc.nextActions : []).find((a) => a && !a.done && String(a.text || '').trim());
+    if (openNa) lines.push(`▶ 다음 행동: ${openNa.text}`);
+    if (doc.taskPurpose) lines.push(`🎯 목적: ${doc.taskPurpose}`);
+    if (doc.location) lines.push(`📍 장소: ${doc.location}`);
+    lines.push('[Second Brain OS 동기화 할일]');
+    return lines.join('\n');
+  }
+
+  async function syncTwoWayGoogleTasks({
+    onDone,
+    interactive = true,
+    silent = false,
+    skipDriveSync = false,
+    showToast
+  } = {}) {
+    const Store = global.BrainStore;
+    if (!Store) return { ok: false, skipped: 'no_store' };
+    if (isSyncing) return { ok: false, skipped: 'busy' };
+
+    const toast = typeof showToast === 'function'
+      ? showToast
+      : (msg) => {
+          if (typeof global.showToast === 'function') global.showToast(msg);
+        };
+
+    const preToken = !interactive ? (global.BrainAuth?.getDriveAccessToken?.() || '') : '';
+    if (!interactive && !preToken) {
+      return { ok: false, skipped: 'no_token' };
+    }
+
+    isSyncing = true;
+    if (!silent) {
+      toast('🔄 Google Tasks 양방향 동기화 중...');
+    }
+
+    const runWithToken = async (token) => {
+      // 1) 태스크 목록 조회
+      const listsRes = await gtasksFetch(`${GTASKS_API_BASE}/users/@me/lists?maxResults=100`, token, { method: 'GET' });
+      const taskLists = Array.isArray(listsRes.items) ? listsRes.items : [];
+      const defaultList = taskLists[0] || { id: '@default', title: '내 할 일' };
+
+      const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      const byTaskId = new Map();
+      allDocs.forEach((d) => {
+        if (d.googleTaskId) byTaskId.set(d.googleTaskId, d);
+      });
+
+      const remoteTaskIdSet = new Set();
+      let pulledNew = 0;
+      let pulledUpdated = 0;
+      let pulledDeleted = 0;
+      const folder = getOrCreateDailyMemoFolder(Store) || Store.state.fileSystem;
+
+      // 2) PULL: Google Tasks -> Second Brain
+      for (const list of taskLists) {
+        if (!list || !list.id) continue;
+        const listTitle = String(list.title || '내 할 일').trim();
+        let pageToken = '';
+        let safety = 0;
+        do {
+          safety++;
+          const q = `showCompleted=true&showHidden=true&maxResults=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+          const tasksRes = await gtasksFetch(
+            `${GTASKS_API_BASE}/lists/${encodeURIComponent(list.id)}/tasks?${q}`,
+            token,
+            { method: 'GET' }
+          );
+          const items = Array.isArray(tasksRes.items) ? tasksRes.items : [];
+          items.forEach((t) => {
+            if (!t || !t.id || t.deleted) return;
+            const title = String(t.title || '').trim();
+            if (!title) return;
+            remoteTaskIdSet.add(t.id);
+
+            const isDone = t.status === 'completed';
+            const dueYmd = extractDueYmd(t.due);
+            const remoteUpdatedMs = t.updated ? Date.parse(t.updated) : 0;
+            const detailBlock = buildGoogleTaskDetailMarkdown(t, listTitle);
+            const existing = byTaskId.get(t.id);
+
+            if (existing) {
+              const localUpdatedMs = Number(existing.updatedAt || 0);
+              const needsDetailUpgrade = Number(existing.gtasksDetailVer || 0) < GTASKS_DETAIL_VER;
+              if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
+                existing.completed = isDone;
+                if (isDone && t.completed) {
+                  const cMs = Date.parse(t.completed);
+                  if (Number.isFinite(cMs)) existing.completedAt = cMs;
+                }
+                if (dueYmd) {
+                  existing.startDate = dueYmd;
+                  existing.endDate = dueYmd;
+                  if (!existing.dailyDate) existing.dailyDate = dueYmd;
+                }
+                existing.googleTaskListId = list.id;
+                existing.googleTaskListTitle = listTitle;
+                existing.summary = mergeGoogleTaskSummary(existing.summary, title, detailBlock);
+                existing.gtasksDetailVer = GTASKS_DETAIL_VER;
+                Store.touchNode(existing);
+                existing.googleTasksSyncedAt = Date.now();
+                pulledUpdated++;
+              }
+            } else {
+              const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
+              const todayYmd = ymdFromDate(new Date());
+              const newDoc = Store.touchNode({
+                id: Store.genId(),
+                type: 'doc',
+                name: safeName,
+                icon: isDone ? '✅' : '☑️',
+                tag: '#할일 #구글태스크',
+                customTags: ['구글태스크'],
+                sourceGoogleTasks: true,
+                cardRole: 'T',
+                cardKind: 'task',
+                isSchedule: Boolean(dueYmd),
+                completed: isDone,
+                completedAt: isDone && t.completed && Number.isFinite(Date.parse(t.completed)) ? Date.parse(t.completed) : (isDone ? Date.now() : 0),
+                startDate: dueYmd,
+                endDate: dueYmd,
+                googleTaskId: t.id,
+                googleTaskListId: list.id,
+                googleTaskListTitle: listTitle,
+                gtasksDetailVer: GTASKS_DETAIL_VER,
+                googleTasksSyncedAt: Date.now(),
+                summary: `# ${title}\n\n${detailBlock}\n`,
+                dailyDate: dueYmd || todayYmd
+              });
+              folder.children.unshift(newDoc);
+              byTaskId.set(t.id, newDoc);
+              pulledNew++;
+            }
+          });
+          pageToken = tasksRes.nextPageToken || '';
+        } while (pageToken && safety < 5);
+      }
+
+      // 2-B) DELETE: Google Tasks에서 삭제된 sourceGoogleTasks 카드 정리
+      allDocs.forEach((d) => {
+        if (!isGoogleTasksImportedDoc(d)) return;
+        if (!d.googleTaskId || !remoteTaskIdSet.has(d.googleTaskId)) {
+          if (removeDocFromFileSystem(Store, d.id)) {
+            pulledDeleted++;
+          }
+        }
+      });
+
+      // 3) PUSH: Second Brain -> Google Tasks
+      const now = new Date();
+      const winStart = ymdFromDate(addDays(now, -7));
+      const winEnd = ymdFromDate(addDays(now, 30));
+
+      const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
+        .filter((d) => {
+          if (!d || d.type !== 'doc') return false;
+          // 구글 캘린더에서 가져온 일정은 Google Tasks로 중복 푸시하지 않음
+          if (d.sourceGoogleCalendar) return false;
+          // 이미 Google Tasks와 연결된 문서: 로컬 수정이 있는 경우만 푸시
+          if (d.googleTaskId) {
+            return Number(d.updatedAt || 0) > Number(d.googleTasksSyncedAt || 0) + 1500;
+          }
+          // 아직 연결되지 않은 로컬 할일: 미완료 + 할일(T) 카드 + (오늘 핵심 또는 최근/향후 30일 이내 날짜 배정)
+          if (d.completed) return false;
+          const isTaskCard = d.cardRole === 'T' || d.cardKind === 'task' || /#할일/.test(String(d.tag || ''));
+          if (!isTaskCard) return false;
+          if (d.isTodayCore) return true;
+          const dDate = d.endDate || d.startDate || '';
+          return Boolean(dDate && dDate >= winStart && dDate <= winEnd);
+        })
+        .slice(0, 60);
+
+      let pushedCreated = 0;
+      let pushedUpdated = 0;
+      let pushFailed = 0;
+
+      for (const doc of docsToPush) {
+        const cleanTitle = String(doc.name || '할일').replace(/\.md$/i, '').trim() || '할일';
+        const dueYmd = doc.endDate || doc.startDate || '';
+        const dueIso = toGoogleTasksDueIso(dueYmd);
+        const bodyObj = {
+          title: cleanTitle,
+          status: doc.completed ? 'completed' : 'needsAction'
+        };
+        if (dueIso) bodyObj.due = dueIso;
+        if (!doc.sourceGoogleTasks) {
+          bodyObj.notes = buildPushNotesForDoc(doc);
+        }
+
+        const listId = doc.googleTaskListId || defaultList.id || '@default';
+        if (doc.googleTaskId) {
+          try {
+            await gtasksFetch(
+              `${GTASKS_API_BASE}/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(doc.googleTaskId)}`,
+              token,
+              {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyObj)
+              }
+            );
+            doc.googleTasksSyncedAt = Date.now();
+            pushedUpdated++;
+          } catch (err) {
+            if (err?.status === 401 || err?.status === 403) throw err;
+            pushFailed++;
+            console.warn('[GTasks PATCH error]', cleanTitle, err);
+          }
+        } else {
+          try {
+            const created = await gtasksFetch(
+              `${GTASKS_API_BASE}/lists/${encodeURIComponent(listId)}/tasks`,
+              token,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bodyObj)
+              }
+            );
+            if (created?.id) {
+              doc.googleTaskId = created.id;
+              doc.googleTaskListId = listId;
+              doc.googleTaskListTitle = defaultList.title || '내 할 일';
+              doc.googleTasksSyncedAt = Date.now();
+              pushedCreated++;
+            }
+          } catch (err) {
+            if (err?.status === 401 || err?.status === 403) throw err;
+            pushFailed++;
+            console.warn('[GTasks POST error]', cleanTitle, err);
+          }
+        }
+      }
+
+      if (pulledNew > 0 || pulledUpdated > 0 || pulledDeleted > 0 || pushedCreated > 0 || pushedUpdated > 0) {
+        Store.persistFS();
+        if (!skipDriveSync && global.BrainAppAuth?.scheduleDriveSync) {
+          global.BrainAppAuth.scheduleDriveSync();
+        }
+      }
+      lastSyncAt = Date.now();
+      return {
+        ok: true,
+        listCount: taskLists.length,
+        pulledNew,
+        pulledUpdated,
+        pulledDeleted,
+        pushedCreated,
+        pushedUpdated,
+        pushFailed
+      };
+    };
+
+    try {
+      let token = interactive ? await ensureTasksToken(false) : preToken;
+      let res;
+      try {
+        res = await runWithToken(token);
+      } catch (err) {
+        const msg = String(err?.message || '').toLowerCase();
+        const reason = String(err?.reason || '').toLowerCase();
+        const isScopeOrAuth = err?.status === 401
+          || (err?.status === 403 && (reason.includes('insufficient') || msg.includes('insufficient') || msg.includes('scope')));
+        if (isScopeOrAuth && interactive) {
+          if (!silent) toast('🔑 Google Tasks 접근 권한 승인을 위해 다시 로그인합니다...');
+          token = await ensureTasksToken(true);
+          res = await runWithToken(token);
+        } else {
+          throw err;
+        }
+      }
+
+      if (typeof onDone === 'function') {
+        try { onDone(res); } catch (_) {}
+      }
+      if (!silent && res?.ok) {
+        const pulledCnt = (res.pulledNew || 0) + (res.pulledUpdated || 0);
+        const pushedCnt = (res.pushedCreated || 0) + (res.pushedUpdated || 0);
+        const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const failPart = res.pushFailed > 0 ? ` · 실패 ${res.pushFailed}건` : '';
+        toast(`✅ Google Tasks 동기화 완료! (가져옴 ${pulledCnt}건${delPart} · 보냄 ${pushedCnt}건${failPart})`);
+      }
+      return res;
+    } catch (err) {
+      if (!silent) {
+        const msg = String(err?.message || '');
+        if (/not been used|disabled|accessNotConfigured/i.test(msg)) {
+          toast('⚠️ Google Cloud Console에서 [Google Tasks API]를 먼저 사용 설정(Enable)해 주세요.');
+        } else {
+          toast(`⚠️ Google Tasks 동기화 실패: ${msg || err}`);
+        }
+      }
+      return { ok: false, error: err };
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  global.BrainGoogleTasks = {
+    syncTwoWayGoogleTasks,
+    isSyncing: () => isSyncing,
+    getLastSyncAt: () => lastSyncAt
+  };
+})(window);

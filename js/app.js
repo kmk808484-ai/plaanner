@@ -262,6 +262,24 @@
     openDriveSyncPreview('pull');
   });
 
+  $('btn-more-google-tasks-sync')?.addEventListener('click', () => {
+    closeMoreMenu();
+    if (!BrainAuth.isConfigComplete(state.settings.firebaseConfig) || !isOwnerAuthenticated()) {
+      openAuthModal();
+      return;
+    }
+    window.BrainGoogleTasks?.syncTwoWayGoogleTasks?.({
+      interactive: true,
+      silent: false,
+      showToast,
+      onDone: () => {
+        renderTree(state.fileSystem, elTreeRoot, true);
+        if (isHomeMode && paraDashboard) paraDashboard.renderAll();
+        if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+      }
+    });
+  });
+
   $('btn-more-local-bridge')?.addEventListener('click', () => {
     closeMoreMenu();
     refreshBridgeStatus(true);
@@ -3848,9 +3866,111 @@
     }
   }
 
-  // 로그인/포커스 시 자동 구글캘린더 동기화 비활성화 (사용자가 직접 동기화 요청 시에만 실행)
-  function scheduleDailyAutoGoogleCalendarSync() {
-    return;
+  // 로그인/접속 시 즉시 1회 + 접속 중 1시간마다 Google Calendar 자동 동기화
+  const GCAL_AUTO_SYNC_INTERVAL_MS = 60 * 60 * 1000; // 1시간
+  let gcalAutoSyncTimer = null;
+  let gcalAutoSyncHourlyId = null;
+  let gcalAutoSyncVisibilityBound = false;
+  let lastAutoGcalSyncAt = 0;
+  let hasAutoSyncedGcalThisSession = false;
+
+  function stopAutoGoogleCalendarSync() {
+    if (gcalAutoSyncTimer) {
+      clearTimeout(gcalAutoSyncTimer);
+      gcalAutoSyncTimer = null;
+    }
+    if (gcalAutoSyncHourlyId) {
+      clearInterval(gcalAutoSyncHourlyId);
+      gcalAutoSyncHourlyId = null;
+    }
+    hasAutoSyncedGcalThisSession = false;
+  }
+
+  async function runAutoGoogleCalendarSync(reason = 'login') {
+    if (!isOwnerAuthenticated()) return;
+    if (!BrainAuth?.getDriveAccessToken?.()) return;
+    if (window.AIGuard && !window.AIGuard.canEgress('calendar')) return;
+
+    const now = Date.now();
+    // 로그인 직후 onAuthStateChanged + Drive 초기 동기화 완료가 연달아 호출될 때 중복 실행 방지
+    if (reason === 'login' && hasAutoSyncedGcalThisSession && now - lastAutoGcalSyncAt < 60 * 1000) {
+      return;
+    }
+    if (reason === 'hourly' && now - lastAutoGcalSyncAt < GCAL_AUTO_SYNC_INTERVAL_MS - 30 * 1000) {
+      return;
+    }
+
+    if (!paraDashboard && typeof ensureParaDashboard === 'function') {
+      try { ensureParaDashboard(); } catch (_) {}
+    }
+    if (!window.BrainGoogleCalendar?.syncTwoWayGoogleCalendar) return;
+
+    try {
+      const res = await window.BrainGoogleCalendar.syncTwoWayGoogleCalendar({
+        interactive: false,
+        silent: true,
+        skipDriveSync: false,
+        onDone: () => {
+          renderTree(state.fileSystem, elTreeRoot, true);
+          if (isHomeMode && paraDashboard) paraDashboard.renderAll();
+          if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+        }
+      });
+      if (res?.ok) {
+        lastAutoGcalSyncAt = Date.now();
+        hasAutoSyncedGcalThisSession = true;
+        const pulledCnt = (res.pulledNew || 0) + (res.pulledUpdated || 0);
+        const pushedCnt = (res.pushedCreated || 0) + (res.pushedUpdated || 0);
+        const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const label = reason === 'hourly' ? '1시간 정기' : '로그인';
+        if (reason === 'login' || pulledCnt > 0 || pushedCnt > 0 || (res.pulledDeleted || 0) > 0) {
+          showToast(`📅 구글 캘린더 ${label} 자동 동기화 완료 (가져옴 ${pulledCnt}건${delPart} · 보냄 ${pushedCnt}건)`);
+        }
+      }
+      // Google Tasks도 로그인/1시간 정기 주기에 맞춰 함께 자동 동기화
+      if (window.BrainGoogleTasks?.syncTwoWayGoogleTasks) {
+        await window.BrainGoogleTasks.syncTwoWayGoogleTasks({
+          interactive: false,
+          silent: true,
+          skipDriveSync: false,
+          onDone: () => {
+            renderTree(state.fileSystem, elTreeRoot, true);
+            if (isHomeMode && paraDashboard) paraDashboard.renderAll();
+            if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
+          }
+        });
+      }
+    } catch (err) {
+      console.warn('[Auto GCal Sync]', err);
+    }
+  }
+
+  function ensureHourlyGoogleCalendarSync() {
+    if (!gcalAutoSyncHourlyId) {
+      gcalAutoSyncHourlyId = setInterval(() => {
+        runAutoGoogleCalendarSync('hourly');
+      }, GCAL_AUTO_SYNC_INTERVAL_MS);
+    }
+    if (!gcalAutoSyncVisibilityBound) {
+      gcalAutoSyncVisibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && isOwnerAuthenticated()) {
+          if (lastAutoGcalSyncAt > 0 && Date.now() - lastAutoGcalSyncAt >= GCAL_AUTO_SYNC_INTERVAL_MS) {
+            runAutoGoogleCalendarSync('hourly');
+          }
+        }
+      });
+    }
+  }
+
+  function scheduleDailyAutoGoogleCalendarSync(delayMs = 1100) {
+    if (!isOwnerAuthenticated()) return;
+    ensureHourlyGoogleCalendarSync();
+    if (gcalAutoSyncTimer) clearTimeout(gcalAutoSyncTimer);
+    gcalAutoSyncTimer = setTimeout(() => {
+      gcalAutoSyncTimer = null;
+      runAutoGoogleCalendarSync('login');
+    }, Math.max(200, Number(delayMs) || 1100));
   }
 
   function onAuthStateChanged() {
@@ -3862,6 +3982,7 @@
 
     if (!isOwnerAuthenticated()) {
       hasSyncedDriveThisSession = false;
+      stopAutoGoogleCalendarSync();
       if (state.selectedItem && !isItemVisible(state.selectedItem)) {
         clearSelectionView();
       }
@@ -4141,6 +4262,126 @@
     });
     setTimeout(() => host.querySelector('#gqm-textarea')?.focus(), 40);
   }
+  function openSyntaxGuideModal() {
+    const existing = document.getElementById('sb-syntax-guide-backdrop');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    const backdrop = document.createElement('div');
+    backdrop.id = 'sb-syntax-guide-backdrop';
+    backdrop.className = 'sb-syntax-guide-backdrop';
+    backdrop.innerHTML = `
+      <div class="sb-syntax-guide-modal" role="dialog" aria-modal="true" aria-label="입력 기호 사용법">
+        <div class="sb-sg-header">
+          <div class="sb-sg-title-wrap">
+            <span class="sb-sg-title-ico">💡</span>
+            <div>
+              <h3 class="sb-sg-title">빠른 입력 기호 사용법</h3>
+              <p class="sb-sg-sub">할일 추가 · 빠른 메모 · 마크다운 에디터에서 바로 사용할 수 있어요</p>
+            </div>
+          </div>
+          <button type="button" class="sb-sg-close" id="sb-sg-close-btn" aria-label="닫기">✕</button>
+        </div>
+
+        <div class="sb-sg-body">
+          <div class="sb-sg-card">
+            <div class="sb-sg-card-head">
+              <span class="sb-sg-badge is-at">@</span>
+              <strong>프로젝트 연결</strong>
+              <span class="sb-sg-pill">최근 호출순 자동완성</span>
+            </div>
+            <p class="sb-sg-desc">할일이나 메모를 해당 프로젝트에 자동으로 소속시킵니다. <code>@</code>만 입력하면 최근 호출한 프로젝트가 맨 위에 뜹니다.</p>
+            <div class="sb-sg-examples">
+              <code>@[프로젝트명]</code>
+              <code>@프로젝트명</code>
+            </div>
+          </div>
+
+          <div class="sb-sg-card">
+            <div class="sb-sg-card-head">
+              <span class="sb-sg-badge is-bang">!</span>
+              <strong>장소 · 지도 연결</strong>
+              <span class="sb-sg-pill">오늘 루트 자동 반영</span>
+            </div>
+            <p class="sb-sg-desc">저장된 장소(L) 카드를 자동완성으로 불러와 위치에 연결합니다. 에디터에서는 네이버 지도 카드로 표시됩니다.</p>
+            <div class="sb-sg-examples">
+              <code>!장소명</code>
+              <code>![강남역]</code>
+              <code>![본사 회의실]</code>
+            </div>
+          </div>
+
+          <div class="sb-sg-card">
+            <div class="sb-sg-card-head">
+              <span class="sb-sg-badge is-hash">#</span>
+              <strong>날짜 · 시간 · 태그</strong>
+              <span class="sb-sg-pill">일정 자동 배정</span>
+            </div>
+            <p class="sb-sg-desc">날짜·기간·시간을 적으면 카드 일정에 자동 반영되고 본문에서는 깔끔하게 정리됩니다.</p>
+            <div class="sb-sg-grid">
+              <div class="sb-sg-row"><span class="sb-sg-lbl">상대 날짜</span><div class="sb-sg-examples"><code>#오늘</code><code>#내일</code><code>#모레</code><code>#어제</code><code>#D3</code><code>#D+5</code></div></div>
+              <div class="sb-sg-row"><span class="sb-sg-lbl">특정 날짜</span><div class="sb-sg-examples"><code>#12/25</code><code>#12월25일</code><code>#(261225)</code><code>#(20261225)</code></div></div>
+              <div class="sb-sg-row"><span class="sb-sg-lbl">기간 범위</span><div class="sb-sg-examples"><code>#오늘~#내일</code><code>#D0~D7</code><code>#(261211)-(261220)</code></div></div>
+              <div class="sb-sg-row"><span class="sb-sg-lbl">시간 지정</span><div class="sb-sg-examples"><code>#14:00</code><code>#14:00~15:30</code><code>#9시30분</code></div></div>
+              <div class="sb-sg-row"><span class="sb-sg-lbl">일반 태그</span><div class="sb-sg-examples"><code>#할일</code><code>#메모</code><code>#긴급</code></div></div>
+            </div>
+          </div>
+
+          <div class="sb-sg-card">
+            <div class="sb-sg-card-head">
+              <span class="sb-sg-badge is-dollar">$</span>
+              <strong>행동(A) · 소요시간 자동 반영</strong>
+              <span class="sb-sg-pill">타이머 측정치 연동</span>
+            </div>
+            <p class="sb-sg-desc">저장된 행동(A) 카드를 호출하면 측정된 소요시간이 할일에 자동으로 합산 반영됩니다.</p>
+            <div class="sb-sg-examples">
+              <code>$회의준비</code>
+              <code>$[보고서 작성]</code>
+            </div>
+          </div>
+
+          <div class="sb-sg-card">
+            <div class="sb-sg-card-head">
+              <span class="sb-sg-badge is-ref">@@</span>
+              <strong>마크다운 에디터 고급 참조</strong>
+              <span class="sb-sg-pill">.md 본문 전용</span>
+            </div>
+            <p class="sb-sg-desc">마크다운 문서 작성 중 다른 카드나 그림·표를 실시간 링크로 삽입합니다.</p>
+            <div class="sb-sg-grid">
+              <div class="sb-sg-row"><span class="sb-sg-lbl">카드 링크</span><div class="sb-sg-examples"><code>@@할일명</code><span class="sb-sg-note">핵심 요약 · 업무절차도 인라인 표시</span></div></div>
+              <div class="sb-sg-row"><span class="sb-sg-lbl">상호참조</span><div class="sb-sg-examples"><code>@@@그림</code><code>@@@표</code><span class="sb-sg-note">그림·표 번호 자동 링크</span></div></div>
+            </div>
+          </div>
+
+          <div class="sb-sg-combo">
+            <div class="sb-sg-combo-title">✨ 한 줄 조합 예시</div>
+            <div class="sb-sg-combo-code">@[웹개편] 디자인 시안 검토 ![강남역] #내일 #14:00~15:30 $회의준비</div>
+            <div class="sb-sg-combo-res">→ <b>웹개편</b> 프로젝트 소속 · <b>강남역</b> 위치(루트) · <b>내일 14:00~15:30</b> 일정 · <b>회의준비</b> 소요시간 자동 설정!</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKeyDown);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      }
+    };
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close();
+    });
+    backdrop.querySelector('#sb-sg-close-btn')?.addEventListener('click', close);
+    document.addEventListener('keydown', onKeyDown);
+    document.body.appendChild(backdrop);
+  }
+  window.BrainSyntaxGuide = { open: openSyntaxGuideModal };
+  $('btn-syntax-guide')?.addEventListener('click', openSyntaxGuideModal);
   $('btn-global-quick-memo')?.addEventListener('click', openGlobalQuickMemoWindow);
   document.addEventListener('keydown', (e) => {
     if (e.altKey && (e.key === 'n' || e.key === 'N')) {

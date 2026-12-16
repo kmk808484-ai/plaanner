@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=146">
+  <link rel="stylesheet" href="css/style.css?v=147">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
@@ -187,6 +187,10 @@
             <button type="button" class="sb-more-item" id="btn-more-drive-import">
               <span>☁️⬇️ Drive DB 받아오기 (내려받기)</span>
             </button>
+            <button type="button" class="sb-more-item" id="btn-more-google-tasks-sync">
+              <span>✅ Google Tasks 양방향 동기화</span>
+              <span class="sb-more-badge">Tasks</span>
+            </button>
             <button type="button" class="sb-more-item" id="btn-more-local-bridge">
               <span>로컬 실행 브릿지 확인</span>
               <span class="sb-more-badge" id="more-bridge-badge">미연결</span>
@@ -207,6 +211,9 @@
 
         <button type="button" class="sb-top-qmemo-btn ai-only" id="btn-open-ai-manager" title="AI비서 — 자연어로 할일·프로젝트 자동 판단 및 DB 반영">
           <span>🤖</span><span>AI비서</span>
+        </button>
+        <button type="button" class="sb-top-qmemo-btn" id="btn-syntax-guide" title="빠른 입력 기호 사용법 (@프로젝트 · !장소 · #날짜/시간 · $행동 · @@카드)">
+          <span>💡</span><span>기호 사용법</span>
         </button>
         <button type="button" class="sb-top-qmemo-btn" id="btn-global-quick-memo" title="어디서나 빠른 메모 새 창 열기 (Alt+N)">
           <span>📝</span><span>빠른 메모</span>
@@ -1526,9 +1533,9 @@
   <script src="js/security-backup.js?v=41"></script>
   <script src="js/store.js?v=125"></script>
   <script src="js/shared-view-engine.js?v=13"></script>
-  <script src="js/ai-guard.js?v=7"></script>
+  <script src="js/ai-guard.js?v=8"></script>
   <script src="js/ai-client.js?v=43"></script>
-  <script src="js/auth.js?v=45"></script>
+  <script src="js/auth.js?v=46"></script>
   <script src="js/drive-sync.js?v=45"></script>
   <script src="js/local-bridge.js?v=48"></script>
   <script src="js/local-folder-sync.js?v=50"></script>
@@ -1541,16 +1548,17 @@
   <script src="js/spreadsheet.js?v=39"></script>
   <script src="js/spreadsheet-ui.js?v=51"></script>
   <script src="js/personal-wiki.js?v=80"></script>
-  <script src="js/zed-markdown-editor.js?v=75"></script>
+  <script src="js/zed-markdown-editor.js?v=76"></script>
   <script src="js/qr-sync.js?v=69"></script>
   <script src="js/gtd-secondbrain.js?v=95"></script>
-  <script src="js/google-calendar.js?v=78"></script>
+  <script src="js/google-calendar.js?v=80"></script>
+  <script src="js/google-tasks.js?v=1"></script>
   <script src="js/naver-route-widget.js?v=15"></script>
   <script src="js/project-workspace.js?v=79"></script>
-  <script src="js/para-dashboard.js?v=142"></script>
+  <script src="js/para-dashboard.js?v=144"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=106"></script>
-  <script src="js/mobile-view.js?v=12"></script>
+  <script src="js/app.js?v=109"></script>
+  <script src="js/mobile-view.js?v=13"></script>
 </body>
 </html>
 

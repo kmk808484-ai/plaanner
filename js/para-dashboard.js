@@ -322,6 +322,73 @@
       return Array.from(set);
     }
 
+    const RECENT_PROJ_MENTION_KEY = 'sb_recent_project_mentions_v1';
+
+    function loadRecentProjectMentions() {
+      try {
+        const raw = localStorage.getItem(RECENT_PROJ_MENTION_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((x) => x && (x.id || x.name));
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function recordRecentProjectMention(projOrId) {
+      if (!projOrId) return;
+      const id = typeof projOrId === 'string' ? projOrId.trim() : String(projOrId.id || '').trim();
+      const name = typeof projOrId === 'object' ? String(projOrId.name || projOrId.title || '').trim() : '';
+      if (!id && !name) return;
+      const list = loadRecentProjectMentions().filter((x) => {
+        if (id && x.id) return x.id !== id;
+        if (name && x.name) return x.name.toLowerCase() !== name.toLowerCase();
+        return true;
+      });
+      list.unshift({ id, name, at: Date.now() });
+      try {
+        localStorage.setItem(RECENT_PROJ_MENTION_KEY, JSON.stringify(list.slice(0, 40)));
+      } catch (_) {}
+    }
+
+    function getRecentProjectMentionRankMap() {
+      const list = loadRecentProjectMentions();
+      const byId = new Map();
+      const byName = new Map();
+      list.forEach((entry, idx) => {
+        if (entry.id && !byId.has(entry.id)) byId.set(entry.id, idx);
+        const nm = String(entry.name || '').trim().toLowerCase();
+        if (nm && !byName.has(nm)) byName.set(nm, idx);
+      });
+      return { byId, byName };
+    }
+
+    function sortProjectsByRecentMention(projs) {
+      const arr = Array.isArray(projs) ? projs.slice() : [];
+      if (arr.length <= 1) return arr;
+      const { byId, byName } = getRecentProjectMentionRankMap();
+      if (byId.size === 0 && byName.size === 0) return arr;
+      const rankOf = (p) => {
+        if (!p) return Infinity;
+        if (p.id && byId.has(p.id)) return byId.get(p.id);
+        const nm = String(p.name || p.title || '').trim().toLowerCase();
+        if (nm && byName.has(nm)) return byName.get(nm);
+        return Infinity;
+      };
+      return arr
+        .map((p, idx) => ({ p, idx, rank: rankOf(p) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+        .map((x) => x.p);
+    }
+
+    function isProjectRecentlyMentioned(proj) {
+      if (!proj) return false;
+      const { byId, byName } = getRecentProjectMentionRankMap();
+      if (proj.id && byId.has(proj.id)) return true;
+      const nm = String(proj.name || proj.title || '').trim().toLowerCase();
+      return Boolean(nm && byName.has(nm));
+    }
+
     function extractProjectMentionsAndStrip(rawText) {
       const text = String(rawText || '');
       if (!text.includes('@')) return { cleanText: text, matchedProjects: [] };
@@ -353,9 +420,12 @@
         return full;
       });
 
+      const matchedProjects = Array.from(matchedMap.values());
+      matchedProjects.forEach((p) => recordRecentProjectMention(p));
+
       return {
         cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
-        matchedProjects: Array.from(matchedMap.values())
+        matchedProjects
       };
     }
 
@@ -664,6 +734,7 @@
         } else if (curMode === 'action') {
           insert = /\s/.test(item.name) ? `$[${item.name}] ` : `$${item.name} `;
         } else {
+          recordRecentProjectMention(item);
           insert = `@[${item.name}] `;
         }
         inputEl.value = before + insert + after;
@@ -685,7 +756,7 @@
           ? `📍 ![장소] 저장된 장소 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`
           : (curMode === 'action'
             ? `⏱️ $행동 호출 · 측정 소요시간 자동 반영${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`
-            : `🚀 @프로젝트 바로 지정${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`);
+            : `🚀 @프로젝트 · 최근 호출순${isMobile ? ' (탭하여 선택)' : ' (Enter 선택)'}`);
         pop.classList.toggle('is-loc-mode', curMode === 'location');
         pop.classList.toggle('is-act-mode', curMode === 'action');
         const fmtSecShort = (sec) => {
@@ -715,7 +786,7 @@
             ` : `
               <button type="button" class="sb-pm-item${idx === activeIdx ? ' is-active' : ''}" data-pm-idx="${idx}">
                 <span class="sb-pm-code">${esc(Store.getParaCode(item) || 'P')}</span>
-                <span class="sb-pm-name">${esc(item.name)}</span>
+                <span class="sb-pm-name">${esc(item.name)}${isProjectRecentlyMentioned(item) ? ' <span class="sb-pm-recent-tag">최근</span>' : ''}</span>
               </button>
             `)).join('')}
           </div>
@@ -795,7 +866,7 @@
           }
         }
 
-        // 2) @프로젝트명 트리거 검사
+        // 2) @프로젝트명 트리거 검사 (최근 호출 내역 우선 정렬)
         const m = upToCaret.match(/(?:^|[\s(\[])@([^\s@\[\]\n]{0,24})$/);
         if (!m) {
           curMatches = [];
@@ -807,7 +878,7 @@
         const q = String(m[1] || '').trim().toLowerCase();
         curTokenStart = pos - m[1].length - 1;
         curCaret = pos;
-        const activeProjs = Store.getParaEntities('project', { onlyActive: true }) || [];
+        const activeProjs = sortProjectsByRecentMention(Store.getParaEntities('project', { onlyActive: true }) || []);
         curMatches = activeProjs
           .filter((p) => {
             if (!q) return true;
@@ -880,7 +951,10 @@
       extractProjectMentionsAndStrip,
       extractDateHashtagsAndStrip,
       extractTimeHashtagsAndStrip,
-      extractActionMentionsAndStrip
+      extractActionMentionsAndStrip,
+      recordRecentProjectMention,
+      sortProjectsByRecentMention,
+      isProjectRecentlyMentioned
     };
 
     function rolloverTodayCoreIfNewDay() {
@@ -8364,6 +8438,7 @@
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             ${renderInboxOptsPopoverHtml('sb-inbox-full-opts-btn')}
+            <button type="button" class="sb-btn-subtle" id="sb-inbox-sync-gtasks" title="Google Tasks와 내 할일 양방향 동기화">✅ 구글 태스크 동기화</button>
             <button type="button" class="sb-btn-subtle" id="sb-inbox-open-cal">📅 구글 캘린더 보기</button>
           </div>
         </header>
@@ -8424,6 +8499,14 @@
       attachProjectMentionAutocomplete($('sb-inbox-title'));
       attachProjectMentionAutocomplete($('sb-inbox-body'));
 
+      $('sb-inbox-sync-gtasks')?.addEventListener('click', () => {
+        global.BrainGoogleTasks?.syncTwoWayGoogleTasks?.({
+          interactive: true,
+          silent: false,
+          showToast: hooks.showToast,
+          onDone: () => renderAll()
+        });
+      });
       $('sb-inbox-open-cal')?.addEventListener('click', () => {
         openGoogleCalendarWindow();
       });

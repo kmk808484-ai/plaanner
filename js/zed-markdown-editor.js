@@ -2572,15 +2572,23 @@
       }
       const getProjectAcItems = (qStr) => {
         const q = String(qStr || '').trim().toLowerCase();
-        const projs = (global.BrainStore?.getParaEntities?.('project') || [])
-          .filter((p) => p && !p.archived)
+        const rawProjs = (global.BrainStore?.getParaEntities?.('project') || [])
+          .filter((p) => p && !p.archived);
+        const sortedProjs = global.BrainProjectMention?.sortProjectsByRecentMention
+          ? global.BrainProjectMention.sortProjectsByRecentMention(rawProjs)
+          : rawProjs;
+        const projs = sortedProjs
           .filter((p) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.code || '').toLowerCase().includes(q))
           .slice(0, 12)
-          .map((p) => ({
-            title: p.name,
-            code: p.code || '🚀',
-            category: `프로젝트${p.level ? ` L${p.level}` : ''}`
-          }));
+          .map((p) => {
+            const isRecent = Boolean(global.BrainProjectMention?.isProjectRecentlyMentioned?.(p));
+            return {
+              id: p.id,
+              title: p.name,
+              code: p.code || '🚀',
+              category: `${isRecent ? '🕒 최근 · ' : ''}프로젝트${p.level ? ` L${p.level}` : ''}`
+            };
+          });
         return projs;
       };
 
@@ -2634,15 +2642,23 @@
       const projM = before.match(/(?:^|[\s(])@([^\s@\[\]\n]{0,24})$/);
       if (projM && global.BrainStore) {
         const q = projM[1].toLowerCase();
-        const projs = (global.BrainStore.getParaEntities?.('project') || [])
-          .filter((p) => p && !p.archived)
+        const rawProjs = (global.BrainStore.getParaEntities?.('project') || [])
+          .filter((p) => p && !p.archived);
+        const sortedProjs = global.BrainProjectMention?.sortProjectsByRecentMention
+          ? global.BrainProjectMention.sortProjectsByRecentMention(rawProjs)
+          : rawProjs;
+        const projs = sortedProjs
           .filter((p) => !q || String(p.name || '').toLowerCase().includes(q) || String(p.code || '').toLowerCase().includes(q))
           .slice(0, 12)
-          .map((p) => ({
-            title: p.name,
-            code: p.code || '🚀',
-            category: `프로젝트${p.level ? ` L${p.level}` : ''}`
-          }));
+          .map((p) => {
+            const isRecent = Boolean(global.BrainProjectMention?.isProjectRecentlyMentioned?.(p));
+            return {
+              id: p.id,
+              title: p.name,
+              code: p.code || '🚀',
+              category: `${isRecent ? '🕒 최근 · ' : ''}프로젝트${p.level ? ` L${p.level}` : ''}`
+            };
+          });
         acState = { kind: 'project', source: 'ta', start: pos - projM[1].length - 1, query: projM[1], items: projs, selIdx: 0 };
         renderAc();
         return;
@@ -2667,6 +2683,9 @@
 
     function applyAcItem(it) {
       if (!acState || !it) return;
+      if (acState.kind === 'project') {
+        global.BrainProjectMention?.recordRecentProjectMention?.({ id: it.id || '', name: it.title || '' });
+      }
       if (acState.source === 'preview' && acState.textNode) {
         const tn = acState.textNode;
         const val = tn.nodeValue || '';

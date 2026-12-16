@@ -2029,6 +2029,7 @@
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
           <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI비서 열기">🤖 AI비서</button>
+          <button type="button" class="sbm-top-btn" id="sbm-open-syntax-guide" title="빠른 입력 기호 사용법 (@ · ! · # · $)">💡 기호</button>
           <button type="button" class="sbm-top-btn" id="sbm-open-reverse" title="일정 역산 (출발·준비·이동시간 계산)">⏰ 역산</button>
           <button type="button" class="sbm-top-btn${authUser ? ' is-auth-ok' : ' is-auth-need'}" id="sbm-open-auth" title="${signedInEmail ? esc(signedInEmail) : 'Google 로그인 및 계정 설정'}">
             ${authUser ? (hasDrive ? '🟢 계정' : '🟡 계정') : '🔐 로그인'}
@@ -2174,6 +2175,12 @@
     };
     shell.querySelector('#sbm-open-ai-manager')?.addEventListener('click', openMobileAiManager);
     shell.querySelector('#sbm-nav-ai-manager')?.addEventListener('click', openMobileAiManager);
+
+    shell.querySelector('#sbm-open-syntax-guide')?.addEventListener('click', () => {
+      if (global.BrainSyntaxGuide?.open) {
+        global.BrainSyntaxGuide.open();
+      }
+    });
 
     shell.querySelector('#sbm-open-reverse')?.addEventListener('click', () => {
       if (global.BrainAppSchedule?.openReverseSchedule) {
