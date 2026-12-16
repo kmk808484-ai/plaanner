@@ -8,6 +8,8 @@
   const DRIVE_TOKEN_KEY = 'brainOS_drive_access_token_v2';
   const DRIVE_TOKEN_EXP_KEY = 'brainOS_drive_access_exp_v2';
   const DRIVE_TOKEN_EMAIL_KEY = 'brainOS_drive_access_email_v2';
+  const DRIVE_TOKEN_SCOPE_VER_KEY = 'brainOS_drive_access_scope_ver_v2';
+  const CURRENT_OAUTH_SCOPE_VER = 2; // v2: drive + calendar(full) + tasks
   const DRIVE_CONSENTED_KEY = 'brainOS_drive_consented_emails_v1';
   const LAST_ACCOUNT_KEY = 'brainOS_last_account_v1';
   const DRIVE_TOKEN_TTL_MS = 55 * 60 * 1000; // Google OAuth access token ~60m
@@ -74,17 +76,28 @@
     try { localStorage.removeItem(LAST_ACCOUNT_KEY); } catch (_) {}
   }
 
+  function getTokenScopeVersion() {
+    try {
+      return Number(localStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY) || sessionStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY) || 1);
+    } catch (_) {
+      return 1;
+    }
+  }
+
   function saveDriveToken(token, email) {
     try {
       if (!token) return;
       const cleanEmail = String(email || '').trim().toLowerCase();
       const expStr = String(Date.now() + DRIVE_TOKEN_TTL_MS);
+      const verStr = String(CURRENT_OAUTH_SCOPE_VER);
       localStorage.setItem(DRIVE_TOKEN_KEY, token);
       localStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
       localStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
+      localStorage.setItem(DRIVE_TOKEN_SCOPE_VER_KEY, verStr);
       sessionStorage.setItem(DRIVE_TOKEN_KEY, token);
       sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
       sessionStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
+      sessionStorage.setItem(DRIVE_TOKEN_SCOPE_VER_KEY, verStr);
       if (cleanEmail) markEmailConsented(cleanEmail);
       try {
         if (typeof global.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
@@ -99,9 +112,11 @@
       localStorage.removeItem(DRIVE_TOKEN_KEY);
       localStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
       localStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_SCOPE_VER_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
+      sessionStorage.removeItem(DRIVE_TOKEN_SCOPE_VER_KEY);
     } catch (_) {}
   }
 
@@ -482,6 +497,8 @@
   global.BrainAuth = {
     DRIVE_SCOPE,
     CALENDAR_SCOPE,
+    TASKS_SCOPE,
+    CURRENT_OAUTH_SCOPE_VER,
     isFileProtocol,
     isMobileBrowser,
     isInAppBrowser,
@@ -494,6 +511,7 @@
     getUser,
     getToken,
     getDriveAccessToken,
+    getTokenScopeVersion,
     hasDriveAccess,
     clearDriveAccessToken,
     saveLastAccount,

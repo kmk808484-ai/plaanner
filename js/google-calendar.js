@@ -138,21 +138,37 @@
     async function ensureCalendarToken(forceConsent = false) {
       const Auth = global.BrainAuth;
       if (!Auth) throw new Error('Google 인증 모듈을 찾을 수 없습니다.');
-      if (!forceConsent) {
-        const existing = Auth.getDriveAccessToken();
-        if (existing) return existing;
+      const existing = Auth.getDriveAccessToken();
+      const targetVer = Number(Auth.CURRENT_OAUTH_SCOPE_VER || 2);
+      const curVer = Number(Auth.getTokenScopeVersion?.() || 1);
+      if (!forceConsent && existing && curVer >= targetVer) {
+        return existing;
       }
       const fbCfg = Store?.state?.settings?.firebaseConfig;
       if (!fbCfg || !Auth.isConfigComplete(fbCfg)) {
+        if (existing) return existing;
         throw new Error('Firebase 설정이 완료되지 않았습니다. 먼저 Google 로그인을 설정해 주세요.');
       }
-      await Auth.signInWithGoogle(fbCfg, {
-        requestDrive: true,
-        requestCalendar: true,
-        forceConsent
-      });
+      try {
+        await Auth.signInWithGoogle(fbCfg, {
+          requestDrive: true,
+          requestCalendar: true,
+          requestTasks: true,
+          forceConsent: forceConsent || Boolean(existing && curVer < targetVer)
+        });
+      } catch (err) {
+        // 팝업 차단 또는 창 닫기 시에도 기존 토큰이 있으면 기본 캘린더 동기화는 계속 진행
+        if (!forceConsent && existing) {
+          console.warn('[GCal scope upgrade skipped, using existing token]', err);
+          return existing;
+        }
+        throw err;
+      }
       const token = Auth.getDriveAccessToken();
-      if (!token) throw new Error('Google Calendar 접근 토큰을 받지 못했습니다.');
+      if (!token) {
+        if (existing) return existing;
+        throw new Error('Google Calendar 접근 토큰을 받지 못했습니다.');
+      }
       return token;
     }
 
@@ -474,10 +490,6 @@
           pageToken = data.nextPageToken || '';
         } while (pageToken && pageCount < 5);
       } catch (err) {
-        const isScopeErr = err?.status === 403 && /insufficient|scope|permission/i.test(`${err.reason} ${err.message}`);
-        if (isScopeErr && interactive) {
-          throw err; // 상위 interactive 재승인(ensureCalendarToken(true)) 로직으로 전달
-        }
         console.warn('[GCal calendarList fallback to primary]', err);
       }
 
@@ -630,10 +642,23 @@
                 existing.googleSyncedAt = Date.now();
                 pulledUpdated++;
               } else {
-                if (remoteLoc && existing.location !== remoteLoc) existing.location = remoteLoc;
-                if (startTime && !existing.startTime) {
+                let minorChanged = false;
+                if (remoteLoc && existing.location !== remoteLoc) {
+                  existing.location = remoteLoc;
+                  minorChanged = true;
+                }
+                if (startTime && (!existing.startTime || existing.endTime !== endTime)) {
+                  existing.startDate = startDate;
+                  existing.endDate = endDate;
                   existing.startTime = startTime;
-                  if (!existing.coreTime) existing.coreTime = startTime;
+                  existing.endTime = endTime;
+                  existing.coreTime = startTime;
+                  minorChanged = true;
+                }
+                if (minorChanged) {
+                  Store.touchNode(existing);
+                  existing.googleSyncedAt = Date.now();
+                  pulledUpdated++;
                 }
               }
             } else {
@@ -2642,10 +2667,18 @@
         widgetDate = new Date();
         renderDashboardCalendarWidget(container, { onOpenFullCalendar });
       });
-      container.querySelector('[data-gw-act="sync-gcal"]')?.addEventListener('click', () => {
-        syncTwoWayGoogleCalendar({
+      container.querySelector('[data-gw-act="sync-gcal"]')?.addEventListener('click', async () => {
+        await syncTwoWayGoogleCalendar({
           onDone: () => renderDashboardCalendarWidget(container, { onOpenFullCalendar })
         });
+        if (global.BrainGoogleTasks?.syncTwoWayGoogleTasks) {
+          await global.BrainGoogleTasks.syncTwoWayGoogleTasks({
+            interactive: false,
+            silent: true,
+            showToast: hooks.showToast,
+            onDone: () => renderDashboardCalendarWidget(container, { onOpenFullCalendar })
+          });
+        }
       });
       container.querySelector('[data-gw-act="prev"]')?.addEventListener('click', () => {
         if (widgetViewMode === 'month') widgetDate = new Date(widgetDate.getFullYear(), widgetDate.getMonth() - 1, 1);
