@@ -559,6 +559,35 @@
         let pulledUpdated = 0;
         let pulledDeleted = 0;
         let syncedCalendarCount = 0;
+        let relationsChanged = false;
+        const linkDocToProjects = (doc, projects) => {
+          if (!doc || !Array.isArray(projects) || projects.length === 0) return;
+          const rels = Store.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+          const existingIds = new Set((rels.projects || []).map((x) => x?.node?.id).filter(Boolean));
+          projects.forEach((mp) => {
+            if (mp && mp.id && !existingIds.has(mp.id)) {
+              Store.addRelation({ sourceId: doc.id, targetId: mp.id, type: 'project', label: mp.name });
+              existingIds.add(mp.id);
+              relationsChanged = true;
+            }
+          });
+        };
+        const extractGcalProjects = (rawTitle, rawDesc) => {
+          const PM = global.BrainProjectMention;
+          if (!PM?.extractProjectMentionsAndStrip) {
+            return { cleanTitle: rawTitle, matchedProjects: [] };
+          }
+          const tRes = PM.extractProjectMentionsAndStrip(rawTitle);
+          const dText = gcalHtmlToMarkdown(rawDesc || '');
+          const dRes = dText.includes('@') ? PM.extractProjectMentionsAndStrip(dText) : { matchedProjects: [] };
+          const map = new Map();
+          (tRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
+          (dRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
+          return {
+            cleanTitle: (tRes.cleanText || '').trim() || rawTitle,
+            matchedProjects: Array.from(map.values())
+          };
+        };
         const folder = typeof hooks.getOrCreateDailyMemoFolder === 'function'
           ? hooks.getOrCreateDailyMemoFolder()
           : Store.state.fileSystem;
@@ -587,7 +616,9 @@
             remoteKeySet.add(compKey);
             if (cal.primary) remotePrimaryIdSet.add(ev.id);
 
-            const title = String(ev.summary || '(제목 없는 일정)').trim();
+            const rawTitle = String(ev.summary || '(제목 없는 일정)').trim();
+            const projExt = extractGcalProjects(rawTitle, ev.description);
+            const title = projExt.cleanTitle || rawTitle;
             let startDate = '';
             let endDate = '';
             let startTime = '';
@@ -661,6 +692,9 @@
                   pulledUpdated++;
                 }
               }
+              if (projExt.matchedProjects.length > 0) {
+                linkDocToProjects(existing, projExt.matchedProjects);
+              }
             } else {
               const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
               const newDoc = Store.touchNode({
@@ -694,9 +728,15 @@
               folder.children.unshift(newDoc);
               byCompositeKey.set(compKey, newDoc);
               if (cal.primary) byLegacyEventId.set(ev.id, newDoc);
+              if (projExt.matchedProjects.length > 0) {
+                linkDocToProjects(newDoc, projExt.matchedProjects);
+              }
               pulledNew++;
             }
           });
+        }
+        if (relationsChanged) {
+          Store.persistRelations?.();
         }
 
         // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목만 로컬에서 삭제

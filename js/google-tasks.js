@@ -244,6 +244,35 @@
       let pulledNew = 0;
       let pulledUpdated = 0;
       let pulledDeleted = 0;
+      let relationsChanged = false;
+      const linkDocToProjects = (doc, projects) => {
+        if (!doc || !Array.isArray(projects) || projects.length === 0) return;
+        const rels = Store.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+        const existingIds = new Set((rels.projects || []).map((x) => x?.node?.id).filter(Boolean));
+        projects.forEach((mp) => {
+          if (mp && mp.id && !existingIds.has(mp.id)) {
+            Store.addRelation({ sourceId: doc.id, targetId: mp.id, type: 'project', label: mp.name });
+            existingIds.add(mp.id);
+            relationsChanged = true;
+          }
+        });
+      };
+      const extractTaskProjects = (rawTitle, rawNotes) => {
+        const PM = global.BrainProjectMention;
+        if (!PM?.extractProjectMentionsAndStrip) {
+          return { cleanTitle: rawTitle, matchedProjects: [] };
+        }
+        const tRes = PM.extractProjectMentionsAndStrip(rawTitle);
+        const nStr = String(rawNotes || '');
+        const nRes = nStr.includes('@') ? PM.extractProjectMentionsAndStrip(nStr) : { matchedProjects: [] };
+        const map = new Map();
+        (tRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
+        (nRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
+        return {
+          cleanTitle: (tRes.cleanText || '').trim() || rawTitle,
+          matchedProjects: Array.from(map.values())
+        };
+      };
       const folder = getOrCreateDailyMemoFolder(Store) || Store.state.fileSystem;
 
       // 2) PULL: Google Tasks -> Second Brain
@@ -263,10 +292,12 @@
           const items = Array.isArray(tasksRes.items) ? tasksRes.items : [];
           items.forEach((t) => {
             if (!t || !t.id || t.deleted) return;
-            const title = String(t.title || '').trim();
-            if (!title) return;
+            const rawTitle = String(t.title || '').trim();
+            if (!rawTitle) return;
             remoteTaskIdSet.add(t.id);
 
+            const projExt = extractTaskProjects(rawTitle, t.notes);
+            const title = projExt.cleanTitle || rawTitle;
             const isDone = t.status === 'completed';
             const dueYmd = extractDueYmd(t.due);
             const remoteUpdatedMs = t.updated ? Date.parse(t.updated) : 0;
@@ -294,6 +325,9 @@
                 Store.touchNode(existing);
                 existing.googleTasksSyncedAt = Date.now();
                 pulledUpdated++;
+              }
+              if (projExt.matchedProjects.length > 0) {
+                linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
               const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
@@ -323,11 +357,17 @@
               });
               folder.children.unshift(newDoc);
               byTaskId.set(t.id, newDoc);
+              if (projExt.matchedProjects.length > 0) {
+                linkDocToProjects(newDoc, projExt.matchedProjects);
+              }
               pulledNew++;
             }
           });
           pageToken = tasksRes.nextPageToken || '';
         } while (pageToken && safety < 5);
+      }
+      if (relationsChanged) {
+        Store.persistRelations?.();
       }
 
       // 2-B) DELETE: Google Tasks에서 삭제된 sourceGoogleTasks 카드 정리
