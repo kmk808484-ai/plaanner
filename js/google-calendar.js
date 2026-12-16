@@ -544,6 +544,41 @@
         const remotePrimaryIdSet = new Set();
 
         const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+        const normalizeRoutineTitleKey = (raw) => String(raw || '')
+          .replace(/\.md$/i, '')
+          .replace(/^[🔁✓☑️✅\s]+/, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
+        const isRoutineDoc = (d) => Boolean(
+          d && (
+            (global.BrainViewEngine?.isRoutineEnabled && global.BrainViewEngine.isRoutineEnabled(d))
+            || d.routine?.enabled
+          )
+        );
+        const routineNameSet = new Set();
+        const routineSeriesIdSet = new Set();
+        allDocs.forEach((d) => {
+          if (!isRoutineDoc(d)) return;
+          const k = normalizeRoutineTitleKey(d.name);
+          if (k) routineNameSet.add(k);
+          if (Array.isArray(d.routine?.gcalSeriesIds)) {
+            d.routine.gcalSeriesIds.forEach((sid) => { if (sid) routineSeriesIdSet.add(String(sid)); });
+          }
+        });
+        const isRoutineRemoteEvent = (ev) => {
+          if (!ev) return false;
+          if (ev.extendedProperties?.private?.sbRoutineId) return true;
+          if (String(ev.description || '').includes('[SecondBrain Routine:')) return true;
+          if (ev.recurringEventId && routineSeriesIdSet.has(String(ev.recurringEventId))) return true;
+          if (ev.id && routineSeriesIdSet.has(String(ev.id))) return true;
+          const rawSum = String(ev.summary || '').trim();
+          if (/^🔁/.test(rawSum)) return true;
+          const key = normalizeRoutineTitleKey(rawSum);
+          if (key && routineNameSet.has(key)) return true;
+          return false;
+        };
+
         const byCompositeKey = new Map();
         const byLegacyEventId = new Map();
         allDocs.forEach((d) => {
@@ -608,8 +643,8 @@
 
           remoteItems.forEach((ev) => {
             if (!ev || ev.status === 'cancelled' || !ev.id) return;
-            // 세컨드 브레인 루틴(1개월 단위 반복 일정)은 일반 할일 카드로 중복 가져오기 방지
-            if (ev.extendedProperties?.private?.sbRoutineId || String(ev.description || '').includes('[SecondBrain Routine:')) {
+            // 루틴에 등록된 항목(반복 시리즈·🔁 접두사·루틴 이름 일치)은 일반 할일 카드로 중복 가져오기 방지
+            if (isRoutineRemoteEvent(ev)) {
               return;
             }
             const compKey = `${calKey}::${ev.id}`;
@@ -739,9 +774,18 @@
           Store.persistRelations?.();
         }
 
-        // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목만 로컬에서 삭제
+        // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목 및 루틴 중복 복제 카드 정리
         allDocs.forEach((d) => {
           if (!isGoogleCalendarImportedDoc(d)) return;
+          if (isRoutineDoc(d)) return; // 루틴 본체 카드는 절대 삭제하지 않음
+          // 이미 구글 캘린더에서 할일로 중복 복제된 루틴 이름 카드는 자동 정리
+          const normKey = normalizeRoutineTitleKey(d.name);
+          if ((normKey && routineNameSet.has(normKey)) || /^🔁/.test(String(d.name || '').trim())) {
+            if (removeDocFromFileSystem(d.id)) {
+              pulledDeleted++;
+            }
+            return;
+          }
           const calKey = String(d.googleCalendarId || 'primary');
           if (!fetchedCalKeySet.has(calKey)) return;
           const dStart = d.startDate || d.endDate || '';
@@ -757,12 +801,14 @@
           }
         });
 
-        // 2) PUSH: Second Brain -> Google Calendar (기본 캘린더 primary만 대상)
+        // 2) PUSH: Second Brain -> Google Calendar (기본 캘린더 primary만 대상, 루틴 카드는 전용 반복 동기화로만 처리)
         const remoteIdSet = remotePrimaryIdSet;
         const tz = getLocalTzOffsetStr();
         const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
           .filter((d) => {
             if (!d || d.type !== 'doc' || d.completed) return false;
+            // 루틴 카드는 syncRoutinesToGoogleCalendarInternal에서만 반복 일정으로 반영 (일반 일정 중복 푸시 방지)
+            if (isRoutineDoc(d)) return false;
             // 보조/공유/구독 캘린더에서 가져온 일정은 primary로 중복 푸시하지 않음
             if (d.googleCalendarId && d.googleCalendarId !== 'primary') return false;
             const s = d.startDate || d.endDate || '';
