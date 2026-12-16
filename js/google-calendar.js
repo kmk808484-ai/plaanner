@@ -577,9 +577,9 @@
           if (!PM?.extractProjectMentionsAndStrip) {
             return { cleanTitle: rawTitle, matchedProjects: [] };
           }
-          const tRes = PM.extractProjectMentionsAndStrip(rawTitle);
+          const tRes = PM.extractProjectMentionsAndStrip(rawTitle, { createIfMissing: true });
           const dText = gcalHtmlToMarkdown(rawDesc || '');
-          const dRes = dText.includes('@') ? PM.extractProjectMentionsAndStrip(dText) : { matchedProjects: [] };
+          const dRes = dText.includes('@') ? PM.extractProjectMentionsAndStrip(dText, { createIfMissing: true }) : { matchedProjects: [] };
           const map = new Map();
           (tRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
           (dRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });

@@ -389,18 +389,50 @@
       return Boolean(nm && byName.has(nm));
     }
 
-    function extractProjectMentionsAndStrip(rawText) {
+    function extractProjectMentionsAndStrip(rawText, opts = {}) {
       const text = String(rawText || '');
-      if (!text.includes('@')) return { cleanText: text, matchedProjects: [] };
-      const activeProjs = Store.getParaEntities('project', { onlyActive: true }) || [];
+      if (!text.includes('@')) return { cleanText: text, matchedProjects: [], createdProjects: [] };
+      const createIfMissing = Boolean(opts && opts.createIfMissing);
+      const activeProjs = (Store.getParaEntities('project', { onlyActive: true }) || []).slice();
       const matchedMap = new Map();
+      const createdProjects = [];
       let out = text;
+
+      const isValidAutoProjectName = (rawName, bracketed = false) => {
+        const s = String(rawName || '').trim();
+        if (s.length < (bracketed ? 1 : 2) || s.length > 40) return false;
+        if (/^\d+$/.test(s)) return false;
+        if (/(?:https?:\/\/|www\.|\.(?:com|net|org|kr|io|co|jp|dev|app)\b)/i.test(s)) return false;
+        if (/[\\/:*?"<>|=]/.test(s)) return false;
+        return true;
+      };
+
+      const findOrCreateProject = (rawName, bracketed = false) => {
+        const cleanName = String(rawName || '').trim();
+        if (!cleanName) return null;
+        const key = cleanName.toLowerCase();
+        let hit = bracketed
+          ? (activeProjs.find((p) => String(p.name || '').trim().toLowerCase() === key)
+            || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().includes(key)))
+          : (activeProjs.find((p) => String(p.name || '').trim().toLowerCase().replace(/\s+/g, '') === key)
+            || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().startsWith(key)));
+        if (!hit && createIfMissing && typeof Store.declareParaEntity === 'function' && isValidAutoProjectName(cleanName, bracketed)) {
+          hit = Store.declareParaEntity({
+            paraType: 'project',
+            name: cleanName,
+            status: 'active'
+          });
+          if (hit) {
+            if (!activeProjs.some((p) => p.id === hit.id)) activeProjs.push(hit);
+            createdProjects.push(hit);
+          }
+        }
+        return hit || null;
+      };
 
       // 1) @[프로젝트명] 형식 우선 추출
       out = out.replace(/@\[([^\]]+)\]/g, (full, inner) => {
-        const key = String(inner || '').trim().toLowerCase();
-        const hit = activeProjs.find((p) => String(p.name || '').trim().toLowerCase() === key)
-          || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().includes(key));
+        const hit = findOrCreateProject(inner, true);
         if (hit) {
           matchedMap.set(hit.id, hit);
           return '';
@@ -410,9 +442,7 @@
 
       // 2) @프로젝트명 (공백 없는 단일 토큰) 보조 추출
       out = out.replace(/(^|\s)@([^\s@\[\],.;:!?]{2,30})/g, (full, lead, token) => {
-        const key = String(token || '').trim().toLowerCase();
-        const hit = activeProjs.find((p) => String(p.name || '').trim().toLowerCase().replace(/\s+/g, '') === key)
-          || activeProjs.find((p) => String(p.name || '').trim().toLowerCase().startsWith(key));
+        const hit = findOrCreateProject(token, false);
         if (hit) {
           matchedMap.set(hit.id, hit);
           return lead;
@@ -425,7 +455,8 @@
 
       return {
         cleanText: out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
-        matchedProjects
+        matchedProjects,
+        createdProjects
       };
     }
 

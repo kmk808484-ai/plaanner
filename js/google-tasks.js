@@ -262,9 +262,9 @@
         if (!PM?.extractProjectMentionsAndStrip) {
           return { cleanTitle: rawTitle, matchedProjects: [] };
         }
-        const tRes = PM.extractProjectMentionsAndStrip(rawTitle);
+        const tRes = PM.extractProjectMentionsAndStrip(rawTitle, { createIfMissing: true });
         const nStr = String(rawNotes || '');
-        const nRes = nStr.includes('@') ? PM.extractProjectMentionsAndStrip(nStr) : { matchedProjects: [] };
+        const nRes = nStr.includes('@') ? PM.extractProjectMentionsAndStrip(nStr, { createIfMissing: true }) : { matchedProjects: [] };
         const map = new Map();
         (tRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
         (nRes.matchedProjects || []).forEach((p) => { if (p?.id) map.set(p.id, p); });
