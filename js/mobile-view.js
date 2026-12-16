@@ -831,7 +831,7 @@
     const hierHtml = renderCardHierarchyHtml(doc, opts);
     let snippetHtml = '';
     if (opts.snippet && doc.summary) {
-      const plain = String(doc.summary).replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const plain = String(doc.summary).replace(/<!--[\s\S]*?-->/g, '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (plain) snippetHtml = `<div class="sbm-item-snip">${esc(plain)}</div>`;
     }
     const l1Style = l1Meta?.l1Color
@@ -1303,6 +1303,7 @@
           const na = getPrimaryNextAction(doc);
           if (na) return na;
           const line = String(doc?.summary || '')
+            .replace(/<!--[\s\S]*?-->/g, '')
             .replace(/^#+\s*[^\n]*\n?/, '')
             .split('\n')
             .map((l) => l.replace(/^[-*>\s\[\]xX]+/, '').trim())

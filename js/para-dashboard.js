@@ -2008,7 +2008,7 @@
         if (pHtml) pills.push(pHtml);
       }
       if (inboxMetaOpts.snippet) {
-        const snippet = String(doc.summary || '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim();
+        const snippet = String(doc.summary || '').replace(/<!--[\s\S]*?-->/g, '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim();
         if (snippet) pills.push(`<span class="sb-inbox-snip-inline">${esc(snippet.slice(0, 60))}</span>`);
       }
       if (pills.length === 0) return '';
@@ -3678,6 +3678,7 @@
             const anyNa = nas.find((a) => a && String(a.text || '').trim());
             if (anyNa) return String(anyNa.text).trim();
             const firstBody = String(doc?.summary || '')
+              .replace(/<!--[\s\S]*?-->/g, '')
               .replace(/^#+\s*[^\n]*\n?/, '')
               .split('\n')
               .map((l) => l.replace(/^[-*>\s\[\]xX]+/, '').trim())
@@ -5016,7 +5017,13 @@
             const pills = [];
             if (!grouped && proj) pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(proj))} ${esc(proj.name)}</span>`);
             if (res) pills.push(`<span class="sb-inbox-proj-pill" style="background:rgba(16,185,129,0.14); color:#047857;">📚 ${esc(res.name)}</span>`);
-            const rawSnippet = String(doc.summary || '').replace(/^#+\s*[^\n]*\n?/, '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim();
+            const rawSnippet = String(doc.summary || '')
+              .replace(/<!--[\s\S]*?-->/g, '')
+              .replace(/^#+\s*[^\n]*\n?/, '')
+              .replace(/^##\s*[📅✅]\s*Google\s+(?:Calendar|Tasks)\s+상세\s*내역\s*$/gm, '')
+              .replace(/^#+\s*/gm, '')
+              .replace(/\s+/g, ' ')
+              .trim();
             const snippet = (rawSnippet && rawSnippet !== title) ? rawSnippet.slice(0, 56) : '';
             if (snippet) pills.push(`<span class="sb-inbox-snip-inline">${esc(snippet)}</span>`);
             const metaHtml = pills.length ? `<div class="sb-inbox-gtd-meta">${pills.join('')}</div>` : '';
