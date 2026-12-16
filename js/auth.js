@@ -3,7 +3,7 @@
 
   const FIREBASE_SDK_VERSION = '10.14.1';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
-  const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+  const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
   const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
   const DRIVE_TOKEN_KEY = 'brainOS_drive_access_token_v2';
   const DRIVE_TOKEN_EXP_KEY = 'brainOS_drive_access_exp_v2';

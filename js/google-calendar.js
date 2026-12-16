@@ -261,8 +261,12 @@
     }
 
     function buildGoogleCalendarDetailMarkdown(ev, meta) {
-      const { startDate, endDate, startTime, endTime, remoteLoc } = meta || {};
+      const { startDate, endDate, startTime, endTime, remoteLoc, calendarName } = meta || {};
       const lines = [GCAL_DETAIL_START, '## 📅 Google Calendar 상세 내역', ''];
+
+      if (calendarName) {
+        lines.push(`- **캘린더**: ${calendarName}`);
+      }
 
       // 1) 일시
       const sDow = formatGcalDayOfWeek(startDate);
@@ -437,6 +441,70 @@
       return `${cur}\n\n${detailBlock}\n`;
     }
 
+    const GCAL_CALENDAR_LIST_URL = 'https://www.googleapis.com/calendar/v3/users/me/calendarList';
+
+    function gcalEventsUrl(calendarId) {
+      const cid = String(calendarId || 'primary').trim() || 'primary';
+      return `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cid)}/events`;
+    }
+
+    async function fetchAllGoogleCalendars(token, { interactive = false } = {}) {
+      const cals = [];
+      let pageToken = '';
+      let pageCount = 0;
+      try {
+        do {
+          pageCount++;
+          const url = `${GCAL_CALENDAR_LIST_URL}?showHidden=false&maxResults=250${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+          const data = await gcalFetch(url, token, { method: 'GET' });
+          const items = Array.isArray(data.items) ? data.items : [];
+          items.forEach((c) => {
+            if (!c || !c.id || c.deleted || c.hidden) return;
+            // 기본 캘린더는 항상 포함, 보조/공유/구독 캘린더는 Google Calendar에서 체크(selected !== false)된 항목 포함
+            if (c.primary || c.selected !== false) {
+              cals.push({
+                id: c.primary ? 'primary' : c.id,
+                rawId: c.id,
+                name: String(c.summaryOverride || c.summary || (c.primary ? '기본 캘린더' : c.id)).trim(),
+                primary: Boolean(c.primary),
+                accessRole: String(c.accessRole || '')
+              });
+            }
+          });
+          pageToken = data.nextPageToken || '';
+        } while (pageToken && pageCount < 5);
+      } catch (err) {
+        const isScopeErr = err?.status === 403 && /insufficient|scope|permission/i.test(`${err.reason} ${err.message}`);
+        if (isScopeErr && interactive) {
+          throw err; // 상위 interactive 재승인(ensureCalendarToken(true)) 로직으로 전달
+        }
+        console.warn('[GCal calendarList fallback to primary]', err);
+      }
+
+      if (cals.length === 0) {
+        cals.push({ id: 'primary', rawId: 'primary', name: '기본 캘린더', primary: true, accessRole: 'owner' });
+      }
+      // primary를 맨 앞에 배치
+      cals.sort((a, b) => (a.primary === b.primary ? 0 : (a.primary ? -1 : 1)));
+      return cals;
+    }
+
+    async function fetchAllEventsForCalendar(token, calendarId, timeMin, timeMax) {
+      const all = [];
+      let pageToken = '';
+      let pageCount = 0;
+      const baseUrl = gcalEventsUrl(calendarId);
+      do {
+        pageCount++;
+        const listUrl = `${baseUrl}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const listData = await gcalFetch(listUrl, token, { method: 'GET' });
+        const items = Array.isArray(listData.items) ? listData.items : [];
+        items.forEach((ev) => all.push(ev));
+        pageToken = listData.nextPageToken || '';
+      } while (pageToken && pageCount < 10);
+      return all;
+    }
+
     async function syncTwoWayGoogleCalendar({ onDone, interactive = true, silent = false, skipDriveSync = false } = {}) {
       if (isGcalSyncing) return { ok: false, skipped: 'busy' };
       const preToken = !interactive ? (global.BrainAuth?.getDriveAccessToken?.() || '') : '';
@@ -445,7 +513,7 @@
       }
       isGcalSyncing = true;
       if (!silent) {
-        hooks.showToast?.('🔄 Google Calendar 양방향 동기화 중...');
+        hooks.showToast?.('🔄 Google Calendar 전체 캘린더 양방향 동기화 중...');
       }
 
       const runWithToken = async (token) => {
@@ -457,143 +525,181 @@
         const timeMin = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate()).toISOString();
         const timeMax = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate(), 23, 59, 59).toISOString();
 
-        // 1) PULL: Google Calendar -> Second Brain
-        const listUrl = `${GCAL_API_BASE}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250`;
-        const listData = await gcalFetch(listUrl, token, { method: 'GET' });
-        const remoteItems = Array.isArray(listData.items) ? listData.items : [];
-        const remoteIdSet = new Set();
+        // 1) PULL: Google Calendar (기본 + 보조/공유/구독 전체 캘린더, 페이징 포함) -> Second Brain
+        const calendars = await fetchAllGoogleCalendars(token, { interactive });
+        const fetchedCalKeySet = new Set();
+        const remoteKeySet = new Set();
+        const remotePrimaryIdSet = new Set();
 
         const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
-        const byGoogleId = new Map();
-        allDocs.forEach((d) => { if (d.googleEventId) byGoogleId.set(d.googleEventId, d); });
+        const byCompositeKey = new Map();
+        const byLegacyEventId = new Map();
+        allDocs.forEach((d) => {
+          if (!d.googleEventId) return;
+          const calKey = String(d.googleCalendarId || 'primary');
+          byCompositeKey.set(`${calKey}::${d.googleEventId}`, d);
+          if (!d.googleCalendarId || d.googleCalendarId === 'primary') {
+            byLegacyEventId.set(d.googleEventId, d);
+          }
+        });
 
         let pulledNew = 0;
         let pulledUpdated = 0;
         let pulledDeleted = 0;
+        let syncedCalendarCount = 0;
         const folder = typeof hooks.getOrCreateDailyMemoFolder === 'function'
           ? hooks.getOrCreateDailyMemoFolder()
           : Store.state.fileSystem;
         if (!Array.isArray(folder.children)) folder.children = [];
 
-        remoteItems.forEach((ev) => {
-          if (!ev || ev.status === 'cancelled' || !ev.id) return;
-          // 세컨드 브레인 루틴(1개월 단위 반복 일정)은 일반 할일 카드로 중복 가져오기 방지
-          if (ev.extendedProperties?.private?.sbRoutineId || String(ev.description || '').includes('[SecondBrain Routine:')) {
-            return;
+        for (const cal of calendars) {
+          const calKey = cal.primary ? 'primary' : cal.rawId;
+          let remoteItems = [];
+          try {
+            remoteItems = await fetchAllEventsForCalendar(token, cal.primary ? 'primary' : cal.rawId, timeMin, timeMax);
+            fetchedCalKeySet.add(calKey);
+            syncedCalendarCount++;
+          } catch (calErr) {
+            if (cal.primary) throw calErr;
+            console.warn('[GCal secondary calendar fetch skipped]', cal.name, calErr);
+            continue;
           }
-          remoteIdSet.add(ev.id);
-          const title = String(ev.summary || '(제목 없는 일정)').trim();
-          let startDate = '';
-          let endDate = '';
-          let startTime = '';
-          let endTime = '';
 
-          if (ev.start?.dateTime) {
-            const sd = new Date(ev.start.dateTime);
-            const ed = ev.end?.dateTime ? new Date(ev.end.dateTime) : new Date(sd.getTime() + 3600000);
-            startDate = ymdFromDate(sd);
-            endDate = ymdFromDate(ed);
-            startTime = `${String(sd.getHours()).padStart(2, '0')}:${String(sd.getMinutes()).padStart(2, '0')}`;
-            endTime = `${String(ed.getHours()).padStart(2, '0')}:${String(ed.getMinutes()).padStart(2, '0')}`;
-          } else if (ev.start?.date) {
-            startDate = ev.start.date;
-            // Google Calendar all-day end.date is exclusive
-            const rawEnd = ev.end?.date ? parseYmd(ev.end.date) : addDays(parseYmd(startDate), 1);
-            endDate = ymdFromDate(addDays(rawEnd, -1));
-            if (endDate < startDate) endDate = startDate;
-          }
-          if (!startDate) return;
-
-          const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
-          const remoteLoc = String(ev.location || '').trim();
-          const detailBlock = buildGoogleCalendarDetailMarkdown(ev, {
-            title,
-            startDate,
-            endDate,
-            startTime,
-            endTime,
-            remoteLoc
-          });
-          const existing = byGoogleId.get(ev.id);
-          if (existing) {
-            // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
-            if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
-            if (existing.googleEventLink) existing.googleEventLink = '';
-            const localUpdatedMs = Number(existing.updatedAt || 0);
-            const needsDetailUpgrade = Number(existing.gcalDetailVer || 0) < GCAL_DETAIL_VER;
-            if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
-              existing.startDate = startDate;
-              existing.endDate = endDate;
-              existing.startTime = startTime;
-              existing.endTime = endTime;
-              if (startTime) existing.coreTime = startTime;
-              existing.location = remoteLoc;
-              existing.summary = mergeGoogleCalendarSummary(existing.summary, title, detailBlock, ev.description, remoteLoc);
-              existing.gcalDetailVer = GCAL_DETAIL_VER;
-              Store.touchNode(existing);
-              existing.googleSyncedAt = Date.now();
-              pulledUpdated++;
-            } else {
-              if (remoteLoc && existing.location !== remoteLoc) existing.location = remoteLoc;
-              if (startTime && !existing.startTime) {
-                existing.startTime = startTime;
-                if (!existing.coreTime) existing.coreTime = startTime;
-              }
+          remoteItems.forEach((ev) => {
+            if (!ev || ev.status === 'cancelled' || !ev.id) return;
+            // 세컨드 브레인 루틴(1개월 단위 반복 일정)은 일반 할일 카드로 중복 가져오기 방지
+            if (ev.extendedProperties?.private?.sbRoutineId || String(ev.description || '').includes('[SecondBrain Routine:')) {
+              return;
             }
-          } else {
-            const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
-            const newDoc = Store.touchNode({
-              id: Store.genId(),
-              type: 'doc',
-              name: safeName,
-              icon: '☑️',
-              tag: '#할일',
-              customTags: [],
-              sourceGoogleCalendar: true,
-              cardRole: 'T',
-              cardKind: 'task',
-              isSchedule: true,
-              completed: false,
+            const compKey = `${calKey}::${ev.id}`;
+            remoteKeySet.add(compKey);
+            if (cal.primary) remotePrimaryIdSet.add(ev.id);
+
+            const title = String(ev.summary || '(제목 없는 일정)').trim();
+            let startDate = '';
+            let endDate = '';
+            let startTime = '';
+            let endTime = '';
+
+            if (ev.start?.dateTime) {
+              const sd = new Date(ev.start.dateTime);
+              const ed = ev.end?.dateTime ? new Date(ev.end.dateTime) : new Date(sd.getTime() + 3600000);
+              startDate = ymdFromDate(sd);
+              endDate = ymdFromDate(ed);
+              startTime = `${String(sd.getHours()).padStart(2, '0')}:${String(sd.getMinutes()).padStart(2, '0')}`;
+              endTime = `${String(ed.getHours()).padStart(2, '0')}:${String(ed.getMinutes()).padStart(2, '0')}`;
+            } else if (ev.start?.date) {
+              startDate = ev.start.date;
+              // Google Calendar all-day end.date is exclusive
+              const rawEnd = ev.end?.date ? parseYmd(ev.end.date) : addDays(parseYmd(startDate), 1);
+              endDate = ymdFromDate(addDays(rawEnd, -1));
+              if (endDate < startDate) endDate = startDate;
+            }
+            if (!startDate) return;
+
+            const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
+            const remoteLoc = String(ev.location || '').trim();
+            const detailBlock = buildGoogleCalendarDetailMarkdown(ev, {
+              title,
               startDate,
               endDate,
               startTime,
               endTime,
-              coreTime: startTime,
-              location: remoteLoc,
-              googleEventId: ev.id,
-              googleEventLink: '',
-              link: '',
-              gcalDetailVer: GCAL_DETAIL_VER,
-              googleSyncedAt: Date.now(),
-              summary: `# ${title}\n\n${detailBlock}\n`,
-              dailyDate: startDate
+              remoteLoc,
+              calendarName: cal.name
             });
-            folder.children.unshift(newDoc);
-            byGoogleId.set(ev.id, newDoc);
-            pulledNew++;
-          }
-        });
+            const existing = byCompositeKey.get(compKey) || (cal.primary ? byLegacyEventId.get(ev.id) : null);
+            if (existing) {
+              // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
+              if (existing.link && /calendar\.google\.com|google\.com\/calendar/i.test(existing.link)) existing.link = '';
+              if (existing.googleEventLink) existing.googleEventLink = '';
+              existing.googleCalendarId = calKey;
+              existing.googleCalendarName = cal.name;
+              const localUpdatedMs = Number(existing.updatedAt || 0);
+              const needsDetailUpgrade = Number(existing.gcalDetailVer || 0) < GCAL_DETAIL_VER;
+              if (remoteUpdatedMs > localUpdatedMs + 2000 || needsDetailUpgrade) {
+                existing.startDate = startDate;
+                existing.endDate = endDate;
+                existing.startTime = startTime;
+                existing.endTime = endTime;
+                if (startTime) existing.coreTime = startTime;
+                existing.location = remoteLoc;
+                existing.summary = mergeGoogleCalendarSummary(existing.summary, title, detailBlock, ev.description, remoteLoc);
+                existing.gcalDetailVer = GCAL_DETAIL_VER;
+                Store.touchNode(existing);
+                existing.googleSyncedAt = Date.now();
+                pulledUpdated++;
+              } else {
+                if (remoteLoc && existing.location !== remoteLoc) existing.location = remoteLoc;
+                if (startTime && !existing.startTime) {
+                  existing.startTime = startTime;
+                  if (!existing.coreTime) existing.coreTime = startTime;
+                }
+              }
+            } else {
+              const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
+              const newDoc = Store.touchNode({
+                id: Store.genId(),
+                type: 'doc',
+                name: safeName,
+                icon: '☑️',
+                tag: '#할일',
+                customTags: [],
+                sourceGoogleCalendar: true,
+                cardRole: 'T',
+                cardKind: 'task',
+                isSchedule: true,
+                completed: false,
+                startDate,
+                endDate,
+                startTime,
+                endTime,
+                coreTime: startTime,
+                location: remoteLoc,
+                googleEventId: ev.id,
+                googleCalendarId: calKey,
+                googleCalendarName: cal.name,
+                googleEventLink: '',
+                link: '',
+                gcalDetailVer: GCAL_DETAIL_VER,
+                googleSyncedAt: Date.now(),
+                summary: `# ${title}\n\n${detailBlock}\n`,
+                dailyDate: startDate
+              });
+              folder.children.unshift(newDoc);
+              byCompositeKey.set(compKey, newDoc);
+              if (cal.primary) byLegacyEventId.set(ev.id, newDoc);
+              pulledNew++;
+            }
+          });
+        }
 
-        // 1-B) DELETE: 구글 캘린더에서 삭제되어 존재하지 않는 #구글캘린더 항목만 로컬에서 삭제
+        // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목만 로컬에서 삭제
         allDocs.forEach((d) => {
           if (!isGoogleCalendarImportedDoc(d)) return;
+          const calKey = String(d.googleCalendarId || 'primary');
+          if (!fetchedCalKeySet.has(calKey)) return;
           const dStart = d.startDate || d.endDate || '';
           const dEnd = d.endDate || d.startDate || '';
           // 동기화 기간 범위 안의 항목(또는 날짜 없는 고아 항목)만 정리
           const inWindow = !dStart || (dEnd >= startLimitYmd && dStart <= endLimitYmd);
           if (!inWindow) return;
-          if (!d.googleEventId || !remoteIdSet.has(d.googleEventId)) {
+          const compKey = `${calKey}::${d.googleEventId || ''}`;
+          if (!d.googleEventId || !remoteKeySet.has(compKey)) {
             if (removeDocFromFileSystem(d.id)) {
               pulledDeleted++;
             }
           }
         });
 
-        // 2) PUSH: Second Brain -> Google Calendar
+        // 2) PUSH: Second Brain -> Google Calendar (기본 캘린더 primary만 대상)
+        const remoteIdSet = remotePrimaryIdSet;
         const tz = getLocalTzOffsetStr();
         const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
           .filter((d) => {
             if (!d || d.type !== 'doc' || d.completed) return false;
+            // 보조/공유/구독 캘린더에서 가져온 일정은 primary로 중복 푸시하지 않음
+            if (d.googleCalendarId && d.googleCalendarId !== 'primary') return false;
             const s = d.startDate || d.endDate || '';
             const e = d.endDate || d.startDate || '';
             if (!s || !e) return false;
@@ -747,7 +853,7 @@
         Store.persistFS();
         hooks.saveAndRender?.(skipDriveSync ? { skipDriveSync: true } : undefined);
         global.BrainRouteWidget?.refreshMounted?.();
-        return { ok: true, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg, routineSynced };
+        return { ok: true, syncedCalendarCount, pulledNew, pulledUpdated, pulledDeleted, pushedCreated, pushedUpdated, pushFailed, lastPushErrMsg, routineSynced };
       };
 
       try {
@@ -764,11 +870,14 @@
           }
         }
         if (!silent) {
+          const acctEmail = global.BrainAuth?.getUser?.()?.email || global.BrainAuth?.getLastAccount?.()?.email || '';
+          const acctPart = acctEmail ? `${acctEmail} · ` : '';
+          const calPart = res.syncedCalendarCount > 0 ? `${res.syncedCalendarCount}개 캘린더 · ` : '';
           const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
           const routinePart = res.routineSynced > 0 ? ` · 루틴 1개월 반영 ${res.routineSynced}건` : '';
           const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
           hooks.showToast?.(
-            `📅 구글 캘린더 양방향 동기화 완료! (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
+            `📅 구글 캘린더 동기화 완료! (${acctPart}${calPart}가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
           );
         }
         if (typeof onDone === 'function') onDone(res);
