@@ -76,68 +76,132 @@
     try { localStorage.removeItem(LAST_ACCOUNT_KEY); } catch (_) {}
   }
 
+  let memDriveToken = null; // { token, exp, email, scopeVer }
+
   function getTokenScopeVersion() {
-    try {
-      return Number(localStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY) || sessionStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY) || 1);
-    } catch (_) {
-      return 1;
+    if (memDriveToken && memDriveToken.token && Date.now() < memDriveToken.exp) {
+      return Number(memDriveToken.scopeVer || CURRENT_OAUTH_SCOPE_VER);
     }
+    try {
+      const sv = sessionStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY);
+      if (sv) return Number(sv);
+    } catch (_) {}
+    try {
+      const lv = localStorage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY);
+      if (lv) return Number(lv);
+    } catch (_) {}
+    return 1;
+  }
+
+  function extractOAuthAccessToken(result) {
+    if (!result) return '';
+    if (result?.credential?.accessToken) return String(result.credential.accessToken);
+    try {
+      const cred = global.firebase?.auth?.GoogleAuthProvider?.credentialFromResult?.(result);
+      if (cred?.accessToken) return String(cred.accessToken);
+    } catch (_) {}
+    if (result?.credential?.oauthAccessToken) return String(result.credential.oauthAccessToken);
+    if (result?._tokenResponse?.oauthAccessToken) return String(result._tokenResponse.oauthAccessToken);
+    return '';
   }
 
   function saveDriveToken(token, email) {
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) return;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const expMs = Date.now() + DRIVE_TOKEN_TTL_MS;
+    const expStr = String(expMs);
+    const verStr = String(CURRENT_OAUTH_SCOPE_VER);
+
+    // 1) 메모리 캐시에 최우선 저장 (localStorage 용량 초과 시에도 토큰 유지)
+    memDriveToken = {
+      token: cleanToken,
+      exp: expMs,
+      email: cleanEmail,
+      scopeVer: CURRENT_OAUTH_SCOPE_VER
+    };
+
+    // 2) sessionStorage에 독립 저장
     try {
-      if (!token) return;
-      const cleanEmail = String(email || '').trim().toLowerCase();
-      const expStr = String(Date.now() + DRIVE_TOKEN_TTL_MS);
-      const verStr = String(CURRENT_OAUTH_SCOPE_VER);
-      localStorage.setItem(DRIVE_TOKEN_KEY, token);
-      localStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
-      localStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
-      localStorage.setItem(DRIVE_TOKEN_SCOPE_VER_KEY, verStr);
-      sessionStorage.setItem(DRIVE_TOKEN_KEY, token);
+      sessionStorage.setItem(DRIVE_TOKEN_KEY, cleanToken);
       sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
       sessionStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
       sessionStorage.setItem(DRIVE_TOKEN_SCOPE_VER_KEY, verStr);
-      if (cleanEmail) markEmailConsented(cleanEmail);
-      try {
-        if (typeof global.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-          global.dispatchEvent(new CustomEvent('brain-oauth-token-ready', { detail: { email: cleanEmail } }));
-        }
-      } catch (_) {}
+    } catch (_) {}
+
+    // 3) localStorage에 독립 저장 (QuotaExceededError가 발생해도 위 1, 2는 유지)
+    try {
+      localStorage.setItem(DRIVE_TOKEN_KEY, cleanToken);
+      localStorage.setItem(DRIVE_TOKEN_EXP_KEY, expStr);
+      localStorage.setItem(DRIVE_TOKEN_EMAIL_KEY, cleanEmail);
+      localStorage.setItem(DRIVE_TOKEN_SCOPE_VER_KEY, verStr);
+    } catch (err) {
+      console.warn('[BrainAuth] localStorage token persist skipped:', err?.name || err);
+    }
+
+    if (cleanEmail) markEmailConsented(cleanEmail);
+    try {
+      if (typeof global.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        global.dispatchEvent(new CustomEvent('brain-oauth-token-ready', { detail: { email: cleanEmail } }));
+      }
     } catch (_) {}
   }
 
   function clearDriveAccessToken() {
+    memDriveToken = null;
     try {
-      localStorage.removeItem(DRIVE_TOKEN_KEY);
-      localStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
-      localStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
-      localStorage.removeItem(DRIVE_TOKEN_SCOPE_VER_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
       sessionStorage.removeItem(DRIVE_TOKEN_SCOPE_VER_KEY);
     } catch (_) {}
+    try {
+      localStorage.removeItem(DRIVE_TOKEN_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_EMAIL_KEY);
+      localStorage.removeItem(DRIVE_TOKEN_SCOPE_VER_KEY);
+    } catch (_) {}
+  }
+
+  function readTokenFromStorage(storage) {
+    try {
+      const token = storage.getItem(DRIVE_TOKEN_KEY);
+      const exp = Number(storage.getItem(DRIVE_TOKEN_EXP_KEY) || 0);
+      const email = String(storage.getItem(DRIVE_TOKEN_EMAIL_KEY) || '').trim().toLowerCase();
+      const scopeVer = Number(storage.getItem(DRIVE_TOKEN_SCOPE_VER_KEY) || 1);
+      if (token && exp && Date.now() < exp) {
+        return { token, exp, email, scopeVer };
+      }
+    } catch (_) {}
+    return null;
   }
 
   function getDriveAccessToken() {
-    try {
-      const token = localStorage.getItem(DRIVE_TOKEN_KEY) || sessionStorage.getItem(DRIVE_TOKEN_KEY);
-      const exp = Number(localStorage.getItem(DRIVE_TOKEN_EXP_KEY) || sessionStorage.getItem(DRIVE_TOKEN_EXP_KEY) || 0);
-      const tokenEmail = String(localStorage.getItem(DRIVE_TOKEN_EMAIL_KEY) || sessionStorage.getItem(DRIVE_TOKEN_EMAIL_KEY) || '').trim().toLowerCase();
-      if (!token || !exp || Date.now() >= exp) {
-        clearDriveAccessToken();
-        return null;
+    const user = getUser() || getLastAccount();
+    const userEmail = String(user?.email || '').trim().toLowerCase();
+    const isEmailMatch = (tokEmail) => !tokEmail || !userEmail || tokEmail === userEmail;
+
+    // 1) 메모리 캐시 우선 확인
+    if (memDriveToken && memDriveToken.token && Date.now() < memDriveToken.exp) {
+      if (user && isEmailMatch(memDriveToken.email)) {
+        return memDriveToken.token;
       }
-      const user = getUser() || getLastAccount();
-      if (!user || (tokenEmail && user.email !== tokenEmail)) {
-        clearDriveAccessToken();
-        return null;
-      }
-      return token;
-    } catch (_) {
-      return null;
     }
+
+    // 2) sessionStorage -> localStorage 순으로 유효한 토큰 확인
+    const fromSess = readTokenFromStorage(sessionStorage);
+    if (fromSess && user && isEmailMatch(fromSess.email)) {
+      memDriveToken = fromSess;
+      return fromSess.token;
+    }
+
+    const fromLocal = readTokenFromStorage(localStorage);
+    if (fromLocal && user && isEmailMatch(fromLocal.email)) {
+      memDriveToken = fromLocal;
+      return fromLocal.token;
+    }
+
+    return null;
   }
 
   function hasDriveAccess() {
@@ -309,7 +373,7 @@
         if (currentUser && currentUser.email) {
           saveLastAccount({ ...currentUser, isGuest: false });
         }
-        const redirToken = redirRes?.credential?.accessToken || '';
+        const redirToken = extractOAuthAccessToken(redirRes);
         if (redirToken && currentUser) {
           saveDriveToken(redirToken, currentUser.email);
         }
@@ -414,7 +478,7 @@
       if (currentUser && currentUser.email) {
         saveLastAccount({ ...currentUser, isGuest: false });
       }
-      const accessToken = result?.credential?.accessToken || '';
+      const accessToken = extractOAuthAccessToken(result);
       if (accessToken && currentUser) {
         saveDriveToken(accessToken, currentUser.email);
       }
