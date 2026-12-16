@@ -546,14 +546,15 @@
         const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
         const normalizeRoutineTitleKey = (raw) => String(raw || '')
           .replace(/\.md$/i, '')
-          .replace(/^[🔁✓☑️✅\s]+/, '')
-          .replace(/\s+/g, ' ')
+          .replace(/[🔁✓☑️✅]/g, '')
+          .replace(/[\s,.;:!?·•\-_/()\[\]{}]+/g, '')
           .trim()
           .toLowerCase();
         const isRoutineDoc = (d) => Boolean(
           d && (
             (global.BrainViewEngine?.isRoutineEnabled && global.BrainViewEngine.isRoutineEnabled(d))
             || d.routine?.enabled
+            || /#루틴(?:\s|$)/.test(String(d.tag || ''))
           )
         );
         const routineNameSet = new Set();
@@ -573,7 +574,7 @@
           if (ev.recurringEventId && routineSeriesIdSet.has(String(ev.recurringEventId))) return true;
           if (ev.id && routineSeriesIdSet.has(String(ev.id))) return true;
           const rawSum = String(ev.summary || '').trim();
-          if (/^🔁/.test(rawSum)) return true;
+          if (rawSum.includes('🔁')) return true;
           const key = normalizeRoutineTitleKey(rawSum);
           if (key && routineNameSet.has(key)) return true;
           return false;
@@ -803,16 +804,17 @@
 
         // 1-B) DELETE: 이번 동기화에서 정상 조회된 캘린더 중 원격에서 삭제된 #구글캘린더 항목 및 루틴/중복 복제 카드 정리
         allDocs.forEach((d) => {
-          if (!isGoogleCalendarImportedDoc(d)) return;
           if (isRoutineDoc(d)) return; // 루틴 본체 카드는 절대 삭제하지 않음
-          // 이미 구글 캘린더에서 할일로 중복 복제된 루틴 이름 카드는 자동 정리
+          const isSyncedCopy = isGoogleCalendarImportedDoc(d) || Boolean(d.sourceGoogleTasks || d.googleEventId || d.googleTaskId);
+          // 이미 구글 캘린더/태스크에서 할일로 중복 복제된 루틴 이름 카드는 자동 정리
           const normKey = normalizeRoutineTitleKey(d.name);
-          if ((normKey && routineNameSet.has(normKey)) || /^🔁/.test(String(d.name || '').trim())) {
+          if (isSyncedCopy && ((normKey && routineNameSet.has(normKey)) || String(d.name || '').includes('🔁'))) {
             if (removeDocFromFileSystem(d.id)) {
               pulledDeleted++;
             }
             return;
           }
+          if (!isGoogleCalendarImportedDoc(d)) return;
           const calKey = String(d.googleCalendarId || 'primary');
           if (!fetchedCalKeySet.has(calKey)) return;
           const dStart = d.startDate || d.endDate || '';
@@ -1026,11 +1028,8 @@
         }
 
         // 3) ROUTINE 1개월(30일) 단위 자동 등록 · 만료 시 다음 1개월 자동 연장
-        let routineSynced = 0;
-        try {
-          const rRes = await syncRoutinesToGoogleCalendarInternal(token, { force: false });
-          routineSynced = rRes.syncedCount || 0;
-        } catch (_) {}
+        // 루틴은 일반 캘린더 동기화에서 자동 복제하지 않음 (루틴 화면의 수동 반영 버튼 사용 시에만 등록)
+        const routineSynced = 0;
 
         lastGcalSyncAt = Date.now();
         Store.persistFS();

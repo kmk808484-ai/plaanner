@@ -237,13 +237,25 @@
       const allDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
       const normTaskKey = (raw) => String(raw || '')
         .replace(/\.md$/i, '')
-        .replace(/^[🔁✓☑️✅\s]+/, '')
-        .replace(/\s+/g, ' ')
+        .replace(/[🔁✓☑️✅]/g, '')
+        .replace(/[\s,.;:!?·•\-_/()\[\]{}]+/g, '')
         .trim()
         .toLowerCase();
+      const isRoutineDoc = (d) => Boolean(
+        d && (
+          (global.BrainViewEngine?.isRoutineEnabled && global.BrainViewEngine.isRoutineEnabled(d))
+          || d.routine?.enabled
+          || /#루틴(?:\s|$)/.test(String(d.tag || ''))
+        )
+      );
+      const routineNameSet = new Set();
       const byTaskId = new Map();
       const byTitleDate = new Map();
       allDocs.forEach((d) => {
+        if (isRoutineDoc(d)) {
+          const rk = normTaskKey(d.name);
+          if (rk) routineNameSet.add(rk);
+        }
         if (d.googleTaskId) byTaskId.set(d.googleTaskId, d);
         const tk = normTaskKey(d.name);
         const dd = d.endDate || d.startDate || '';
@@ -308,6 +320,10 @@
             if (!t || !t.id || t.deleted) return;
             const rawTitle = String(t.title || '').trim();
             if (!rawTitle) return;
+            // 루틴에 등록된 항목은 Google Tasks에서 일반 할일로 중복 가져오기 방지
+            if (rawTitle.includes('🔁') || routineNameSet.has(normTaskKey(rawTitle))) {
+              return;
+            }
             remoteTaskIdSet.add(t.id);
 
             const projExt = extractTaskProjects(rawTitle, t.notes);
