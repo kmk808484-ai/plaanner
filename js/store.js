@@ -1246,9 +1246,23 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  function hasHomeworkKeyword(docOrName) {
+    const name = typeof docOrName === 'string' ? docOrName : String(docOrName?.name || '');
+    return /\[숙제\]/.test(name);
+  }
+
   function normalizeDocStatus(doc) {
     if (!doc || doc.type !== 'doc') return false;
     let changed = false;
+    // 소스로 가져온 카드 중 제목에 [숙제] 키워드가 있으면 자동으로 할일(T)로 분류 (수동 변경한 카드는 존중)
+    if (!doc.cardRoleManual && (!doc.cardRole || doc.cardRole === 'S') && hasHomeworkKeyword(doc)) {
+      doc.cardRole = 'T';
+      doc.cardKind = 'task';
+      if (!doc.icon || ['📚', '📝', '📄', '📘', '📗'].includes(doc.icon)) {
+        doc.icon = '☑️';
+      }
+      changed = true;
+    }
     if (!VALID_DOC_STATUSES.includes(doc.status)) {
       doc.status = inferDocStatus(doc);
       changed = true;
@@ -2106,7 +2120,7 @@
     if (doc.cardKind === 'memo') return 'N';
     if (doc.cardKind === 'milestone') return 'M';
     if (doc.cardKind === 'deliverable') return 'R';
-    if (doc.cardKind === 'task' || doc.cardKind === 'event' || doc.isTodayCore || /#할일|#todo\b/i.test(String(doc.tag || ''))) return 'T';
+    if (doc.cardKind === 'task' || doc.cardKind === 'event' || doc.isTodayCore || /#할일|#todo\b/i.test(String(doc.tag || '')) || hasHomeworkKeyword(doc)) return 'T';
     if (/#마일스톤|#milestone\b/i.test(String(doc.tag || ''))) return 'M';
     if (/#산출물|#결과|#result\b/i.test(String(doc.tag || ''))) return 'R';
     return 'S';
@@ -2115,6 +2129,7 @@
   function setCardRole(doc, role, resultSubtype) {
     if (!doc || !['T', 'N', 'S', 'R', 'M', 'L', 'A'].includes(role)) return false;
     doc.cardRole = role;
+    doc.cardRoleManual = true;
     if (role === 'T') {
       doc.cardKind = 'task';
       if (doc.icon === '📚' || doc.icon === '📝' || doc.icon === '📍' || doc.icon === '⏱️') doc.icon = '☑️';

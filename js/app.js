@@ -6744,10 +6744,23 @@
       const driveCreatedMs = f.createdTime ? Date.parse(f.createdTime) : 0;
       const isDriveToday = (driveMs && toLocalYmdFromMs(driveMs) === todayYmd) || (driveCreatedMs && toLocalYmdFromMs(driveCreatedMs) === todayYmd);
 
+      const isHomework = /\[숙제\]/.test(String(f.name || ''));
+      const applyHomeworkTaskRole = (node) => {
+        if (!node || !isHomework || node.cardRoleManual) return false;
+        if (node.cardRole && node.cardRole !== 'S') return false;
+        node.cardRole = 'T';
+        node.cardKind = 'task';
+        if (!node.icon || ['📚', '📝', '📄', '📘', '📗'].includes(node.icon)) {
+          node.icon = '☑️';
+        }
+        return true;
+      };
+
       // 이미 연결된 텍스트/MD 문서(및 .md 이름의 Google Docs): 드라이브 수정 시각이 더 최신이거나 본문이 비어있으면 갱신
       if (byDocId.has(f.id)) {
         const existingNode = byDocId.get(f.id);
         const localMs = existingNode.driveModifiedTime ? Date.parse(existingNode.driveModifiedTime) : 0;
+        if (applyHomeworkTaskRole(existingNode)) changed = true;
         if (isGDoc && !existingNode.driveIsGoogleDoc) {
           existingNode.driveIsGoogleDoc = true;
           changed = true;
@@ -6800,6 +6813,7 @@
       // 이미 연결된 바이너리 파일 (.md 이름의 Google Docs는 일반 .md 카드로 업그레이드)
       if (byFileId.has(f.id)) {
         const existingNode = byFileId.get(f.id);
+        if (applyHomeworkTaskRole(existingNode)) changed = true;
         if (isGDocMd) {
           try {
             const text = await readDriveText();
@@ -6838,6 +6852,7 @@
       );
 
       if (sameNameDoc) {
+        applyHomeworkTaskRole(sameNameDoc);
         if (isTextFile) {
           sameNameDoc.driveDocId = f.id;
           if (isGDoc) sameNameDoc.driveIsGoogleDoc = true;
@@ -6890,8 +6905,10 @@
           id: genId(),
           type: 'doc',
           name: f.name,
-          icon,
+          icon: isHomework ? '☑️' : icon,
           tag,
+          cardRole: isHomework ? 'T' : 'S',
+          cardKind: isHomework ? 'task' : 'note',
           link: '',
           summary: textContent,
           createdAt: createdMs,
@@ -6917,8 +6934,10 @@
           id: genId(),
           type: 'doc',
           name: f.name,
-          icon: isGDoc ? '📘' : (isGSheet ? '📗' : icon),
+          icon: isHomework ? '☑️' : (isGDoc ? '📘' : (isGSheet ? '📗' : icon)),
           tag: isGDoc ? '#GoogleDocs' : (isGSheet ? '#GoogleSheets' : tag),
+          cardRole: isHomework ? 'T' : 'S',
+          cardKind: isHomework ? 'task' : 'note',
           link: '',
           summary: gwsText,
           driveFile: {
@@ -7142,15 +7161,16 @@
         const uniqueName = typeof getUniqueNameInFolder === 'function'
           ? getUniqueNameInFolder(folder, finalName.replace(/\.md$/i, ''), '.md')
           : finalName;
+        const isHwDrag = /\[숙제\]/.test(String(uniqueName || ''));
         const newDoc = touchNode({
           id: Store.genId(),
           type: 'doc',
           name: uniqueName,
-          icon: '📝',
+          icon: isHwDrag ? '☑️' : '📝',
           tag: '#MD #드래그가져오기',
           customTags: ['MD'],
-          cardRole: 'S',
-          cardKind: 'note',
+          cardRole: isHwDrag ? 'T' : 'S',
+          cardKind: isHwDrag ? 'task' : 'note',
           summary: String(content || ''),
           link: ''
         });
