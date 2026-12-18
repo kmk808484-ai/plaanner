@@ -521,6 +521,7 @@
       const pid = projectId || getPrimaryProjectForDoc(doc)?.id || null;
       if (pid) Store.recalcProjectProgress?.(pid);
       hooks.saveAndRender();
+      global.BrainAppAuth?.pushDriveNow?.();
       if (typeof hooks.onDashboardChanged === 'function') hooks.onDashboardChanged();
       const cleanName = String(doc.name || '').replace(/\.md$/i, '');
       hooks.showToast(`✅ "${cleanName}" 완료 처리되었습니다.`);

@@ -4187,6 +4187,7 @@
             if (Store.setCardStatus) Store.setCardStatus(doc, 'done');
             Store.touchNode(doc);
             hooks.saveAndRender();
+            global.BrainAppAuth?.pushDriveNow?.();
             renderAll();
             hooks.showToast(`✅ "${String(doc.name || '').replace(/\.md$/i, '')}" 완료! 링이 한 칸 채워졌습니다.`);
           });

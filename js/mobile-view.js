@@ -2310,6 +2310,7 @@
         Store.setDocStatus?.(doc, 'done');
         Store.touchNode(doc);
         Store.persistFS();
+        global.BrainAppAuth?.pushDriveNow?.();
         renderMobileShell();
         global.BrainParaDashboard?.renderAll?.();
       });
@@ -2779,6 +2780,7 @@
         doc.completedAt = doc.completed ? Date.now() : 0;
         Store.touchNode(doc);
         Store.persistFS();
+        global.BrainAppAuth?.pushDriveNow?.();
         renderMobileShell();
       });
     });

@@ -97,6 +97,7 @@
   // Google Drive & Local Folder sync + OS window state
   let driveSyncTimer = null;
   let isDriveSyncing = false;
+  let pendingDrivePushAfterSync = false;
   let driveSyncStatus = 'disconnected'; // 'disconnected' | 'syncing' | 'synced' | 'expired' | 'error'
   let lastDriveErrorMessage = '';
   let lastDriveErrorCode = '';
@@ -4019,7 +4020,8 @@
     login: () => performGoogleLoginFlow(false),
     logout: () => logoutAndLockOS(),
     syncDrive: () => syncWithDrive({ mode: 'manual', interactive: true, showSuccessToast: true }),
-    scheduleDriveSync: () => scheduleDriveSync(),
+    scheduleDriveSync: (opts) => scheduleDriveSync(opts),
+    pushDriveNow: () => scheduleDriveSync({ immediate: true }),
     exportDrive: () => openDriveSyncPreview('export'),
     importDrive: () => openDriveSyncPreview('pull'),
     runDriveDailyBackup: () => syncWithDrive({ mode: 'daily-backup', interactive: true, showSuccessToast: true }),
@@ -6540,6 +6542,10 @@
       if (driveSyncStatus === 'synced') {
         scheduleDailyAutoGoogleCalendarSync(600);
       }
+      if (pendingDrivePushAfterSync) {
+        pendingDrivePushAfterSync = false;
+        scheduleDriveSync({ immediate: true });
+      }
     }
   }
 
@@ -6873,15 +6879,24 @@
     mdDriveSyncTimers.set(item.id, timer);
   }
 
-  function scheduleDriveSync() {
-    if (IS_LOCAL_HOST_ENV || isDriveSyncing) return;
+  function scheduleDriveSync(opts = {}) {
+    if (IS_LOCAL_HOST_ENV) return;
     if (!isOwnerAuthenticated() || !BrainAuth.hasDriveAccess()) return;
+    if (isDriveSyncing) {
+      pendingDrivePushAfterSync = true;
+      return;
+    }
+    const delayMs = opts && opts.immediate ? 300 : 1600;
     if (driveSyncTimer) clearTimeout(driveSyncTimer);
     driveSyncTimer = setTimeout(() => {
       driveSyncTimer = null;
-      if (IS_LOCAL_HOST_ENV || isDriveSyncing) return;
+      if (IS_LOCAL_HOST_ENV) return;
+      if (isDriveSyncing) {
+        pendingDrivePushAfterSync = true;
+        return;
+      }
       syncWithDrive({ mode: 'push', interactive: false, showSuccessToast: false });
-    }, 1600);
+    }, delayMs);
   }
 
   // ================= OS Floating Windows: MD Viewer, HTML & Drive Files =================
