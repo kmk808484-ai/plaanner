@@ -6613,16 +6613,31 @@
 
     for (const f of scan.files || []) {
       const { ext, icon, tag } = getFileMetaByExt(f.name);
-      const isTextFile = TEXT_EDITABLE_EXTS.has(ext) && (!f.size || f.size <= 500 * 1024);
+      const isGDoc = f.mimeType === BrainDrive.GOOGLE_DOC_MIME;
+      const isGSheet = f.mimeType === BrainDrive.GOOGLE_SHEET_MIME;
       const isMdFile = ext === 'md' || ext === 'markdown' || /\.md$/i.test(String(f.name || ''));
+      const isGDocMd = isGDoc && isMdFile;
+      const isTextFile = isGDocMd || (!isGDoc && !isGSheet && TEXT_EDITABLE_EXTS.has(ext) && (!f.size || f.size <= 500 * 1024));
+      const readDriveText = async () => {
+        if (isGDoc) {
+          return typeof BrainDrive.exportGoogleDocMarkdown === 'function'
+            ? await BrainDrive.exportGoogleDocMarkdown(token, f.id)
+            : await BrainDrive.exportGoogleDocText(token, f.id);
+        }
+        return BrainDrive.downloadTextFile(token, f.id);
+      };
       const driveMs = f.modifiedTime ? Date.parse(f.modifiedTime) : 0;
       const driveCreatedMs = f.createdTime ? Date.parse(f.createdTime) : 0;
       const isDriveToday = (driveMs && toLocalYmdFromMs(driveMs) === todayYmd) || (driveCreatedMs && toLocalYmdFromMs(driveCreatedMs) === todayYmd);
 
-      // 이미 연결된 텍스트/MD 문서: 드라이브 수정 시각이 더 최신이면 본문 갱신 + 오늘 수정/추가 날짜 반영
+      // 이미 연결된 텍스트/MD 문서(및 .md 이름의 Google Docs): 드라이브 수정 시각이 더 최신이거나 본문이 비어있으면 갱신
       if (byDocId.has(f.id)) {
         const existingNode = byDocId.get(f.id);
         const localMs = existingNode.driveModifiedTime ? Date.parse(existingNode.driveModifiedTime) : 0;
+        if (isGDoc && !existingNode.driveIsGoogleDoc) {
+          existingNode.driveIsGoogleDoc = true;
+          changed = true;
+        }
         if (f.createdTime && !existingNode.driveCreatedTime) {
           existingNode.driveCreatedTime = f.createdTime;
           changed = true;
@@ -6631,12 +6646,14 @@
           existingNode.driveModifiedTime = f.modifiedTime;
           changed = true;
         }
-        if (isTextFile && driveMs > localMs + 1500) {
+        const needsGDocBackfill = isGDocMd && !String(existingNode.summary || '').trim();
+        if (isTextFile && (driveMs > localMs + 1500 || needsGDocBackfill)) {
           try {
-            const text = await BrainDrive.downloadTextFile(token, f.id);
+            const text = await readDriveText();
             existingNode.summary = text;
             existingNode.name = f.name;
             existingNode.driveModifiedTime = f.modifiedTime;
+            if (isGDoc) existingNode.driveIsGoogleDoc = true;
             if (f.createdTime) existingNode.driveCreatedTime = existingNode.driveCreatedTime || f.createdTime;
             existingNode.updatedAt = Math.max(Number(existingNode.updatedAt || 0), driveMs || Date.now());
             if (!existingNode.createdAt) {
@@ -6666,9 +6683,25 @@
         continue;
       }
 
-      // 이미 연결된 바이너리 파일
+      // 이미 연결된 바이너리 파일 (.md 이름의 Google Docs는 일반 .md 카드로 업그레이드)
       if (byFileId.has(f.id)) {
         const existingNode = byFileId.get(f.id);
+        if (isGDocMd) {
+          try {
+            const text = await readDriveText();
+            existingNode.summary = text;
+            existingNode.driveDocId = f.id;
+            existingNode.driveIsGoogleDoc = true;
+            existingNode.driveModifiedTime = f.modifiedTime || existingNode.driveModifiedTime || '';
+            if (f.createdTime) existingNode.driveCreatedTime = existingNode.driveCreatedTime || f.createdTime;
+            delete existingNode.driveFile;
+            byDocId.set(f.id, existingNode);
+            syncOpenWindowsForItem(existingNode);
+            updatedCount++;
+            changed = true;
+          } catch (_) {}
+          continue;
+        }
         if (existingNode.driveFile) {
           existingNode.driveFile.webViewLink = f.webViewLink || existingNode.driveFile.webViewLink;
           if (f.size) existingNode.driveFile.size = f.size;
@@ -6693,6 +6726,7 @@
       if (sameNameDoc) {
         if (isTextFile) {
           sameNameDoc.driveDocId = f.id;
+          if (isGDoc) sameNameDoc.driveIsGoogleDoc = true;
           sameNameDoc.driveModifiedTime = f.modifiedTime || sameNameDoc.driveModifiedTime || '';
           if (f.createdTime) sameNameDoc.driveCreatedTime = sameNameDoc.driveCreatedTime || f.createdTime;
           if (!sameNameDoc.createdAt) {
@@ -6706,7 +6740,7 @@
           }
           if (!String(sameNameDoc.summary || '').trim()) {
             try {
-              sameNameDoc.summary = await BrainDrive.downloadTextFile(token, f.id);
+              sameNameDoc.summary = await readDriveText();
               updatedCount++;
             } catch (_) {}
           }
@@ -6728,12 +6762,10 @@
       }
 
       // 신규 파일 카드 생성
-      const isGDoc = f.mimeType === BrainDrive.GOOGLE_DOC_MIME;
-      const isGSheet = f.mimeType === BrainDrive.GOOGLE_SHEET_MIME;
       if (isTextFile) {
         let textContent = '';
         try {
-          textContent = await BrainDrive.downloadTextFile(token, f.id);
+          textContent = await readDriveText();
         } catch (_) {}
         const createdMs = driveCreatedMs || driveMs || Date.now();
         const updatedMs = driveMs || createdMs;
@@ -6752,6 +6784,7 @@
           updatedAt: updatedMs,
           dailyDate: docDailyDate,
           driveDocId: f.id,
+          driveIsGoogleDoc: isGDoc,
           driveCreatedTime: f.createdTime || '',
           driveModifiedTime: f.modifiedTime || ''
         };
@@ -6815,6 +6848,7 @@
   // 실시간 .md / 텍스트 문서를 실제 파일로 Google Drive(SecondBrainOS/)에 저장
   function isRealTimeDriveTextDoc(item) {
     if (!item || item.type !== 'doc') return false;
+    if (item.driveIsGoogleDoc) return false;
     if (item.driveFile && item.driveFile.id) return false;
     if (item.link && LocalBridge.isLocalPath(item.link)) return false;
     if (isBinaryFileName(item.name)) return false;

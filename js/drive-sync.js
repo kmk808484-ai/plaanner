@@ -506,6 +506,14 @@
     return exportGoogleFile(accessToken, fileId, 'text/plain');
   }
 
+  async function exportGoogleDocMarkdown(accessToken, fileId) {
+    try {
+      return await exportGoogleFile(accessToken, fileId, 'text/markdown');
+    } catch (_) {
+      return exportGoogleFile(accessToken, fileId, 'text/plain');
+    }
+  }
+
   async function exportGoogleSheetCsv(accessToken, fileId) {
     return exportGoogleFile(accessToken, fileId, 'text/csv');
   }
@@ -1150,6 +1158,7 @@
     exportGoogleFile,
     exportGoogleDocHtml,
     exportGoogleDocText,
+    exportGoogleDocMarkdown,
     exportGoogleSheetCsv,
     ensureAppFolders,
     ensureFolderPath,
