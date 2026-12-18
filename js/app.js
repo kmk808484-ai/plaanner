@@ -6375,6 +6375,7 @@
 
       if (mode === 'push') {
         const payload = buildCloudPayload();
+        payload.updatedAt = Date.now();
         const uploaded = await BrainDrive.uploadDatabase(token, payload, localMeta.driveDbFileId, userEmail);
         setSyncMeta({
           updatedAt: payload.updatedAt,
@@ -6387,7 +6388,7 @@
         await runWeeklyLongTermBackupSafe(token, payload, userEmail, { force: false });
         hasSyncedDriveThisSession = true;
         driveSyncStatus = 'synced';
-        if (showSuccessToast) showToast('☁️ Google Drive(SecondBrainOS)에 저장되었습니다.');
+        if (showSuccessToast) showToast('☁️ 서버(Google Drive)에 반영되었습니다.');
         return true;
       }
 
@@ -6914,13 +6915,19 @@
   }
 
   function scheduleDriveSync(opts = {}) {
+    const isImmediate = Boolean(opts && opts.immediate);
     if (IS_LOCAL_HOST_ENV) return;
-    if (!isOwnerAuthenticated() || !BrainAuth.hasDriveAccess()) return;
+    if (!isOwnerAuthenticated() || !BrainAuth.hasDriveAccess()) {
+      if (isImmediate && isOwnerAuthenticated()) {
+        showToast('⚠️ Google Drive 토큰이 만료되어 로컬에만 저장됨 · 상단 계정에서 재로그인해 주세요.');
+      }
+      return;
+    }
     if (isDriveSyncing) {
       pendingDrivePushAfterSync = true;
       return;
     }
-    const delayMs = opts && opts.immediate ? 300 : 1600;
+    const delayMs = isImmediate ? 300 : 1600;
     if (driveSyncTimer) clearTimeout(driveSyncTimer);
     driveSyncTimer = setTimeout(() => {
       driveSyncTimer = null;
@@ -6929,7 +6936,7 @@
         pendingDrivePushAfterSync = true;
         return;
       }
-      syncWithDrive({ mode: 'push', interactive: false, showSuccessToast: false });
+      syncWithDrive({ mode: 'push', interactive: false, showSuccessToast: isImmediate });
     }, delayMs);
   }
 

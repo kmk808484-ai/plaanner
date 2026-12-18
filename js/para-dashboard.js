@@ -7927,6 +7927,7 @@
             doc.completedAt = 0;
             Store.touchNode(doc);
             hooks.saveAndRender();
+            global.BrainAppAuth?.pushDriveNow?.();
             renderAll();
           } else if (Store.getCardRole(doc) === 'T' && projectWorkspace) {
             projectWorkspace.openTaskCompletionModal(doc);
@@ -7935,6 +7936,7 @@
             doc.completedAt = Date.now();
             Store.touchNode(doc);
             hooks.saveAndRender();
+            global.BrainAppAuth?.pushDriveNow?.();
             renderAll();
           }
         });
@@ -8327,6 +8329,7 @@
           doc.completedAt = doc.completed ? Date.now() : 0;
           Store.touchNode(doc);
           hooks.saveAndRender();
+          global.BrainAppAuth?.pushDriveNow?.();
           renderAll();
           hooks.showToast(doc.completed ? `✅ "${doc.name.replace(/\.md$/i, '')}" 완료 처리됨` : '미완료로 복원됨');
         });
@@ -11646,6 +11649,7 @@
         });
         Store.persistFS();
         hooks.saveAndRender();
+        global.BrainAppAuth?.pushDriveNow?.();
         renderAll();
         hooks.showToast(nextDone ? `☑️ 완료 처리되었습니다.` : `↩️ 완료가 해제되었습니다.`);
       });
