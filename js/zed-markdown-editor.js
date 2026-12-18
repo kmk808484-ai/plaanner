@@ -662,6 +662,11 @@
               <button type="button" class="zed-seg-btn${mode === 'split' ? ' active' : ''}" data-zmode="split">분할</button>
               <button type="button" class="zed-seg-btn${mode === 'edit' ? ' active' : ''}" data-zmode="edit">코드</button>
             </div>
+            <div class="md-fs-group" title="MD 보기 글자 크기 조절">
+              <button type="button" class="md-fs-btn" data-zact="md-fs-dec" title="글자 작게">가-</button>
+              <button type="button" class="md-fs-val" data-zact="md-fs-reset" title="클릭하여 기본 크기(100%)로 복원">100%</button>
+              <button type="button" class="md-fs-btn" data-zact="md-fs-inc" title="글자 크게">가+</button>
+            </div>
             <button type="button" class="zed-mini-btn" data-zact="md-theme" title="MD 화이트/다크 모드 전환">☀️ 화이트</button>
             <button type="button" class="zed-mini-btn" data-zact="copy-md" title="마크다운(MD) 원문 복사">MD복사</button>
             <button type="button" class="zed-mini-btn" data-zact="export-pdf" title="PDF 추출/인쇄">PDF</button>
@@ -3628,6 +3633,30 @@
     mdThemeBtn?.addEventListener('click', () => {
       applyMdTheme(root.classList.contains('is-md-light') ? 'dark' : 'light');
     });
+
+    // MD 보기 글자 크기 조절 (70% ~ 160%, 10% 단위, localStorage 공유)
+    (() => {
+      const FS_KEY = 'sb_md_view_font_scale_v1';
+      const valBtn = root.querySelector('[data-zact="md-fs-reset"]');
+      const readScale = () => {
+        try {
+          const v = parseFloat(localStorage.getItem(FS_KEY));
+          return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, Math.round(v * 10) / 10)) : 1;
+        } catch (_) {
+          return 1;
+        }
+      };
+      const applyScale = (next) => {
+        const clamped = Math.min(1.6, Math.max(0.7, Math.round(next * 10) / 10));
+        try { localStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
+        root.style.setProperty('--md-font-scale', String(clamped));
+        if (valBtn) valBtn.textContent = `${Math.round(clamped * 100)}%`;
+      };
+      applyScale(readScale());
+      root.querySelector('[data-zact="md-fs-dec"]')?.addEventListener('click', () => applyScale(readScale() - 0.1));
+      root.querySelector('[data-zact="md-fs-inc"]')?.addEventListener('click', () => applyScale(readScale() + 0.1));
+      valBtn?.addEventListener('click', () => applyScale(1));
+    })();
 
     root.querySelector('[data-zact="copy-md"]')?.addEventListener('click', () => {
       const mdRaw = ta.value || '';

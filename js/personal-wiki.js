@@ -1354,6 +1354,11 @@
                     <button type="button" class="dg-btn" id="dg-btn-popout-doc" title="이 문서를 독립 새 창으로 보기">↗ 새 창</button>
                     <button type="button" class="dg-btn" id="dg-btn-print-pdf" title="본문 및 첨부 HTML/PDF 보고서 전체 PDF 출력">🖨️ PDF</button>
                     <button type="button" class="dg-btn" id="dg-copy-md" title="마크다운 원문 전체 클립보드 복사">📋 MD</button>
+                    <div class="md-fs-group" title="MD 보기 글자 크기 조절">
+                      <button type="button" class="md-fs-btn" id="dg-fs-dec" title="글자 작게">가-</button>
+                      <button type="button" class="md-fs-val" id="dg-fs-reset" title="클릭하여 기본 크기(100%)로 복원">${Math.round((() => { try { const v = parseFloat(localStorage.getItem('sb_md_view_font_scale_v1')); return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1; } catch (_) { return 1; } })() * 100)}%</button>
+                      <button type="button" class="md-fs-btn" id="dg-fs-inc" title="글자 크게">가+</button>
+                    </div>
                     <button type="button" class="dg-btn${isEditMode ? ' is-primary' : ''}" id="dg-toggle-edit">${isEditMode ? '보기' : '✏️ 편집'}</button>
                     <button type="button" class="dg-btn is-del" id="dg-del-page" title="자료 삭제">🗑️</button>
                   </div>
@@ -1376,7 +1381,7 @@
 
                 ${isEditMode
                   ? `<div id="dg-zed-editor-host" class="dg-zed-editor-host"></div>`
-                  : `<article class="dg-content" id="dg-rendered-content">${renderWikiMarkdown(curPage.content, curPage.doc)}</article>${buildBottomCitationsHtml()}`}
+                  : `<article class="dg-content" id="dg-rendered-content" style="--md-font-scale:${(() => { try { const v = parseFloat(localStorage.getItem('sb_md_view_font_scale_v1')); return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1; } catch (_) { return 1; } })()};">${renderWikiMarkdown(curPage.content, curPage.doc)}</article>${buildBottomCitationsHtml()}`}
               </div>
             ` : `
               <div class="dg-empty">
@@ -1493,6 +1498,30 @@
           navigator.clipboard.writeText(mdText).then(() => hooks.showToast?.('📋 마크다운(MD) 원문 전체가 클립보드에 복사되었습니다.'));
         }
       });
+
+      // Bind MD View Font Size controls (70% ~ 160%, 10% step)
+      (() => {
+        const FS_KEY = 'sb_md_view_font_scale_v1';
+        const readScale = () => {
+          try {
+            const v = parseFloat(localStorage.getItem(FS_KEY));
+            return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, Math.round(v * 10) / 10)) : 1;
+          } catch (_) {
+            return 1;
+          }
+        };
+        const applyScale = (next) => {
+          const clamped = Math.min(1.6, Math.max(0.7, Math.round(next * 10) / 10));
+          try { localStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
+          const contentEl = container.querySelector('#dg-rendered-content');
+          if (contentEl) contentEl.style.setProperty('--md-font-scale', String(clamped));
+          const valBtn = container.querySelector('#dg-fs-reset');
+          if (valBtn) valBtn.textContent = `${Math.round(clamped * 100)}%`;
+        };
+        container.querySelector('#dg-fs-dec')?.addEventListener('click', () => applyScale(readScale() - 0.1));
+        container.querySelector('#dg-fs-inc')?.addEventListener('click', () => applyScale(readScale() + 0.1));
+        container.querySelector('#dg-fs-reset')?.addEventListener('click', () => applyScale(1));
+      })();
 
       // Bind Core Summary auto-save
       const coreInp = container.querySelector('#dg-core-inp');
