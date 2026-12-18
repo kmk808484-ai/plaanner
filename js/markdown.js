@@ -448,7 +448,7 @@
         headings.push({
           id: `md-h-${hIdx++}`,
           level: m[1].length,
-          text: m[2].replace(/[*_`~]/g, '').trim(),
+          text: m[2].replace(/\\([\\`*_{}\[\]()#+\-.!|~>])/g, '$1').replace(/[*_`~]/g, '').trim(),
           line: idx + 1
         });
       }
@@ -480,6 +480,15 @@
         .replace(/&#39;/g, "'");
       mathTokens.push(renderLatexToHtml(unescaped, false));
       return `@@MATH_${idx}@@`;
+    });
+
+    // Protect CommonMark backslash-escaped ASCII punctuation (e.g. \+, \~, \., \|, \*, \$)
+    // before emphasis/strikethrough/link parsing so escaped chars aren't mangled or shown with raw '\'
+    const escapedChars = [];
+    text = text.replace(/\\(&amp;|&lt;|&gt;|&quot;|&#39;|[\\`*_{}\[\]()#+\-.!|~/$@^:=,;?"'])/g, (_, ch) => {
+      const idx = escapedChars.length;
+      escapedChars.push(ch);
+      return `@@ESC_${idx}@@`;
     });
 
     // Images ![alt](src) — supports https://, http://, and data:image/...
@@ -550,7 +559,8 @@
     text = text.replace(/~~([^~]+)~~/g, '<del>$1</del>');
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 
-    // Restore inline code & math
+    // Restore escaped punctuation, inline code & math
+    text = text.replace(/@@ESC_(\d+)@@/g, (_, idx) => escapedChars[Number(idx)] || '');
     text = text.replace(/@@MATH_(\d+)@@/g, (_, idx) => mathTokens[Number(idx)] || '');
     text = text.replace(/@@INLINECODE_(\d+)@@/g, (_, idx) => inlineCodes[Number(idx)] || '');
     return text;
@@ -561,7 +571,7 @@
   }
 
   function splitTableRow(line) {
-    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
   }
 
   function parseTableAlignments(sepLine) {

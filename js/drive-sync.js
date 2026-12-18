@@ -506,9 +506,43 @@
     return exportGoogleFile(accessToken, fileId, 'text/plain');
   }
 
+  function normalizeGoogleDocMarkdown(md) {
+    let text = String(md || '').replace(/\r\n/g, '\n');
+    const saved = [];
+    const stash = (m) => {
+      const idx = saved.length;
+      saved.push(m);
+      return `@@GDOC_KEEP_${idx}@@`;
+    };
+    // Preserve fenced code, display math, inline code, and inline math verbatim
+    text = text.replace(/```[\s\S]*?```/g, stash);
+    text = text.replace(/\$\$[\s\S]*?\$\$/g, stash);
+    text = text.replace(/`[^`\n]+`/g, stash);
+    text = text.replace(/(?<!\\)\$([^\n$]+?)(?<!\\)\$/g, stash);
+
+    // Clean up Google Docs' excessive CommonMark escapes outside code/math
+    text = text.split('\n').map((line) => {
+      const isTableLine = /^\s*\|/.test(line);
+      let l = line
+        .replace(/\\\+/g, '+')
+        .replace(/\\~/g, '~')
+        .replace(/\\\*\\\*([^*\n]+?)\\\*\\\*/g, '**$1**');
+      if (/^#{1,6}\s+/.test(l)) {
+        l = l.replace(/(\d+)\\\./g, '$1.');
+      }
+      if (!isTableLine) {
+        l = l.replace(/\\\|/g, '|');
+      }
+      return l;
+    }).join('\n');
+
+    return text.replace(/@@GDOC_KEEP_(\d+)@@/g, (_, idx) => saved[Number(idx)] || '');
+  }
+
   async function exportGoogleDocMarkdown(accessToken, fileId) {
     try {
-      return await exportGoogleFile(accessToken, fileId, 'text/markdown');
+      const raw = await exportGoogleFile(accessToken, fileId, 'text/markdown');
+      return normalizeGoogleDocMarkdown(raw);
     } catch (_) {
       return exportGoogleFile(accessToken, fileId, 'text/plain');
     }

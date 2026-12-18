@@ -373,6 +373,11 @@
       });
 
       s = esc(s)
+        .replace(/\\(&amp;|&lt;|&gt;|&quot;|&#39;|[\\`*_{}\[\]()#+\-.!|~/$@^:=,;?"'])/g, (_, ch) => {
+          const i = inlineTokens.length;
+          inlineTokens.push(ch);
+          return `@@ZINL${i}@@`;
+        })
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
         .replace(/~~(.+?)~~/g, '<del>$1</del>')
@@ -384,7 +389,7 @@
           return `${sp || ''}<button type="button" class="zed-proj-link md-proj-pill" contenteditable="false" data-zed-proj="${esc(t)}">🚀 @${esc(t)}</button>`;
         });
 
-      inlineTokens.forEach((h, i) => { s = s.replace(`@@ZINL${i}@@`, h); });
+      inlineTokens.forEach((h, i) => { s = s.replace(`@@ZINL${i}@@`, () => h); });
       return s;
     };
 
@@ -435,7 +440,7 @@
       const tLines = t.split('\n').map((l) => l.trim()).filter(Boolean);
       if (tLines.length >= 2 && tLines[0].includes('|') && /^\|?[\s:-]+\|/.test(tLines[1])) {
         tblCounter++;
-        const parseR = (l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const parseR = (l) => l.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim());
         const head = parseR(tLines[0]);
         const body = tLines.slice(2).map(parseR);
         return `<div class="zed-tbl-block" data-tbl-num="${tblCounter}" data-tbl-cap="">` +

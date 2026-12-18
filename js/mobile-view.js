@@ -223,6 +223,13 @@
       let s = esc(str);
       // Inline code
       s = s.replace(/`([^`]+)`/g, '<code class="sbm-md-code">$1</code>');
+      // Protect CommonMark backslash-escaped punctuation
+      const escToks = [];
+      s = s.replace(/\\(&amp;|&lt;|&gt;|&quot;|&#39;|[\\`*_{}\[\]()#+\-.!|~/$@^:=,;?"'])/g, (_, ch) => {
+        const idx = escToks.length;
+        escToks.push(ch);
+        return `@@MESC_${idx}@@`;
+      });
       // Wiki links [[Title]]
       s = s.replace(/\[\[([^\]]+)\]\]/g, (_, title) => {
         const clean = title.split('|')[0].trim();
@@ -235,6 +242,7 @@
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
       s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+      s = s.replace(/@@MESC_(\d+)@@/g, (_, idx) => escToks[Number(idx)] || '');
       return s;
     };
 
