@@ -343,6 +343,16 @@
               existing.googleTaskListTitle = listTitle;
               byTaskId.set(t.id, existing);
 
+              // 로컬에서 이미 완료 처리한 카드는 PULL로 절대 미완료(false)로 되돌리지 않음!
+              // Google Tasks 쪽이 아직 미완료(!isDone)라면 이어지는 PUSH 단계에서 완료(completed)를 반영하도록 유도
+              if (existing.completed) {
+                if (!isDone) {
+                  existing.googleTasksSyncedAt = 0;
+                  Store.touchNode(existing);
+                }
+                return;
+              }
+
               const localUpdatedMs = Number(existing.updatedAt || 0);
               const lastSyncedMs = Number(existing.googleTasksSyncedAt || 0);
               const hasLocalEdits = lastSyncedMs > 0 && localUpdatedMs > lastSyncedMs + 1500;
@@ -368,8 +378,12 @@
                 linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
-              const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
               const todayYmd = ymdFromDate(new Date());
+              // 이미 완료된 옛날 Google Tasks나 이미 기간이 지난 과거 태스크(dueYmd < 오늘)는 새 카드로 다시 가져오지 않음
+              if (isDone || (dueYmd && dueYmd < todayYmd)) {
+                return;
+              }
+              const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
               const newDoc = Store.touchNode({
                 id: Store.genId(),
                 type: 'doc',

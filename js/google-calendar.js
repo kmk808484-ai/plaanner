@@ -617,7 +617,7 @@
             bySignature.set(sig, d);
           }
           const dOnlySig = makeDateOnlySig(d.name, dDate);
-          if (dOnlySig && !dTime && (!bySignature.has(`dateonly::${dOnlySig}`) || !isGoogleCalendarImportedDoc(d))) {
+          if (dOnlySig && (!dTime || d.completed) && (!bySignature.has(`dateonly::${dOnlySig}`) || d.completed || !isGoogleCalendarImportedDoc(d))) {
             bySignature.set(`dateonly::${dOnlySig}`, d);
           }
         });
