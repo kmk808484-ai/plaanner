@@ -11045,6 +11045,277 @@
       });
     }
 
+    function openCardPeriodPickerModal(targetIds) {
+      const ids = Array.isArray(targetIds) ? targetIds.filter(Boolean) : [];
+      if (ids.length === 0) return;
+      const firstDoc = Store.findNodeAndParent(ids[0])?.node;
+      if (!firstDoc || firstDoc.type !== 'doc') return;
+
+      const existingOverlay = document.getElementById('sb-period-picker-backdrop');
+      if (existingOverlay) existingOverlay.remove();
+
+      const todayYmd = hooks.getTodayYMD();
+      const parseLocalYmd = (ymd) => {
+        const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      };
+      const fmtYmd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const fmtShort = (ymd) => (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : '';
+      const addDaysLocal = (ymd, delta) => {
+        const dt = parseLocalYmd(ymd) || new Date();
+        dt.setDate(dt.getDate() + delta);
+        return fmtYmd(dt);
+      };
+
+      const initStart = String(firstDoc.startDate || '').trim();
+      const initEnd = String(firstDoc.endDate || firstDoc.startDate || '').trim();
+      const baseDate = parseLocalYmd(initStart || todayYmd) || new Date();
+      let viewYear = baseDate.getFullYear();
+      let viewMonth = baseDate.getMonth(); // 0-indexed
+      let pickedStart = '';
+      let pickedEnd = '';
+      let hoverYmd = '';
+      let step = 'start'; // 'start' | 'end'
+
+      const titleLabel = ids.length > 1
+        ? `선택한 ${ids.length}개 카드`
+        : String(firstDoc.name || '').replace(/\.md$/i, '');
+
+      const backdrop = document.createElement('div');
+      backdrop.id = 'sb-period-picker-backdrop';
+      backdrop.className = 'sb-period-picker-backdrop';
+
+      const close = () => {
+        backdrop.remove();
+        document.removeEventListener('keydown', onKeyDown);
+      };
+      const onKeyDown = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          close();
+        }
+      };
+
+      const applyRange = (sYmd, eYmd) => {
+        const finalStart = String(sYmd || '').trim();
+        const finalEnd = String(eYmd || finalStart).trim();
+        Store.saveStateForUndo?.();
+        let cnt = 0;
+        ids.forEach((did) => {
+          const d = Store.findNodeAndParent(did)?.node;
+          if (!d || d.type !== 'doc') return;
+          d.startDate = finalStart;
+          d.endDate = finalEnd;
+          if (finalStart) {
+            d.dailyDate = finalStart;
+            if (finalStart !== todayYmd && finalEnd !== todayYmd && d.isTodayCore) {
+              d.isTodayCore = false;
+              d.coreAssignedDate = '';
+            }
+          } else {
+            d.isTodayCore = false;
+            d.coreAssignedDate = '';
+          }
+          Store.touchNode(d);
+          cnt++;
+        });
+        Store.persistFS();
+        selectedCardIds.clear();
+        syncSelectedCardVisuals();
+        hooks.saveAndRender();
+        renderAll();
+        if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
+        close();
+        if (!finalStart) {
+          hooks.showToast(`📅 ${cnt > 1 ? `${cnt}개 카드` : `"${titleLabel}"`} 기간이 초기화되었습니다.`);
+        } else {
+          const rangeStr = finalStart === finalEnd ? fmtShort(finalStart) : `${fmtShort(finalStart)} ~ ${fmtShort(finalEnd)}`;
+          hooks.showToast(`📅 ${cnt > 1 ? `${cnt}개 카드` : `"${titleLabel}"`} 기간: ${rangeStr}`);
+        }
+      };
+
+      const renderCalendar = () => {
+        const firstDay = new Date(viewYear, viewMonth, 1);
+        const startDow = firstDay.getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+        const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+        const dows = ['일', '월', '화', '수', '목', '금', '토'];
+
+        // 미리보기 범위 계산
+        let rangeA = pickedStart || '';
+        let rangeB = pickedEnd || (step === 'end' && hoverYmd ? hoverYmd : pickedStart);
+        if (rangeA && rangeB && rangeA > rangeB) {
+          const tmp = rangeA;
+          rangeA = rangeB;
+          rangeB = tmp;
+        }
+
+        const cells = [];
+        for (let i = 0; i < 42; i++) {
+          let cellDate;
+          let isOther = false;
+          if (i < startDow) {
+            cellDate = new Date(viewYear, viewMonth - 1, prevMonthDays - startDow + 1 + i);
+            isOther = true;
+          } else if (i >= startDow + daysInMonth) {
+            cellDate = new Date(viewYear, viewMonth + 1, i - (startDow + daysInMonth) + 1);
+            isOther = true;
+          } else {
+            cellDate = new Date(viewYear, viewMonth, i - startDow + 1);
+          }
+          const ymd = fmtYmd(cellDate);
+          const dow = cellDate.getDay();
+          const isToday = ymd === todayYmd;
+          const isStart = Boolean(rangeA && ymd === rangeA);
+          const isEnd = Boolean(rangeB && ymd === rangeB);
+          const isInRange = Boolean(rangeA && rangeB && ymd > rangeA && ymd < rangeB);
+          const isOrig = Boolean(!pickedStart && initStart && ymd >= initStart && ymd <= (initEnd || initStart));
+          const cls = [
+            'sb-pp-day',
+            isOther ? 'is-other' : '',
+            dow === 0 ? 'is-sun' : (dow === 6 ? 'is-sat' : ''),
+            isToday ? 'is-today' : '',
+            isOrig ? 'is-orig' : '',
+            isInRange ? 'is-in-range' : '',
+            isStart ? 'is-start' : '',
+            isEnd ? 'is-end' : ''
+          ].filter(Boolean).join(' ');
+          cells.push(`<button type="button" class="${cls}" data-pp-ymd="${ymd}">${cellDate.getDate()}</button>`);
+        }
+
+        const curRangeText = initStart
+          ? (initStart === initEnd ? fmtShort(initStart) : `${fmtShort(initStart)} ~ ${fmtShort(initEnd)}`)
+          : '미지정';
+
+        backdrop.innerHTML = `
+          <div class="sb-period-picker-modal" role="dialog" aria-modal="true" aria-label="기간 재지정">
+            <div class="sb-pp-head">
+              <div class="sb-pp-head-info">
+                <div class="sb-pp-title">📅 기간 재지정</div>
+                <div class="sb-pp-sub">${esc(titleLabel.slice(0, 32))} <span class="sb-pp-cur">(현재: ${esc(curRangeText)})</span></div>
+              </div>
+              <button type="button" class="sb-pp-close" data-pp-close="1" aria-label="닫기">✕</button>
+            </div>
+
+            <div class="sb-pp-steps">
+              <span class="sb-pp-step${step === 'start' ? ' is-active' : ' is-done'}">
+                ① 시작일${pickedStart ? `: <b>${esc(fmtShort(pickedStart))}</b>` : ' 선택'}
+              </span>
+              <span class="sb-pp-arrow">→</span>
+              <span class="sb-pp-step${step === 'end' ? ' is-active' : ''}">
+                ② 종료일${pickedEnd ? `: <b>${esc(fmtShort(pickedEnd))}</b>` : ' 선택'}
+              </span>
+            </div>
+
+            <div class="sb-pp-nav">
+              <button type="button" class="sb-pp-nav-btn" data-pp-nav="-1" title="이전 달">‹</button>
+              <strong class="sb-pp-month">${viewYear}년 ${viewMonth + 1}월</strong>
+              <button type="button" class="sb-pp-nav-btn" data-pp-nav="1" title="다음 달">›</button>
+              <button type="button" class="sb-pp-today-btn" data-pp-jump-today="1">오늘</button>
+            </div>
+
+            <div class="sb-pp-dows">
+              ${dows.map((w, idx) => `<span class="${idx === 0 ? 'is-sun' : (idx === 6 ? 'is-sat' : '')}">${w}</span>`).join('')}
+            </div>
+            <div class="sb-pp-grid">${cells.join('')}</div>
+
+            <div class="sb-pp-presets">
+              <button type="button" class="sb-pp-chip" data-pp-preset="today">오늘</button>
+              <button type="button" class="sb-pp-chip" data-pp-preset="tomorrow">내일</button>
+              <button type="button" class="sb-pp-chip" data-pp-preset="3days">오늘~3일</button>
+              <button type="button" class="sb-pp-chip" data-pp-preset="week">이번 주</button>
+              <button type="button" class="sb-pp-chip is-clear" data-pp-preset="clear">기간 초기화</button>
+            </div>
+
+            <div class="sb-pp-foot">
+              <span class="sb-pp-hint">${step === 'start' ? '달력에서 시작일을 클릭하세요' : '종료일을 클릭하면 바로 적용됩니다 (같은 날 = 당일)'}</span>
+              <div class="sb-pp-foot-acts">
+                ${pickedStart ? `<button type="button" class="sb-pp-btn is-primary" data-pp-apply-single="1">${esc(fmtShort(pickedStart))} 당일 적용</button>` : ''}
+                <button type="button" class="sb-pp-btn" data-pp-close="1">취소</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        backdrop.querySelectorAll('[data-pp-close]').forEach((b) => b.addEventListener('click', close));
+        backdrop.querySelectorAll('[data-pp-nav]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const delta = Number(b.dataset.ppNav || 0);
+            const next = new Date(viewYear, viewMonth + delta, 1);
+            viewYear = next.getFullYear();
+            viewMonth = next.getMonth();
+            renderCalendar();
+          });
+        });
+        backdrop.querySelector('[data-pp-jump-today]')?.addEventListener('click', () => {
+          const td = parseLocalYmd(todayYmd) || new Date();
+          viewYear = td.getFullYear();
+          viewMonth = td.getMonth();
+          renderCalendar();
+        });
+        backdrop.querySelector('[data-pp-apply-single]')?.addEventListener('click', () => {
+          if (pickedStart) applyRange(pickedStart, pickedStart);
+        });
+        backdrop.querySelectorAll('[data-pp-preset]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const p = b.dataset.ppPreset;
+            if (p === 'today') applyRange(todayYmd, todayYmd);
+            else if (p === 'tomorrow') {
+              const tmr = addDaysLocal(todayYmd, 1);
+              applyRange(tmr, tmr);
+            } else if (p === '3days') {
+              applyRange(todayYmd, addDaysLocal(todayYmd, 2));
+            } else if (p === 'week') {
+              const td = parseLocalYmd(todayYmd) || new Date();
+              const diffToSun = (7 - td.getDay()) % 7;
+              applyRange(todayYmd, addDaysLocal(todayYmd, diffToSun));
+            } else if (p === 'clear') {
+              applyRange('', '');
+            }
+          });
+        });
+
+        backdrop.querySelectorAll('[data-pp-ymd]').forEach((cell) => {
+          const ymd = cell.dataset.ppYmd;
+          cell.addEventListener('mouseenter', () => {
+            if (step === 'end' && hoverYmd !== ymd) {
+              hoverYmd = ymd;
+              // 호버 시 DOM 전체 리렌더 대신 클래스만 빠르게 업데이트
+              const a = pickedStart <= hoverYmd ? pickedStart : hoverYmd;
+              const b = pickedStart <= hoverYmd ? hoverYmd : pickedStart;
+              backdrop.querySelectorAll('[data-pp-ymd]').forEach((c) => {
+                const cy = c.dataset.ppYmd;
+                c.classList.toggle('is-start', cy === a);
+                c.classList.toggle('is-end', cy === b);
+                c.classList.toggle('is-in-range', cy > a && cy < b);
+              });
+            }
+          });
+          cell.addEventListener('click', () => {
+            if (step === 'start') {
+              pickedStart = ymd;
+              pickedEnd = '';
+              hoverYmd = ymd;
+              step = 'end';
+              renderCalendar();
+            } else {
+              const s = pickedStart <= ymd ? pickedStart : ymd;
+              const e = pickedStart <= ymd ? ymd : pickedStart;
+              applyRange(s, e);
+            }
+          });
+        });
+      };
+
+      backdrop.addEventListener('click', (ev) => {
+        if (ev.target === backdrop) close();
+      });
+      document.addEventListener('keydown', onKeyDown);
+      document.body.appendChild(backdrop);
+      renderCalendar();
+    }
+
     function openCardContextMenu(e, docId) {
       const doc = Store.findNodeAndParent(docId)?.node;
       if (!doc || doc.type !== 'doc') return;
@@ -11147,6 +11418,7 @@
             <button type="button" class="sb-ctx-tag-save" data-ctx-save-grp="1">그룹</button>
           </div>
         </div>
+        <button type="button" class="sb-ctx-item" data-ctx-act="reschedule" style="font-weight:700; color:#4f46e5;">📅 기간 재지정 (달력)</button>
         <button type="button" class="sb-ctx-item" data-ctx-act="props">⚙️ 카드 속성 열기</button>
         ${targetIds.length === 1 ? `<button type="button" class="sb-ctx-item" data-ctx-act="rename">✏️ 이름 변경</button>` : ''}
         <button type="button" class="sb-ctx-item" data-ctx-act="delete" style="color:#dc2626; font-weight:700;">🗑️ ${targetIds.length > 1 ? `선택한 ${targetIds.length}개 삭제` : '삭제'}</button>
@@ -11375,6 +11647,10 @@
         hooks.saveAndRender();
         renderAll();
         hooks.showToast(nextDone ? `☑️ 완료 처리되었습니다.` : `↩️ 완료가 해제되었습니다.`);
+      });
+      cardCtxMenuEl.querySelector('[data-ctx-act="reschedule"]')?.addEventListener('click', () => {
+        closeCardCtxMenu();
+        openCardPeriodPickerModal(targetIds);
       });
       cardCtxMenuEl.querySelector('[data-ctx-act="props"]')?.addEventListener('click', () => {
         closeCardCtxMenu();
