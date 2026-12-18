@@ -497,28 +497,22 @@
       const ms = Date.parse(iso);
       return Number.isFinite(ms) ? ms : 0;
     };
-    const isDriveMdAddedOrModifiedToday = (d) => {
+    const isCreatedToday = (d) => {
       if (!d) return false;
-      const isMd = /\.md$/i.test(String(d.name || ''));
-      if (!isMd) return false;
-      const cMs = parseIsoMs(d.driveCreatedTime);
-      const mMs = parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt);
-      if (cMs && toLocalYmd(cMs) === todayYmd) return true;
-      if (mMs && toLocalYmd(mMs) === todayYmd) return true;
+      if (d.sourceGoogleCalendar || d.sourceGoogleTasks) return false;
+      const driveCreatedMs = parseIsoMs(d.driveCreatedTime);
+      if (driveCreatedMs) return toLocalYmd(driveCreatedMs) === todayYmd;
+      if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
       return false;
     };
     const getTodayAddedSortTs = (d) => Math.max(
       Number(d.createdAt || 0),
-      parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt),
-      parseIsoMs(d.driveCreatedTime),
-      Number(d.updatedAt || 0)
+      parseIsoMs(d.driveCreatedTime)
     );
     const todayAddedDocs = visibleDocs
       .filter((d) => {
         if (!d || !isInboxAllowedDoc(d)) return false;
-        if (isDriveMdAddedOrModifiedToday(d)) return true;
-        if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
-        return d.dailyDate === todayYmd;
+        return isCreatedToday(d);
       })
       .sort((a, b) => getTodayAddedSortTs(b) - getTodayAddedSortTs(a));
 

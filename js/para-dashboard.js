@@ -215,15 +215,13 @@
       const todayAddedDocs = getAllVisibleDocs()
         .filter((d) => {
           if (!d || d.name === 'AI_매니저_DB_인덱스.md' || !isInboxAllowedDoc(d)) return false;
-          if (/\.md$/i.test(String(d.name || ''))) {
-            const cMs = parseIsoMs(d.driveCreatedTime);
-            const mMs = parseIsoMs(d.driveModifiedTime || d.driveFile?.uploadedAt);
-            if ((cMs && toLocalYmd(cMs) === todayYmd) || (mMs && toLocalYmd(mMs) === todayYmd)) return true;
-          }
+          if (d.sourceGoogleCalendar || d.sourceGoogleTasks) return false;
+          const cMs = parseIsoMs(d.driveCreatedTime);
+          if (cMs) return toLocalYmd(cMs) === todayYmd;
           if (d.createdAt) return toLocalYmd(d.createdAt) === todayYmd;
-          return d.dailyDate === todayYmd;
+          return false;
         })
-        .sort((a, b) => Math.max(Number(b.createdAt || 0), parseIsoMs(b.driveModifiedTime), Number(b.updatedAt || 0)) - Math.max(Number(a.createdAt || 0), parseIsoMs(a.driveModifiedTime), Number(a.updatedAt || 0)));
+        .sort((a, b) => Math.max(Number(b.createdAt || 0), parseIsoMs(b.driveCreatedTime)) - Math.max(Number(a.createdAt || 0), parseIsoMs(a.driveCreatedTime)));
 
       // 진행 중 프로젝트에 속하지만 다음행동 또는 기간이 미지정인 항목 (자료 R/S 제외)
       const activeProjIdSet = new Set(Store.getParaEntities('project', { onlyActive: true }).map((p) => p.id));

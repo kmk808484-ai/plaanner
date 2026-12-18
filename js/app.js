@@ -5516,10 +5516,84 @@
       : '내 드라이브 / SecondBrainOS 연결됨 — 클릭하여 수동 동기화';
   }
 
+  function hideTokenRenewBanner() {
+    document.getElementById('sb-token-renew-banner')?.remove();
+  }
+
+  function showTokenRenewBanner(reasonMsg = '') {
+    if (!isOwnerAuthenticated() || IS_LOCAL_HOST_ENV) return;
+    let banner = document.getElementById('sb-token-renew-banner');
+    const msgText = reasonMsg || 'Google 토큰이 만료되었습니다. 앱을 끄지 않고 바로 갱신할 수 있어요.';
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'sb-token-renew-banner';
+      banner.className = 'sb-token-renew-banner';
+      banner.innerHTML = `
+        <div class="sb-trb-msg">🔑 <span id="sb-trb-msg-txt"></span></div>
+        <div class="sb-trb-acts">
+          <button type="button" class="sb-trb-btn is-primary" id="sb-trb-popup">바로 갱신 (팝업)</button>
+          <button type="button" class="sb-trb-btn" id="sb-trb-redirect" title="팝업이 차단될 때 현재 창에서 바로 로그인 후 복귀">현재 창에서 갱신</button>
+          <button type="button" class="sb-trb-close" id="sb-trb-close" aria-label="닫기">✕</button>
+        </div>
+      `;
+      document.body.appendChild(banner);
+
+      banner.querySelector('#sb-trb-close')?.addEventListener('click', hideTokenRenewBanner);
+
+      // 클릭 제스처 안에서 await 없이 즉시 signInWithPopup 호출 -> 브라우저 팝업 차단 회피!
+      banner.querySelector('#sb-trb-popup')?.addEventListener('click', () => {
+        const user = BrainAuth.getUser();
+        BrainAuth.signInWithGoogle(state.settings.firebaseConfig, {
+          requestDrive: true,
+          loginHint: user?.email || '',
+          forceConsent: false
+        }).then((u) => {
+          if (u && BrainAuth.hasDriveAccess()) {
+            hideTokenRenewBanner();
+            driveSyncStatus = 'synced';
+            updateDriveStatusUI();
+            showToast('✅ Google 토큰이 갱신되었습니다 · 변경사항을 서버에 반영합니다.');
+            scheduleDriveSync({ immediate: true });
+          }
+        }).catch((err) => {
+          const msg = String(err?.message || '');
+          if (/팝업|popup/i.test(msg)) {
+            showToast('⚠️ 팝업이 차단되었습니다. 옆의 [현재 창에서 갱신] 버튼을 눌러주세요.');
+          } else {
+            showToast(`⚠️ 토큰 갱신 실패: ${msg}`);
+          }
+        });
+      });
+
+      // 팝업이 브라우저 정책으로 완전 차단된 환경에서는 현재 창 리다이렉트로 즉시 갱신
+      banner.querySelector('#sb-trb-redirect')?.addEventListener('click', () => {
+        const user = BrainAuth.getUser();
+        BrainAuth.signInWithGoogle(state.settings.firebaseConfig, {
+          requestDrive: true,
+          loginHint: user?.email || '',
+          useRedirect: true
+        }).catch((err) => {
+          showToast(`⚠️ 현재 창 갱신 실패: ${err?.message || err}`);
+        });
+      });
+    }
+    const txtEl = banner.querySelector('#sb-trb-msg-txt');
+    if (txtEl) txtEl.textContent = msgText;
+  }
+
+  window.addEventListener('brain-oauth-token-ready', () => {
+    hideTokenRenewBanner();
+    if (pendingDrivePushAfterSync) {
+      pendingDrivePushAfterSync = false;
+      scheduleDriveSync({ immediate: true });
+    }
+  });
+
   function handleDriveError(err) {
     if (!err) return;
     lastDriveErrorMessage = err.message || '알 수 없는 Google Drive 오류';
     lastDriveErrorCode = err.code || '';
+    const isPopupBlocked = /팝업|popup-blocked/i.test(String(err.message || err.code || ''));
     if (
       err.code === 'AUTH_EXPIRED' ||
       err.code === 'INSUFFICIENT_SCOPE' ||
@@ -5528,6 +5602,11 @@
     ) {
       BrainAuth.clearDriveAccessToken();
       driveSyncStatus = 'expired';
+      pendingDrivePushAfterSync = true;
+      showTokenRenewBanner('Google Drive 토큰이 만료되었습니다. 바로 갱신하세요.');
+    } else if (isPopupBlocked) {
+      driveSyncStatus = 'expired';
+      showTokenRenewBanner('브라우저에서 팝업이 차단되었습니다. [바로 갱신] 또는 [현재 창에서 갱신]을 눌러주세요.');
     } else {
       driveSyncStatus = 'error';
     }
@@ -6919,7 +6998,8 @@
     if (IS_LOCAL_HOST_ENV) return;
     if (!isOwnerAuthenticated() || !BrainAuth.hasDriveAccess()) {
       if (isImmediate && isOwnerAuthenticated()) {
-        showToast('⚠️ Google Drive 토큰이 만료되어 로컬에만 저장됨 · 상단 계정에서 재로그인해 주세요.');
+        pendingDrivePushAfterSync = true;
+        showTokenRenewBanner('Google Drive 토큰이 만료되어 로컬에만 저장됨 · 바로 갱신하면 서버에 업로드됩니다.');
       }
       return;
     }

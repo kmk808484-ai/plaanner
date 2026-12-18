@@ -31185,4 +31185,73 @@ body.dark-theme .sb-pp-day.is-in-range,
   color: #ffffff;
 }
 
+/* ===== 토큰 만료 / 팝업 차단 시 1클릭 갱신 배너 (.sb-token-renew-banner) ===== */
+.sb-token-renew-banner {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 13000;
+  max-width: min(460px, calc(100vw - 24px));
+  background: var(--bg-panel, #ffffff);
+  color: var(--text, #1e293b);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-left: 4px solid #f59e0b;
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sb-trb-msg {
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.sb-trb-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sb-trb-btn {
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.4));
+  background: var(--bg-card, transparent);
+  color: inherit;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sb-trb-btn:hover {
+  border-color: #4f46e5;
+  color: #4f46e5;
+}
+.sb-trb-btn.is-primary {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #ffffff;
+}
+.sb-trb-btn.is-primary:hover {
+  background: #4338ca;
+  color: #ffffff;
+}
+.sb-trb-close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.65;
+}
+.sb-trb-close:hover {
+  opacity: 1;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+
 
