@@ -726,8 +726,8 @@
               || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null);
 
             if (existing) {
-              // 메모/노트로 전환된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호
-              if (isMemoOrNoteDoc(existing)) {
+              // 메모/노트로 전환된 카드 또는 이미 완료된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호
+              if (isMemoOrNoteDoc(existing) || existing.completed) {
                 return;
               }
               // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
@@ -770,6 +770,11 @@
                 linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
+              // 이미 기간이 지난 과거 일정(endDate < 오늘)은 새 미완료(기간지남) 카드로 다시 가져오지 않음
+              const todayYmdNow = ymdFromDate(now);
+              if (endDate < todayYmdNow) {
+                return;
+              }
               const safeName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 52)}.md`;
               const newDoc = Store.touchNode({
                 id: Store.genId(),
