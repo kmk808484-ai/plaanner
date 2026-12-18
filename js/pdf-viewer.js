@@ -82,7 +82,28 @@
     let storageKey = options.storageKey || (item ? '' : '');
     let curPage = 1;
     let totalPages = 0;
-    let zoomScale = 1.25;
+    const PDF_ZOOM_KEY = 'sb_pdf_zoom_scale_v1';
+    const clampPdfZoom = (n) => Math.min(2.6, Math.max(0.6, +Number(n).toFixed(2)));
+    const readPdfZoomScale = () => {
+      if (Number.isFinite(window.__sbPdfZoomScale)) return clampPdfZoom(window.__sbPdfZoomScale);
+      try { const v = parseFloat(localStorage.getItem(PDF_ZOOM_KEY)); if (Number.isFinite(v)) return (window.__sbPdfZoomScale = clampPdfZoom(v)); } catch (_) {}
+      try { const v = parseFloat(sessionStorage.getItem(PDF_ZOOM_KEY)); if (Number.isFinite(v)) return (window.__sbPdfZoomScale = clampPdfZoom(v)); } catch (_) {}
+      try {
+        const m = document.cookie.match(/(?:^|;\s*)sb_pdf_zoom_scale_v1=([^;]+)/);
+        const v = m ? parseFloat(m[1]) : NaN;
+        if (Number.isFinite(v)) return (window.__sbPdfZoomScale = clampPdfZoom(v));
+      } catch (_) {}
+      return (window.__sbPdfZoomScale = 1.25);
+    };
+    const savePdfZoomScale = (val) => {
+      const clamped = clampPdfZoom(val);
+      window.__sbPdfZoomScale = clamped;
+      try { localStorage.setItem(PDF_ZOOM_KEY, String(clamped)); } catch (_) {}
+      try { sessionStorage.setItem(PDF_ZOOM_KEY, String(clamped)); } catch (_) {}
+      try { document.cookie = `${PDF_ZOOM_KEY}=${clamped}; path=/; max-age=31536000; SameSite=Lax`; } catch (_) {}
+      return clamped;
+    };
+    let zoomScale = readPdfZoomScale();
     let activeTool = 'select'; // 'select' | 'highlight' | 'underline' | 'box' | 'postit'
     let activeColor = 'yellow';
     let showListPanel = false;
@@ -136,7 +157,7 @@
           <button type="button" class="pdfv-btn" data-pv="next" title="다음 페이지">›</button>
           <span class="pdfv-sep"></span>
           <button type="button" class="pdfv-btn" data-pv="zoom-out" title="축소">−</button>
-          <span class="pdfv-zoom-lbl" data-pv="zoom-lbl">125%</span>
+          <span class="pdfv-zoom-lbl" data-pv="zoom-lbl">${Math.round(zoomScale * 100)}%</span>
           <button type="button" class="pdfv-btn" data-pv="zoom-in" title="확대">＋</button>
         </div>
 
@@ -861,8 +882,8 @@
     $pv('prev')?.addEventListener('click', () => { if (curPage > 1) renderPage(curPage - 1); });
     $pv('next')?.addEventListener('click', () => { if (curPage < totalPages) renderPage(curPage + 1); });
     pageInp?.addEventListener('change', () => renderPage(Number(pageInp.value || 1)));
-    $pv('zoom-out')?.addEventListener('click', () => { zoomScale = Math.max(0.6, +(zoomScale - 0.15).toFixed(2)); renderPage(curPage); });
-    $pv('zoom-in')?.addEventListener('click', () => { zoomScale = Math.min(2.6, +(zoomScale + 0.15).toFixed(2)); renderPage(curPage); });
+    $pv('zoom-out')?.addEventListener('click', () => { zoomScale = savePdfZoomScale(zoomScale - 0.15); renderPage(curPage); });
+    $pv('zoom-in')?.addEventListener('click', () => { zoomScale = savePdfZoomScale(zoomScale + 0.15); renderPage(curPage); });
 
     shell.querySelectorAll('[data-pv-tool]').forEach((b) => {
       b.addEventListener('click', () => setActiveTool(b.dataset.pvTool || 'select'));

@@ -5653,16 +5653,34 @@
     'brainOS_naver_route_order_v1',
     'brainOS_naver_route_breaks_v1',
     'brainOS_ai_manager_chat_v2',
+    'sb_md_view_font_scale_v1',
+    'sb_pdf_zoom_scale_v1',
     'theme'
   ];
 
   function collectSyncedUiPrefs() {
     const prefs = {};
     SYNCED_PREF_KEYS.forEach((k) => {
-      try {
-        const v = localStorage.getItem(k);
-        if (v !== null) prefs[k] = v;
-      } catch (_) {}
+      let v = null;
+      try { v = localStorage.getItem(k); } catch (_) {}
+      if (v === null && k === 'sb_md_view_font_scale_v1') {
+        if (Number.isFinite(window.__sbMdViewFontScale)) v = String(window.__sbMdViewFontScale);
+        else {
+          try { v = sessionStorage.getItem(k); } catch (_) {}
+          if (v === null) {
+            try { const m = document.cookie.match(/(?:^|;\s*)sb_md_view_font_scale_v1=([^;]+)/); if (m) v = m[1]; } catch (_) {}
+          }
+        }
+      } else if (v === null && k === 'sb_pdf_zoom_scale_v1') {
+        if (Number.isFinite(window.__sbPdfZoomScale)) v = String(window.__sbPdfZoomScale);
+        else {
+          try { v = sessionStorage.getItem(k); } catch (_) {}
+          if (v === null) {
+            try { const m = document.cookie.match(/(?:^|;\s*)sb_pdf_zoom_scale_v1=([^;]+)/); if (m) v = m[1]; } catch (_) {}
+          }
+        }
+      }
+      if (v !== null) prefs[k] = v;
     });
     return prefs;
   }
@@ -5671,7 +5689,23 @@
     if (!prefs || typeof prefs !== 'object') return;
     SYNCED_PREF_KEYS.forEach((k) => {
       if (Object.prototype.hasOwnProperty.call(prefs, k) && prefs[k] !== null && prefs[k] !== undefined) {
-        try { localStorage.setItem(k, String(prefs[k])); } catch (_) {}
+        const s = String(prefs[k]);
+        try { localStorage.setItem(k, s); } catch (_) {}
+        if (k === 'sb_md_view_font_scale_v1') {
+          const n = parseFloat(s);
+          if (Number.isFinite(n)) {
+            window.__sbMdViewFontScale = n;
+            try { sessionStorage.setItem(k, s); } catch (_) {}
+            try { document.cookie = `${k}=${s}; path=/; max-age=31536000; SameSite=Lax`; } catch (_) {}
+          }
+        } else if (k === 'sb_pdf_zoom_scale_v1') {
+          const n = parseFloat(s);
+          if (Number.isFinite(n)) {
+            window.__sbPdfZoomScale = n;
+            try { sessionStorage.setItem(k, s); } catch (_) {}
+            try { document.cookie = `${k}=${s}; path=/; max-age=31536000; SameSite=Lax`; } catch (_) {}
+          }
+        }
       }
     });
   }

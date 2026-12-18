@@ -1356,7 +1356,14 @@
                     <button type="button" class="dg-btn" id="dg-copy-md" title="마크다운 원문 전체 클립보드 복사">📋 MD</button>
                     <div class="md-fs-group" title="MD 보기 글자 크기 조절">
                       <button type="button" class="md-fs-btn" id="dg-fs-dec" title="글자 작게">가-</button>
-                      <button type="button" class="md-fs-val" id="dg-fs-reset" title="클릭하여 기본 크기(100%)로 복원">${Math.round((() => { try { const v = parseFloat(localStorage.getItem('sb_md_view_font_scale_v1')); return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1; } catch (_) { return 1; } })() * 100)}%</button>
+                      <button type="button" class="md-fs-val" id="dg-fs-reset" title="클릭하여 기본 크기(100%)로 복원">${Math.round((() => {
+                        const clamp = (n) => Math.min(2.0, Math.max(0.6, Math.round(n * 10) / 10));
+                        if (Number.isFinite(window.__sbMdViewFontScale)) return clamp(window.__sbMdViewFontScale);
+                        try { const v = parseFloat(localStorage.getItem('sb_md_view_font_scale_v1')); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
+                        try { const v = parseFloat(sessionStorage.getItem('sb_md_view_font_scale_v1')); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
+                        try { const m = document.cookie.match(/(?:^|;\s*)sb_md_view_font_scale_v1=([^;]+)/); const v = m ? parseFloat(m[1]) : NaN; if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
+                        return (window.__sbMdViewFontScale = 1);
+                      })() * 100)}%</button>
                       <button type="button" class="md-fs-btn" id="dg-fs-inc" title="글자 크게">가+</button>
                     </div>
                     <button type="button" class="dg-btn${isEditMode ? ' is-primary' : ''}" id="dg-toggle-edit">${isEditMode ? '보기' : '✏️ 편집'}</button>
@@ -1381,7 +1388,7 @@
 
                 ${isEditMode
                   ? `<div id="dg-zed-editor-host" class="dg-zed-editor-host"></div>`
-                  : `<article class="dg-content" id="dg-rendered-content" style="--md-font-scale:${(() => { try { const v = parseFloat(localStorage.getItem('sb_md_view_font_scale_v1')); return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, v)) : 1; } catch (_) { return 1; } })()};">${renderWikiMarkdown(curPage.content, curPage.doc)}</article>${buildBottomCitationsHtml()}`}
+                  : `<article class="dg-content" id="dg-rendered-content" style="--md-font-scale:${Number.isFinite(window.__sbMdViewFontScale) ? window.__sbMdViewFontScale : 1};">${renderWikiMarkdown(curPage.content, curPage.doc)}</article>${buildBottomCitationsHtml()}`}
               </div>
             ` : `
               <div class="dg-empty">
@@ -1499,24 +1506,31 @@
         }
       });
 
-      // Bind MD View Font Size controls (70% ~ 160%, 10% step)
+      // Bind MD View Font Size controls (60% ~ 200%, 10% step, 메모리 + localStorage + sessionStorage + cookie 저장)
       (() => {
         const FS_KEY = 'sb_md_view_font_scale_v1';
+        const clamp = (n) => Math.min(2.0, Math.max(0.6, Math.round(n * 10) / 10));
         const readScale = () => {
+          if (Number.isFinite(window.__sbMdViewFontScale)) return clamp(window.__sbMdViewFontScale);
+          try { const v = parseFloat(localStorage.getItem(FS_KEY)); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
+          try { const v = parseFloat(sessionStorage.getItem(FS_KEY)); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
           try {
-            const v = parseFloat(localStorage.getItem(FS_KEY));
-            return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, Math.round(v * 10) / 10)) : 1;
-          } catch (_) {
-            return 1;
-          }
+            const m = document.cookie.match(/(?:^|;\s*)sb_md_view_font_scale_v1=([^;]+)/);
+            const v = m ? parseFloat(m[1]) : NaN;
+            if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v));
+          } catch (_) {}
+          return (window.__sbMdViewFontScale = 1);
         };
         const applyScale = (next) => {
-          const clamped = Math.min(1.6, Math.max(0.7, Math.round(next * 10) / 10));
+          const clamped = clamp(next);
+          window.__sbMdViewFontScale = clamped;
           try { localStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
-          const contentEl = container.querySelector('#dg-rendered-content');
-          if (contentEl) contentEl.style.setProperty('--md-font-scale', String(clamped));
-          const valBtn = container.querySelector('#dg-fs-reset');
-          if (valBtn) valBtn.textContent = `${Math.round(clamped * 100)}%`;
+          try { sessionStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
+          try { document.cookie = `${FS_KEY}=${clamped}; path=/; max-age=31536000; SameSite=Lax`; } catch (_) {}
+          const pct = `${Math.round(clamped * 100)}%`;
+          document.querySelectorAll('#dg-rendered-content').forEach((el) => el.style.setProperty('--md-font-scale', String(clamped)));
+          document.querySelectorAll('.zed-md-shell').forEach((el) => el.style.setProperty('--md-font-scale', String(clamped)));
+          document.querySelectorAll('#dg-fs-reset, [data-zact="md-fs-reset"]').forEach((el) => { el.textContent = pct; });
         };
         container.querySelector('#dg-fs-dec')?.addEventListener('click', () => applyScale(readScale() - 0.1));
         container.querySelector('#dg-fs-inc')?.addEventListener('click', () => applyScale(readScale() + 0.1));

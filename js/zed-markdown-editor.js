@@ -3634,23 +3634,34 @@
       applyMdTheme(root.classList.contains('is-md-light') ? 'dark' : 'light');
     });
 
-    // MD 보기 글자 크기 조절 (70% ~ 160%, 10% 단위, localStorage 공유)
+    // MD 보기 글자 크기 조절 (60% ~ 200%, 10% 단위, 메모리 + localStorage + sessionStorage + cookie 저장)
     (() => {
       const FS_KEY = 'sb_md_view_font_scale_v1';
       const valBtn = root.querySelector('[data-zact="md-fs-reset"]');
+      const clamp = (n) => Math.min(2.0, Math.max(0.6, Math.round(n * 10) / 10));
       const readScale = () => {
+        if (Number.isFinite(window.__sbMdViewFontScale)) return clamp(window.__sbMdViewFontScale);
+        try { const v = parseFloat(localStorage.getItem(FS_KEY)); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
+        try { const v = parseFloat(sessionStorage.getItem(FS_KEY)); if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v)); } catch (_) {}
         try {
-          const v = parseFloat(localStorage.getItem(FS_KEY));
-          return Number.isFinite(v) ? Math.min(1.6, Math.max(0.7, Math.round(v * 10) / 10)) : 1;
-        } catch (_) {
-          return 1;
-        }
+          const m = document.cookie.match(/(?:^|;\s*)sb_md_view_font_scale_v1=([^;]+)/);
+          const v = m ? parseFloat(m[1]) : NaN;
+          if (Number.isFinite(v)) return (window.__sbMdViewFontScale = clamp(v));
+        } catch (_) {}
+        return (window.__sbMdViewFontScale = 1);
       };
       const applyScale = (next) => {
-        const clamped = Math.min(1.6, Math.max(0.7, Math.round(next * 10) / 10));
+        const clamped = clamp(next);
+        window.__sbMdViewFontScale = clamped;
         try { localStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
+        try { sessionStorage.setItem(FS_KEY, String(clamped)); } catch (_) {}
+        try { document.cookie = `${FS_KEY}=${clamped}; path=/; max-age=31536000; SameSite=Lax`; } catch (_) {}
+        const pct = `${Math.round(clamped * 100)}%`;
         root.style.setProperty('--md-font-scale', String(clamped));
-        if (valBtn) valBtn.textContent = `${Math.round(clamped * 100)}%`;
+        if (valBtn) valBtn.textContent = pct;
+        document.querySelectorAll('.zed-md-shell').forEach((el) => el.style.setProperty('--md-font-scale', String(clamped)));
+        document.querySelectorAll('[data-zact="md-fs-reset"], #dg-fs-reset').forEach((el) => { el.textContent = pct; });
+        document.querySelectorAll('#dg-rendered-content').forEach((el) => el.style.setProperty('--md-font-scale', String(clamped)));
       };
       applyScale(readScale());
       root.querySelector('[data-zact="md-fs-dec"]')?.addEventListener('click', () => applyScale(readScale() - 0.1));
