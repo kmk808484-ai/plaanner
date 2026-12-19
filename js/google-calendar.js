@@ -517,7 +517,7 @@
       return all;
     }
 
-    async function syncTwoWayGoogleCalendar({ onDone, interactive = true, silent = false, skipDriveSync = false } = {}) {
+    async function syncTwoWayGoogleCalendar({ onDone, interactive = true, silent = false, skipDriveSync = false, skipTasksSync = false } = {}) {
       if (isGcalSyncing) return { ok: false, skipped: 'busy' };
       const preToken = !interactive ? (global.BrainAuth?.getDriveAccessToken?.() || '') : '';
       if (!interactive && !preToken) {
@@ -1163,6 +1163,22 @@
             throw err;
           }
         }
+        let tasksRes = null;
+        if (!skipTasksSync && global.BrainGoogleTasks?.syncTwoWayGoogleTasks) {
+          try {
+            tasksRes = await global.BrainGoogleTasks.syncTwoWayGoogleTasks({
+              interactive: false,
+              silent: true,
+              skipDriveSync,
+              showToast: hooks.showToast
+            });
+          } catch (tErr) {
+            console.warn('[GCal -> GTasks auto-sync]', tErr);
+          }
+        }
+        if (res && typeof res === 'object') {
+          res.tasksRes = tasksRes;
+        }
         if (!silent) {
           const acctEmail = global.BrainAuth?.getUser?.()?.email || global.BrainAuth?.getLastAccount?.()?.email || '';
           const acctPart = acctEmail ? `${acctEmail} · ` : '';
@@ -1171,8 +1187,15 @@
           const dedupePart = res.dedupedRemoteEvents > 0 ? ` · 중복정리 ${res.dedupedRemoteEvents}건` : '';
           const routinePart = res.routineSynced > 0 ? ` · 루틴 1개월 반영 ${res.routineSynced}건` : '';
           const failPart = res.pushFailed > 0 ? ` · 전송실패 ${res.pushFailed}건(${res.lastPushErrMsg})` : '';
+          let tasksPart = '';
+          if (tasksRes?.ok) {
+            const tPulled = (tasksRes.pulledNew || 0) + (tasksRes.pulledUpdated || 0);
+            const tPushed = (tasksRes.pushedCreated || 0) + (tasksRes.pushedUpdated || 0);
+            const tDedupe = tasksRes.dedupedRemoteTasks > 0 ? `/중복정리 ${tasksRes.dedupedRemoteTasks}` : '';
+            tasksPart = ` · 할일(Tasks) 가져옴 ${tPulled}/보냄 ${tPushed}${tDedupe}건`;
+          }
           hooks.showToast?.(
-            `📅 구글 캘린더 동기화 완료! (${acctPart}${calPart}가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart}${dedupePart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart}${failPart})`
+            `📅 구글 캘린더 동기화 완료! (${acctPart}${calPart}가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart}${dedupePart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${tasksPart}${routinePart}${failPart})`
           );
         }
         if (typeof onDone === 'function') onDone(res);
@@ -1243,8 +1266,14 @@
         } catch (_) {}
         const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
         const routinePart = res.routineSynced > 0 ? ` · 루틴 ${res.routineSynced}건` : '';
+        let tasksPart = '';
+        if (res.tasksRes?.ok) {
+          const tPulled = (res.tasksRes.pulledNew || 0) + (res.tasksRes.pulledUpdated || 0);
+          const tPushed = (res.tasksRes.pushedCreated || 0) + (res.tasksRes.pushedUpdated || 0);
+          tasksPart = ` · 할일(Tasks) 가져옴 ${tPulled}/보냄 ${tPushed}건`;
+        }
         hooks.showToast?.(
-          `📅 오늘 첫 접속 · 구글 캘린더 자동 동기화 완료 (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${routinePart})`
+          `📅 오늘 첫 접속 · 구글 캘린더 자동 동기화 완료 (가져옴 ${res.pulledNew + res.pulledUpdated}건${delPart} · 보냄 ${res.pushedCreated + res.pushedUpdated}건${tasksPart}${routinePart})`
         );
       }
       return res;
@@ -2941,14 +2970,6 @@
         await syncTwoWayGoogleCalendar({
           onDone: () => renderDashboardCalendarWidget(container, { onOpenFullCalendar })
         });
-        if (global.BrainGoogleTasks?.syncTwoWayGoogleTasks) {
-          await global.BrainGoogleTasks.syncTwoWayGoogleTasks({
-            interactive: false,
-            silent: true,
-            showToast: hooks.showToast,
-            onDone: () => renderDashboardCalendarWidget(container, { onOpenFullCalendar })
-          });
-        }
       });
       container.querySelector('[data-gw-act="prev"]')?.addEventListener('click', () => {
         if (widgetViewMode === 'month') widgetDate = new Date(widgetDate.getFullYear(), widgetDate.getMonth() - 1, 1);

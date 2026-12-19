@@ -510,7 +510,7 @@
           }
           // 아직 연결되지 않은 로컬 할일: 미완료 + 할일(T) 카드 + (오늘 핵심 또는 최근/향후 30일 이내 날짜 배정)
           if (d.completed) return false;
-          const isTaskCard = d.cardRole === 'T' || d.cardKind === 'task' || /#할일/.test(String(d.tag || ''));
+          const isTaskCard = role === 'T' || d.cardRole === 'T' || d.cardKind === 'task' || /#할일/.test(String(d.tag || ''));
           if (!isTaskCard) return false;
           if (d.isTodayCore) return true;
           const dDate = d.endDate || d.startDate || '';

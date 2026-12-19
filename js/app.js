@@ -3911,6 +3911,7 @@
         interactive: false,
         silent: true,
         skipDriveSync: false,
+        skipTasksSync: true,
         onDone: () => {
           renderTree(state.fileSystem, elTreeRoot, true);
           if (isHomeMode && paraDashboard) paraDashboard.renderAll();
