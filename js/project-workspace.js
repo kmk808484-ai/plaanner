@@ -1003,7 +1003,10 @@
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           const doc = Store.findNodeAndParent(el.getAttribute('data-pwp-open-doc'))?.node;
-          if (doc) hooks.openCardProps?.(doc);
+          if (doc) {
+            if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(doc);
+            else hooks.openCardProps?.(doc);
+          }
         });
         // 프로젝트 업무프로세스 단계 노드 우클릭 시 완료 처리 / 완료 해제
         el.addEventListener('contextmenu', (e) => {
@@ -1426,7 +1429,7 @@
                 ${doc.isProjectNotice ? `<span class="sb-tc-flag-ico is-notice" title="상단 공지">📢</span>` : ''}
                 ${cardViewOpts.flags && doc.isUrgent ? `<span class="sb-tc-flag-ico is-urgent" title="긴급">🔥</span>` : ''}
                 ${cardViewOpts.flags && doc.isTodayCore ? `<span class="sb-tc-flag-ico is-core" title="오늘의 핵심">★</span>` : ''}
-                <button type="button" class="sb-tc-title" data-act="open">${esc(cleanTitle)}</button>
+                <button type="button" class="sb-tc-title" data-act="open-md" title="클릭하여 MD 뷰어 바로 열기">${esc(cleanTitle)}</button>
                 ${taskTypeObj ? `<span class="sb-task-kind-pill" title="할일 종류: ${esc(taskTypeObj.name)}">${esc(taskTypeObj.icon || '🏷️')} ${esc(taskTypeObj.name)}</span>` : ''}
               </div>
               <div class="sb-tc-right">
@@ -1784,7 +1787,10 @@
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           const sd = Store.findNodeAndParent(el.dataset.openSubdoc)?.node;
-          if (sd) hooks.openCardPropertiesModal?.(sd, rerender);
+          if (sd) {
+            if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(sd);
+            else hooks.openCardPropertiesModal?.(sd, rerender);
+          }
         });
       });
       container.querySelectorAll('[data-open-subproj]').forEach((cardEl) => {
@@ -1917,8 +1923,8 @@
           e.stopPropagation();
           const refDoc = Store.findNodeAndParent(b.dataset.jumpRef)?.node;
           if (refDoc) {
-            if (typeof hooks.openCardPropertiesModal === 'function') hooks.openCardPropertiesModal(refDoc, rerender);
-            else hooks.launchItemDirectly(refDoc);
+            if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(refDoc);
+            else hooks.openCardPropertiesModal?.(refDoc, rerender);
           }
         });
       });
@@ -1934,9 +1940,9 @@
           rerender();
         });
 
-        row.querySelector('[data-act="open"]')?.addEventListener('click', () => {
-          if (typeof hooks.openCardPropertiesModal === 'function') hooks.openCardPropertiesModal(doc, rerender);
-          else hooks.launchItemDirectly(doc);
+        row.querySelector('[data-act="open-md"]')?.addEventListener('click', () => {
+          if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(doc);
+          else hooks.openCardPropertiesModal?.(doc, rerender);
         });
 
         row.querySelector('[data-act="cycle-role"]')?.addEventListener('click', () => {
@@ -2359,8 +2365,8 @@
         if (!doc) return;
         row.querySelector('[data-gact="open"]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          if (typeof hooks.openCardPropertiesModal === 'function') hooks.openCardPropertiesModal(doc, rerender);
-          else hooks.launchItemDirectly(doc);
+          if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(doc);
+          else hooks.openCardPropertiesModal?.(doc, rerender);
         });
         row.querySelectorAll('[data-gact="edit-period"]').forEach((el) => {
           el.addEventListener('click', () => {
@@ -3049,8 +3055,8 @@
           b.addEventListener('click', () => {
             const cDoc = Store.findNodeAndParent(b.dataset.reqOpenCard)?.node;
             if (cDoc) {
-              if (typeof hooks.openCardPropertiesModal === 'function') hooks.openCardPropertiesModal(cDoc, rerender);
-              else hooks.launchItemDirectly(cDoc);
+              if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(cDoc);
+              else hooks.openCardPropertiesModal?.(cDoc, rerender);
             }
           });
         });
@@ -3495,7 +3501,7 @@
                     ${depth > 0 ? `<span class="sb-sub-arrow">↳</span>` : ''}
                     <button type="button" class="sb-checkbox-box${k.completed ? ' is-checked' : ''}" data-td-act="done">${k.completed ? svg('check', 11) : ''}</button>
                     <span class="sb-role-pill ${kMeta.cls}">${kMeta.label}</span>
-                    <button type="button" class="sb-tc-title" data-td-act="props">${esc(kTitle)}</button>
+                    <button type="button" class="sb-tc-title" data-td-act="open-md" title="클릭하여 MD 뷰어 바로 열기">${esc(kTitle)}</button>
                     ${kType ? `<span class="sb-task-kind-pill">${esc(kType.icon || '🏷️')} ${esc(kType.name)}</span>` : ''}
                   </div>
                   <div class="sb-tc-right">
@@ -3549,6 +3555,12 @@
             Store.persistFS();
             hooks.saveAndRender();
             rerender();
+          });
+          row.querySelectorAll('[data-td-act="open-md"]').forEach((b) => {
+            b.addEventListener('click', () => {
+              if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(kidDoc);
+              else hooks.openCardPropertiesModal?.(kidDoc, rerender);
+            });
           });
           row.querySelectorAll('[data-td-act="props"]').forEach((b) => {
             b.addEventListener('click', () => hooks.openCardPropertiesModal?.(kidDoc, rerender));
@@ -3670,7 +3682,10 @@
         body.querySelectorAll('[data-tg-open]').forEach((b) => {
           b.addEventListener('click', () => {
             const targetDoc = Store.findNodeAndParent(b.dataset.tgOpen)?.node;
-            if (targetDoc) hooks.openCardPropertiesModal?.(targetDoc, rerender);
+            if (targetDoc) {
+              if (typeof hooks.launchItemDirectly === 'function') hooks.launchItemDirectly(targetDoc);
+              else hooks.openCardPropertiesModal?.(targetDoc, rerender);
+            }
           });
         });
         $('sb-td-gantt-add-form')?.addEventListener('submit', (e) => {
