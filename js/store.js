@@ -65,6 +65,35 @@
     return findNodeAndParent(id)?.node || null;
   }
 
+  const DELETED_PARA_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function pruneDeletedParaIds(map, nowMs = Date.now()) {
+    const out = {};
+    if (!map || typeof map !== 'object') return out;
+    const cutoff = nowMs - DELETED_PARA_TTL_MS;
+    Object.keys(map).forEach((id) => {
+      const ts = Number(map[id] || 0);
+      if (id && Number.isFinite(ts) && ts >= cutoff) {
+        out[id] = ts;
+      }
+    });
+    return out;
+  }
+
+  function persistDeletedParaIds(options = {}) {
+    if (!activeUserEmail) return;
+    state.deletedParaIds = pruneDeletedParaIds(state.deletedParaIds);
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).deletedParaIds, JSON.stringify(state.deletedParaIds));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      if (!options.skipDriveSync) {
+        global.BrainAppAuth?.scheduleDriveSync?.();
+      }
+    }
+  }
+
   function persistParaEntities(options = {}) {
     if (!activeUserEmail) return;
     try {
@@ -72,7 +101,9 @@
     } catch (_) {}
     if (!options.silent) {
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
-      global.BrainAppAuth?.scheduleDriveSync?.();
+      if (!options.skipDriveSync) {
+        global.BrainAppAuth?.scheduleDriveSync?.();
+      }
     }
   }
 
@@ -742,13 +773,24 @@
   }
 
   function removeParaEntity(entityId) {
+    const cleanId = String(entityId || '').trim();
+    if (!cleanId) return false;
     const before = (state.paraEntities || []).length;
-    state.paraEntities = (state.paraEntities || []).filter((e) => e.id !== entityId);
+    state.paraEntities = (state.paraEntities || []).filter((e) => e.id !== cleanId);
     if (state.paraEntities.length !== before) {
+      if (!state.deletedParaIds || typeof state.deletedParaIds !== 'object') state.deletedParaIds = {};
+      state.deletedParaIds[cleanId] = Date.now();
+      state.paraEntities.forEach((e) => {
+        if (e && e.parentProjectId === cleanId) {
+          e.parentProjectId = '';
+          e.updatedAt = Date.now();
+        }
+      });
+      persistDeletedParaIds({ silent: true });
       persistParaEntities();
       // 해당 가상 엔티티에 걸린 관계만 정리 (물리 파일은 그대로 보존)
       const relBefore = state.relations.length;
-      state.relations = state.relations.filter((r) => r.sourceId !== entityId && r.targetId !== entityId);
+      state.relations = state.relations.filter((r) => r.sourceId !== cleanId && r.targetId !== cleanId);
       if (state.relations.length !== relBefore) persistRelations();
       return true;
     }
@@ -980,6 +1022,7 @@
       chat: `${prefix}chat`,
       relations: `${prefix}relations`,
       paraEntities: `${prefix}para_entities`,
+      deletedParaIds: `${prefix}deleted_para_ids`,
       pinnedApps: `${prefix}pinned_apps`,
       syncMeta: `${prefix}sync_meta`,
       globalTemplates: `${prefix}global_templates`,
@@ -1077,6 +1120,7 @@
     chatHistory: [],
     relations: [],
     paraEntities: [],
+    deletedParaIds: {},
     pinnedAppIds: [],
     globalTemplates: [],
     lifeGoals: JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS)),
@@ -1173,6 +1217,7 @@
     let loadedRelations = [];
     let loadedPinnedApps = [];
     let loadedParaEntities = [];
+    let loadedDeletedParaIds = {};
     let loadedGlobalTemplates = null;
     let loadedLifeGoals = null;
     let loadedGtdTags = null;
@@ -1181,6 +1226,7 @@
     try { const r = localStorage.getItem(keys.relations); if (r) loadedRelations = JSON.parse(r) || []; } catch (_) {}
     try { const r = localStorage.getItem(keys.pinnedApps); if (r) loadedPinnedApps = JSON.parse(r) || []; } catch (_) {}
     try { const r = localStorage.getItem(keys.paraEntities); if (r) loadedParaEntities = JSON.parse(r) || []; } catch (_) {}
+    try { const r = localStorage.getItem(keys.deletedParaIds); if (r) loadedDeletedParaIds = JSON.parse(r) || {}; } catch (_) {}
     try { const r = localStorage.getItem(keys.globalTemplates); if (r) loadedGlobalTemplates = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.lifeGoals); if (r) loadedLifeGoals = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.gtdTagOptions); if (r) loadedGtdTags = JSON.parse(r); } catch (_) {}
@@ -1195,6 +1241,7 @@
     state.chatHistory = Array.isArray(loadedChat) ? loadedChat : [];
     state.relations = Array.isArray(loadedRelations) ? loadedRelations : [];
     state.paraEntities = Array.isArray(loadedParaEntities) ? loadedParaEntities : [];
+    state.deletedParaIds = pruneDeletedParaIds(loadedDeletedParaIds);
     state.pinnedAppIds = Array.isArray(loadedPinnedApps) ? loadedPinnedApps : [];
     state.globalTemplates = Array.isArray(loadedGlobalTemplates)
       ? loadedGlobalTemplates
@@ -1493,6 +1540,7 @@
     state.chatHistory = [];
     state.relations = [];
     state.paraEntities = [];
+    state.deletedParaIds = {};
     state.pinnedAppIds = [];
     state.globalTemplates = [];
     state.lifeGoals = JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS));
@@ -2888,6 +2936,7 @@
       format: 'secondbrain-relations-v1',
       exportedAt: new Date().toISOString(),
       paraEntities: state.paraEntities || [],
+      deletedParaIds: pruneDeletedParaIds(state.deletedParaIds),
       lifeGoals: state.lifeGoals || [],
       fileMeta: Object.values(docMetaById),
       relations: exportedRelations
@@ -2912,11 +2961,21 @@
       if (nm && !byName.has(nm)) byName.set(nm, n);
     });
 
-    // 1. Merge PARA entities
+    // 1. Merge PARA entities (respecting deletedParaIds tombstones)
+    const deletedMap = pruneDeletedParaIds(state.deletedParaIds);
+    if (payload.deletedParaIds && typeof payload.deletedParaIds === 'object') {
+      Object.keys(payload.deletedParaIds).forEach((id) => {
+        const ts = Number(payload.deletedParaIds[id] || 0);
+        if (id && Number.isFinite(ts) && ts > Number(deletedMap[id] || 0)) deletedMap[id] = ts;
+      });
+    }
+    state.deletedParaIds = pruneDeletedParaIds(deletedMap);
     let paraAdded = 0;
     const paraIdRemap = new Map();
     (payload.paraEntities || []).forEach((ent) => {
       if (!ent || !ent.name) return;
+      const entTs = Math.max(Number(ent.updatedAt || 0), Number(ent.createdAt || 0));
+      if (ent.id && Number(state.deletedParaIds[ent.id] || 0) >= entTs && state.deletedParaIds[ent.id]) return;
       const existing = findParaEntity(ent.id) || (state.paraEntities || []).find(
         (e) => e.paraType === ent.paraType && String(e.name).toLowerCase() === String(ent.name).toLowerCase()
       );
@@ -6145,6 +6204,8 @@
     findParaEntity,
     resolveAnyNode,
     persistParaEntities,
+    persistDeletedParaIds,
+    pruneDeletedParaIds,
     updateParaEntity,
     completeAndArchiveProject,
     archiveParaEntity,

@@ -5719,6 +5719,7 @@
       chatHistory: state.chatHistory,
       relations: state.relations || [],
       paraEntities: state.paraEntities || [],
+      deletedParaIds: BrainStore.pruneDeletedParaIds ? BrainStore.pruneDeletedParaIds(state.deletedParaIds) : (state.deletedParaIds || {}),
       changeLogs: (state.changeLogs || []).slice(0, 400),
       pinnedAppIds: state.pinnedAppIds || [],
       lifeGoals: state.lifeGoals || [],
@@ -5784,9 +5785,31 @@
     return cur;
   }
 
-  function mergeRecentLocalChangesIntoCloud(prevFS, prevEntities, prevRelations, cloudFS, cloudEntities, cloudRelations, nowMs = Date.now()) {
+  function mergeRecentLocalChangesIntoCloud(prevFS, prevEntities, prevRelations, cloudFS, cloudEntities, cloudRelations, nowMs = Date.now(), localDeletedParaIds = null, cloudDeletedParaIds = null) {
     const cutoff = nowMs - RECENT_LOCAL_PRESERVE_MS;
-    const stats = { preserved: 0, prioritized: 0, total: 0 };
+    const rawDeleted = {};
+    const mergeDelMap = (src) => {
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach((id) => {
+        const ts = Number(src[id] || 0);
+        if (id && Number.isFinite(ts) && ts > Number(rawDeleted[id] || 0)) {
+          rawDeleted[id] = ts;
+        }
+      });
+    };
+    mergeDelMap(localDeletedParaIds);
+    mergeDelMap(cloudDeletedParaIds);
+    const mergedDeletedParaIds = BrainStore.pruneDeletedParaIds
+      ? BrainStore.pruneDeletedParaIds(rawDeleted, nowMs)
+      : rawDeleted;
+    const isParaDeleted = (ent) => {
+      if (!ent || !ent.id) return false;
+      const delTs = Number(mergedDeletedParaIds[ent.id] || 0);
+      if (!delTs) return false;
+      return getItemFreshTs(ent) <= delTs;
+    };
+
+    const stats = { preserved: 0, prioritized: 0, prunedPara: 0, total: 0, mergedDeletedParaIds };
     if (!prevFS || !cloudFS) return stats;
 
     const idRemap = new Map(); // replacedCloudId -> winningLocalId
@@ -5857,9 +5880,22 @@
       stats.preserved += 1;
     });
 
-    // 2) 하루(24시간) 이내에 로컬에서 추가·수정된 PARA 엔티티(프로젝트/영역/자료/보관함) 보존 및 로컬 우선
+    // 2) 삭제된 PARA 엔티티(tombstone) 우선 제거 — 서버·로컬 어느 쪽에서도 삭제된 프로젝트가 부활하지 않도록 보장
+    const prunedIds = new Set();
+    if (Array.isArray(cloudEntities)) {
+      for (let i = cloudEntities.length - 1; i >= 0; i--) {
+        const ce = cloudEntities[i];
+        if (isParaDeleted(ce)) {
+          prunedIds.add(ce.id);
+          cloudEntities.splice(i, 1);
+          stats.prunedPara += 1;
+        }
+      }
+    }
+
+    // 2-b) 하루(24시간) 이내에 로컬에서 추가·수정된 PARA 엔티티(프로젝트/영역/자료/보관함) 보존 (단, 삭제 tombstone이 있는 항목은 제외!)
     if (Array.isArray(prevEntities) && Array.isArray(cloudEntities)) {
-      const recentLocalEnts = prevEntities.filter((e) => e && e.id && getItemFreshTs(e) >= cutoff);
+      const recentLocalEnts = prevEntities.filter((e) => e && e.id && !isParaDeleted(e) && getItemFreshTs(e) >= cutoff);
       recentLocalEnts.forEach((localEnt) => {
         const localTs = getItemFreshTs(localEnt);
         const localNormName = normalizeMergeName(localEnt.name);
@@ -5898,7 +5934,7 @@
       });
     }
 
-    // 3) 이름 충돌로 교체된 ID 리매핑 + 보존된 로컬 항목의 관계(relations) 유지
+    // 3) 이름 충돌로 교체된 ID 리매핑 + 보존된 로컬 항목의 관계(relations) 유지 + 삭제된 프로젝트 관계 정리
     if (Array.isArray(cloudRelations)) {
       if (idRemap.size > 0) {
         cloudRelations.forEach((r) => {
@@ -5919,6 +5955,7 @@
         const existingKeys = new Set(cloudRelations.filter(Boolean).map(relKey));
         prevRelations.forEach((r) => {
           if (!r || !r.sourceId || !r.targetId) return;
+          if (mergedDeletedParaIds[r.sourceId] || mergedDeletedParaIds[r.targetId]) return;
           if (!keptLocalIds.has(r.sourceId) && !keptLocalIds.has(r.targetId)) return;
           const k = relKey(r);
           if (!existingKeys.has(k)) {
@@ -5927,9 +5964,25 @@
           }
         });
       }
+      if (prunedIds.size > 0 || Object.keys(mergedDeletedParaIds).length > 0) {
+        for (let i = cloudRelations.length - 1; i >= 0; i--) {
+          const r = cloudRelations[i];
+          if (!r) continue;
+          if (prunedIds.has(r.sourceId) || prunedIds.has(r.targetId)) {
+            cloudRelations.splice(i, 1);
+          }
+        }
+        if (Array.isArray(cloudEntities)) {
+          cloudEntities.forEach((e) => {
+            if (e && e.parentProjectId && (prunedIds.has(e.parentProjectId) || mergedDeletedParaIds[e.parentProjectId])) {
+              e.parentProjectId = '';
+            }
+          });
+        }
+      }
     }
 
-    stats.total = stats.preserved + stats.prioritized;
+    stats.total = stats.preserved + stats.prioritized + stats.prunedPara;
     return stats;
   }
 
@@ -5942,10 +5995,12 @@
     const prevLocalFS = state.fileSystem;
     const prevLocalEntities = Array.isArray(state.paraEntities) ? state.paraEntities : [];
     const prevLocalRelations = Array.isArray(state.relations) ? state.relations : [];
+    const prevDeletedParaIds = state.deletedParaIds && typeof state.deletedParaIds === 'object' ? state.deletedParaIds : {};
 
     const nextCloudFS = JSON.parse(JSON.stringify(data.fileSystem));
     const nextCloudEntities = Array.isArray(data.paraEntities) ? JSON.parse(JSON.stringify(data.paraEntities)) : (state.paraEntities || []);
     const nextCloudRelations = Array.isArray(data.relations) ? JSON.parse(JSON.stringify(data.relations)) : (state.relations || []);
+    const cloudDeletedParaIds = data.deletedParaIds && typeof data.deletedParaIds === 'object' ? data.deletedParaIds : {};
 
     const mergeStats = mergeRecentLocalChangesIntoCloud(
       prevLocalFS,
@@ -5953,12 +6008,20 @@
       prevLocalRelations,
       nextCloudFS,
       nextCloudEntities,
-      nextCloudRelations
+      nextCloudRelations,
+      Date.now(),
+      prevDeletedParaIds,
+      cloudDeletedParaIds
     );
 
     state.fileSystem = nextCloudFS;
     state.paraEntities = nextCloudEntities;
     state.relations = nextCloudRelations;
+    state.deletedParaIds = mergeStats.mergedDeletedParaIds || prevDeletedParaIds;
+    BrainStore.persistDeletedParaIds?.({ silent: true });
+    if (mergeStats.prunedPara > 0) {
+      pendingDrivePushAfterSync = true;
+    }
     if (Array.isArray(data.changeLogs)) {
       state.changeLogs = data.changeLogs.slice(0, 400);
       BrainStore.persistChangeLogs?.();
