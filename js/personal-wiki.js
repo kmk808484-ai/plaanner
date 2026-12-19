@@ -1488,10 +1488,10 @@
             onToast: hooks.showToast,
             onOpenWiki: (t) => { const p = ensurePage(t); if (p) { activePageId = p.id; isEditMode = false; render(); } },
             onOpenCard: (d) => hooks.openCardProps?.(d),
-            onSave: (newVal) => {
+            onSave: (newVal, silent) => {
               curPage.doc.summary = newVal;
               Store?.touchNode(curPage.doc);
-              Store?.persistFS();
+              Store?.persistFS(silent ? { skipDriveSync: true } : undefined);
             }
           });
         }

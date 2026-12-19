@@ -7188,6 +7188,13 @@
       },
       onSave(newVal, silent) {
         if (newVal === (item.summary || '') && silent) return;
+        // 타이핑 중 자동 저장(silent)은 로컬(localStorage)에만 임시저장하고 서버(Google Drive/로컬 폴더) 통신은 하지 않음
+        if (silent) {
+          item.summary = newVal;
+          touchNode(item);
+          persistFS({ skipDriveSync: true });
+          return;
+        }
         saveStateForUndo();
         item.summary = newVal;
         // MD 파일 본문에서 @프로젝트, !장소/![장소], #(날짜), #시간 메타데이터 자동 반영
@@ -7233,18 +7240,16 @@
         touchNode(item);
         saveAndRender();
         scheduleDocFileSyncToDrive(item, true);
-        scheduleItemSyncToLocalFolder(item, !silent, { allowAutoDownload: !silent });
+        scheduleItemSyncToLocalFolder(item, true, { allowAutoDownload: true });
         if (state.selectedItem && state.selectedItem.id === item.id && !isEditing) {
           selectItem(item);
         }
         window.BrainWiki?.refreshMounted?.();
         if (isHomeMode && paraDashboard) paraDashboard.renderAll();
-        if (!silent) {
-          const lf = BrainLocalFolder?.getStatus();
-          if (lf?.connected) showToast(`📂 "${item.name}" 로컬 폴더(${lf.folderName})에 저장됨`);
-          else if (isGuestMode) showToast(`💾 "${item.name}" 저장되었습니다.`);
-          else showToast(`💾 "${item.name}" 저장 및 Google Drive 동기화됨`);
-        }
+        const lf = BrainLocalFolder?.getStatus();
+        if (lf?.connected) showToast(`📂 "${item.name}" 로컬 폴더(${lf.folderName})에 저장됨`);
+        else if (isGuestMode) showToast(`💾 "${item.name}" 저장되었습니다.`);
+        else showToast(`💾 "${item.name}" 저장 및 Google Drive 동기화됨`);
       }
     });
 

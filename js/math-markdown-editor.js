@@ -767,10 +767,14 @@ ${isForPrint ? '<script>window.addEventListener("load", function(){ setTimeout(f
       }, delay);
     }
 
-    // ---- Dirty & 1-Second Auto-Save (FS-02) ----
-    function setDirty(dirty) {
+    // ---- Dirty & Local Draft Save (Sync only on explicit Save) ----
+    function setDirty(dirty, isLocalDraft = false) {
       isDirty = dirty;
-      elSaveInd.textContent = dirty ? '● 수정됨' : '☁️ 저장됨';
+      if (dirty) {
+        elSaveInd.textContent = isLocalDraft ? '● 로컬 임시저장 (저장 시 동기화)' : '● 수정됨 (저장 시 동기화)';
+      } else {
+        elSaveInd.textContent = '☁️ 저장됨';
+      }
       elSaveInd.classList.toggle('dirty', dirty);
     }
 
@@ -779,7 +783,7 @@ ${isForPrint ? '<script>window.addEventListener("load", function(){ setTimeout(f
       if (typeof options.onSave === 'function') {
         options.onSave(textarea.value, silent);
       }
-      setDirty(false);
+      setDirty(silent, silent);
     }
 
     function handleEditorInput() {

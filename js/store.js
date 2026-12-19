@@ -1534,7 +1534,9 @@
     } catch (_) {}
     if (!options.silent) {
       setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
-      global.BrainAppAuth?.scheduleDriveSync?.();
+      if (!options.skipDriveSync) {
+        global.BrainAppAuth?.scheduleDriveSync?.();
+      }
     }
   }
 

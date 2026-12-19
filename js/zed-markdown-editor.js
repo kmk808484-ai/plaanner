@@ -1988,11 +1988,11 @@
         syncCoreAndTitle(nextMd);
         updateGutter();
         updateStatus();
-        stSave.textContent = '수정됨...';
+        stSave.textContent = '수정됨 · 저장 시 동기화';
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
           onSave(ta.value, true);
-          stSave.textContent = '저장됨';
+          stSave.textContent = '로컬 저장 · 저장 시 동기화';
         }, 650);
         isSyncingFromPreview = false;
       }, 180);
@@ -2866,16 +2866,23 @@
     }
 
     let saveTimer = null;
+    let lastSyncedContent = ta.value;
+    function commitExplicitSave() {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      lastSyncedContent = ta.value;
+      onSave(ta.value, false);
+      stSave.textContent = '저장·동기화됨 ✓';
+    }
     function handleInput() {
       updateGutter();
       updateStatus();
       renderPreview();
       checkAutocomplete();
-      stSave.textContent = '수정됨...';
+      stSave.textContent = '수정됨 · 저장 시 동기화';
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         onSave(ta.value, true);
-        stSave.textContent = '저장됨';
+        stSave.textContent = '로컬 저장 · 저장 시 동기화';
       }, 650);
     }
 
@@ -2955,8 +2962,8 @@
           } else {
             ta.value = text;
             handleInput();
-            onSave(ta.value, false);
-            onToast(`📄 "${mdFile.name}" 파일을 열었습니다.`);
+            onSave(ta.value, true);
+            onToast(`📄 "${mdFile.name}" 파일을 열었습니다. (저장 버튼으로 동기화)`);
           }
         } catch (err) {
           onToast(`⚠️ MD 파일 열기 실패: ${err?.message || err}`);
@@ -3014,8 +3021,7 @@
         handleInput();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        onSave(ta.value, false);
-        stSave.textContent = '저장됨 ✓';
+        commitExplicitSave();
       }
     });
 
@@ -3884,10 +3890,10 @@
       const s = ta.selectionStart, en = ta.selectionEnd;
       ta.value = ta.value.slice(0, s) + converted + '\n' + ta.value.slice(en);
       ta.setSelectionRange(s + converted.length + 1, s + converted.length + 1);
-      stPaste.textContent = excelMd ? '✓ 클립보드 Excel 표 → MD 변환 저장됨' : '✓ 클립보드 HWP 텍스트 → MD 정제 저장됨';
+      stPaste.textContent = excelMd ? '✓ 클립보드 Excel 표 → MD 변환 (로컬 저장)' : '✓ 클립보드 HWP 텍스트 → MD 정제 (로컬 저장)';
       handleInput();
-      onSave(ta.value, false);
-      onToast(excelMd ? '📋 클립보드 Excel 표를 마크다운으로 변환·저장했습니다.' : '📋 클립보드 텍스트를 정제해 마크다운으로 저장했습니다.');
+      onSave(ta.value, true);
+      onToast(excelMd ? '📋 클립보드 Excel 표를 변환했습니다. (저장 버튼으로 동기화)' : '📋 클립보드 텍스트를 정제했습니다. (저장 버튼으로 동기화)');
     });
 
     root.querySelector('[data-zact="img"]')?.addEventListener('click', () => { closeAllZdd(); imgInp.click(); });
@@ -3973,8 +3979,7 @@
     root.querySelector('[data-zact="card-hint"]')?.addEventListener('click', () => triggerMention('@@'));
     root.querySelector('[data-zact="xref-hint"]')?.addEventListener('click', () => triggerMention('@@@'));
     root.querySelector('[data-zact="save"]')?.addEventListener('click', () => {
-      onSave(ta.value, false);
-      stSave.textContent = '저장됨 ✓';
+      commitExplicitSave();
     });
     root.querySelector('[data-zact="export-md"]')?.addEventListener('click', () => {
       const blob = new Blob([ta.value], { type: 'text/markdown;charset=utf-8' });
@@ -3994,7 +3999,25 @@
     return {
       setMode,
       getContent: () => ta.value,
-      setContent(val) { ta.value = String(val || ''); updateGutter(); renderPreview(); }
+      setContent(val) {
+        ta.value = String(val || '');
+        lastSyncedContent = ta.value;
+        updateGutter();
+        renderPreview();
+      },
+      isDirty: () => ta.value !== lastSyncedContent,
+      save(silent = false) {
+        if (silent) {
+          if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+          onSave(ta.value, true);
+          return;
+        }
+        commitExplicitSave();
+      },
+      destroy() {
+        if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+        if (previewSyncTimer) { clearTimeout(previewSyncTimer); previewSyncTimer = null; }
+      }
     };
   }
 
