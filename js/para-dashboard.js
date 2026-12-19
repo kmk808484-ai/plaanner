@@ -4185,7 +4185,7 @@
             if (Store.setCardStatus) Store.setCardStatus(doc, 'done');
             Store.touchNode(doc);
             hooks.saveAndRender();
-            global.BrainAppAuth?.pushDriveNow?.();
+            Store.notifyDocCompletionChanged?.(doc);
             renderAll();
             hooks.showToast(`✅ "${String(doc.name || '').replace(/\.md$/i, '')}" 완료! 링이 한 칸 채워졌습니다.`);
           });
@@ -7689,6 +7689,7 @@
             child.completedAt = 0;
             Store.touchNode(child);
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(child);
             renderAll();
           } else if (Store.getCardRole(child) === 'T' && projectWorkspace) {
             projectWorkspace.openTaskCompletionModal(child);
@@ -7697,6 +7698,7 @@
             child.completedAt = Date.now();
             Store.touchNode(child);
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(child);
             renderAll();
           }
         });
@@ -7925,7 +7927,7 @@
             doc.completedAt = 0;
             Store.touchNode(doc);
             hooks.saveAndRender();
-            global.BrainAppAuth?.pushDriveNow?.();
+            Store.notifyDocCompletionChanged?.(doc);
             renderAll();
           } else if (Store.getCardRole(doc) === 'T' && projectWorkspace) {
             projectWorkspace.openTaskCompletionModal(doc);
@@ -7934,7 +7936,7 @@
             doc.completedAt = Date.now();
             Store.touchNode(doc);
             hooks.saveAndRender();
-            global.BrainAppAuth?.pushDriveNow?.();
+            Store.notifyDocCompletionChanged?.(doc);
             renderAll();
           }
         });
@@ -8051,6 +8053,7 @@
             doc.completedAt = Date.now();
             Store.touchNode(doc);
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(doc);
             renderAll();
           }
         });
@@ -8327,7 +8330,7 @@
           doc.completedAt = doc.completed ? Date.now() : 0;
           Store.touchNode(doc);
           hooks.saveAndRender();
-          global.BrainAppAuth?.pushDriveNow?.();
+          Store.notifyDocCompletionChanged?.(doc);
           renderAll();
           hooks.showToast(doc.completed ? `✅ "${doc.name.replace(/\.md$/i, '')}" 완료 처리됨` : '미완료로 복원됨');
         });
@@ -8782,6 +8785,7 @@
           doc.completedAt = doc.completed ? Date.now() : 0;
           Store.touchNode(doc);
           hooks.saveAndRender();
+          Store.notifyDocCompletionChanged?.(doc);
           renderAll();
           hooks.showToast(doc.completed ? `✅ "${doc.name.replace(/\.md$/i, '')}" 완료 처리됨` : '미완료로 복원됨');
         });
@@ -11575,6 +11579,7 @@
             }
           });
           Store.persistFS();
+          global.BrainAppAuth?.pushDriveNow?.();
           if (selectedCardIds.size > 0) {
             selectedCardIds.clear();
             syncSelectedCardVisuals();
@@ -11645,6 +11650,7 @@
           d.completed = nextDone;
           d.completedAt = nextDone ? Date.now() : 0;
           Store.touchNode(d);
+          global.BrainGoogleTasks?.pushTaskCompletionNow?.(d);
         });
         Store.persistFS();
         hooks.saveAndRender();

@@ -657,8 +657,36 @@
     }
   }
 
+  // 완료/미완료 토글 시 연결된 Google Tasks 항목에 즉시 status PATCH (토큰/ID 없으면 조용히 스킵, 다음 동기화에서 자동 반영)
+  async function pushTaskCompletionNow(doc) {
+    if (!doc || !doc.googleTaskId) return { ok: false, skipped: 'no_task_id' };
+    const token = global.BrainAuth?.getDriveAccessToken?.() || '';
+    if (!token) return { ok: false, skipped: 'no_token' };
+    if (global.AIGuard && !global.AIGuard.canEgress('tasks')) return { ok: false, skipped: 'egress_blocked' };
+    const listId = doc.googleTaskListId || '@default';
+    const nextStatus = doc.completed ? 'completed' : 'needsAction';
+    try {
+      await gtasksFetch(
+        `${GTASKS_API_BASE}/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(doc.googleTaskId)}`,
+        token,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus })
+        }
+      );
+      doc.googleTasksSyncedAt = Date.now();
+      global.BrainStore?.persistFS?.({ silent: true });
+      return { ok: true, status: nextStatus };
+    } catch (err) {
+      console.warn('[GTasks completion PATCH deferred]', doc.name, err);
+      return { ok: false, error: err };
+    }
+  }
+
   global.BrainGoogleTasks = {
     syncTwoWayGoogleTasks,
+    pushTaskCompletionNow,
     isSyncing: () => isSyncing,
     getLastSyncAt: () => lastSyncAt
   };

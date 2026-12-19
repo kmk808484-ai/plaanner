@@ -1507,6 +1507,11 @@
     touchNode(doc);
     if (!opts.silent) {
       persistFS();
+      if ((prevStatus !== nextStatus && (prevStatus === 'done' || nextStatus === 'done')) || dateChanged) {
+        notifyDocCompletionChanged(doc);
+      }
+    } else if (prevStatus !== nextStatus && (prevStatus === 'done' || nextStatus === 'done')) {
+      global.BrainGoogleTasks?.pushTaskCompletionNow?.(doc);
     }
     if (prevStatus !== nextStatus && !opts.silentLog) {
       const labelMap = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' };
@@ -6121,6 +6126,15 @@
     return true;
   }
 
+  function notifyDocCompletionChanged(doc, { skipDrivePush = false } = {}) {
+    if (!skipDrivePush) {
+      global.BrainAppAuth?.pushDriveNow?.();
+    }
+    if (doc) {
+      global.BrainGoogleTasks?.pushTaskCompletionNow?.(doc);
+    }
+  }
+
   function getProjectLinkedDocs(projectId, visibilityFilter = null) {
     const map = new Map();
     (state.relations || []).forEach((r) => {
@@ -6301,6 +6315,7 @@
     ensureArchivedProjectTemplates,
     cloneProjectWorkflowTemplate,
     updateCardSchedule,
+    notifyDocCompletionChanged,
     syncParentTaskPeriod,
     getProjectLinkedDocs,
     getParaAiVisibility,

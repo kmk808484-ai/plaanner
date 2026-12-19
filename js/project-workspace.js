@@ -357,6 +357,7 @@
         Store.touchNode(completionTargetDoc);
         close();
         hooks.saveAndRender();
+        Store.notifyDocCompletionChanged?.(completionTargetDoc);
         hooks.showToast('✅ 할일이 완료 처리되었습니다.');
       });
 
@@ -466,6 +467,7 @@
           Store.touchNode(taskDoc);
           close();
           hooks.saveAndRender();
+          Store.notifyDocCompletionChanged?.(taskDoc);
           hooks.showToast(`📦 내부처리 완료! 산출물 ${createdCnt}건이 하위로 연결되었습니다.`);
           return;
         }
@@ -507,6 +509,7 @@
         Store.touchNode(taskDoc);
         close();
         hooks.saveAndRender();
+        Store.notifyDocCompletionChanged?.(taskDoc);
         hooks.showToast(`📝 외부처리 완료! 결과 문서("${fileName}")가 하위로 연결되었습니다.`);
       });
     }
@@ -521,7 +524,7 @@
       const pid = projectId || getPrimaryProjectForDoc(doc)?.id || null;
       if (pid) Store.recalcProjectProgress?.(pid);
       hooks.saveAndRender();
-      global.BrainAppAuth?.pushDriveNow?.();
+      Store.notifyDocCompletionChanged?.(doc);
       if (typeof hooks.onDashboardChanged === 'function') hooks.onDashboardChanged();
       const cleanName = String(doc.name || '').replace(/\.md$/i, '');
       hooks.showToast(`✅ "${cleanName}" 완료 처리되었습니다.`);
@@ -1038,6 +1041,7 @@
             Store.touchNode(doc);
             Store.persistFS();
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(doc);
             hooks.showToast(doc.completed ? `☑️ "${dTitle}" 완료 처리됨` : `↩️ "${dTitle}" 완료 해제됨`);
             rerender();
           });
@@ -2087,6 +2091,7 @@
               doc.completedAt = 0;
               Store.touchNode(doc);
               hooks.saveAndRender();
+              Store.notifyDocCompletionChanged?.(doc);
               rerender();
             } else if (Store.getCardRole(doc) === 'T') {
               openTaskCompletionModal(doc, proj.id);
@@ -2095,6 +2100,7 @@
               doc.completedAt = Date.now();
               Store.touchNode(doc);
               hooks.saveAndRender();
+              Store.notifyDocCompletionChanged?.(doc);
               rerender();
             }
           });
@@ -2864,9 +2870,14 @@
         const doc = Store.findNodeAndParent(row.dataset.pnaDoc)?.node;
         row.querySelector('[data-pna-done]')?.addEventListener('click', () => {
           if (!doc) return;
-          if (row.dataset.pnaKind === 'sub-action') Store.toggleNextActionOnDoc(doc, row.dataset.pnaId);
-          else { doc.completed = true; doc.completedAt = Date.now(); doc.gtdStatus = 'done'; Store.touchNode(doc); }
-          hooks.saveAndRender();
+          if (row.dataset.pnaKind === 'sub-action') {
+            Store.toggleNextActionOnDoc(doc, row.dataset.pnaId);
+            hooks.saveAndRender();
+          } else {
+            doc.completed = true; doc.completedAt = Date.now(); doc.gtdStatus = 'done'; Store.touchNode(doc);
+            hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(doc);
+          }
           rerender();
         });
       });
@@ -3470,6 +3481,7 @@
         Store.touchNode(doc);
         Store.persistFS();
         hooks.saveAndRender();
+        Store.notifyDocCompletionChanged?.(doc);
         rerender();
       });
       canvas.querySelectorAll('[data-td-tab]').forEach((b) => {
@@ -3554,6 +3566,7 @@
             Store.touchNode(kidDoc);
             Store.persistFS();
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(kidDoc);
             rerender();
           });
           row.querySelectorAll('[data-td-act="open-md"]').forEach((b) => {
