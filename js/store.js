@@ -6101,17 +6101,23 @@
     return extendedList;
   }
 
-  function updateCardSchedule(doc, { startDate, endDate, preservePlannedEnd = true } = {}) {
+  function updateCardSchedule(doc, { startDate, endDate, preservePlannedEnd = true, skipDrivePush = false } = {}) {
     if (!doc) return false;
+    const prevStart = String(doc.startDate || '').trim();
+    const prevEnd = String(doc.endDate || '').trim();
     if (preservePlannedEnd && doc.endDate && !doc.plannedEndDate && endDate && endDate !== doc.endDate) {
       doc.plannedEndDate = doc.endDate;
     }
     if (startDate !== undefined) doc.startDate = String(startDate || '').trim();
     if (endDate !== undefined) doc.endDate = String(endDate || '').trim();
     if (!doc.plannedEndDate && doc.endDate) doc.plannedEndDate = doc.endDate;
+    const dateChanged = String(doc.startDate || '').trim() !== prevStart || String(doc.endDate || '').trim() !== prevEnd;
     touchNode(doc);
     syncParentTaskPeriod(doc);
     persistFS();
+    if (dateChanged && !skipDrivePush) {
+      global.BrainAppAuth?.pushDriveNow?.();
+    }
     return true;
   }
 

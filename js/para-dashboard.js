@@ -11126,6 +11126,7 @@
         selectedCardIds.clear();
         syncSelectedCardVisuals();
         hooks.saveAndRender();
+        global.BrainAppAuth?.pushDriveNow?.();
         renderAll();
         if (global.BrainMobileView?.isActive?.()) global.BrainMobileView.render();
         close();
