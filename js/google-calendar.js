@@ -567,22 +567,19 @@
           if (d.isQuickMemo) return true;
           return false;
         };
-        const isTimedDoc = (d) => /^\d{1,2}:\d{2}$/.test(String(d?.startTime || d?.coreTime || '').trim());
-        const isMultiDayDoc = (d) => Boolean(d?.startDate && d?.endDate && d.startDate !== d.endDate);
         const isMilestoneDoc = (d) => {
           if (!d) return false;
           const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
           return role === 'M' || d.cardKind === 'milestone';
         };
-        // 날짜만 있는 단일일 할일(T)과 Google Tasks 원본은 Google Tasks(파란 체크바)에서만 관리 -> Google Calendar 이벤트 중복 생성 방지
+        // 세컨드 브레인에서 할일(T)로 분류된 카드와 Google Tasks 원본은 시간/기간과 무관하게 Google Tasks 전용 (캘린더+태스크 이중 등록 원천 차단)
+        // Google Calendar 원본(#구글캘린더)과 마일스톤(M)만 Google Calendar에서 관리
         const isTasksManagedDoc = (d) => {
           if (!d) return false;
           if (d.sourceGoogleTasks) return true;
           if (isGoogleCalendarImportedDoc(d)) return false;
           if (isMilestoneDoc(d)) return false;
-          if (isTimedDoc(d)) return false;
           if (d.googleTaskId) return true;
-          if (isMultiDayDoc(d)) return false;
           const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
           return role === 'T' || d.cardKind === 'task' || /#할일/.test(String(d.tag || ''));
         };
@@ -612,6 +609,7 @@
         const byCompositeKey = new Map();
         const byLegacyEventId = new Map();
         const bySignature = new Map();
+        const tasksManagedTitleDateSet = new Set();
         const makeEventSig = (rawTitle, sDate, sTime) => {
           const t = normalizeRoutineTitleKey(rawTitle);
           if (!t || !sDate) return '';
@@ -623,6 +621,10 @@
           return `${t}::${sDate}`;
         };
         allDocs.forEach((d) => {
+          if (!isRoutineDoc(d) && !isMemoOrNoteDoc(d) && isTasksManagedDoc(d)) {
+            const dk = makeDateOnlySig(d.name, d.startDate || d.endDate || '');
+            if (dk) tasksManagedTitleDateSet.add(dk);
+          }
           if (d.googleEventId) {
             const calKey = String(d.googleCalendarId || 'primary');
             byCompositeKey.set(`${calKey}::${d.googleEventId}`, d);
@@ -732,7 +734,6 @@
             if (!startDate) return;
 
             const isSbCreatedEvent = String(ev.description || '').includes(SB_GCAL_MARKER);
-            const isSingleAllDayEvent = Boolean(ev.start?.date) && endDate === startDate;
             const remoteUpdatedMs = ev.updated ? Date.parse(ev.updated) : 0;
             const remoteLoc = String(ev.location || '').trim();
             const detailBlock = buildGoogleCalendarDetailMarkdown(ev, {
@@ -752,8 +753,8 @@
               || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null);
 
             if (existing) {
-              // Google Tasks 전용(날짜만 있는 단일일 할일/GTasks 원본)의 옛날 SB 복제 캘린더 이벤트는 재연결·덮어쓰기하지 않고 정리 대상 유지
-              if (cal.primary && isSbCreatedEvent && isSingleAllDayEvent && isTasksManagedDoc(existing)) {
+              // Google Tasks 전용(세컨드 브레인 할일 T · GTasks 원본)의 옛날 SB 복제 캘린더 이벤트는 재연결·덮어쓰기하지 않고 정리 대상 유지
+              if (cal.primary && isSbCreatedEvent && isTasksManagedDoc(existing)) {
                 return;
               }
               // 메모/노트로 전환된 카드 또는 이미 완료된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호
@@ -800,6 +801,10 @@
                 linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
+              // 과거 SB가 중복 생성한 고아 이벤트가 로컬 Google Tasks 전용 할일(T)과 (제목+날짜)로 일치하면 새 캘린더 카드로 재등록하지 않고 정리 대상 유지
+              if (cal.primary && isSbCreatedEvent && dOnlySig && tasksManagedTitleDateSet.has(dOnlySig)) {
+                return;
+              }
               // 이미 기간이 지난 과거 일정(endDate < 오늘)은 새 미완료(기간지남) 카드로 다시 가져오지 않음
               const todayYmdNow = ymdFromDate(now);
               if (endDate < todayYmdNow) {
@@ -922,7 +927,7 @@
           }
         });
 
-        // 1-D) DEDUPE REMOTE: Google Tasks 전용(날짜만 있는 단일일 할일/GTasks 원본)에 과거 SB가 중복 등록한 보라색 종일 이벤트 자동 제거
+        // 1-D) DEDUPE REMOTE: Google Tasks 전용(세컨드 브레인 할일 T · GTasks 원본)에 과거 SB가 중복 등록한 Google Calendar 이벤트(종일·시간지정·다일 모두) 자동 제거
         let dedupedRemoteEvents = 0;
         const deletedRemoteEventIds = new Set();
         const tasksManagedByTitleDate = new Set();
@@ -938,12 +943,6 @@
           if (d.googleCalendarId && d.googleCalendarId !== 'primary') continue;
           const remEv = remotePrimaryEvents.get(d.googleEventId);
           if (!remEv || !String(remEv.description || '').includes(SB_GCAL_MARKER)) continue;
-          const isSingleAllDay = Boolean(remEv.start?.date) && (() => {
-            const rawEnd = remEv.end?.date ? parseYmd(remEv.end.date) : addDays(parseYmd(remEv.start.date), 1);
-            const endYmd = ymdFromDate(addDays(rawEnd, -1));
-            return endYmd === remEv.start.date;
-          })();
-          if (!isSingleAllDay && !d.sourceGoogleTasks) continue;
           try {
             await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(d.googleEventId)}`, token, { method: 'DELETE' });
             deletedRemoteEventIds.add(d.googleEventId);
@@ -962,16 +961,14 @@
             }
           }
         }
-        // 로컬 연결(googleEventId)이 끊긴 고아 SB 복제 종일 이벤트도 (제목+날짜)가 Google Tasks 전용 할일과 일치하면 정리
+        // 로컬 연결(googleEventId)이 끊긴 고아 SB 복제 이벤트도 (제목+시작날짜)가 Google Tasks 전용 할일과 일치하면 정리
         const linkedGcalEventIds = new Set(afterDedupeDocs.filter((d) => d.googleEventId).map((d) => d.googleEventId));
         for (const [evId, remEv] of remotePrimaryEvents.entries()) {
           if (deletedRemoteEventIds.has(evId) || linkedGcalEventIds.has(evId)) continue;
           if (!String(remEv.description || '').includes(SB_GCAL_MARKER)) continue;
-          if (!remEv.start?.date) continue;
-          const rawEnd = remEv.end?.date ? parseYmd(remEv.end.date) : addDays(parseYmd(remEv.start.date), 1);
-          const endYmd = ymdFromDate(addDays(rawEnd, -1));
-          if (endYmd !== remEv.start.date) continue;
-          const key = makeDateOnlySig(remEv.summary || '', remEv.start.date);
+          const evDate = remEv.start?.date || (remEv.start?.dateTime ? ymdFromDate(new Date(remEv.start.dateTime)) : '');
+          if (!evDate) continue;
+          const key = makeDateOnlySig(remEv.summary || '', evDate);
           if (!key || !tasksManagedByTitleDate.has(key)) continue;
           try {
             await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(evId)}`, token, { method: 'DELETE' });
@@ -989,12 +986,12 @@
         const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
           .filter((d) => {
             if (!d || d.type !== 'doc' || d.completed) return false;
-            // 메모/노트/소스/자료/장소/행동 카드는 구글 캘린더로 보내지 않음 (할일 T · 마일스톤 M만 반영)
+            // 메모/노트/소스/자료/장소/행동 카드는 구글 캘린더로 보내지 않음
             if (isMemoOrNoteDoc(d)) return false;
             // 루틴 카드는 syncRoutinesToGoogleCalendarInternal에서만 반복 일정으로 반영 (일반 일정 중복 푸시 방지)
             if (isRoutineDoc(d)) return false;
-            // Google Tasks 전용(날짜만 있는 단일일 할일/GTasks 원본)은 Google Calendar에 중복 푸시하지 않음
-            if (isTasksManagedDoc(d)) return false;
+            // 세컨드 브레인 할일(T) 및 Google Tasks 원본은 Google Calendar에 절대 등록하지 않음 (Google Tasks 전용)
+            if (isTasksManagedDoc(d) || d.sourceGoogleTasks) return false;
             // 보조/공유/구독 캘린더에서 가져온 일정은 primary로 중복 푸시하지 않음
             if (d.googleCalendarId && d.googleCalendarId !== 'primary') return false;
             const s = d.startDate || d.endDate || '';

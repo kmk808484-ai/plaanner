@@ -269,22 +269,33 @@
       const remoteTaskIdSet = new Set();
       const remoteTaskById = new Map();
       const SB_GTASKS_MARKER = '[Second Brain OS 동기화 할일]';
-      const isTimedDoc = (d) => /^\d{1,2}:\d{2}$/.test(String(d?.startTime || d?.coreTime || '').trim());
-      const isMultiDayDoc = (d) => Boolean(d?.startDate && d?.endDate && d.startDate !== d.endDate);
+      const isGoogleCalendarImportedDoc = (d) => {
+        if (!d || d.type !== 'doc') return false;
+        if (d.sourceGoogleCalendar) return true;
+        const tagStr = String(d.tag || '');
+        if (/#구글캘린더(?:\s|$)|#GoogleCalendar(?:\s|$)/i.test(tagStr)) return true;
+        if (Array.isArray(d.customTags)) {
+          return d.customTags.some((t) => {
+            const clean = String(t || '').trim().replace(/^#+/, '').toLowerCase();
+            return clean === '구글캘린더' || clean === 'googlecalendar';
+          });
+        }
+        return false;
+      };
       const isMilestoneDoc = (d) => {
         if (!d) return false;
         const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
         return role === 'M' || d.cardKind === 'milestone';
       };
-      // 시간 지정 일정·기간(다일) 일정·마일스톤·Google Calendar 원본은 Google Calendar에서만 관리 -> Google Tasks 중복 생성 방지
+      // Google Calendar 원본(#구글캘린더)과 마일스톤(M)만 Google Calendar 전용
+      // 세컨드 브레인에서 할일(T)로 분류된 카드는 시간/다일 여부와 무관하게 Google Tasks 전용 (이중 등록 원천 차단)
       const isCalendarManagedDoc = (d) => {
         if (!d) return false;
-        if (d.sourceGoogleCalendar) return true;
         if (d.sourceGoogleTasks) return false;
+        if (isGoogleCalendarImportedDoc(d)) return true;
         if (isMilestoneDoc(d)) return true;
-        if (isTimedDoc(d)) return true;
-        if (isMultiDayDoc(d)) return true;
-        if (d.googleEventId && !d.googleTaskId) return true;
+        // 사용자가 직접 Google Calendar에 등록한 이벤트(SB 복제본은 GCal 동기화 단계에서 이미 삭제·초기화됨)는 Tasks로 이중 등록하지 않음
+        if (d.googleEventId) return true;
         return false;
       };
       let pulledNew = 0;
