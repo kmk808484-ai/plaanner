@@ -267,6 +267,26 @@
       });
 
       const remoteTaskIdSet = new Set();
+      const remoteTaskById = new Map();
+      const SB_GTASKS_MARKER = '[Second Brain OS 동기화 할일]';
+      const isTimedDoc = (d) => /^\d{1,2}:\d{2}$/.test(String(d?.startTime || d?.coreTime || '').trim());
+      const isMultiDayDoc = (d) => Boolean(d?.startDate && d?.endDate && d.startDate !== d.endDate);
+      const isMilestoneDoc = (d) => {
+        if (!d) return false;
+        const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
+        return role === 'M' || d.cardKind === 'milestone';
+      };
+      // 시간 지정 일정·기간(다일) 일정·마일스톤·Google Calendar 원본은 Google Calendar에서만 관리 -> Google Tasks 중복 생성 방지
+      const isCalendarManagedDoc = (d) => {
+        if (!d) return false;
+        if (d.sourceGoogleCalendar) return true;
+        if (d.sourceGoogleTasks) return false;
+        if (isMilestoneDoc(d)) return true;
+        if (isTimedDoc(d)) return true;
+        if (isMultiDayDoc(d)) return true;
+        if (d.googleEventId && !d.googleTaskId) return true;
+        return false;
+      };
       let pulledNew = 0;
       let pulledUpdated = 0;
       let pulledDeleted = 0;
@@ -325,6 +345,7 @@
               return;
             }
             remoteTaskIdSet.add(t.id);
+            remoteTaskById.set(t.id, { task: t, listId: list.id });
 
             const projExt = extractTaskProjects(rawTitle, t.notes);
             const title = projExt.cleanTitle || rawTitle;
@@ -338,6 +359,10 @@
               || (tk && !dueYmd ? byTitleDate.get(`${tk}::*`) : null);
 
             if (existing) {
+              // Google Calendar 전용으로 옮겨진 일정(시간 지정/다일/마일스톤)의 옛날 SB 복제 태스크는 재연결·덮어쓰기하지 않고 정리 대상 유지
+              if (!existing.sourceGoogleTasks && isCalendarManagedDoc(existing) && String(t.notes || '').includes(SB_GTASKS_MARKER)) {
+                return;
+              }
               if (!existing.googleTaskId) existing.googleTaskId = t.id;
               existing.googleTaskListId = list.id;
               existing.googleTaskListTitle = listTitle;
@@ -433,6 +458,35 @@
         }
       });
 
+      // 2-C) DEDUPE REMOTE: Google Calendar 전용(시간 지정/다일/마일스톤)으로 관리되는 카드에 과거 SB가 중복 등록한 Google Task 제거
+      let dedupedRemoteTasks = 0;
+      const curDocsAfterPull = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
+      for (const d of curDocsAfterPull) {
+        if (!d.googleTaskId || d.sourceGoogleTasks || !isCalendarManagedDoc(d)) continue;
+        const entry = remoteTaskById.get(d.googleTaskId);
+        if (!entry || !String(entry.task?.notes || '').includes(SB_GTASKS_MARKER)) continue;
+        try {
+          await gtasksFetch(
+            `${GTASKS_API_BASE}/lists/${encodeURIComponent(entry.listId)}/tasks/${encodeURIComponent(d.googleTaskId)}`,
+            token,
+            { method: 'DELETE' }
+          );
+          d.googleTaskId = '';
+          d.googleTaskListId = '';
+          d.googleTaskListTitle = '';
+          d.googleTasksSyncedAt = 0;
+          dedupedRemoteTasks++;
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 403) throw err;
+          if (err?.status === 404 || err?.status === 410) {
+            d.googleTaskId = '';
+            d.googleTaskListId = '';
+            d.googleTaskListTitle = '';
+            d.googleTasksSyncedAt = 0;
+          }
+        }
+      }
+
       // 3) PUSH: Second Brain -> Google Tasks
       const now = new Date();
       const winStart = ymdFromDate(addDays(now, -7));
@@ -448,8 +502,8 @@
           }
           // 루틴 카드는 Google Tasks로 중복 푸시하지 않음
           if (d.routine?.enabled || global.BrainViewEngine?.isRoutineEnabled?.(d)) return false;
-          // 구글 캘린더에서 가져온 일정은 Google Tasks로 중복 푸시하지 않음
-          if (d.sourceGoogleCalendar) return false;
+          // 구글 캘린더 전용(시간 지정/다일/마일스톤/GCal 원본)은 Google Tasks로 중복 푸시하지 않음
+          if (isCalendarManagedDoc(d)) return false;
           // 이미 Google Tasks와 연결된 문서: 로컬 수정이 있는 경우만 푸시
           if (d.googleTaskId) {
             return Number(d.updatedAt || 0) > Number(d.googleTasksSyncedAt || 0) + 1500;
@@ -526,7 +580,7 @@
         }
       }
 
-      if (pulledNew > 0 || pulledUpdated > 0 || pulledDeleted > 0 || pushedCreated > 0 || pushedUpdated > 0) {
+      if (pulledNew > 0 || pulledUpdated > 0 || pulledDeleted > 0 || dedupedRemoteTasks > 0 || pushedCreated > 0 || pushedUpdated > 0) {
         Store.persistFS();
         if (!skipDriveSync && global.BrainAppAuth?.scheduleDriveSync) {
           global.BrainAppAuth.scheduleDriveSync();
@@ -539,6 +593,7 @@
         pulledNew,
         pulledUpdated,
         pulledDeleted,
+        dedupedRemoteTasks,
         pushedCreated,
         pushedUpdated,
         pushFailed
@@ -571,8 +626,9 @@
         const pulledCnt = (res.pulledNew || 0) + (res.pulledUpdated || 0);
         const pushedCnt = (res.pushedCreated || 0) + (res.pushedUpdated || 0);
         const delPart = res.pulledDeleted > 0 ? ` · 삭제 ${res.pulledDeleted}건` : '';
+        const dedupePart = res.dedupedRemoteTasks > 0 ? ` · 중복정리 ${res.dedupedRemoteTasks}건` : '';
         const failPart = res.pushFailed > 0 ? ` · 실패 ${res.pushFailed}건` : '';
-        toast(`✅ Google Tasks 동기화 완료! (가져옴 ${pulledCnt}건${delPart} · 보냄 ${pushedCnt}건${failPart})`);
+        toast(`✅ Google Tasks 동기화 완료! (가져옴 ${pulledCnt}건${delPart}${dedupePart} · 보냄 ${pushedCnt}건${failPart})`);
       }
       return res;
     } catch (err) {
