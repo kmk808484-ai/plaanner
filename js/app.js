@@ -3251,16 +3251,24 @@
     $('local-bridge-url').value = state.settings.localBridgeUrl || LocalBridge.DEFAULT_URL;
 
     if (window.BrainSupabaseDailyCards) {
+      const applySupaFields = (scfg) => {
+        if ($('supa-daily-url')) $('supa-daily-url').value = scfg.url || window.BrainSupabaseDailyCards.DEFAULT_SUPABASE_URL;
+        if ($('supa-daily-anon-key')) $('supa-daily-anon-key').value = scfg.anonKey || '';
+        if ($('supa-daily-sync-token')) $('supa-daily-sync-token').value = scfg.syncToken || '';
+        const stEl = $('supa-daily-status-text');
+        if (stEl) {
+          const sum = window.BrainSupabaseDailyCards.getStatusSummary();
+          stEl.textContent = sum.configured
+            ? (sum.lastError ? `⚠️ 마지막 오류: ${sum.lastError}` : `✅ 연결 설정됨 · 오늘 외부 카드 ${sum.count}건`)
+            : 'ℹ️ x-sync-token을 입력하거나 window.__ENV__.SUPABASE_SYNC_TOKEN을 설정하면 오늘 외부 카드를 자동으로 불러옵니다.';
+        }
+      };
       const scfg = window.BrainSupabaseDailyCards.getConfig();
-      if ($('supa-daily-url')) $('supa-daily-url').value = scfg.url || window.BrainSupabaseDailyCards.DEFAULT_SUPABASE_URL;
-      if ($('supa-daily-anon-key')) $('supa-daily-anon-key').value = scfg.anonKey || '';
-      if ($('supa-daily-sync-token')) $('supa-daily-sync-token').value = scfg.syncToken || '';
-      const stEl = $('supa-daily-status-text');
-      if (stEl) {
-        const sum = window.BrainSupabaseDailyCards.getStatusSummary();
-        stEl.textContent = sum.configured
-          ? (sum.lastError ? `⚠️ 마지막 오류: ${sum.lastError}` : `✅ 연결 설정됨 · 오늘 외부 카드 ${sum.count}건`)
-          : 'ℹ️ x-sync-token을 입력하거나 window.__ENV__.SUPABASE_SYNC_TOKEN을 설정하면 오늘 외부 카드를 자동으로 불러옵니다.';
+      applySupaFields(scfg);
+      if (!scfg.syncToken && typeof window.BrainSupabaseDailyCards.hydrateConfigFromIdb === 'function') {
+        window.BrainSupabaseDailyCards.hydrateConfigFromIdb().then((hydrated) => {
+          if (hydrated?.syncToken) applySupaFields(hydrated);
+        }).catch(() => {});
       }
     }
 

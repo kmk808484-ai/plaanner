@@ -3,9 +3,12 @@
 
   const DEFAULT_SUPABASE_URL = 'https://ojhnnhkfpaulusjrzryx.supabase.co';
   const STORAGE_KEY = 'brainOS_supabase_daily_config_v1';
+  const IDB_NAME = 'brainOS_supabase_daily_idb_v1';
+  const IDB_STORE = 'kv';
   const SELECT_FIELDS = 'id, source_app, plan_date, title, category, status, deep_link, payload, updated_at';
   const VISIBILITY_COOLDOWN_MS = 3000;
 
+  let memoryConfig = null; // Always kept in memory even if localStorage hits QuotaExceededError
   let cachedClient = null;
   let cachedClientSig = '';
   let cardsByDate = new Map(); // planDate (YYYY-MM-DD) -> normalized card[]
@@ -13,6 +16,77 @@
   let lastError = '';
   let isFetching = false;
   let lifecycleBound = false;
+
+  function openConfigIdb() {
+    return new Promise((resolve, reject) => {
+      try {
+        if (!global.indexedDB) { resolve(null); return; }
+        const req = global.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbWriteConfig(obj) {
+    const db = await openConfigIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(obj, STORAGE_KEY);
+        tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+        tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+      } catch (_) {
+        try { db.close(); } catch (__) {}
+        resolve(false);
+      }
+    });
+  }
+
+  async function idbReadConfig() {
+    const db = await openConfigIdb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(STORAGE_KEY);
+        req.onsuccess = () => {
+          const val = req.result;
+          try { db.close(); } catch (_) {}
+          resolve(val && typeof val === 'object' ? val : null);
+        };
+        req.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
+      } catch (_) {
+        try { db.close(); } catch (__) {}
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbDeleteConfig() {
+    const db = await openConfigIdb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(STORAGE_KEY);
+        tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(); };
+        tx.onerror = () => { try { db.close(); } catch (_) {} resolve(); };
+      } catch (_) {
+        try { db.close(); } catch (__) {}
+        resolve();
+      }
+    });
+  }
 
   function getLocalTodayYmd(dateObj = new Date()) {
     const d = dateObj instanceof Date ? dateObj : new Date();
@@ -37,14 +111,22 @@
   }
 
   function loadStoredConfig() {
-    try {
-      const raw = global.localStorage?.getItem(STORAGE_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch (_) {
-      return {};
+    if (memoryConfig && typeof memoryConfig === 'object') {
+      return { ...memoryConfig };
     }
+    for (const store of [global.localStorage, global.sessionStorage]) {
+      try {
+        const raw = store?.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            memoryConfig = { ...parsed };
+            return { ...parsed };
+          }
+        }
+      } catch (_) {}
+    }
+    return {};
   }
 
   function getConfig() {
@@ -76,23 +158,41 @@
       syncToken: String(partial.syncToken !== undefined ? partial.syncToken : (prev.syncToken || '')).trim(),
       enabled: partial.enabled !== undefined ? Boolean(partial.enabled) : (prev.enabled !== undefined ? Boolean(prev.enabled) : true)
     };
-    try {
-      global.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch (_) {}
+    memoryConfig = { ...next };
+    try { global.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+    try { global.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+    idbWriteConfig(next).catch(() => {});
     cachedClient = null;
     cachedClientSig = '';
     return getConfig();
   }
 
   function clearConfig() {
-    try {
-      global.localStorage?.removeItem(STORAGE_KEY);
-    } catch (_) {}
+    memoryConfig = null;
+    try { global.localStorage?.removeItem(STORAGE_KEY); } catch (_) {}
+    try { global.sessionStorage?.removeItem(STORAGE_KEY); } catch (_) {}
+    idbDeleteConfig().catch(() => {});
     cachedClient = null;
     cachedClientSig = '';
     cardsByDate.clear();
     lastError = '';
     emitUpdated(getLocalTodayYmd());
+  }
+
+  async function hydrateConfigFromIdb() {
+    if (memoryConfig && typeof memoryConfig === 'object') {
+      return getConfig();
+    }
+    const cur = getConfig();
+    if (cur.syncToken) return cur;
+    const saved = await idbReadConfig();
+    if (saved && typeof saved === 'object' && saved.syncToken) {
+      memoryConfig = { ...saved };
+      try { global.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch (_) {}
+      cachedClient = null;
+      cachedClientSig = '';
+    }
+    return getConfig();
   }
 
   function isConfigured(cfg = getConfig()) {
@@ -137,7 +237,10 @@
     };
     if (effectiveKey) {
       headers.apikey = effectiveKey;
-      headers.Authorization = `Bearer ${effectiveKey}`;
+      // Only attach Bearer header when effectiveKey is a JWT (3 dot-separated segments)
+      if (effectiveKey.split('.').length === 3) {
+        headers.Authorization = `Bearer ${effectiveKey}`;
+      }
     }
     return headers;
   }
@@ -208,7 +311,10 @@
   }
 
   async function fetchTodayCards({ planDate = getLocalTodayYmd(), force = false, silent = true } = {}) {
-    const cfg = getConfig();
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) {
+      cfg = await hydrateConfigFromIdb();
+    }
     if (!isConfigured(cfg)) {
       return { ok: false, skipped: true, cards: [] };
     }
@@ -274,7 +380,10 @@
       return { ok: false, skipped: true, error: '외부 앱 출처(source_app)가 없는 카드입니다.' };
     }
 
-    const cfg = getConfig();
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) {
+      cfg = await hydrateConfigFromIdb();
+    }
     if (!isConfigured(cfg)) {
       return { ok: false, error: 'Supabase 연동 토큰(x-sync-token)이 설정되지 않았습니다.' };
     }
@@ -385,16 +494,29 @@
     if (lifecycleBound) return;
     lifecycleBound = true;
 
-    // 1) Initial load fetch
+    // 1) Initial load fetch (also hydrate from IndexedDB if localStorage was full)
     if (isConfigured()) {
       fetchTodayCards({ force: true, silent: true });
+    } else {
+      hydrateConfigFromIdb().then((cfg) => {
+        if (isConfigured(cfg)) {
+          fetchTodayCards({ force: true, silent: true });
+        }
+      }).catch(() => {});
     }
 
     // 2) Tab visibility return fetch
     if (typeof document !== 'undefined' && document.addEventListener) {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && isConfigured()) {
+        if (document.visibilityState !== 'visible') return;
+        if (isConfigured()) {
           fetchTodayCards({ force: false, silent: true });
+        } else {
+          hydrateConfigFromIdb().then((cfg) => {
+            if (isConfigured(cfg)) {
+              fetchTodayCards({ force: false, silent: true });
+            }
+          }).catch(() => {});
         }
       });
     }
@@ -407,6 +529,7 @@
     getConfig,
     saveConfig,
     clearConfig,
+    hydrateConfigFromIdb,
     isConfigured,
     getSupabaseClient,
     getCardsForDate,
