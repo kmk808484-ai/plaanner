@@ -5739,7 +5739,24 @@
 
   function getItemFreshTs(item) {
     if (!item || typeof item !== 'object') return 0;
-    return Math.max(Number(item.updatedAt || 0), Number(item.createdAt || 0));
+    const compMs = typeof item.completedAt === 'number' && Number.isFinite(item.completedAt) ? item.completedAt : 0;
+    return Math.max(Number(item.updatedAt || 0), compMs, Number(item.createdAt || 0));
+  }
+
+  function isDocPayloadEqual(a, b) {
+    if (!a || !b) return false;
+    return (
+      getItemFreshTs(a) === getItemFreshTs(b) &&
+      Boolean(a.completed) === Boolean(b.completed) &&
+      String(a.status || '') === String(b.status || '') &&
+      String(a.summary || '') === String(b.summary || '') &&
+      String(a.name || '') === String(b.name || '') &&
+      String(a.startDate || '') === String(b.startDate || '') &&
+      String(a.endDate || '') === String(b.endDate || '') &&
+      String(a.startTime || '') === String(b.startTime || '') &&
+      String(a.endTime || '') === String(b.endTime || '') &&
+      Boolean(a.isTodayCore) === Boolean(b.isTodayCore)
+    );
   }
 
   function collectDocsWithFolderPath(rootNode) {
@@ -5847,12 +5864,14 @@
       const localNormName = normalizeMergeName(localDoc.name);
       const clonedLocal = JSON.parse(JSON.stringify(localDoc));
 
-      // 1-a) 같은 ID 매칭
+      // 1-a) 같은 ID 매칭 — 로컬이 서버보다 실제로 최신일 때만 덮어쓰기 (오래된 로컬 미완료가 최신 서버 완료를 되돌리는 버그 차단)
       const byId = findDocSlotInFS(cloudFS, (d) => d.id === localDoc.id);
       if (byId) {
         const cloudTs = getItemFreshTs(byId.node);
-        const samePayload = cloudTs === localTs && String(byId.node.summary || '') === String(localDoc.summary || '') && String(byId.node.name || '') === String(localDoc.name || '');
-        if (!samePayload) {
+        if (isDocPayloadEqual(byId.node, localDoc)) {
+          return;
+        }
+        if (localTs > cloudTs || (localTs === cloudTs && Boolean(localDoc.completed) && !Boolean(byId.node.completed))) {
           byId.parent.children[byId.index] = clonedLocal;
           keptLocalIds.add(clonedLocal.id);
           stats.prioritized += 1;
@@ -5860,16 +5879,19 @@
         return;
       }
 
-      // 1-b) 같은 이름 매칭 (수정되어 이름이 같다면 로컬을 우선으로 덮어쓰기)
+      // 1-b) 같은 이름 매칭 — 로컬이 더 최신일 때만 덮어쓰기
       if (localNormName) {
         const byName = findDocSlotInFS(cloudFS, (d) => normalizeMergeName(d.name) === localNormName);
         if (byName) {
-          if (byName.node.id && byName.node.id !== clonedLocal.id) {
-            idRemap.set(byName.node.id, clonedLocal.id);
+          const cloudTs = getItemFreshTs(byName.node);
+          if (localTs > cloudTs || (localTs === cloudTs && Boolean(localDoc.completed) && !Boolean(byName.node.completed))) {
+            if (byName.node.id && byName.node.id !== clonedLocal.id) {
+              idRemap.set(byName.node.id, clonedLocal.id);
+            }
+            byName.parent.children[byName.index] = clonedLocal;
+            keptLocalIds.add(clonedLocal.id);
+            stats.prioritized += 1;
           }
-          byName.parent.children[byName.index] = clonedLocal;
-          keptLocalIds.add(clonedLocal.id);
-          stats.prioritized += 1;
           return;
         }
       }
@@ -5905,7 +5927,7 @@
         const idxById = cloudEntities.findIndex((e) => e && e.id === localEnt.id);
         if (idxById >= 0) {
           const cloudTs = getItemFreshTs(cloudEntities[idxById]);
-          if (cloudTs !== localTs || String(cloudEntities[idxById].name || '') !== String(localEnt.name || '')) {
+          if (localTs > cloudTs) {
             cloudEntities[idxById] = clonedEnt;
             keptLocalIds.add(clonedEnt.id);
             stats.prioritized += 1;
@@ -5918,13 +5940,16 @@
             (e) => e && e.paraType === localEnt.paraType && normalizeMergeName(e.name) === localNormName
           );
           if (idxByName >= 0) {
-            const oldCloudId = cloudEntities[idxByName].id;
-            if (oldCloudId && oldCloudId !== clonedEnt.id) {
-              idRemap.set(oldCloudId, clonedEnt.id);
+            const cloudTs = getItemFreshTs(cloudEntities[idxByName]);
+            if (localTs > cloudTs) {
+              const oldCloudId = cloudEntities[idxByName].id;
+              if (oldCloudId && oldCloudId !== clonedEnt.id) {
+                idRemap.set(oldCloudId, clonedEnt.id);
+              }
+              cloudEntities[idxByName] = clonedEnt;
+              keptLocalIds.add(clonedEnt.id);
+              stats.prioritized += 1;
             }
-            cloudEntities[idxByName] = clonedEnt;
-            keptLocalIds.add(clonedEnt.id);
-            stats.prioritized += 1;
             return;
           }
         }
@@ -6095,7 +6120,7 @@
       if (mergeStats.prioritized > 0) parts.push(`로컬 우선 반영 ${mergeStats.prioritized}건`);
       if (mergeStats.preserved > 0) parts.push(`신규 보존 ${mergeStats.preserved}건`);
       showToast(`🛡️ 최근 24시간 내 로컬 변경사항 ${mergeStats.total}건 보존 (${parts.join(' · ')})`);
-      setTimeout(() => { scheduleDriveSync(); }, 1000);
+      scheduleDriveSync({ immediate: true });
     }
     return true;
   }
@@ -6667,6 +6692,7 @@
           } catch (_) {}
         }
         const payload = buildCloudPayload();
+        payload.updatedAt = Math.max(Number(payload.updatedAt || 0), Date.now());
         const uploaded = await BrainDrive.uploadDatabase(token, payload, dbFileId, userEmail);
         setSyncMeta({
           updatedAt: payload.updatedAt,
@@ -6841,12 +6867,15 @@
         if (isTextFile && (driveMs > localMs + 1500 || needsGDocBackfill)) {
           try {
             const text = await readDriveText();
+            const contentChanged = String(existingNode.summary || '') !== String(text || '') || existingNode.name !== f.name;
             existingNode.summary = text;
             existingNode.name = f.name;
             existingNode.driveModifiedTime = f.modifiedTime;
             if (isGDoc) existingNode.driveIsGoogleDoc = true;
             if (f.createdTime) existingNode.driveCreatedTime = existingNode.driveCreatedTime || f.createdTime;
-            existingNode.updatedAt = Math.max(Number(existingNode.updatedAt || 0), driveMs || Date.now());
+            if (contentChanged) {
+              existingNode.updatedAt = Math.max(Number(existingNode.updatedAt || 0), driveMs || Date.now());
+            }
             if (!existingNode.createdAt) {
               existingNode.createdAt = driveCreatedMs || driveMs || Date.now();
             }
@@ -6860,10 +6889,6 @@
         } else if (isMdFile && isDriveToday) {
           if (f.modifiedTime && existingNode.driveModifiedTime !== f.modifiedTime) {
             existingNode.driveModifiedTime = f.modifiedTime;
-            changed = true;
-          }
-          if (driveMs > Number(existingNode.updatedAt || 0)) {
-            existingNode.updatedAt = driveMs;
             changed = true;
           }
           if (existingNode.dailyDate !== todayYmd) {

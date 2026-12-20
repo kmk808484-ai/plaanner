@@ -218,12 +218,14 @@
         Store.setCardRole(clarifyDoc, 'T');
         clarifyDoc.completed = true;
         clarifyDoc.completedAt = Date.now();
+        clarifyDoc.status = 'done';
         clarifyDoc.completionMode = '2min';
         clarifyDoc.gtdStatus = 'done';
         Store.touchNode(clarifyDoc);
         Store.logChange({ category: 'task', message: `GTD 2분 규칙 즉시 완료: "${clarifyDoc.name}"` });
         close();
         hooks.saveAndRender();
+        Store.notifyDocCompletionChanged?.(clarifyDoc);
         hooks.showToast('⚡ 2분 규칙으로 즉시 완료했습니다!');
       });
 
@@ -522,9 +524,11 @@
           } else {
             doc.completed = true;
             doc.completedAt = Date.now();
+            doc.status = 'done';
             doc.gtdStatus = 'done';
             Store.touchNode(doc);
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(doc);
             hooks.showToast('✅ 할일 완료됨');
           }
           renderNextActionsView(canvas, { onOpenProjectDetail });
@@ -547,10 +551,12 @@
         row.querySelector('[data-wact="done"]')?.addEventListener('click', () => {
           doc.completed = true;
           doc.completedAt = Date.now();
+          doc.status = 'done';
           doc.gtdStatus = 'done';
           doc.missedToWaiting = false;
           Store.touchNode(doc);
           hooks.saveAndRender();
+          Store.notifyDocCompletionChanged?.(doc);
           renderNextActionsView(canvas, { onOpenProjectDetail });
         });
       });
@@ -2027,9 +2033,11 @@
             syncDraftFieldsToDoc(doc);
             targetNode.completed = !targetNode.completed;
             targetNode.completedAt = targetNode.completed ? Date.now() : 0;
+            targetNode.status = targetNode.completed ? 'done' : 'todo';
             Store.touchNode(targetNode);
             Store.persistFS();
             hooks.saveAndRender();
+            Store.notifyDocCompletionChanged?.(targetNode);
             if (cpmOnUpdated) cpmOnUpdated();
             hooks.showToast(targetNode.completed ? `☑️ "${tTitle}" 완료 처리됨` : `↩️ "${tTitle}" 완료 해제됨`);
             renderCardPropsBody(doc);
@@ -3289,6 +3297,7 @@
     function saveCardPropsForm({ silent = false, closeAfter = true } = {}) {
       const doc = Store.findNodeAndParent(cpmCurrentDocId)?.node;
       if (!doc) return null;
+      const prevCompleted = Boolean(doc.completed);
       syncDraftFieldsToDoc(doc);
       Store.setCardRole(doc, cpmSelectedRole || Store.getCardRole(doc));
       const syncRes = Store.syncCardParaRelations(doc.id, {
@@ -3303,6 +3312,9 @@
       Store.persistFS();
       hooks.syncDocAfterSave?.(doc);
       hooks.saveAndRender();
+      if (Boolean(doc.completed) !== prevCompleted) {
+        Store.notifyDocCompletionChanged?.(doc);
+      }
       if (cpmOnUpdated) cpmOnUpdated();
       if (closeAfter) {
         const modal = $('card-props-modal');

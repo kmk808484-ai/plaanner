@@ -3477,7 +3477,8 @@
       $('sb-td-props-btn')?.addEventListener('click', () => hooks.openCardPropertiesModal?.(doc, rerender));
       $('sb-td-toggle-done-btn')?.addEventListener('click', () => {
         doc.completed = !doc.completed;
-        doc.completedAt = doc.completed ? getTodayYmd() : '';
+        doc.completedAt = doc.completed ? Date.now() : 0;
+        doc.status = doc.completed ? 'done' : 'todo';
         Store.touchNode(doc);
         Store.persistFS();
         hooks.saveAndRender();
@@ -3562,7 +3563,8 @@
           if (!kidDoc) return;
           row.querySelector('[data-td-act="done"]')?.addEventListener('click', () => {
             kidDoc.completed = !kidDoc.completed;
-            kidDoc.completedAt = kidDoc.completed ? getTodayYmd() : '';
+            kidDoc.completedAt = kidDoc.completed ? Date.now() : 0;
+            kidDoc.status = kidDoc.completed ? 'done' : 'todo';
             Store.touchNode(kidDoc);
             Store.persistFS();
             hooks.saveAndRender();

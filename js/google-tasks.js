@@ -513,8 +513,8 @@
           }
           // 루틴 카드는 Google Tasks로 중복 푸시하지 않음
           if (d.routine?.enabled || global.BrainViewEngine?.isRoutineEnabled?.(d)) return false;
-          // 구글 캘린더 전용(시간 지정/다일/마일스톤/GCal 원본)은 Google Tasks로 중복 푸시하지 않음
-          if (isCalendarManagedDoc(d)) return false;
+          // 구글 캘린더 전용(시간 지정/다일/마일스톤/GCal 원본)은 Google Tasks로 중복 푸시하지 않음 (단, 이미 연결된 완료 할일 T의 완료 상태 반영은 허용)
+          if (isCalendarManagedDoc(d) && !(d.googleTaskId && d.completed && role === 'T' && !d.sourceGoogleCalendar)) return false;
           // 이미 Google Tasks와 연결된 문서: 로컬 수정이 있는 경우만 푸시
           if (d.googleTaskId) {
             return Number(d.updatedAt || 0) > Number(d.googleTasksSyncedAt || 0) + 1500;
@@ -537,10 +537,9 @@
         const cleanTitle = String(doc.name || '할일').replace(/\.md$/i, '').trim() || '할일';
         const dueYmd = doc.endDate || doc.startDate || '';
         const dueIso = toGoogleTasksDueIso(dueYmd);
-        const bodyObj = {
-          title: cleanTitle,
-          status: doc.completed ? 'completed' : 'needsAction'
-        };
+        const bodyObj = doc.completed
+          ? { title: cleanTitle, status: 'completed' }
+          : { title: cleanTitle, status: 'needsAction', completed: null };
         if (dueIso) bodyObj.due = dueIso;
         if (!doc.sourceGoogleTasks) {
           bodyObj.notes = buildPushNotesForDoc(doc);
@@ -664,7 +663,9 @@
     if (!token) return { ok: false, skipped: 'no_token' };
     if (global.AIGuard && !global.AIGuard.canEgress('tasks')) return { ok: false, skipped: 'egress_blocked' };
     const listId = doc.googleTaskListId || '@default';
-    const nextStatus = doc.completed ? 'completed' : 'needsAction';
+    const patchBody = doc.completed
+      ? { status: 'completed' }
+      : { status: 'needsAction', completed: null };
     try {
       await gtasksFetch(
         `${GTASKS_API_BASE}/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(doc.googleTaskId)}`,
@@ -672,12 +673,12 @@
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: nextStatus })
+          body: JSON.stringify(patchBody)
         }
       );
       doc.googleTasksSyncedAt = Date.now();
       global.BrainStore?.persistFS?.({ silent: true });
-      return { ok: true, status: nextStatus };
+      return { ok: true, status: patchBody.status };
     } catch (err) {
       console.warn('[GTasks completion PATCH deferred]', doc.name, err);
       return { ok: false, error: err };

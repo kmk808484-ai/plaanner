@@ -2313,9 +2313,13 @@
         if (!doc) return;
         if (mobFocusTimerDocId === docId) stopMobFocusTimer();
         Store.saveStateForUndo?.();
-        doc.completed = true;
-        doc.completedAt = Date.now();
-        Store.setDocStatus?.(doc, 'done');
+        if (Store.setDocStatus) {
+          Store.setDocStatus(doc, 'done', { silent: true });
+        } else {
+          doc.completed = true;
+          doc.completedAt = Date.now();
+          doc.status = 'done';
+        }
         Store.touchNode(doc);
         Store.persistFS();
         Store.notifyDocCompletionChanged?.(doc);
@@ -2786,6 +2790,7 @@
         if (!doc) return;
         doc.completed = !doc.completed;
         doc.completedAt = doc.completed ? Date.now() : 0;
+        doc.status = doc.completed ? 'done' : 'todo';
         Store.touchNode(doc);
         Store.persistFS();
         Store.notifyDocCompletionChanged?.(doc);

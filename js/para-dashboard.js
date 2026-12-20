@@ -4148,7 +4148,7 @@
             stopFocusNowTimer();
             const doc = Store.findNodeAndParent(docId)?.node;
             if (doc) {
-              if (Store.setCardStatus) Store.setCardStatus(doc, 'doing');
+              if (Store.setDocStatus) Store.setDocStatus(doc, 'doing', { silent: true });
               Store.touchNode(doc);
               hooks.saveAndRender();
             }
@@ -4180,9 +4180,13 @@
             if (!doc) return;
             if (focusTimerDocId === docId) stopFocusNowTimer();
             Store.saveStateForUndo();
-            doc.completed = true;
-            doc.completedAt = Date.now();
-            if (Store.setCardStatus) Store.setCardStatus(doc, 'done');
+            if (Store.setDocStatus) {
+              Store.setDocStatus(doc, 'done', { silent: true });
+            } else {
+              doc.completed = true;
+              doc.completedAt = Date.now();
+              doc.status = 'done';
+            }
             Store.touchNode(doc);
             hooks.saveAndRender();
             Store.notifyDocCompletionChanged?.(doc);
@@ -7925,6 +7929,7 @@
           if (doc.completed) {
             doc.completed = false;
             doc.completedAt = 0;
+            doc.status = 'todo';
             Store.touchNode(doc);
             hooks.saveAndRender();
             Store.notifyDocCompletionChanged?.(doc);
@@ -7934,6 +7939,7 @@
           } else {
             doc.completed = true;
             doc.completedAt = Date.now();
+            doc.status = 'done';
             Store.touchNode(doc);
             hooks.saveAndRender();
             Store.notifyDocCompletionChanged?.(doc);
@@ -11649,6 +11655,7 @@
           if (!d) return;
           d.completed = nextDone;
           d.completedAt = nextDone ? Date.now() : 0;
+          d.status = nextDone ? 'done' : 'todo';
           Store.touchNode(d);
           global.BrainGoogleTasks?.pushTaskCompletionNow?.(d);
         });
