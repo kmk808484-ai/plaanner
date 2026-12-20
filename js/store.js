@@ -1148,6 +1148,7 @@
       lifeGoals: `${prefix}life_goals`,
       gtdTagOptions: `${prefix}gtd_tags`,
       weeklyReview: `${prefix}weekly_review`,
+      weeklyReportData: `${prefix}weekly_report_data`,
       changeLogs: `${prefix}change_logs`
     };
   }
@@ -1246,6 +1247,9 @@
     lifeGoals: JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS)),
     gtdTagOptions: JSON.parse(JSON.stringify(DEFAULT_GTD_TAG_OPTIONS)),
     weeklyReviewConfig: JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG)),
+    weeklySnapshots: [],
+    weeklyFilterPresets: [],
+    weeklyComments: {},
     changeLogs: [],
     attachedContextIds: []
   };
@@ -1343,6 +1347,7 @@
     let loadedLifeGoals = null;
     let loadedGtdTags = null;
     let loadedWeeklyReview = null;
+    let loadedWeeklyReportData = null;
     let loadedChangeLogs = [];
     try { const r = localStorage.getItem(keys.relations); if (r) loadedRelations = JSON.parse(r) || []; } catch (_) {}
     try { const r = localStorage.getItem(keys.pinnedApps); if (r) loadedPinnedApps = JSON.parse(r) || []; } catch (_) {}
@@ -1353,6 +1358,7 @@
     try { const r = localStorage.getItem(keys.lifeGoals); if (r) loadedLifeGoals = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.gtdTagOptions); if (r) loadedGtdTags = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.weeklyReview); if (r) loadedWeeklyReview = JSON.parse(r); } catch (_) {}
+    try { const r = localStorage.getItem(keys.weeklyReportData); if (r) loadedWeeklyReportData = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.changeLogs); if (r) loadedChangeLogs = JSON.parse(r) || []; } catch (_) {}
 
     state.fileSystem = loadedFS;
@@ -1386,6 +1392,9 @@
           checklist: { ...DEFAULT_WEEKLY_REVIEW_CONFIG.checklist, ...(loadedWeeklyReview.checklist || {}) }
         }
       : JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG));
+    state.weeklySnapshots = Array.isArray(loadedWeeklyReportData?.weeklySnapshots) ? loadedWeeklyReportData.weeklySnapshots : [];
+    state.weeklyFilterPresets = Array.isArray(loadedWeeklyReportData?.weeklyFilterPresets) ? loadedWeeklyReportData.weeklyFilterPresets : [];
+    state.weeklyComments = (loadedWeeklyReportData?.weeklyComments && typeof loadedWeeklyReportData.weeklyComments === 'object') ? loadedWeeklyReportData.weeklyComments : {};
     state.changeLogs = Array.isArray(loadedChangeLogs) ? loadedChangeLogs : [];
     state.attachedContextIds = [];
 
@@ -1679,6 +1688,9 @@
     state.lifeGoals = JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS));
     state.gtdTagOptions = JSON.parse(JSON.stringify(DEFAULT_GTD_TAG_OPTIONS));
     state.weeklyReviewConfig = JSON.parse(JSON.stringify(DEFAULT_WEEKLY_REVIEW_CONFIG));
+    state.weeklySnapshots = [];
+    state.weeklyFilterPresets = [];
+    state.weeklyComments = {};
     state.changeLogs = [];
     state.attachedContextIds = [];
   }
@@ -2788,6 +2800,162 @@
     return state.weeklyReviewConfig;
   }
 
+  // ---- Weekly Report (B-Plan Swimlane + Archive) Data & Highlight Meta ----
+  function persistWeeklyReportData(options = {}) {
+    if (!activeUserEmail) return;
+    try {
+      const payload = {
+        weeklySnapshots: Array.isArray(state.weeklySnapshots) ? state.weeklySnapshots : [],
+        weeklyFilterPresets: Array.isArray(state.weeklyFilterPresets) ? state.weeklyFilterPresets : [],
+        weeklyComments: (state.weeklyComments && typeof state.weeklyComments === 'object') ? state.weeklyComments : {}
+      };
+      localStorage.setItem(getUserKeys(activeUserEmail).weeklyReportData, JSON.stringify(payload));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      if (!options.skipDriveSync) {
+        global.BrainAppAuth?.scheduleDriveSync?.();
+      }
+    }
+  }
+
+  function getHighlightMeta(doc) {
+    const raw = (doc && doc.highlightMeta && typeof doc.highlightMeta === 'object') ? doc.highlightMeta : {};
+    const validImpact = ['S', 'A', 'B', 'C'].includes(raw.impactLevel) ? raw.impactLevel : '';
+    const validRole = ['주도', '협업', '지원'].includes(raw.roleType) ? raw.roleType : '';
+    const tags = Array.isArray(raw.competencyTags)
+      ? raw.competencyTags.map((t) => String(t || '').trim()).filter(Boolean)
+      : [];
+    return {
+      isKeyHighlight: Boolean(raw.isKeyHighlight),
+      includeInMeeting: raw.includeInMeeting !== undefined ? Boolean(raw.includeInMeeting) : true,
+      impactLevel: validImpact,
+      roleType: validRole,
+      quantMetric: String(raw.quantMetric || '').trim(),
+      competencyTags: tags,
+      starNote: String(raw.starNote || '').trim(),
+      starS: String(raw.starS || '').trim(),
+      starT: String(raw.starT || '').trim(),
+      starA: String(raw.starA || '').trim(),
+      starR: String(raw.starR || '').trim()
+    };
+  }
+
+  function updateHighlightMeta(doc, patch = {}) {
+    if (!doc || typeof doc !== 'object') return null;
+    const cur = getHighlightMeta(doc);
+    const merged = { ...cur, ...(patch || {}) };
+    if (Array.isArray(merged.competencyTags)) {
+      merged.competencyTags = Array.from(new Set(
+        merged.competencyTags
+          .map((t) => String(t || '').trim())
+          .filter(Boolean)
+          .map((t) => (t.startsWith('#') ? t : `#${t}`))
+      )).slice(0, 12);
+    } else {
+      merged.competencyTags = [];
+    }
+    if (!['S', 'A', 'B', 'C', ''].includes(merged.impactLevel)) merged.impactLevel = '';
+    if (!['주도', '협업', '지원', ''].includes(merged.roleType)) merged.roleType = '';
+    merged.isKeyHighlight = Boolean(merged.isKeyHighlight);
+    merged.includeInMeeting = merged.includeInMeeting !== false;
+    merged.quantMetric = String(merged.quantMetric || '').trim();
+    merged.starNote = String(merged.starNote || '').trim();
+    merged.starS = String(merged.starS || '').trim();
+    merged.starT = String(merged.starT || '').trim();
+    merged.starA = String(merged.starA || '').trim();
+    merged.starR = String(merged.starR || '').trim();
+    doc.highlightMeta = merged;
+    touchNode(doc);
+    persistFS();
+    return doc.highlightMeta;
+  }
+
+  function getWeeklySnapshots() {
+    return Array.isArray(state.weeklySnapshots) ? state.weeklySnapshots : [];
+  }
+
+  function saveWeeklySnapshot(snapshot) {
+    if (!snapshot || !snapshot.weekKey) return null;
+    if (!Array.isArray(state.weeklySnapshots)) state.weeklySnapshots = [];
+    const cloned = JSON.parse(JSON.stringify(snapshot));
+    const idx = state.weeklySnapshots.findIndex((s) => s && s.weekKey === cloned.weekKey);
+    if (idx >= 0) state.weeklySnapshots[idx] = cloned;
+    else state.weeklySnapshots.unshift(cloned);
+    state.weeklySnapshots.sort((a, b) => String(b.weekKey || '').localeCompare(String(a.weekKey || '')));
+    persistWeeklyReportData();
+    global.BrainAppAuth?.pushDriveNow?.();
+    return cloned;
+  }
+
+  function deleteWeeklySnapshot(weekKey) {
+    if (!weekKey || !Array.isArray(state.weeklySnapshots)) return false;
+    const before = state.weeklySnapshots.length;
+    state.weeklySnapshots = state.weeklySnapshots.filter((s) => s && s.weekKey !== weekKey);
+    if (state.weeklySnapshots.length !== before) {
+      persistWeeklyReportData();
+      return true;
+    }
+    return false;
+  }
+
+  function getWeeklyFilterPresets() {
+    return Array.isArray(state.weeklyFilterPresets) ? state.weeklyFilterPresets : [];
+  }
+
+  function saveWeeklyFilterPreset(preset) {
+    if (!preset || !String(preset.name || '').trim()) return null;
+    if (!Array.isArray(state.weeklyFilterPresets)) state.weeklyFilterPresets = [];
+    const cleanName = String(preset.name).trim().slice(0, 32);
+    const id = preset.id || `wrp-${genId()}`;
+    const entry = {
+      id,
+      name: cleanName,
+      hideDocs: preset.hideDocs !== false,
+      quickFilter: String(preset.quickFilter || 'all'),
+      sortLane: String(preset.sortLane || 'default'),
+      sortCard: Array.isArray(preset.sortCard) ? preset.sortCard.slice(0, 3) : ['priority', 'impact', 'date'],
+      selectedProjects: Array.isArray(preset.selectedProjects) ? preset.selectedProjects : [],
+      roles: Array.isArray(preset.roles) ? preset.roles : ['T', 'M', 'R'],
+      search: String(preset.search || ''),
+      showEmptyLanes: Boolean(preset.showEmptyLanes)
+    };
+    const idx = state.weeklyFilterPresets.findIndex((p) => p && (p.id === id || p.name === cleanName));
+    if (idx >= 0) {
+      state.weeklyFilterPresets[idx] = entry;
+    } else {
+      if (state.weeklyFilterPresets.length >= 5) {
+        return { error: 'LIMIT', max: 5 };
+      }
+      state.weeklyFilterPresets.push(entry);
+    }
+    persistWeeklyReportData();
+    return entry;
+  }
+
+  function deleteWeeklyFilterPreset(id) {
+    if (!id || !Array.isArray(state.weeklyFilterPresets)) return false;
+    const before = state.weeklyFilterPresets.length;
+    state.weeklyFilterPresets = state.weeklyFilterPresets.filter((p) => p && p.id !== id);
+    if (state.weeklyFilterPresets.length !== before) {
+      persistWeeklyReportData();
+      return true;
+    }
+    return false;
+  }
+
+  function getWeeklyComment(weekKey) {
+    if (!weekKey || !state.weeklyComments || typeof state.weeklyComments !== 'object') return '';
+    return String(state.weeklyComments[weekKey] || '');
+  }
+
+  function setWeeklyComment(weekKey, text) {
+    if (!weekKey) return;
+    if (!state.weeklyComments || typeof state.weeklyComments !== 'object') state.weeklyComments = {};
+    state.weeklyComments[weekKey] = String(text || '');
+    persistWeeklyReportData();
+  }
+
   function getLocalYmd(d = new Date()) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
@@ -3043,7 +3211,8 @@
         completed: n.completed !== undefined ? Boolean(n.completed) : undefined,
         completedAt: n.completedAt || undefined,
         extractStage: n.extractStage || undefined,
-        reuseCount: n.reuseCount || undefined
+        reuseCount: n.reuseCount || undefined,
+        highlightMeta: (n.highlightMeta && typeof n.highlightMeta === 'object') ? n.highlightMeta : undefined
       };
     });
 
@@ -3071,6 +3240,9 @@
       paraEntities: state.paraEntities || [],
       deletedParaIds: pruneDeletedParaIds(state.deletedParaIds),
       lifeGoals: state.lifeGoals || [],
+      weeklySnapshots: state.weeklySnapshots || [],
+      weeklyFilterPresets: state.weeklyFilterPresets || [],
+      weeklyComments: state.weeklyComments || {},
       fileMeta: Object.values(docMetaById),
       relations: exportedRelations
     };
@@ -3126,6 +3298,39 @@
       persistParaEntities();
     }
 
+    // 1-b. Merge weekly report snapshots, filter presets, and comments
+    let wrChanged = false;
+    if (Array.isArray(payload.weeklySnapshots) && payload.weeklySnapshots.length > 0) {
+      const snapMap = new Map((state.weeklySnapshots || []).map((s) => [s.weekKey, s]));
+      payload.weeklySnapshots.forEach((s) => {
+        if (s && s.weekKey && !snapMap.has(s.weekKey)) {
+          snapMap.set(s.weekKey, JSON.parse(JSON.stringify(s)));
+          wrChanged = true;
+        }
+      });
+      state.weeklySnapshots = Array.from(snapMap.values()).sort((a, b) => String(b.weekKey || '').localeCompare(String(a.weekKey || '')));
+    }
+    if (Array.isArray(payload.weeklyFilterPresets) && payload.weeklyFilterPresets.length > 0) {
+      const existingNames = new Set((state.weeklyFilterPresets || []).map((p) => p.name));
+      payload.weeklyFilterPresets.forEach((p) => {
+        if (p && p.name && !existingNames.has(p.name) && (state.weeklyFilterPresets || []).length < 5) {
+          state.weeklyFilterPresets.push(JSON.parse(JSON.stringify(p)));
+          existingNames.add(p.name);
+          wrChanged = true;
+        }
+      });
+    }
+    if (payload.weeklyComments && typeof payload.weeklyComments === 'object') {
+      if (!state.weeklyComments || typeof state.weeklyComments !== 'object') state.weeklyComments = {};
+      Object.keys(payload.weeklyComments).forEach((k) => {
+        if (!state.weeklyComments[k] && payload.weeklyComments[k]) {
+          state.weeklyComments[k] = String(payload.weeklyComments[k]);
+          wrChanged = true;
+        }
+      });
+    }
+    if (wrChanged) persistWeeklyReportData({ silent: true });
+
     // 2. Restore file metadata only for files that actually exist in current folder (ignore missing!)
     let metaApplied = 0;
     let missingFiles = 0;
@@ -3156,6 +3361,7 @@
       if (fm.completedAt) node.completedAt = Number(fm.completedAt) || 0;
       if (fm.extractStage) node.extractStage = fm.extractStage;
       if (fm.reuseCount) node.reuseCount = fm.reuseCount;
+      if (fm.highlightMeta && typeof fm.highlightMeta === 'object') node.highlightMeta = JSON.parse(JSON.stringify(fm.highlightMeta));
       normalizeDocStatus(node);
       metaApplied++;
     });
@@ -6404,6 +6610,17 @@
     addCustomGtdTag,
     persistWeeklyReviewConfig,
     updateWeeklyReviewConfig,
+    persistWeeklyReportData,
+    getHighlightMeta,
+    updateHighlightMeta,
+    getWeeklySnapshots,
+    saveWeeklySnapshot,
+    deleteWeeklySnapshot,
+    getWeeklyFilterPresets,
+    saveWeeklyFilterPreset,
+    deleteWeeklyFilterPreset,
+    getWeeklyComment,
+    setWeeklyComment,
     getLocalYmd,
     logChange,
     getChangeLogsGroupedByDate,

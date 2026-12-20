@@ -1,3 +1,9 @@
+/* ==========================================================================
+   Second Brain OS — 주간회의 리포트 (B안: 프로젝트 스윔레인 보드)
+   - Tab 1: 📊 주간 스윔레인 (12컬럼 프로젝트 가로 레인 · Done/Next · 참고자료 서랍 · 발표 모드 · 주간 확정)
+   - Tab 2: 📋 데이터 시트 (확장 컬럼 · Shift 다중 정렬 · 그룹핑 · 인라인 ⭐/회의 편집 · 컬럼 프리셋)
+   - Tab 3: 🏆 성과 아카이브 (분기/반기/연간 누적 KPI · 역량 분포 차트 · 스냅샷 타임라인 · STAR/인쇄 리포트)
+   ========================================================================== */
 (function (global) {
   'use strict';
 
@@ -6,26 +12,30 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function toYmd(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  function parseYmd(ymd) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+
+  function addDays(d, delta) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta);
+  }
+
   function tsToYmd(ts) {
     if (!ts) return '';
+    if (typeof ts === 'string' && /^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10);
     const d = new Date(Number(ts));
     if (Number.isNaN(d.getTime())) return '';
     return toYmd(d);
-  }
-
-  function getMondayOfWeek(d = new Date()) {
-    const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const day = copy.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    copy.setDate(copy.getDate() + diff);
-    return copy;
   }
 
   function tsToYmdHm(ts) {
@@ -37,25 +47,113 @@
     return `${toYmd(d)} ${hh}:${mm}`;
   }
 
+  function shortMd(ymd) {
+    const m = String(ymd || '').match(/^\d{4}-(\d{2})-(\d{2})$/);
+    if (!m) return ymd || '';
+    return `${Number(m[1])}/${Number(m[2])}`;
+  }
+
+  function getMondayOfWeek(d = new Date()) {
+    const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const day = copy.getDay();
+    const diff = day === 0 ? -6 : 1 - day;
+    copy.setDate(copy.getDate() + diff);
+    return copy;
+  }
+
+  // 기본 주차(보고 대상 완료 주간 월요일): 일요일이면 이번 주(월~일)가 곧 내일 월요회의 보고 주간, 월~토면 직전 주(월~일)가 지난주 완료 + 이번주 예정
+  function getDefaultReportDoneMonday(today = new Date()) {
+    const copy = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (copy.getDay() === 0) {
+      return getMondayOfWeek(copy);
+    }
+    return addDays(getMondayOfWeek(copy), -7);
+  }
+
+  function getIsoWeekKey(dateObj) {
+    const d = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  }
+
+  function formatWeekBadgeLabel(doneMon) {
+    const doneSun = addDays(doneMon, 6);
+    const thu = addDays(doneMon, 3);
+    const month = thu.getMonth() + 1;
+    const year = thu.getFullYear();
+    const firstOfMonth = new Date(year, thu.getMonth(), 1);
+    const weekOfMonth = Math.ceil((thu.getDate() + ((firstOfMonth.getDay() + 6) % 7)) / 7);
+    return `${year}년 ${month}월 ${weekOfMonth}주차 (${shortMd(toYmd(doneMon))}~${shortMd(toYmd(doneSun))})`;
+  }
+
+  function diffDaysYmd(fromYmd, toYmdStr) {
+    const a = parseYmd(fromYmd);
+    const b = parseYmd(toYmdStr);
+    if (!a || !b) return null;
+    return Math.round((b.getTime() - a.getTime()) / 86400000);
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (!/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(clean)) return `rgba(99, 102, 241, ${alpha})`;
+    const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+    const n = parseInt(full, 16);
+    const r = (n >> 16) & 255;
+    const g = (n >> 8) & 255;
+    const b = n & 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function highlightText(rawText, query) {
+    const safe = esc(rawText || '');
+    const q = String(query || '').trim();
+    if (!q) return safe;
+    const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try {
+      return safe.replace(new RegExp(`(${escapedQ})`, 'gi'), '<mark class="wr-hl">$1</mark>');
+    } catch (_) {
+      return safe;
+    }
+  }
+
+  const COMPETENCY_PRESETS = ['#문제해결', '#기획력', '#기술역량', '#분석력', '#협업', '#리더십', '#효율화', '#품질개선'];
+  const IMPACT_RANK = { S: 4, A: 3, B: 2, C: 1, '': 0 };
+  const DIFF_RANK = { hard: 3, medium: 2, easy: 1, '': 0 };
+
   const COLUMNS_DEF = [
-    { key: 'title', label: '제목', defaultOn: true },
-    { key: 'role', label: '유형', defaultOn: true },
-    { key: 'project', label: '프로젝트', defaultOn: true },
-    { key: 'createdTime', label: '생성 시각', defaultOn: true },
-    { key: 'status', label: '상태 / 완료일', defaultOn: true },
-    { key: 'period', label: '기간', defaultOn: true },
-    { key: 'difficulty', label: '난이도', defaultOn: false },
-    { key: 'flags', label: '핵심 · 긴급', defaultOn: true },
-    { key: 'nextAction', label: '다음 행동', defaultOn: false },
-    { key: 'energy', label: '에너지', defaultOn: false },
-    { key: 'refs', label: '참조 자료 · 산출물', defaultOn: true },
-    { key: 'reqs', label: '연결 요구사항', defaultOn: true },
-    { key: 'citations', label: '인용수', defaultOn: false },
-    { key: 'tags', label: '태그', defaultOn: false },
-    { key: 'summary', label: '요약', defaultOn: false }
+    { key: 'highlight', label: '⭐', defaultOn: true, sortable: true },
+    { key: 'meeting', label: '회의', defaultOn: true, sortable: true },
+    { key: 'title', label: '제목', defaultOn: true, sortable: true },
+    { key: 'role', label: '유형', defaultOn: true, sortable: true },
+    { key: 'project', label: '프로젝트', defaultOn: true, sortable: true },
+    { key: 'status', label: '상태 / 완료일', defaultOn: true, sortable: true },
+    { key: 'impact', label: '임팩트 · 역할', defaultOn: true, sortable: true },
+    { key: 'quantMetric', label: '정량 성과', defaultOn: true, sortable: true },
+    { key: 'period', label: '기간', defaultOn: true, sortable: true },
+    { key: 'flags', label: '핵심 · 긴급', defaultOn: true, sortable: true },
+    { key: 'refs', label: '산출물(R)', defaultOn: true, sortable: true },
+    { key: 'competency', label: '역량 태그', defaultOn: false, sortable: true },
+    { key: 'difficulty', label: '난이도', defaultOn: false, sortable: true },
+    { key: 'duration', label: '소요 기간', defaultOn: false, sortable: true },
+    { key: 'createdTime', label: '생성 시각', defaultOn: false, sortable: true },
+    { key: 'nextAction', label: '다음 행동', defaultOn: false, sortable: true },
+    { key: 'energy', label: '에너지', defaultOn: false, sortable: true },
+    { key: 'reqs', label: '연결 요구사항', defaultOn: false, sortable: true },
+    { key: 'citations', label: '인용수', defaultOn: false, sortable: true },
+    { key: 'tags', label: '태그', defaultOn: false, sortable: true },
+    { key: 'summary', label: '요약', defaultOn: false, sortable: true }
   ];
 
-  const COLS_PREF_KEY = 'brainOS_weekly_report_cols_v1';
+  const COL_PRESETS = {
+    meeting: ['highlight', 'meeting', 'title', 'role', 'project', 'status', 'quantMetric', 'period', 'flags', 'refs'],
+    performance: ['highlight', 'title', 'project', 'status', 'impact', 'quantMetric', 'competency', 'refs', 'reqs'],
+    all: COLUMNS_DEF.map((c) => c.key)
+  };
+
+  const COLS_PREF_KEY = 'brainOS_weekly_report_cols_v2';
 
   function loadSelectedCols() {
     const def = new Set(COLUMNS_DEF.filter((c) => c.defaultOn).map((c) => c.key));
@@ -77,179 +175,735 @@
     if (role === 'T') return '할일';
     if (role === 'M') return '마일스톤';
     if (role === 'R') return '산출물';
-    return '자료';
+    if (role === 'S') return '자료';
+    return '기타';
   }
 
   function diffLabel(diff) {
-    if (diff === 'easy') return '쉬움';
-    if (diff === 'hard') return '어려움';
-    return '중간';
+    if (diff === 'easy') return '하';
+    if (diff === 'hard') return '상';
+    if (diff === 'medium') return '중';
+    return '';
+  }
+
+  function compareWithEmptyLast(valA, valB, asc, type = 'string') {
+    const emptyA = valA === null || valA === undefined || valA === '' || valA === '-' || Number.isNaN(valA);
+    const emptyB = valB === null || valB === undefined || valB === '' || valB === '-' || Number.isNaN(valB);
+    if (emptyA && emptyB) return 0;
+    if (emptyA) return 1; // Always push empty to bottom
+    if (emptyB) return -1;
+    let cmp = 0;
+    if (type === 'number') {
+      cmp = Number(valA) - Number(valB);
+    } else {
+      cmp = String(valA).localeCompare(String(valB), 'ko');
+    }
+    return asc ? cmp : -cmp;
   }
 
   function mountWeeklyReportApp(container, hooks = {}) {
-    if (!container) return;
+    if (!container) return { refresh: () => {}, destroy: () => {} };
     const Store = global.BrainStore;
     const today = new Date();
     const todayYmd = toYmd(today);
-    const sundayOfWeek = new Date(getMondayOfWeek(today).getTime() + 6 * 86400000);
-    let startYmd = toYmd(getMondayOfWeek(today));
-    let endYmd = toYmd(sundayOfWeek);
-    let statusFilter = 'all'; // 'all' | 'done' | 'upcoming'
-    let includeRelatedMaterials = true;
-    let projectFilter = 'all';
-    const roleFilter = new Set(['T', 'M', 'R', 'S']);
-    const selectedCols = loadSelectedCols();
-    let sortBy = 'date'; // 'date' | 'project' | 'role' | 'title'
-    let sortAsc = false;
 
-    function getAllDocs() {
-      if (!Store) return [];
-      return Store.collectAllNodes(Store.state.fileSystem)
-        .filter((n) => n && n.type === 'doc' && (typeof hooks.isItemVisible === 'function' ? hooks.isItemVisible(n) : true));
+    // ---- View State ----
+    let activeTab = 'swimlane'; // 'swimlane' | 'sheet' | 'archive'
+    let doneMon = getDefaultReportDoneMonday(today);
+    let viewLiveWhenConfirmed = false;
+    let presentationMode = false;
+    let prevWindowMaxBeforePres = false;
+
+    // ---- Search, Filter & 2-Level Sort State ----
+    let searchQuery = '';
+    let searchDebounceTimer = null;
+    let selectedProjectIds = new Set(); // empty = all projects
+    let projDropdownOpen = false;
+    let projDropdownQuery = '';
+    const roleFilter = new Set(['T', 'M', 'R']); // default hides 'S' (자료)
+    let hideDocs = true;
+    let quickFilter = 'all'; // 'all' | 'meeting' | 'highlights' | 'deliverables' | 'delayed'
+    let showEmptyLanes = false;
+    const collapsedLanes = new Set();
+    let laneSort = 'default'; // 'default' | 'delayed' | 'doneDesc' | 'progressDesc' | 'progressAsc' | 'nameAsc'
+    let cardSort1 = 'priority'; // 'priority' | 'impact' | 'date' | 'difficulty' | 'duration' | 'deliverables' | 'title'
+    let cardSort1Asc = false;
+    let cardSort2 = 'impact';
+    let cardSort2Asc = false;
+    let exportMenuOpen = false;
+
+    // ---- Data Sheet State ----
+    const selectedCols = loadSelectedCols();
+    let sheetSorts = [{ key: 'status', asc: false }]; // Shift+click multi-sort
+    let sheetGroupBy = 'none'; // 'none' | 'project' | 'status'
+    let sheetColsOpen = false;
+
+    // ---- Archive Tab State ----
+    let archiveYear = today.getFullYear();
+    let archivePreset = '3m'; // '3m' | 'q1' | 'q2' | 'q3' | 'q4' | 'h1' | 'h2' | 'year' | 'custom'
+    let archiveStartYmd = toYmd(addDays(today, -90));
+    let archiveEndYmd = todayYmd;
+    let archiveCompetencyFilter = '';
+    let archiveViewSnapshotKey = '';
+
+    // ---- Modal State ----
+    let modalDocId = null;
+
+    // ---- Helpers: Store & L1 Colors ----
+    function getHighlightMeta(doc) {
+      if (Store?.getHighlightMeta) return Store.getHighlightMeta(doc);
+      const raw = doc?.highlightMeta || {};
+      return {
+        isKeyHighlight: Boolean(raw.isKeyHighlight),
+        includeInMeeting: raw.includeInMeeting !== undefined ? Boolean(raw.includeInMeeting) : true,
+        impactLevel: raw.impactLevel || '',
+        roleType: raw.roleType || '',
+        quantMetric: String(raw.quantMetric || '').trim(),
+        competencyTags: Array.isArray(raw.competencyTags) ? raw.competencyTags : [],
+        starNote: String(raw.starNote || '').trim(),
+        starS: String(raw.starS || '').trim(),
+        starT: String(raw.starT || '').trim(),
+        starA: String(raw.starA || '').trim(),
+        starR: String(raw.starR || '').trim()
+      };
     }
 
-    function docMatchesPeriod(doc, role) {
+    function getProjectOrderingAndColors() {
+      const allProjs = Store ? Store.getParaEntities('project', { onlyActive: false }) : [];
+      const eng = global.BrainViewEngine;
+      const ordered = eng?.buildOrderedProjects
+        ? eng.buildOrderedProjects(allProjs)
+        : { out: allProjs.map((p) => ({ proj: p, level: 1 })), map: new Map(allProjs.map((p) => [p.id, p])), childrenMap: new Map([['__ROOT__', allProjs]]) };
+      const roots = ordered.childrenMap.get('__ROOT__') || [];
+      const l1ColorMap = new Map();
+      const l1OrderMap = new Map();
+      roots.forEach((r, idx) => {
+        const col = eng?.getL1ProjectColor ? eng.getL1ProjectColor(r, idx) : (r.color || '#6366f1');
+        l1ColorMap.set(r.id, col);
+        l1OrderMap.set(r.id, idx);
+      });
+      const projOrderMap = new Map();
+      const projMetaMap = new Map();
+      ordered.out.forEach(({ proj }, idx) => {
+        projOrderMap.set(proj.id, idx);
+        const l1 = eng?.getL1ProjectForProject ? (eng.getL1ProjectForProject(proj, ordered.map) || proj) : proj;
+        const color = l1ColorMap.get(l1.id) || proj.color || '#6366f1';
+        projMetaMap.set(proj.id, {
+          proj,
+          l1,
+          l1Id: l1.id,
+          l1Name: l1.name,
+          color,
+          bg: hexToRgba(color, 0.08),
+          border: hexToRgba(color, 0.25),
+          order: idx,
+          l1Order: l1OrderMap.has(l1.id) ? l1OrderMap.get(l1.id) : 9999,
+          code: Store?.getParaCode ? Store.getParaCode(proj) : ''
+        });
+      });
+      return { allProjs, ordered: ordered.out.map((x) => x.proj), projMetaMap, projOrderMap };
+    }
+
+    function getAllVisibleDocs() {
+      if (!Store) return [];
+      return Store.collectAllNodes(Store.state.fileSystem).filter(
+        (n) => n && n.type === 'doc' && (typeof hooks.isItemVisible === 'function' ? hooks.isItemVisible(n) : true)
+      );
+    }
+
+    function getLinkedDeliverablesForDoc(doc) {
+      if (!Store || !doc) return [];
+      const seen = new Set();
+      const out = [];
+      const pushIfR = (d) => {
+        if (!d || d.type !== 'doc' || d.id === doc.id || seen.has(d.id)) return;
+        if (typeof hooks.isItemVisible === 'function' && !hooks.isItemVisible(d)) return;
+        if (Store.getCardRole(d) === 'R') {
+          seen.add(d.id);
+          out.push(d);
+        }
+      };
+      if (typeof Store.getSubCards === 'function') {
+        (Store.getSubCards(doc.id, hooks.isItemVisible) || []).forEach(pushIfR);
+      }
+      if (typeof Store.getTaskReferencedDocs === 'function') {
+        (Store.getTaskReferencedDocs(doc.id, hooks.isItemVisible) || []).forEach(pushIfR);
+      }
+      return out;
+    }
+
+    function getLinkedReqTitles(doc, proj) {
+      if (!Store || !doc || typeof Store.getCardLinkedRequirementIds !== 'function') return [];
+      const reqIds = Store.getCardLinkedRequirementIds(doc) || [];
+      if (!reqIds.length || !proj || !Array.isArray(proj.requirements)) return [];
+      return reqIds.map((rid) => proj.requirements.find((r) => r.id === rid)?.title || '').filter(Boolean);
+    }
+
+    function getWeekRanges() {
+      const doneStart = toYmd(doneMon);
+      const doneEnd = toYmd(addDays(doneMon, 6));
+      const nextStart = toYmd(addDays(doneMon, 7));
+      const nextEnd = toYmd(addDays(doneMon, 11)); // Mon~Fri
+      const weekKey = getIsoWeekKey(doneMon);
+      const label = formatWeekBadgeLabel(doneMon);
+      return { doneStart, doneEnd, nextStart, nextEnd, weekKey, label };
+    }
+
+    function buildDocRecord(doc, projMetaMap) {
+      const role = Store.getCardRole(doc);
+      const rels = Store.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+      const linkedProj = (rels.projects || []).find((x) => x?.node?.type === 'para-entity')?.node || null;
+      const pMeta = linkedProj ? projMetaMap.get(linkedProj.id) : null;
+      const hm = getHighlightMeta(doc);
+      const cleanTitle = String(doc.name || '').replace(/\.md$/i, '').trim() || '(제목 없음)';
       const compYmd = tsToYmd(doc.completedAt);
       const updYmd = tsToYmd(doc.updatedAt || doc.createdAt);
-      const sYmd = doc.startDate || '';
-      const eYmd = doc.endDate || '';
-      const inRange = (ymd) => Boolean(ymd && ymd >= startYmd && ymd <= endYmd);
-      const overlapsRange = Boolean(sYmd && eYmd && sYmd <= endYmd && eYmd >= startYmd);
+      const sYmd = String(doc.startDate || '').slice(0, 10);
+      const eYmd = String(doc.endDate || '').slice(0, 10);
+      const deliverables = getLinkedDeliverablesForDoc(doc);
+      const reqTitles = getLinkedReqTitles(doc, linkedProj);
+      const tags = Store.getCardTags ? Store.getCardTags(doc) : [];
+      const citations = (role === 'R' || role === 'S') && Store.getDeliverableCitationCount ? Store.getDeliverableCitationCount(doc.id) : 0;
+      const openNas = (Array.isArray(doc.nextActions) ? doc.nextActions : []).filter((a) => String(a?.text || '').trim());
+      const durationDays = (sYmd && eYmd && sYmd <= eYmd) ? (diffDaysYmd(sYmd, eYmd) + 1) : null;
 
-      if (role === 'T' || role === 'M') {
-        if (statusFilter === 'done') {
-          if (!doc.completed) return false;
-          return inRange(compYmd) || inRange(eYmd) || inRange(updYmd);
-        }
-        if (statusFilter === 'upcoming') {
-          if (doc.completed) return false;
-          return inRange(sYmd) || inRange(eYmd) || overlapsRange;
-        }
-        // 'all': both completed and upcoming/in-progress within range
-        return inRange(compYmd) || inRange(sYmd) || inRange(eYmd) || overlapsRange || (doc.completed && inRange(updYmd));
-      }
-      // S (자료) / R (산출물): matched by created/updated/period in range
-      return inRange(updYmd) || inRange(sYmd) || inRange(eYmd) || overlapsRange;
+      // Delayed check: not completed & (endDate < todayYmd OR status === 'blocked')
+      const targetYmd = eYmd || sYmd || '';
+      const isDelayed = !doc.completed && (role === 'T' || role === 'M') && (
+        doc.status === 'blocked' || Boolean(targetYmd && targetYmd < todayYmd)
+      );
+      const delayReason = isDelayed
+        ? (String(doc.blockedReason || '').trim() || (targetYmd && targetYmd < todayYmd ? `마감 초과 (${shortMd(targetYmd)})` : '진행 보류'))
+        : '';
+
+      // Priority rank: 핵심(4) > 긴급(3) > 마일스톤(2) > 일반(1)
+      let priorityRank = 1;
+      let priorityLabel = '일반';
+      if (doc.isTodayCore || doc.isImportant) { priorityRank = 4; priorityLabel = '핵심'; }
+      else if (doc.isUrgent) { priorityRank = 3; priorityLabel = '긴급'; }
+      else if (role === 'M') { priorityRank = 2; priorityLabel = '마일스톤'; }
+
+      const effDate = doc.completed
+        ? (compYmd || eYmd || updYmd)
+        : (targetYmd || updYmd);
+
+      const searchHay = [
+        cleanTitle,
+        String(doc.summary || '').slice(0, 600),
+        linkedProj?.name || '',
+        pMeta?.code || '',
+        tags.join(' '),
+        hm.competencyTags.join(' '),
+        hm.quantMetric,
+        hm.starNote,
+        hm.starS,
+        hm.starT,
+        hm.starA,
+        hm.starR,
+        reqTitles.join(' '),
+        delayReason
+      ].join(' ').toLowerCase();
+
+      return {
+        id: doc.id,
+        doc,
+        role,
+        proj: linkedProj,
+        projId: linkedProj?.id || '__inbox__',
+        pMeta,
+        hm,
+        title: cleanTitle,
+        compYmd,
+        updYmd,
+        sYmd,
+        eYmd,
+        targetYmd,
+        effDate,
+        isDelayed,
+        delayReason,
+        priorityRank,
+        priorityLabel,
+        deliverables,
+        deliverableCount: deliverables.length,
+        reqTitles,
+        tags,
+        citations,
+        openNas,
+        durationDays,
+        searchHay
+      };
     }
 
-    function buildRows() {
-      const docs = getAllDocs();
-      const matchedMap = new Map();
-
-      docs.forEach((doc) => {
-        const role = Store.getCardRole(doc);
-        if (!roleFilter.has(role)) return;
-        const rels = Store.getRelationsForNode(doc.id);
-        const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
-        if (projectFilter !== 'all') {
-          if (projectFilter === 'none' && proj) return;
-          if (projectFilter !== 'none' && proj?.id !== projectFilter) return;
+    function matchesCommonFilters(rec, { ignoreRoleS = false } = {}) {
+      if (rec.role === 'N' || rec.role === 'L' || rec.role === 'A') return false;
+      if (!ignoreRoleS) {
+        if (hideDocs && rec.role === 'S') return false;
+        if (!roleFilter.has(rec.role)) return false;
+      }
+      if (selectedProjectIds.size > 0 && !selectedProjectIds.has(rec.projId)) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (q && !rec.searchHay.includes(q)) return false;
+      if (!ignoreRoleS) {
+        if (quickFilter === 'meeting') {
+          if (!(rec.hm.includeInMeeting || rec.doc.isTodayCore || rec.role === 'M')) return false;
+        } else if (quickFilter === 'highlights') {
+          if (!rec.hm.isKeyHighlight) return false;
+        } else if (quickFilter === 'deliverables') {
+          if (!(rec.role === 'R' || rec.deliverableCount > 0)) return false;
+        } else if (quickFilter === 'delayed') {
+          if (!rec.isDelayed) return false;
         }
-        if (docMatchesPeriod(doc, role)) {
-          matchedMap.set(doc.id, { doc, role, proj });
+      }
+      return true;
+    }
+
+    function getCardSortValue(rec, field) {
+      if (field === 'priority') return { val: rec.priorityRank, type: 'number' };
+      if (field === 'impact') return { val: IMPACT_RANK[rec.hm.impactLevel] || null, type: 'number' };
+      if (field === 'date') return { val: rec.effDate || null, type: 'string' };
+      if (field === 'difficulty') return { val: DIFF_RANK[rec.doc.difficulty || ''] || null, type: 'number' };
+      if (field === 'duration') return { val: rec.durationDays, type: 'number' };
+      if (field === 'deliverables') return { val: rec.deliverableCount > 0 ? rec.deliverableCount : null, type: 'number' };
+      return { val: rec.title, type: 'string' };
+    }
+
+    function sortCards(cards) {
+      const criteria = [
+        { field: cardSort1, asc: cardSort1Asc },
+        { field: cardSort2, asc: cardSort2Asc },
+        { field: 'date', asc: false }
+      ];
+      return [...cards].sort((a, b) => {
+        for (const c of criteria) {
+          const av = getCardSortValue(a, c.field);
+          const bv = getCardSortValue(b, c.field);
+          const diff = compareWithEmptyLast(av.val, bv.val, c.asc, av.type);
+          if (diff !== 0) return diff;
+        }
+        return a.title.localeCompare(b.title, 'ko');
+      });
+    }
+
+    function buildLiveWeekData() {
+      const { doneStart, doneEnd, nextStart, nextEnd, weekKey, label } = getWeekRanges();
+      const { ordered, projMetaMap } = getProjectOrderingAndColors();
+      const allDocs = getAllVisibleDocs();
+      const records = allDocs.map((d) => buildDocRecord(d, projMetaMap));
+
+      const inRange = (ymd, s, e) => Boolean(ymd && ymd >= s && ymd <= e);
+      const overlaps = (s1, e1, s2, e2) => Boolean(s1 && e1 && s1 <= e2 && e1 >= s2);
+
+      const doneItems = [];
+      const nextItems = [];
+      const refDocs = [];
+      const seenDone = new Set();
+      const seenNext = new Set();
+
+      records.forEach((rec) => {
+        if (rec.role === 'N' || rec.role === 'L' || rec.role === 'A') return;
+
+        // Reference docs ('S') always go to the collapsible reference drawer when hideDocs is ON
+        if (rec.role === 'S') {
+          const inWeek = inRange(rec.updYmd, doneStart, nextEnd)
+            || inRange(rec.sYmd, doneStart, nextEnd)
+            || inRange(rec.eYmd, doneStart, nextEnd);
+          if (inWeek && matchesCommonFilters(rec, { ignoreRoleS: true })) {
+            refDocs.push(rec);
+          }
+          if (hideDocs || !roleFilter.has('S')) return;
+        }
+
+        if (!matchesCommonFilters(rec)) return;
+
+        if (rec.role === 'R') {
+          // Deliverable created/updated in done range -> Done lane
+          if (inRange(rec.compYmd || rec.updYmd, doneStart, doneEnd) || inRange(rec.eYmd, doneStart, doneEnd)) {
+            if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
+          } else if (inRange(rec.sYmd, nextStart, nextEnd) || inRange(rec.eYmd, nextStart, nextEnd)) {
+            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
+          }
+          return;
+        }
+
+        if (rec.role === 'S') {
+          // Only enters swimlane when user explicitly turned off hideDocs and checked '자료'
+          if (inRange(rec.updYmd, doneStart, doneEnd)) {
+            if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
+          } else if (inRange(rec.sYmd || rec.eYmd || rec.updYmd, nextStart, nextEnd)) {
+            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
+          }
+          return;
+        }
+
+        // Tasks (T) & Milestones (M)
+        if (rec.doc.completed) {
+          const cDate = rec.compYmd || rec.eYmd || rec.updYmd;
+          if (inRange(cDate, doneStart, doneEnd)) {
+            if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
+          }
+        } else {
+          const inNext = inRange(rec.sYmd, nextStart, nextEnd)
+            || inRange(rec.eYmd, nextStart, nextEnd)
+            || overlaps(rec.sYmd, rec.eYmd, nextStart, nextEnd)
+            || rec.isDelayed;
+          if (inNext) {
+            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
+          }
         }
       });
 
-      // Also pull in referenced S/R materials linked to matched T/M tasks when includeRelatedMaterials is on
-      if (includeRelatedMaterials) {
-        Array.from(matchedMap.values()).forEach(({ doc, role }) => {
-          if (role !== 'T' && role !== 'M') return;
-          const refs = Store.getTaskReferencedDocs(doc.id, hooks.isItemVisible);
-          refs.forEach((refDoc) => {
-            const rRole = Store.getCardRole(refDoc);
-            if (!roleFilter.has(rRole) || matchedMap.has(refDoc.id)) return;
-            const rels = Store.getRelationsForNode(refDoc.id);
-            const proj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node || null;
-            matchedMap.set(refDoc.id, { doc: refDoc, role: rRole, proj });
-          });
+      // Group into project lanes
+      const laneMap = new Map();
+      const ensureLane = (projId) => {
+        if (laneMap.has(projId)) return laneMap.get(projId);
+        if (projId === '__inbox__') {
+          const inboxLane = {
+            id: '__inbox__',
+            name: '미분류 (수신함)',
+            code: 'INBOX',
+            color: '#64748b',
+            bg: 'rgba(100, 116, 139, 0.08)',
+            border: 'rgba(100, 116, 139, 0.22)',
+            progress: null,
+            order: 999999,
+            isInbox: true,
+            done: [],
+            next: []
+          };
+          laneMap.set(projId, inboxLane);
+          return inboxLane;
+        }
+        const meta = projMetaMap.get(projId);
+        const proj = meta?.proj;
+        const lane = {
+          id: projId,
+          name: proj?.name || '프로젝트',
+          code: meta?.code || '',
+          color: meta?.color || '#6366f1',
+          bg: meta?.bg || 'rgba(99, 102, 241, 0.08)',
+          border: meta?.border || 'rgba(99, 102, 241, 0.25)',
+          progress: Number.isFinite(Number(proj?.progress)) ? Number(proj.progress) : 0,
+          order: meta?.order ?? 9999,
+          isInbox: false,
+          proj,
+          done: [],
+          next: []
+        };
+        laneMap.set(projId, lane);
+        return lane;
+      };
+
+      if (showEmptyLanes) {
+        ordered.forEach((p) => {
+          if (p.archived) return;
+          if (selectedProjectIds.size > 0 && !selectedProjectIds.has(p.id)) return;
+          ensureLane(p.id);
         });
       }
 
-      const rows = Array.from(matchedMap.values()).map(({ doc, role, proj }) => {
-        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
-        const compYmd = tsToYmd(doc.completedAt);
-        const effDate = compYmd || doc.startDate || doc.endDate || tsToYmd(doc.updatedAt || doc.createdAt);
-        const isFuture = !doc.completed && Boolean((doc.startDate && doc.startDate > todayYmd) || (!doc.startDate && doc.endDate && doc.endDate > todayYmd));
-        const statusStr = (role === 'T' || role === 'M')
-          ? (doc.completed
-            ? `완료 (${compYmd || effDate || '-'})`
-            : (isFuture ? `예정 (${doc.startDate || doc.endDate})` : `진행중 (${doc.endDate || doc.startDate || '-'})`))
-          : (role === 'R' ? '산출물' : '참고자료');
-        const periodStr = (doc.startDate && doc.endDate)
-          ? (doc.startDate === doc.endDate ? doc.startDate : `${doc.startDate} ~ ${doc.endDate}`)
-          : (doc.endDate || doc.startDate || '-');
-        const flagsArr = [];
-        if (doc.isTodayCore) flagsArr.push('★핵심');
-        if (doc.isUrgent) flagsArr.push('🔥긴급');
+      doneItems.forEach((rec) => ensureLane(rec.projId).done.push(rec));
+      nextItems.forEach((rec) => ensureLane(rec.projId).next.push(rec));
 
-        const openNas = (Array.isArray(doc.nextActions) ? doc.nextActions : []).filter((a) => String(a.text || '').trim());
-        const naStr = openNas.map((a) => `${a.done ? '✓' : '▶'} ${a.text}`).join(', ') || '-';
-        const energyStr = (openNas[0]?.energy || doc.gtdEnergy || '').replace(/^@/, '') || '-';
+      let lanes = Array.from(laneMap.values()).filter((ln) => showEmptyLanes || ln.done.length > 0 || ln.next.length > 0);
+      lanes.forEach((ln) => {
+        ln.done = sortCards(ln.done);
+        ln.next = sortCards(ln.next);
+        ln.delayedCount = ln.next.filter((x) => x.isDelayed).length;
+        ln.highlightCount = [...ln.done, ...ln.next].filter((x) => x.hm.isKeyHighlight).length;
+      });
 
-        const refs = (role === 'T' || role === 'M') ? Store.getTaskReferencedDocs(doc.id, hooks.isItemVisible) : [];
-        const refsStr = refs.map((x) => String(x.name || '').replace(/\.md$/i, '')).join(', ') || '-';
+      // Level-1 Lane Sort (keep Inbox at bottom)
+      lanes.sort((a, b) => {
+        if (a.isInbox !== b.isInbox) return a.isInbox ? 1 : -1;
+        if (laneSort === 'delayed') {
+          if (b.delayedCount !== a.delayedCount) return b.delayedCount - a.delayedCount;
+          return a.order - b.order;
+        }
+        if (laneSort === 'doneDesc') {
+          if (b.done.length !== a.done.length) return b.done.length - a.done.length;
+          return a.order - b.order;
+        }
+        if (laneSort === 'progressDesc') {
+          return (b.progress ?? -1) - (a.progress ?? -1) || (a.order - b.order);
+        }
+        if (laneSort === 'progressAsc') {
+          return (a.progress ?? 999) - (b.progress ?? 999) || (a.order - b.order);
+        }
+        if (laneSort === 'nameAsc') {
+          return a.name.localeCompare(b.name, 'ko');
+        }
+        return a.order - b.order;
+      });
 
-        const reqIds = Store.getCardLinkedRequirementIds(doc);
-        const reqTitles = reqIds.map((rid) => {
-          if (proj && Array.isArray(proj.requirements)) {
-            const found = proj.requirements.find((r) => r.id === rid);
-            if (found) return found.title;
+      const doneCount = doneItems.length;
+      const nextCount = nextItems.length;
+      const total = doneCount + nextCount;
+      const rate = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+      const milestones = [...doneItems, ...nextItems].filter((x) => x.role === 'M').length;
+      const delayed = nextItems.filter((x) => x.isDelayed).length;
+      const highlights = [...doneItems, ...nextItems].filter((x) => x.hm.isKeyHighlight).length;
+
+      refDocs.sort((a, b) => String(b.updYmd || '').localeCompare(String(a.updYmd || '')));
+
+      return {
+        weekKey,
+        label,
+        doneRange: [doneStart, doneEnd],
+        nextRange: [nextStart, nextEnd],
+        lanes,
+        doneItems,
+        nextItems,
+        allItems: [...doneItems, ...nextItems],
+        refDocs,
+        kpis: { rate, done: doneCount, next: nextCount, milestones, delayed, highlights }
+      };
+    }
+
+    function snapshotCardSerialize(rec) {
+      return {
+        id: rec.id,
+        title: rec.title,
+        role: rec.role,
+        priorityLabel: rec.priorityLabel,
+        priorityRank: rec.priorityRank,
+        compYmd: rec.compYmd,
+        targetYmd: rec.targetYmd,
+        effDate: rec.effDate,
+        isDelayed: rec.isDelayed,
+        delayReason: rec.delayReason,
+        deliverableCount: rec.deliverableCount,
+        deliverableTitles: rec.deliverables.map((d) => String(d.name || '').replace(/\.md$/i, '')),
+        hm: JSON.parse(JSON.stringify(rec.hm))
+      };
+    }
+
+    function confirmCurrentWeekSnapshot() {
+      const live = buildLiveWeekData();
+      const comment = Store?.getWeeklyComment ? Store.getWeeklyComment(live.weekKey) : '';
+      const snapLanes = live.lanes.map((ln) => ({
+        id: ln.id,
+        name: ln.name,
+        code: ln.code,
+        color: ln.color,
+        bg: ln.bg,
+        border: ln.border,
+        progress: ln.progress,
+        isInbox: ln.isInbox,
+        done: ln.done.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize),
+        next: ln.next.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize)
+      })).filter((ln) => ln.done.length > 0 || ln.next.length > 0);
+
+      const doneCnt = snapLanes.reduce((s, l) => s + l.done.length, 0);
+      const nextCnt = snapLanes.reduce((s, l) => s + l.next.length, 0);
+      const allSnapCards = snapLanes.flatMap((l) => [...l.done, ...l.next]);
+      const kpis = {
+        rate: (doneCnt + nextCnt) > 0 ? Math.round((doneCnt / (doneCnt + nextCnt)) * 100) : 0,
+        done: doneCnt,
+        next: nextCnt,
+        milestones: allSnapCards.filter((c) => c.role === 'M').length,
+        delayed: snapLanes.reduce((s, l) => s + l.next.filter((c) => c.isDelayed).length, 0),
+        highlights: allSnapCards.filter((c) => c.hm?.isKeyHighlight).length
+      };
+      const snap = {
+        weekKey: live.weekKey,
+        label: live.label,
+        doneRange: live.doneRange,
+        nextRange: live.nextRange,
+        comment,
+        kpis,
+        lanes: snapLanes,
+        confirmedAt: new Date().toISOString()
+      };
+      Store?.saveWeeklySnapshot?.(snap);
+      viewLiveWhenConfirmed = false;
+      hooks.showToast?.(`📌 ${live.label} 주간 스냅샷이 확정 저장되었습니다. (완료 ${doneCnt} · 예정 ${nextCnt})`);
+      render();
+    }
+
+    function getConfirmedSnapshotForWeek(weekKey) {
+      const list = Store?.getWeeklySnapshots ? Store.getWeeklySnapshots() : [];
+      return list.find((s) => s && s.weekKey === weekKey) || null;
+    }
+
+    // ---- Export Builders ----
+    function buildBriefingMarkdown(data, isSnapshotView) {
+      const comment = isSnapshotView ? (data.comment || '') : (Store?.getWeeklyComment?.(data.weekKey) || '');
+      const lines = [
+        `## 주간회의 브리핑 (${data.doneRange[0]} ~ ${data.doneRange[1]})`
+      ];
+      if (comment.trim()) {
+        lines.push(`> 총평: ${comment.trim()}`);
+      }
+      lines.push('');
+
+      (data.lanes || []).forEach((ln) => {
+        const doneList = isSnapshotView ? ln.done : ln.done.filter((c) => c.hm.includeInMeeting !== false);
+        const nextList = isSnapshotView ? ln.next : ln.next.filter((c) => c.hm.includeInMeeting !== false);
+        if (!doneList.length && !nextList.length) return;
+        const headPrefix = ln.code && !ln.isInbox ? `${ln.code} ` : '';
+        const progStr = Number.isFinite(ln.progress) ? ` (진행률 ${ln.progress}%)` : '';
+        lines.push(`### [${headPrefix}${ln.name}]${progStr}`);
+        doneList.forEach((c) => {
+          const metric = c.hm?.quantMetric ? ` (성과: ${c.hm.quantMetric})` : '';
+          const deliv = c.deliverableCount > 0 ? ` [산출물 ${c.deliverableCount}건]` : '';
+          const star = c.hm?.isKeyHighlight ? ' ⭐' : '';
+          lines.push(`- [완료] ${c.title}${star}${metric}${deliv}`);
+        });
+        nextList.forEach((c) => {
+          if (c.isDelayed) {
+            const rsn = c.delayReason ? ` — ${c.delayReason}` : '';
+            lines.push(`- [이슈/지연] ${c.title}${rsn}`);
+          } else {
+            const due = c.targetYmd ? ` (~${shortMd(c.targetYmd)})` : '';
+            lines.push(`- [예정] ${c.title}${due}`);
           }
-          return '';
-        }).filter(Boolean);
-        const reqsStr = reqTitles.join(', ') || '-';
+        });
+        lines.push('');
+      });
 
-        const citations = (role === 'R' || role === 'S') ? Store.getDeliverableCitationCount(doc.id) : 0;
-        const tagsStr = Store.getCardTags(doc).map((t) => `#${t}`).join(' ') || '-';
-        const summaryStr = String(doc.summary || '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 90) || '-';
+      return lines.join('\n').trim() + '\n';
+    }
 
-        return {
-          doc,
-          role,
-          proj,
-          effDate,
-          cells: {
-            title: cleanTitle,
-            role: roleLabel(role),
-            project: proj ? `${Store.getParaCode(proj)} ${proj.name}` : '수신함',
-            createdTime: tsToYmdHm(doc.createdAt || doc.updatedAt),
-            status: statusStr,
-            period: periodStr,
-            difficulty: role === 'T' ? diffLabel(doc.difficulty) : '-',
-            flags: flagsArr.join(' ') || '-',
-            nextAction: naStr,
-            energy: energyStr,
-            refs: refsStr,
-            reqs: reqsStr,
-            citations: citations > 0 ? `${citations}회` : '-',
-            tags: tagsStr,
-            summary: summaryStr
+    async function copyToClipboard(text, successMsg) {
+      try {
+        await navigator.clipboard.writeText(text);
+        hooks.showToast?.(successMsg);
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed; left:-9999px;';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); hooks.showToast?.(successMsg); }
+        catch (__) { hooks.showToast?.('클립보드 복사에 실패했습니다.'); }
+        ta.remove();
+      }
+    }
+
+    function buildAiWeeklyPrompt(liveData) {
+      let excludedHidden = 0;
+      const lines = [
+        '아래 주간 업무 현황을 바탕으로, 팀/부서 주간회의에서 2분 내에 간결하고 명확하게 브리핑할 수 있도록 다듬어 주세요.',
+        '- 핵심 성과와 정량 지표를 앞에 강조하고, 지연·이슈 항목은 원인 및 대응 계획을 1줄로 정리해 주세요.',
+        '- 모든 표현은 중립적이고 전문적인 업무 보고 어조로 작성해 주세요.',
+        '',
+        `기간: ${liveData.doneRange[0]} ~ ${liveData.doneRange[1]} (다음 주 예정: ${liveData.nextRange[0]} ~ ${liveData.nextRange[1]})`
+      ];
+      const comment = Store?.getWeeklyComment?.(liveData.weekKey) || '';
+      if (comment.trim()) lines.push(`주간 총평 초안: ${comment.trim()}`);
+      lines.push('');
+
+      liveData.lanes.forEach((ln) => {
+        const laneLines = [];
+        const handleCard = (c, bucket) => {
+          if (c.hm.includeInMeeting === false) return;
+          const vis = Store?.getEffectiveDocAiVisibility ? Store.getEffectiveDocAiVisibility(c.doc).visibility : 'open';
+          if (vis === 'hidden') { excludedHidden++; return; }
+          if (vis === 'title-only') {
+            laneLines.push(`- [${bucket}] ${c.title} (세부 내용 생략)`);
+            return;
           }
+          const metric = c.hm.quantMetric ? ` | 정량 성과: ${c.hm.quantMetric}` : '';
+          const rsn = c.isDelayed && c.delayReason ? ` | 사유: ${c.delayReason}` : '';
+          laneLines.push(`- [${bucket}] ${c.title}${metric}${rsn}`);
         };
+        ln.done.forEach((c) => handleCard(c, '완료'));
+        ln.next.forEach((c) => handleCard(c, c.isDelayed ? '이슈/지연' : '예정'));
+        if (laneLines.length) {
+          lines.push(`### ${ln.code ? `[${ln.code}] ` : ''}${ln.name}`);
+          lines.push(...laneLines, '');
+        }
       });
 
+      return { prompt: lines.join('\n').trim(), excludedHidden };
+    }
+
+    // ---- Data Sheet Helpers ----
+    function buildSheetRowCells(rec) {
+      const periodStr = (rec.sYmd && rec.eYmd)
+        ? (rec.sYmd === rec.eYmd ? rec.sYmd : `${rec.sYmd} ~ ${rec.eYmd}`)
+        : (rec.eYmd || rec.sYmd || '-');
+      const statusStr = (rec.role === 'T' || rec.role === 'M')
+        ? (rec.doc.completed
+          ? `완료 (${rec.compYmd || rec.effDate || '-'})`
+          : (rec.isDelayed ? `지연 (${rec.targetYmd || '-'})` : `예정/진행 (${rec.targetYmd || '-'})`))
+        : (rec.role === 'R' ? '산출물' : '참고자료');
+      const flagsArr = [];
+      if (rec.doc.isTodayCore || rec.doc.isImportant) flagsArr.push('★핵심');
+      if (rec.doc.isUrgent) flagsArr.push('🔥긴급');
+      const impactRole = [rec.hm.impactLevel ? `${rec.hm.impactLevel}급` : '', rec.hm.roleType].filter(Boolean).join(' · ') || '-';
+      const naStr = rec.openNas.map((a) => `${a.done ? '✓' : '▶'} ${a.text}`).join(', ') || '-';
+      const energyStr = (rec.openNas[0]?.energy || rec.doc.gtdEnergy || '').replace(/^@/, '') || '-';
+      const refsStr = rec.deliverables.map((x) => String(x.name || '').replace(/\.md$/i, '')).join(', ') || '-';
+      const summaryStr = String(rec.doc.summary || '').replace(/^#+\s*/gm, '').replace(/\s+/g, ' ').trim().slice(0, 90) || '-';
+
+      return {
+        highlight: rec.hm.isKeyHighlight ? '⭐' : '-',
+        meeting: rec.hm.includeInMeeting ? '포함' : '-',
+        title: rec.title,
+        role: roleLabel(rec.role),
+        project: rec.proj ? `${rec.pMeta?.code ? `${rec.pMeta.code} ` : ''}${rec.proj.name}` : '미분류 (수신함)',
+        status: statusStr,
+        impact: impactRole,
+        quantMetric: rec.hm.quantMetric || '-',
+        period: periodStr,
+        flags: flagsArr.join(' ') || '-',
+        refs: refsStr,
+        competency: rec.hm.competencyTags.join(' ') || '-',
+        difficulty: diffLabel(rec.doc.difficulty) || '-',
+        duration: rec.durationDays ? `${rec.durationDays}일` : '-',
+        createdTime: tsToYmdHm(rec.doc.createdAt || rec.doc.updatedAt),
+        nextAction: naStr,
+        energy: energyStr,
+        reqs: rec.reqTitles.join(', ') || '-',
+        citations: rec.citations > 0 ? `${rec.citations}회` : '-',
+        tags: rec.tags.map((t) => `#${t}`).join(' ') || '-',
+        summary: summaryStr
+      };
+    }
+
+    function getSheetSortVal(row, key) {
+      const r = row.rec;
+      if (key === 'highlight') return { val: r.hm.isKeyHighlight ? 1 : null, type: 'number' };
+      if (key === 'meeting') return { val: r.hm.includeInMeeting ? 1 : null, type: 'number' };
+      if (key === 'impact') return { val: IMPACT_RANK[r.hm.impactLevel] || null, type: 'number' };
+      if (key === 'difficulty') return { val: DIFF_RANK[r.doc.difficulty || ''] || null, type: 'number' };
+      if (key === 'duration') return { val: r.durationDays, type: 'number' };
+      if (key === 'flags') return { val: r.priorityRank > 1 ? r.priorityRank : null, type: 'number' };
+      if (key === 'refs') return { val: r.deliverableCount > 0 ? r.deliverableCount : null, type: 'number' };
+      if (key === 'citations') return { val: r.citations > 0 ? r.citations : null, type: 'number' };
+      if (key === 'status') return { val: r.effDate || null, type: 'string' };
+      if (key === 'createdTime') return { val: r.doc.createdAt || r.doc.updatedAt || null, type: 'number' };
+      return { val: row.cells[key] === '-' ? null : row.cells[key], type: 'string' };
+    }
+
+    function buildSheetRows(liveData) {
+      const base = [...liveData.allItems];
+      if (!hideDocs && roleFilter.has('S')) {
+        // already included in liveData.allItems
+      }
+      const rows = base.map((rec) => ({ rec, cells: buildSheetRowCells(rec) }));
       rows.sort((a, b) => {
-        let cmp = 0;
-        if (sortBy === 'date') cmp = String(a.effDate || '').localeCompare(String(b.effDate || ''));
-        else if (sortBy === 'project') cmp = a.cells.project.localeCompare(b.cells.project, 'ko');
-        else if (sortBy === 'role') cmp = a.cells.role.localeCompare(b.cells.role, 'ko');
-        else cmp = a.cells.title.localeCompare(b.cells.title, 'ko');
-        return sortAsc ? cmp : -cmp;
+        for (const s of sheetSorts) {
+          const av = getSheetSortVal(a, s.key);
+          const bv = getSheetSortVal(b, s.key);
+          const d = compareWithEmptyLast(av.val, bv.val, s.asc, av.type);
+          if (d !== 0) return d;
+        }
+        return a.rec.title.localeCompare(b.rec.title, 'ko');
       });
-
       return rows;
     }
 
-    function exportCsv(rows, activeCols) {
+    function exportSheetCsv(rows, activeCols, rangeLabel) {
       const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const header = activeCols.map((c) => q(c.label)).join(',');
       const body = rows.map((r) => activeCols.map((c) => q(r.cells[c.key])).join(',')).join('\r\n');
-      const bom = '\uFEFF';
-      const blob = new Blob([bom + header + '\r\n' + body], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob(['\uFEFF' + header + '\r\n' + body], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `주간회의_리포트_${startYmd}_${endYmd}.csv`;
+      a.download = `주간회의_리포트_${rangeLabel}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -257,181 +911,1519 @@
       hooks.showToast?.(`📊 CSV 파일이 다운로드되었습니다. (${rows.length}건)`);
     }
 
-    async function copyMarkdownTable(rows, activeCols) {
+    function copySheetMarkdown(rows, activeCols, titleSuffix) {
       const clean = (v) => String(v ?? '-').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
       const header = `| ${activeCols.map((c) => c.label).join(' | ')} |`;
       const sep = `| ${activeCols.map(() => '---').join(' | ')} |`;
       const lines = rows.map((r) => `| ${activeCols.map((c) => clean(r.cells[c.key])).join(' | ')} |`);
-      const md = `## 주간회의 리포트 (${startYmd} ~ ${endYmd})\n\n${header}\n${sep}\n${lines.join('\n')}`;
-      try {
-        await navigator.clipboard.writeText(md);
-        hooks.showToast?.(`📋 마크다운 데이터 시트(${rows.length}건)를 클립보드에 복사했습니다.`);
-      } catch (_) {
-        hooks.showToast?.('클립보드 복사에 실패했습니다.');
+      const md = `## 주간회의 리포트 (${titleSuffix})\n\n${header}\n${sep}\n${lines.join('\n')}`;
+      copyToClipboard(md, `📋 마크다운 표(${rows.length}건)를 클립보드에 복사했습니다.`);
+    }
+
+    // ---- Archive Tab Data Builder ----
+    function applyArchivePreset(preset) {
+      archivePreset = preset;
+      const y = archiveYear;
+      if (preset === '3m') {
+        archiveStartYmd = toYmd(addDays(today, -90));
+        archiveEndYmd = todayYmd;
+      } else if (preset === 'q1') {
+        archiveStartYmd = `${y}-01-01`; archiveEndYmd = `${y}-03-31`;
+      } else if (preset === 'q2') {
+        archiveStartYmd = `${y}-04-01`; archiveEndYmd = `${y}-06-30`;
+      } else if (preset === 'q3') {
+        archiveStartYmd = `${y}-07-01`; archiveEndYmd = `${y}-09-30`;
+      } else if (preset === 'q4') {
+        archiveStartYmd = `${y}-10-01`; archiveEndYmd = `${y}-12-31`;
+      } else if (preset === 'h1') {
+        archiveStartYmd = `${y}-01-01`; archiveEndYmd = `${y}-06-30`;
+      } else if (preset === 'h2') {
+        archiveStartYmd = `${y}-07-01`; archiveEndYmd = `${y}-12-31`;
+      } else if (preset === 'year') {
+        archiveStartYmd = `${y}-01-01`; archiveEndYmd = `${y}-12-31`;
       }
     }
 
-    function render() {
-      const projects = Store ? Store.getParaEntities('project', { onlyActive: false }) : [];
-      const rows = buildRows();
-      const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
-      const doneCnt = rows.filter((r) => (r.role === 'T' || r.role === 'M') && r.doc.completed).length;
-      const upcomingCnt = rows.filter((r) => (r.role === 'T' || r.role === 'M') && !r.doc.completed).length;
-      const msCnt = rows.filter((r) => r.role === 'M').length;
-      const matCnt = rows.filter((r) => r.role === 'S' || r.role === 'R').length;
+    function buildArchiveData() {
+      const { projMetaMap } = getProjectOrderingAndColors();
+      const allDocs = getAllVisibleDocs();
+      const records = allDocs.map((d) => buildDocRecord(d, projMetaMap));
+      const inArchiveRange = (rec) => {
+        const dt = rec.compYmd || rec.eYmd || rec.sYmd || rec.updYmd;
+        return Boolean(dt && dt >= archiveStartYmd && dt <= archiveEndYmd);
+      };
 
-      container.innerHTML = `
-        <div class="wr-shell">
-          <div class="wr-controls">
-            <div class="wr-row">
-              <div class="wr-field-grp">
-                <label class="wr-lbl">기간</label>
-                <input type="date" id="wr-start" class="sb-field-input" value="${esc(startYmd)}">
-                <span>~</span>
-                <input type="date" id="wr-end" class="sb-field-input" value="${esc(endYmd)}">
-                <button type="button" class="sb-mini-ghost" data-wr-preset="last-week">지난 주</button>
-                <button type="button" class="sb-mini-ghost" data-wr-preset="this-week">이번 주</button>
-                <button type="button" class="sb-mini-ghost" data-wr-preset="next-week">다음 주 (예정)</button>
-                <button type="button" class="sb-mini-ghost" data-wr-preset="next-14d">향후 2주</button>
-                <button type="button" class="sb-mini-ghost" data-wr-preset="month">이번 달</button>
-              </div>
-              <div class="wr-field-grp">
-                <select id="wr-status-sel" class="sb-field-select" title="완료/예정 상태 필터">
-                  <option value="all"${statusFilter === 'all' ? ' selected' : ''}>전체 (완료 + 예정/진행)</option>
-                  <option value="done"${statusFilter === 'done' ? ' selected' : ''}>완료된 항목만</option>
-                  <option value="upcoming"${statusFilter === 'upcoming' ? ' selected' : ''}>예정 · 진행중만</option>
-                </select>
-                <select id="wr-proj-sel" class="sb-field-select">
-                  <option value="all">전체 프로젝트</option>
-                  <option value="none"${projectFilter === 'none' ? ' selected' : ''}>수신함 (미지정)</option>
-                  ${projects.map((p) => `<option value="${esc(p.id)}"${projectFilter === p.id ? ' selected' : ''}>${esc(Store.getParaCode(p))} ${esc(p.name)}</option>`).join('')}
-                </select>
-                <label class="sb-check-inline"><input type="checkbox" id="wr-inc-rel" ${includeRelatedMaterials ? 'checked' : ''}><span>연결 자료·산출물 포함</span></label>
-              </div>
+      // Highlighted items (⭐) or completed deliverables/milestones within range
+      const periodItems = records.filter((r) => (r.role === 'T' || r.role === 'M' || r.role === 'R') && inArchiveRange(r));
+      const allHighlights = periodItems.filter((r) => r.hm.isKeyHighlight);
+      const filteredHighlights = archiveCompetencyFilter
+        ? allHighlights.filter((r) => r.hm.competencyTags.includes(archiveCompetencyFilter))
+        : allHighlights;
+
+      // Competency tag distribution
+      const compCounts = new Map();
+      allHighlights.forEach((r) => {
+        r.hm.competencyTags.forEach((tag) => {
+          compCounts.set(tag, (compCounts.get(tag) || 0) + 1);
+        });
+      });
+      const compBars = Array.from(compCounts.entries())
+        .map(([tag, count]) => ({ tag, count }))
+        .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
+
+      const withQuant = allHighlights.filter((r) => Boolean(r.hm.quantMetric)).length;
+      const quantRate = allHighlights.length > 0 ? Math.round((withQuant / allHighlights.length) * 100) : 0;
+      const ownerCount = allHighlights.filter((r) => r.hm.roleType === '주도').length;
+      const ownerRate = allHighlights.length > 0 ? Math.round((ownerCount / allHighlights.length) * 100) : 0;
+
+      // Total R deliverables in period (either role==='R' or linked to highlights)
+      const delivIdSet = new Set();
+      periodItems.forEach((r) => {
+        if (r.role === 'R') delivIdSet.add(r.id);
+        r.deliverables.forEach((d) => delivIdSet.add(d.id));
+      });
+
+      // Group highlights by Life Goal -> L1 Project
+      const lifeGoals = Array.isArray(Store?.state?.lifeGoals) ? Store.state.lifeGoals : [];
+      const goalById = new Map(lifeGoals.map((g) => [g.id, g]));
+      const groupsMap = new Map();
+      filteredHighlights
+        .sort((a, b) => (IMPACT_RANK[b.hm.impactLevel] - IMPACT_RANK[a.hm.impactLevel]) || String(b.effDate).localeCompare(String(a.effDate)))
+        .forEach((rec) => {
+          const l1 = rec.pMeta?.l1 || rec.proj;
+          const goalId = rec.doc.lifeGoalId || l1?.lifeGoalId || '';
+          const goal = goalId ? goalById.get(goalId) : null;
+          const gKey = l1 ? `l1::${l1.id}` : 'inbox';
+          if (!groupsMap.has(gKey)) {
+            groupsMap.set(gKey, {
+              key: gKey,
+              l1Name: l1 ? l1.name : '미분류 (수신함)',
+              code: l1 && Store?.getParaCode ? Store.getParaCode(l1) : '',
+              color: rec.pMeta?.color || '#64748b',
+              goalTitle: goal?.title || '',
+              goalColor: goal?.color || '',
+              items: []
+            });
+          }
+          groupsMap.get(gKey).items.push(rec);
+        });
+
+      const snapshots = (Store?.getWeeklySnapshots ? Store.getWeeklySnapshots() : []).filter((s) => {
+        if (!s || !Array.isArray(s.doneRange)) return false;
+        return s.doneRange[1] >= archiveStartYmd && s.doneRange[0] <= archiveEndYmd;
+      });
+
+      return {
+        kpis: {
+          highlights: allHighlights.length,
+          quantRate,
+          deliverables: delivIdSet.size,
+          ownerRate
+        },
+        compBars,
+        groups: Array.from(groupsMap.values()),
+        highlights: filteredHighlights,
+        snapshots
+      };
+    }
+
+    function formatStarBlock(hm) {
+      const parts = [];
+      if (hm.starS) parts.push(`- **상황(S)**: ${hm.starS}`);
+      if (hm.starT) parts.push(`- **과제(T)**: ${hm.starT}`);
+      if (hm.starA) parts.push(`- **행동(A)**: ${hm.starA}`);
+      if (hm.starR) parts.push(`- **결과(R)**: ${hm.starR}`);
+      if (!parts.length && hm.starNote) parts.push(`- **STAR 메모**: ${hm.starNote}`);
+      return parts;
+    }
+
+    function buildArchiveMarkdownReport(arch, { enforceAiPrivacy = false } = {}) {
+      let excludedHidden = 0;
+      const lines = [
+        `# 누적 성과 리포트 (${archiveStartYmd} ~ ${archiveEndYmd})`,
+        '',
+        `- 핵심 성과: **${arch.kpis.highlights}건** · 정량 지표 기록률: **${arch.kpis.quantRate}%** · 확보 산출물(R): **${arch.kpis.deliverables}건** · 주도 수행 비중: **${arch.kpis.ownerRate}%**`,
+        ''
+      ];
+      if (arch.compBars.length) {
+        lines.push(`- 역량 분포: ${arch.compBars.map((b) => `${b.tag}(${b.count})`).join(' · ')}`, '');
+      }
+
+      arch.groups.forEach((grp) => {
+        const grpLines = [];
+        grp.items.forEach((rec) => {
+          if (enforceAiPrivacy && Store?.getEffectiveDocAiVisibility) {
+            const vis = Store.getEffectiveDocAiVisibility(rec.doc).visibility;
+            if (vis === 'hidden') { excludedHidden++; return; }
+            if (vis === 'title-only') {
+              grpLines.push(`### ${rec.title} (${rec.effDate || '-'})`, '- (세부 내용 비공개 설정)', '');
+              return;
+            }
+          }
+          const metaChips = [
+            rec.hm.impactLevel ? `임팩트 ${rec.hm.impactLevel}` : '',
+            rec.hm.roleType ? `역할: ${rec.hm.roleType}` : '',
+            rec.effDate || '',
+            rec.hm.competencyTags.join(' ')
+          ].filter(Boolean).join(' | ');
+          grpLines.push(`### ${rec.title}${metaChips ? ` (${metaChips})` : ''}`);
+          if (rec.hm.quantMetric) grpLines.push(`- **정량 성과**: ${rec.hm.quantMetric}`);
+          grpLines.push(...formatStarBlock(rec.hm));
+          if (rec.deliverables.length) {
+            grpLines.push(`- **증빙 산출물(R)**: ${rec.deliverables.map((d) => String(d.name || '').replace(/\.md$/i, '')).join(', ')}`);
+          }
+          grpLines.push('');
+        });
+        if (grpLines.length) {
+          const goalSuffix = grp.goalTitle ? ` · 목표: ${grp.goalTitle}` : '';
+          lines.push(`## ${grp.code ? `[${grp.code}] ` : ''}${grp.l1Name}${goalSuffix}`, '', ...grpLines);
+        }
+      });
+
+      return { md: lines.join('\n').trim() + '\n', excludedHidden };
+    }
+
+    function openPrintableArchiveHtml(arch) {
+      const groupsHtml = arch.groups.map((grp) => `
+        <section class="pr-group">
+          <h2 style="border-left:4px solid ${esc(grp.color)}; padding-left:10px;">
+            ${grp.code ? `<span class="pr-code">${esc(grp.code)}</span> ` : ''}${esc(grp.l1Name)}
+            ${grp.goalTitle ? `<span class="pr-goal">🎯 ${esc(grp.goalTitle)}</span>` : ''}
+          </h2>
+          ${grp.items.map((rec) => {
+            const starRows = [
+              rec.hm.starS ? `<div><b>S (상황):</b> ${esc(rec.hm.starS)}</div>` : '',
+              rec.hm.starT ? `<div><b>T (과제):</b> ${esc(rec.hm.starT)}</div>` : '',
+              rec.hm.starA ? `<div><b>A (행동):</b> ${esc(rec.hm.starA)}</div>` : '',
+              rec.hm.starR ? `<div><b>R (결과):</b> ${esc(rec.hm.starR)}</div>` : '',
+              (!rec.hm.starS && !rec.hm.starT && !rec.hm.starA && !rec.hm.starR && rec.hm.starNote) ? `<div><b>STAR:</b> ${esc(rec.hm.starNote)}</div>` : ''
+            ].filter(Boolean).join('');
+            return `
+              <article class="pr-card">
+                <div class="pr-card-head">
+                  <strong>${esc(rec.title)}</strong>
+                  <span class="pr-meta">
+                    ${rec.hm.impactLevel ? `<span class="pr-badge">임팩트 ${esc(rec.hm.impactLevel)}</span>` : ''}
+                    ${rec.hm.roleType ? `<span class="pr-badge">${esc(rec.hm.roleType)}</span>` : ''}
+                    ${rec.effDate ? `<span>${esc(rec.effDate)}</span>` : ''}
+                  </span>
+                </div>
+                ${rec.hm.quantMetric ? `<div class="pr-metric">📈 ${esc(rec.hm.quantMetric)}</div>` : ''}
+                ${starRows ? `<div class="pr-star">${starRows}</div>` : ''}
+                ${rec.hm.competencyTags.length ? `<div class="pr-tags">${rec.hm.competencyTags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+                ${rec.deliverables.length ? `<div class="pr-deliv">📎 증빙 산출물: ${rec.deliverables.map((d) => esc(String(d.name || '').replace(/\.md$/i, ''))).join(', ')}</div>` : ''}
+              </article>
+            `;
+          }).join('')}
+        </section>
+      `).join('');
+
+      const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">
+        <title>누적 성과 리포트 (${esc(archiveStartYmd)} ~ ${esc(archiveEndYmd)})</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Malgun Gothic", sans-serif; color:#1e293b; margin:0; padding:32px; background:#fafaf8; line-height:1.6; }
+          .pr-wrap { max-width:900px; margin:0 auto; background:#fff; padding:36px 40px; border-radius:16px; box-shadow:0 4px 20px rgba(15,23,42,0.06); }
+          h1 { margin:0 0 6px; font-size:1.55rem; }
+          .pr-sub { color:#64748b; font-size:0.9rem; margin-bottom:20px; }
+          .pr-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:24px; }
+          .pr-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; }
+          .pr-kpi span { display:block; font-size:0.75rem; color:#64748b; }
+          .pr-kpi strong { font-size:1.25rem; color:#0f172a; }
+          .pr-group { margin-top:24px; }
+          .pr-group h2 { font-size:1.08rem; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+          .pr-code { font-size:0.75rem; background:#f1f5f9; padding:2px 6px; border-radius:6px; color:#475569; }
+          .pr-goal { font-size:0.78rem; font-weight:500; color:#4f46e5; }
+          .pr-card { border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:10px; break-inside:avoid; }
+          .pr-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:6px; }
+          .pr-meta { font-size:0.78rem; color:#64748b; display:flex; gap:6px; align-items:center; }
+          .pr-badge { background:#eef2ff; color:#4338ca; padding:2px 7px; border-radius:999px; font-weight:700; font-size:0.72rem; }
+          .pr-metric { color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; padding:6px 10px; border-radius:8px; font-weight:600; font-size:0.86rem; margin:6px 0; }
+          .pr-star { font-size:0.84rem; color:#334155; display:flex; flex-direction:column; gap:4px; margin:6px 0; }
+          .pr-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+          .pr-tags span { font-size:0.72rem; background:#f1f5f9; color:#334155; padding:2px 8px; border-radius:999px; }
+          .pr-deliv { font-size:0.78rem; color:#475569; margin-top:8px; padding-top:6px; border-top:1px dashed #e2e8f0; }
+          .pr-actions { text-align:right; margin-bottom:14px; }
+          .pr-btn { background:#4f46e5; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-weight:600; cursor:pointer; }
+          @media print { body { background:#fff; padding:0; } .pr-wrap { box-shadow:none; padding:0; } .pr-actions { display:none; } }
+        </style>
+      </head><body>
+        <div class="pr-wrap">
+          <div class="pr-actions"><button class="pr-btn" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button></div>
+          <h1>누적 성과 리포트</h1>
+          <div class="pr-sub">조회 기간: ${esc(archiveStartYmd)} ~ ${esc(archiveEndYmd)}</div>
+          <div class="pr-kpis">
+            <div class="pr-kpi"><span>⭐ 핵심 성과</span><strong>${arch.kpis.highlights}건</strong></div>
+            <div class="pr-kpi"><span>정량 지표 기록률</span><strong>${arch.kpis.quantRate}%</strong></div>
+            <div class="pr-kpi"><span>확보 산출물(R)</span><strong>${arch.kpis.deliverables}건</strong></div>
+            <div class="pr-kpi"><span>주도 수행 비중</span><strong>${arch.kpis.ownerRate}%</strong></div>
+          </div>
+          ${groupsHtml || '<p style="color:#64748b;">선택한 기간에 등록된 핵심 성과(⭐)가 없습니다.</p>'}
+        </div>
+      </body></html>`;
+
+      const win = window.open('', '_blank', 'width=980,height=780');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+      } else {
+        hooks.showToast?.('팝업이 차단되어 인쇄용 창을 열지 못했습니다. 팝업 허용 후 다시 시도해 주세요.');
+      }
+    }
+
+    // ---- Presentation Mode Toggle ----
+    function setPresentationMode(enable) {
+      const next = Boolean(enable);
+      if (next === presentationMode) return;
+      presentationMode = next;
+      if (presentationMode) {
+        prevWindowMaxBeforePres = Boolean(hooks.isWindowMaximized?.());
+        hooks.setWindowMaximized?.(true);
+      } else {
+        if (!prevWindowMaxBeforePres) {
+          hooks.setWindowMaximized?.(false);
+        }
+      }
+      render();
+    }
+
+    // ---- Keyboard Shortcuts (`/` to focus search, `ESC` to exit modal / presentation mode) ----
+    const onGlobalKeyDown = (e) => {
+      if (!document.body.contains(container)) return;
+      if (e.key === 'Escape') {
+        if (modalDocId) {
+          modalDocId = null;
+          render();
+          return;
+        }
+        if (projDropdownOpen || exportMenuOpen) {
+          projDropdownOpen = false;
+          exportMenuOpen = false;
+          render();
+          return;
+        }
+        if (presentationMode) {
+          setPresentationMode(false);
+          return;
+        }
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !presentationMode && activeTab !== 'archive') {
+        const tag = String(e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        const inp = container.querySelector('#wr-search-inp');
+        if (inp) {
+          e.preventDefault();
+          inp.focus();
+          inp.select();
+        }
+      }
+    };
+    document.addEventListener('keydown', onGlobalKeyDown);
+
+    // ---- Render Sub-components ----
+    function renderSwimlaneCard(card, bucket, isSnapshot) {
+      const hm = card.hm || {};
+      const isDelayed = bucket === 'next' && card.isDelayed;
+      const dday = (bucket === 'next' && card.targetYmd) ? diffDaysYmd(todayYmd, card.targetYmd) : null;
+      const ddayText = dday === null ? '' : (dday === 0 ? 'D-Day' : (dday > 0 ? `D-${dday}` : `D+${Math.abs(dday)}`));
+
+      const metaParts = [];
+      if (bucket === 'done') {
+        if (card.priorityLabel && card.priorityLabel !== '일반') {
+          metaParts.push(`<span class="wr-badge is-prio-${card.priorityRank}">${esc(card.priorityLabel)}</span>`);
+        }
+        if (card.role === 'R') metaParts.push('<span class="wr-badge is-role-r">산출물</span>');
+        if (hm.impactLevel) metaParts.push(`<span class="wr-badge is-impact-${esc(hm.impactLevel.toLowerCase())}">${esc(hm.impactLevel)}급</span>`);
+        if (card.compYmd || card.effDate) metaParts.push(`<span class="wr-date-txt">${esc(shortMd(card.compYmd || card.effDate))} 완료</span>`);
+        if (card.deliverableCount > 0) metaParts.push(`<span class="wr-chip-deliv">📎 산출물 ${card.deliverableCount}건</span>`);
+      } else {
+        if (isDelayed) {
+          metaParts.push('<span class="wr-badge is-delayed">🚨 지연</span>');
+        } else if (card.priorityLabel && card.priorityLabel !== '일반') {
+          metaParts.push(`<span class="wr-badge is-prio-${card.priorityRank}">${esc(card.priorityLabel)}</span>`);
+        }
+        if (card.targetYmd) {
+          metaParts.push(`<span class="wr-date-txt">목표 ${esc(shortMd(card.targetYmd))}</span>`);
+        }
+        if (ddayText) {
+          metaParts.push(`<span class="wr-dday${dday < 0 ? ' is-late' : (dday <= 1 ? ' is-soon' : '')}">${esc(ddayText)}</span>`);
+        }
+        if (card.deliverableCount > 0) metaParts.push(`<span class="wr-chip-deliv">📎 ${card.deliverableCount}</span>`);
+      }
+
+      return `
+        <article class="wr-card ${bucket === 'done' ? 'is-done' : 'is-next'}${isDelayed ? ' is-delayed-card' : ''}${hm.isKeyHighlight ? ' is-key-card' : ''}" data-wr-card="${esc(card.id)}">
+          <div class="wr-card-row1">
+            <button type="button" class="wr-card-title" data-wr-modal="${esc(card.id)}" title="클릭하여 상세 · STAR 성과 편집">${highlightText(card.title, searchQuery)}</button>
+            <div class="wr-card-controls">
+              ${isSnapshot ? (hm.isKeyHighlight ? '<span class="wr-star-static" title="핵심 성과">⭐</span>' : '') : `
+                <button type="button" class="wr-star-btn${hm.isKeyHighlight ? ' is-on' : ''}" data-wr-star="${esc(card.id)}" title="${hm.isKeyHighlight ? '핵심 성과 해제' : '⭐ 핵심 성과로 표시'}">${hm.isKeyHighlight ? '⭐' : '☆'}</button>
+                ${!presentationMode ? `
+                  <label class="wr-meet-chk" title="주간회의 요약·확정에 포함">
+                    <input type="checkbox" data-wr-meet="${esc(card.id)}" ${hm.includeInMeeting !== false ? 'checked' : ''}>
+                  </label>
+                ` : ''}
+              `}
             </div>
+          </div>
+          ${hm.quantMetric ? `<div class="wr-card-metric">${highlightText(hm.quantMetric, searchQuery)}</div>` : ''}
+          ${isDelayed && card.delayReason ? `<div class="wr-card-delay-reason">${highlightText(card.delayReason, searchQuery)}</div>` : ''}
+          ${metaParts.length > 0 ? `<div class="wr-card-row2">${metaParts.join('')}</div>` : ''}
+        </article>
+      `;
+    }
 
-            <div class="wr-row wr-row-sub">
-              <div class="wr-field-grp">
-                <span class="wr-lbl">유형:</span>
+    function renderSwimlaneTab(liveData, confirmedSnap) {
+      const usingSnap = Boolean(confirmedSnap && !viewLiveWhenConfirmed);
+      const viewData = usingSnap ? confirmedSnap : liveData;
+      const lanes = viewData.lanes || [];
+      const kpis = viewData.kpis || { rate: 0, done: 0, milestones: 0, delayed: 0, highlights: 0 };
+      const commentVal = usingSnap ? (confirmedSnap.comment || '') : (Store?.getWeeklyComment?.(liveData.weekKey) || '');
+      const presets = Store?.getWeeklyFilterPresets ? Store.getWeeklyFilterPresets() : [];
+      const { ordered, projMetaMap } = getProjectOrderingAndColors();
+
+      const filteredProjOpts = ordered.filter((p) => {
+        if (!projDropdownQuery.trim()) return true;
+        return String(p.name || '').toLowerCase().includes(projDropdownQuery.trim().toLowerCase());
+      });
+
+      return `
+        ${confirmedSnap ? `
+          <div class="wr-snap-banner${usingSnap ? '' : ' is-live-preview'}">
+            <div class="wr-snap-banner-left">
+              <span>${usingSnap ? '📌 <b>확정 스냅샷 열람 중</b>' : '👁️ <b>실시간 데이터 미리보기 중</b>'}</span>
+              <span class="wr-snap-time">확정 시각: ${esc(tsToYmdHm(Date.parse(confirmedSnap.confirmedAt)))}</span>
+            </div>
+            ${!presentationMode ? `
+              <div class="wr-snap-banner-acts">
+                <button type="button" class="wr-btn-xs" id="wr-snap-toggle-live">${usingSnap ? '👁️ 실시간 데이터 보기' : '📌 확정 스냅샷 보기'}</button>
+                <button type="button" class="wr-btn-xs is-primary" id="wr-snap-resync">🔄 현재 데이터로 다시 동기화</button>
+                <button type="button" class="wr-btn-xs is-danger" id="wr-snap-delete">확정 해제</button>
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+
+        <!-- 3.2 Compact Weekly Summary Strip (Always visible including Presentation Mode) -->
+        <div class="wr-summary-strip">
+          <div class="wr-comment-box">
+            <span class="wr-comment-ico">💡</span>
+            ${usingSnap || presentationMode
+              ? `<div class="wr-comment-readonly">${commentVal ? esc(commentVal) : '<span class="wr-muted">주간 한 줄 총평이 아직 입력되지 않았습니다.</span>'}</div>`
+              : `<input type="text" id="wr-comment-inp" class="wr-comment-inp" value="${esc(commentVal)}" placeholder="주간 한 줄 총평을 입력하세요... (주차별 자동 저장)">`}
+          </div>
+          <div class="wr-mini-kpis">
+            <span class="wr-mkpi is-rate">완료율 <b>${kpis.rate}%</b></span>
+            <span class="wr-mkpi is-done">완료 <b>${kpis.done}건</b></span>
+            <span class="wr-mkpi is-ms">마일스톤 <b>${kpis.milestones}건</b></span>
+            <span class="wr-mkpi is-delay${kpis.delayed > 0 ? ' has-alert' : ''}">🚨 지연 <b>${kpis.delayed}건</b></span>
+            <span class="wr-mkpi is-star">⭐ 핵심 성과 <b>${kpis.highlights}건</b></span>
+          </div>
+        </div>
+
+        ${!presentationMode && !usingSnap ? `
+          <!-- 4.1 & 4.2 Search, Filter, Presets & 2-Level Sort Bar -->
+          <div class="wr-filter-bar">
+            <div class="wr-filter-row">
+              <div class="wr-search-wrap">
+                <span class="wr-search-ico">🔍</span>
+                <input type="text" id="wr-search-inp" class="wr-search-inp" value="${esc(searchQuery)}" placeholder="제목·성과·STAR·태그·요구사항 검색 (단축키 /)">
+                ${searchQuery ? '<button type="button" class="wr-search-clear" id="wr-search-clear" title="검색어 초기화">✕</button>' : ''}
+              </div>
+
+              <div class="wr-proj-dd-wrap">
+                <button type="button" class="wr-dd-btn${selectedProjectIds.size > 0 ? ' is-active' : ''}" id="wr-proj-dd-btn">
+                  📁 프로젝트 ${selectedProjectIds.size > 0 ? `(${selectedProjectIds.size}개 선택)` : '전체'} ▾
+                </button>
+                ${projDropdownOpen ? `
+                  <div class="wr-proj-dd-menu" id="wr-proj-dd-menu">
+                    <input type="text" id="wr-proj-dd-search" class="wr-proj-dd-search" value="${esc(projDropdownQuery)}" placeholder="프로젝트명 검색...">
+                    <div class="wr-proj-dd-acts">
+                      <button type="button" class="wr-link-btn" id="wr-proj-clear">전체 보기</button>
+                      <button type="button" class="wr-link-btn" id="wr-proj-select-inbox">미분류 포함</button>
+                    </div>
+                    <div class="wr-proj-dd-list">
+                      <label class="wr-proj-dd-item">
+                        <input type="checkbox" data-wr-pchk="__inbox__" ${selectedProjectIds.has('__inbox__') ? 'checked' : ''}>
+                        <span class="wr-dot" style="background:#64748b;"></span>
+                        <span>📥 미분류 (수신함)</span>
+                      </label>
+                      ${filteredProjOpts.map((p) => {
+                        const meta = projMetaMap.get(p.id);
+                        return `
+                          <label class="wr-proj-dd-item">
+                            <input type="checkbox" data-wr-pchk="${esc(p.id)}" ${selectedProjectIds.has(p.id) ? 'checked' : ''}>
+                            <span class="wr-dot" style="background:${esc(meta?.color || '#6366f1')};"></span>
+                            <span>${meta?.code ? `<small class="wr-pcode">${esc(meta.code)}</small> ` : ''}${esc(p.name)}</span>
+                          </label>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="wr-role-chips">
                 ${[
                   { k: 'T', l: '할일' },
                   { k: 'M', l: '마일스톤' },
                   { k: 'R', l: '산출물' },
                   { k: 'S', l: '자료' }
-                ].map((r) => `
-                  <label class="sb-check-inline wr-chip-chk">
-                    <input type="checkbox" data-wr-role="${r.k}" ${roleFilter.has(r.k) ? 'checked' : ''}>
-                    <span>${r.l}</span>
-                  </label>
-                `).join('')}
+                ].map((r) => {
+                  const active = r.k === 'S' ? (!hideDocs && roleFilter.has('S')) : roleFilter.has(r.k);
+                  return `<button type="button" class="wr-chip${active ? ' is-on' : ''}" data-wr-role-chip="${r.k}">${r.l}</button>`;
+                }).join('')}
               </div>
 
-              <div class="wr-field-grp wr-export-grp">
-                <button type="button" class="sb-btn-subtle" id="wr-copy-md">📋 마크다운 표 복사</button>
-                <button type="button" class="sb-btn-primary-sm" id="wr-export-csv">📊 CSV 다운로드</button>
+              <label class="wr-inline-toggle" title="완료·예정이 모두 0건인 프로젝트 레인 표시">
+                <input type="checkbox" id="wr-show-empty" ${showEmptyLanes ? 'checked' : ''}>
+                <span>빈 프로젝트 표시</span>
+              </label>
+            </div>
+
+            <div class="wr-filter-row wr-filter-row2">
+              <div class="wr-quick-chips">
+                ${[
+                  { k: 'all', l: '전체' },
+                  { k: 'meeting', l: '🎯 회의 핵심만' },
+                  { k: 'highlights', l: '⭐ 핵심 성과만' },
+                  { k: 'deliverables', l: '📎 산출물(R) 보유' },
+                  { k: 'delayed', l: '🚨 지연·이슈' }
+                ].map((q) => `<button type="button" class="wr-qchip${quickFilter === q.k ? ' is-active' : ''}" data-wr-qfilter="${q.k}">${q.l}</button>`).join('')}
+              </div>
+
+              <div class="wr-sort-controls">
+                <span class="wr-sort-lbl">레인 정렬</span>
+                <select id="wr-lane-sort" class="wr-sel-xs">
+                  <option value="default"${laneSort === 'default' ? ' selected' : ''}>L1 우선순위(기본)</option>
+                  <option value="delayed"${laneSort === 'delayed' ? ' selected' : ''}>🚨 지연·이슈 우선</option>
+                  <option value="doneDesc"${laneSort === 'doneDesc' ? ' selected' : ''}>완료 건수 많은 순</option>
+                  <option value="progressDesc"${laneSort === 'progressDesc' ? ' selected' : ''}>진행률 높은 순</option>
+                  <option value="progressAsc"${laneSort === 'progressAsc' ? ' selected' : ''}>진행률 낮은 순</option>
+                  <option value="nameAsc"${laneSort === 'nameAsc' ? ' selected' : ''}>프로젝트명 가나다순</option>
+                </select>
+                <span class="wr-sort-lbl">카드 정렬</span>
+                <select id="wr-card-sort1" class="wr-sel-xs" title="1차 카드 정렬 기준">
+                  <option value="priority"${cardSort1 === 'priority' ? ' selected' : ''}>1차: 우선순위</option>
+                  <option value="impact"${cardSort1 === 'impact' ? ' selected' : ''}>1차: 임팩트 등급</option>
+                  <option value="date"${cardSort1 === 'date' ? ' selected' : ''}>1차: 완료일/목표일</option>
+                  <option value="difficulty"${cardSort1 === 'difficulty' ? ' selected' : ''}>1차: 난이도</option>
+                  <option value="duration"${cardSort1 === 'duration' ? ' selected' : ''}>1차: 소요 기간</option>
+                  <option value="deliverables"${cardSort1 === 'deliverables' ? ' selected' : ''}>1차: 산출물(R) 수</option>
+                  <option value="title"${cardSort1 === 'title' ? ' selected' : ''}>1차: 제목</option>
+                </select>
+                <button type="button" class="wr-dir-btn" id="wr-card-sort1-dir" title="1차 정렬 방향 전환">${cardSort1Asc ? '▲' : '▼'}</button>
+                <select id="wr-card-sort2" class="wr-sel-xs" title="2차 카드 정렬 기준">
+                  <option value="impact"${cardSort2 === 'impact' ? ' selected' : ''}>2차: 임팩트 등급</option>
+                  <option value="priority"${cardSort2 === 'priority' ? ' selected' : ''}>2차: 우선순위</option>
+                  <option value="date"${cardSort2 === 'date' ? ' selected' : ''}>2차: 완료일/목표일</option>
+                  <option value="difficulty"${cardSort2 === 'difficulty' ? ' selected' : ''}>2차: 난이도</option>
+                  <option value="duration"${cardSort2 === 'duration' ? ' selected' : ''}>2차: 소요 기간</option>
+                  <option value="deliverables"${cardSort2 === 'deliverables' ? ' selected' : ''}>2차: 산출물(R) 수</option>
+                  <option value="title"${cardSort2 === 'title' ? ' selected' : ''}>2차: 제목</option>
+                </select>
+                <button type="button" class="wr-dir-btn" id="wr-card-sort2-dir" title="2차 정렬 방향 전환">${cardSort2Asc ? '▲' : '▼'}</button>
               </div>
             </div>
 
-            <div class="wr-cols-picker">
-              <span class="wr-lbl">표시 속성 선택:</span>
-              <div class="wr-cols-list">
-                ${COLUMNS_DEF.map((c) => `
-                  <label class="sb-check-inline wr-col-chk">
-                    <input type="checkbox" data-wr-col="${c.key}" ${selectedCols.has(c.key) ? 'checked' : ''}>
-                    <span>${esc(c.label)}</span>
-                  </label>
-                `).join('')}
-              </div>
+            <div class="wr-preset-row">
+              <span class="wr-sort-lbl">필터 프리셋 (${presets.length}/5):</span>
+              ${presets.map((p) => `
+                <span class="wr-preset-chip">
+                  <button type="button" class="wr-preset-apply" data-wr-preset-apply="${esc(p.id)}">${esc(p.name)}</button>
+                  <button type="button" class="wr-preset-del" data-wr-preset-del="${esc(p.id)}" title="프리셋 삭제">×</button>
+                </span>
+              `).join('')}
+              <button type="button" class="wr-btn-xs" id="wr-preset-save">＋ 현재 조건 저장</button>
+              <button type="button" class="wr-btn-xs" id="wr-filter-reset">초기화</button>
             </div>
           </div>
+        ` : ''}
 
-          <div class="wr-kpi-strip" style="grid-template-columns:repeat(5, minmax(0, 1fr));">
-            <div class="wr-kpi"><span>전체 항목</span><strong>${rows.length}건</strong></div>
-            <div class="wr-kpi is-done"><span>완료 처리</span><strong>${doneCnt}건</strong></div>
-            <div class="wr-kpi"><span>예정 · 진행</span><strong style="color:#4f46e5;">${upcomingCnt}건</strong></div>
-            <div class="wr-kpi is-ms"><span>마일스톤</span><strong>${msCnt}건</strong></div>
-            <div class="wr-kpi is-mat"><span>자료 · 산출물</span><strong>${matCnt}건</strong></div>
+        <!-- 3.3 12-Column Project Swimlane Board -->
+        <div class="wr-board-scroll">
+          <div class="wr-board-col-headers">
+            <div class="wr-col-h is-proj">프로젝트 · 진척도</div>
+            <div class="wr-col-h is-done">✅ 지난주 완료 실적 (${shortMd(viewData.doneRange[0])}~${shortMd(viewData.doneRange[1])})</div>
+            <div class="wr-col-h is-next">📌 이번주 예정 · 진행 (${shortMd(viewData.nextRange[0])}~${shortMd(viewData.nextRange[1])} + 지연)</div>
           </div>
 
-          <div class="wr-table-wrap">
-            ${rows.length === 0
-              ? `<div class="wr-empty">선택한 기간(${esc(startYmd)} ~ ${esc(endYmd)})에 해당하는 항목이 없습니다.<br><small>기간을 넓히거나 "완료된 할일만" 체크를 해제해 보세요.</small></div>`
-              : `
-                <table class="wr-table">
-                  <thead>
-                    <tr>
-                      <th class="wr-th-idx">#</th>
-                      ${activeCols.map((c) => {
-                        const sortable = ['title', 'role', 'project', 'status'].includes(c.key);
-                        const sKey = c.key === 'status' ? 'date' : c.key;
-                        return `<th${sortable ? ` class="is-sortable" data-wr-sort="${sKey}"` : ''}>${esc(c.label)}${sortable && sortBy === sKey ? (sortAsc ? ' ▲' : ' ▼') : ''}</th>`;
-                      }).join('')}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${rows.map((r, idx) => `
-                      <tr data-wr-doc="${esc(r.doc.id)}">
-                        <td class="wr-td-idx">${idx + 1}</td>
-                        ${activeCols.map((c) => {
-                          if (c.key === 'title') {
-                            return `<td class="wr-td-title"><button type="button" class="wr-title-btn" data-wr-open="${esc(r.doc.id)}">${esc(r.cells.title)}</button></td>`;
-                          }
-                          if (c.key === 'role') {
-                            return `<td><span class="sb-role-pill-xs is-role-${r.role.toLowerCase()}">${esc(r.cells.role)}</span></td>`;
-                          }
-                          return `<td>${esc(r.cells[c.key])}</td>`;
+          ${lanes.length === 0 ? `
+            <div class="wr-empty-board">
+              <div class="wr-empty-ico">📊</div>
+              <div class="wr-empty-title">해당 주차 및 필터 조건에 표시할 업무 항목이 없습니다.</div>
+              <div class="wr-empty-sub">주차를 이동하거나 퀵 필터를 '전체'로 변경해 보세요.</div>
+            </div>
+          ` : `
+            <div class="wr-lanes">
+              ${lanes.map((ln) => {
+                const isCollapsed = collapsedLanes.has(ln.id);
+                const delayedCnt = (ln.next || []).filter((x) => x.isDelayed).length;
+                return `
+                  <section class="wr-lane${isCollapsed ? ' is-collapsed' : ''}" data-wr-lane="${esc(ln.id)}">
+                    <div class="wr-lane-proj" style="background:${esc(ln.bg)}; border-right-color:${esc(ln.border)};">
+                      <div class="wr-lane-proj-top">
+                        <div class="wr-lane-proj-title-wrap">
+                          <span class="wr-dot-lg" style="background:${esc(ln.color)};"></span>
+                          <div class="wr-lane-proj-names">
+                            ${ln.code && !ln.isInbox ? `<span class="wr-lane-code">${esc(ln.code)}</span>` : ''}
+                            <h3 class="wr-lane-name">${esc(ln.name)}</h3>
+                          </div>
+                        </div>
+                        <button type="button" class="wr-lane-toggle" data-wr-lane-toggle="${esc(ln.id)}" title="${isCollapsed ? '레인 펼치기' : '레인 접기'}">${isCollapsed ? '▸' : '▾'}</button>
+                      </div>
+                      <div class="wr-lane-counts">완료 <b>${ln.done.length}건</b> · 예정 <b>${ln.next.length}건</b></div>
+                      ${Number.isFinite(ln.progress) ? `
+                        <div class="wr-lane-prog">
+                          <div class="wr-lane-prog-track"><div class="wr-lane-prog-fill" style="width:${Math.max(0, Math.min(100, ln.progress))}%; background:${esc(ln.color)};"></div></div>
+                          <span class="wr-lane-prog-pct">${ln.progress}%</span>
+                        </div>
+                      ` : ''}
+                      ${delayedCnt > 0 ? `<div class="wr-lane-delay-pill">🚨 지연 ${delayedCnt}건</div>` : ''}
+                    </div>
+
+                    ${!isCollapsed ? `
+                      <div class="wr-lane-done">
+                        ${ln.done.length === 0
+                          ? '<div class="wr-lane-empty">완료 실적 없음</div>'
+                          : ln.done.map((c) => renderSwimlaneCard(c, 'done', usingSnap)).join('')}
+                      </div>
+                      <div class="wr-lane-next">
+                        ${ln.next.length === 0
+                          ? '<div class="wr-lane-empty">예정 항목 없음</div>'
+                          : ln.next.map((c) => renderSwimlaneCard(c, 'next', usingSnap)).join('')}
+                      </div>
+                    ` : `
+                      <div class="wr-lane-collapsed-summary">
+                        접힘 — 지난주 완료 ${ln.done.length}건 · 이번주 예정 ${ln.next.length}건${delayedCnt > 0 ? ` · 🚨 지연 ${delayedCnt}건` : ''}
+                      </div>
+                    `}
+                  </section>
+                `;
+              }).join('')}
+            </div>
+          `}
+
+          <!-- 3.4 Bottom Collapsible Reference Docs Drawer (Collapsed by default) -->
+          ${!presentationMode ? `
+            <details class="wr-ref-drawer">
+              <summary class="wr-ref-drawer-head">
+                📚 참고 자료(자료 유형) 별도 보관함 — <b>${liveData.refDocs.length}건</b>
+                <span class="wr-ref-hint">(회의 화면 노이즈 방지를 위해 기본 접힘)</span>
+              </summary>
+              <div class="wr-ref-drawer-body">
+                ${liveData.refDocs.length === 0
+                  ? '<div class="wr-ref-empty">이 기간에 생성·연결된 참고 자료가 없습니다.</div>'
+                  : liveData.refDocs.map((r) => `
+                    <button type="button" class="wr-ref-item" data-wr-open-doc="${esc(r.id)}">
+                      <span class="wr-dot" style="background:${esc(r.pMeta?.color || '#64748b')};"></span>
+                      <span class="wr-ref-proj">${esc(r.proj ? r.proj.name : '수신함')}</span>
+                      <span class="wr-ref-title">${highlightText(r.title, searchQuery)}</span>
+                      <span class="wr-ref-date">${esc(r.updYmd || '-')}</span>
+                    </button>
+                  `).join('')}
+              </div>
+            </details>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderSheetTab(liveData) {
+      const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
+      const rows = buildSheetRows(liveData);
+
+      const renderRowHtml = (r, idx) => `
+        <tr data-wr-doc="${esc(r.rec.id)}">
+          <td class="wr-td-idx">${idx + 1}</td>
+          ${activeCols.map((c) => {
+            if (c.key === 'highlight') {
+              return `<td class="wr-td-center"><button type="button" class="wr-star-btn${r.rec.hm.isKeyHighlight ? ' is-on' : ''}" data-wr-star="${esc(r.rec.id)}" title="핵심 성과 토글">${r.rec.hm.isKeyHighlight ? '⭐' : '☆'}</button></td>`;
+            }
+            if (c.key === 'meeting') {
+              return `<td class="wr-td-center"><input type="checkbox" data-wr-meet="${esc(r.rec.id)}" ${r.rec.hm.includeInMeeting !== false ? 'checked' : ''} title="회의 포함"></td>`;
+            }
+            if (c.key === 'title') {
+              return `<td class="wr-td-title"><button type="button" class="wr-title-btn" data-wr-modal="${esc(r.rec.id)}">${highlightText(r.cells.title, searchQuery)}</button></td>`;
+            }
+            if (c.key === 'role') {
+              return `<td><span class="sb-role-pill-xs is-role-${r.rec.role.toLowerCase()}">${esc(r.cells.role)}</span></td>`;
+            }
+            if (c.key === 'quantMetric' && r.cells.quantMetric !== '-') {
+              return `<td><span class="wr-sheet-metric">${highlightText(r.cells.quantMetric, searchQuery)}</span></td>`;
+            }
+            return `<td>${esc(r.cells[c.key])}</td>`;
+          }).join('')}
+        </tr>
+      `;
+
+      let tbodyHtml = '';
+      if (sheetGroupBy === 'none') {
+        tbodyHtml = rows.map((r, i) => renderRowHtml(r, i)).join('');
+      } else {
+        const gMap = new Map();
+        rows.forEach((r) => {
+          const gKey = sheetGroupBy === 'project'
+            ? r.cells.project
+            : (r.rec.doc.completed ? '✅ 완료' : (r.rec.isDelayed ? '🚨 지연' : '📌 예정/진행'));
+          if (!gMap.has(gKey)) gMap.set(gKey, []);
+          gMap.get(gKey).push(r);
+        });
+        let runningIdx = 0;
+        gMap.forEach((list, gLabel) => {
+          tbodyHtml += `<tr class="wr-group-tr"><td colspan="${activeCols.length + 1}">${esc(gLabel)} (${list.length}건)</td></tr>`;
+          list.forEach((r) => { tbodyHtml += renderRowHtml(r, runningIdx++); });
+        });
+      }
+
+      return `
+        <div class="wr-sheet-bar">
+          <div class="wr-sheet-bar-left">
+            <div class="wr-search-wrap">
+              <span class="wr-search-ico">🔍</span>
+              <input type="text" id="wr-search-inp" class="wr-search-inp" value="${esc(searchQuery)}" placeholder="시트 내 검색 (단축키 /)">
+              ${searchQuery ? '<button type="button" class="wr-search-clear" id="wr-search-clear">✕</button>' : ''}
+            </div>
+            <select id="wr-sheet-group" class="wr-sel-xs" title="행 그룹핑">
+              <option value="none"${sheetGroupBy === 'none' ? ' selected' : ''}>그룹핑: 없음</option>
+              <option value="project"${sheetGroupBy === 'project' ? ' selected' : ''}>그룹핑: 프로젝트별</option>
+              <option value="status"${sheetGroupBy === 'status' ? ' selected' : ''}>그룹핑: 상태별</option>
+            </select>
+            <div class="wr-col-preset-grp">
+              <button type="button" class="wr-btn-xs" data-wr-colpreset="meeting">회의 핵심</button>
+              <button type="button" class="wr-btn-xs" data-wr-colpreset="performance">성과 정리</button>
+              <button type="button" class="wr-btn-xs" data-wr-colpreset="all">전체 컬럼</button>
+              <button type="button" class="wr-btn-xs${sheetColsOpen ? ' is-primary' : ''}" id="wr-sheet-cols-toggle">⚙️ 컬럼 선택 (${activeCols.length})</button>
+            </div>
+          </div>
+          <div class="wr-sheet-bar-right">
+            <span class="wr-sheet-hint">Tip: 헤더 <b>Shift+클릭</b>으로 다중 정렬</span>
+            <button type="button" class="wr-btn-xs" id="wr-copy-md">📋 마크다운 표 복사</button>
+            <button type="button" class="wr-btn-xs is-primary" id="wr-export-csv">📊 CSV 다운로드</button>
+          </div>
+        </div>
+
+        ${sheetColsOpen ? `
+          <div class="wr-sheet-cols-drawer">
+            ${COLUMNS_DEF.map((c) => `
+              <label class="wr-col-chk">
+                <input type="checkbox" data-wr-col="${c.key}" ${selectedCols.has(c.key) ? 'checked' : ''}>
+                <span>${esc(c.label)}</span>
+              </label>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="wr-table-wrap">
+          ${rows.length === 0
+            ? `<div class="wr-empty">표시할 항목이 없습니다. 주차 또는 검색/필터 조건을 확인해 주세요.</div>`
+            : `
+              <table class="wr-table">
+                <thead>
+                  <tr>
+                    <th class="wr-th-idx">#</th>
+                    ${activeCols.map((c) => {
+                      const sIdx = sheetSorts.findIndex((s) => s.key === c.key);
+                      const sObj = sIdx >= 0 ? sheetSorts[sIdx] : null;
+                      const ind = sObj ? ` <span class="wr-sort-ord">${sheetSorts.length > 1 ? (sIdx + 1) : ''}${sObj.asc ? '▲' : '▼'}</span>` : '';
+                      return `<th class="is-sortable" data-wr-sheet-sort="${c.key}" title="클릭: 단일 정렬 · Shift+클릭: 다중 정렬">${esc(c.label)}${ind}</th>`;
+                    }).join('')}
+                  </tr>
+                </thead>
+                <tbody>${tbodyHtml}</tbody>
+              </table>
+            `}
+        </div>
+      `;
+    }
+
+    function renderArchiveTab() {
+      const arch = buildArchiveData();
+      const maxBar = arch.compBars.length ? Math.max(...arch.compBars.map((b) => b.count), 1) : 1;
+      const years = [today.getFullYear(), today.getFullYear() - 1, today.getFullYear() - 2];
+      const viewingSnap = archiveViewSnapshotKey
+        ? arch.snapshots.find((s) => s.weekKey === archiveViewSnapshotKey) || null
+        : null;
+
+      return `
+        <div class="wr-arch-bar">
+          <div class="wr-arch-presets">
+            <select id="wr-arch-year" class="wr-sel-xs" title="연도 선택">
+              ${years.map((y) => `<option value="${y}"${archiveYear === y ? ' selected' : ''}>${y}년</option>`).join('')}
+            </select>
+            ${[
+              { k: '3m', l: '최근 3개월' },
+              { k: 'q1', l: '1분기' },
+              { k: 'q2', l: '2분기' },
+              { k: 'q3', l: '3분기' },
+              { k: 'q4', l: '4분기' },
+              { k: 'h1', l: '상반기' },
+              { k: 'h2', l: '하반기' },
+              { k: 'year', l: '올해 전체' }
+            ].map((p) => `<button type="button" class="wr-qchip${archivePreset === p.k ? ' is-active' : ''}" data-wr-arch-preset="${p.k}">${p.l}</button>`).join('')}
+            <div class="wr-arch-dates">
+              <input type="date" id="wr-arch-start" class="wr-date-inp" value="${esc(archiveStartYmd)}">
+              <span>~</span>
+              <input type="date" id="wr-arch-end" class="wr-date-inp" value="${esc(archiveEndYmd)}">
+            </div>
+          </div>
+          <div class="wr-arch-exports">
+            <button type="button" class="wr-btn-xs" id="wr-arch-copy-md">📄 누적 성과 리포트 복사</button>
+            <button type="button" class="wr-btn-xs" id="wr-arch-print-html">🖨️ 인쇄용 HTML</button>
+            <button type="button" class="wr-btn-xs is-primary" id="wr-arch-ai-prompt">✨ AI 성과 요약 프롬프트</button>
+          </div>
+        </div>
+
+        <div class="wr-arch-scroll">
+          <!-- 4 Cumulative KPIs -->
+          <div class="wr-arch-kpis">
+            <div class="wr-arch-kpi is-star"><span>⭐ 핵심 성과 건수</span><strong>${arch.kpis.highlights}건</strong></div>
+            <div class="wr-arch-kpi is-quant"><span>📈 정량 지표 기록률</span><strong>${arch.kpis.quantRate}%</strong></div>
+            <div class="wr-arch-kpi is-deliv"><span>📎 확보 산출물(R) 총합</span><strong>${arch.kpis.deliverables}건</strong></div>
+            <div class="wr-arch-kpi is-owner"><span>🧭 주도(Owner) 수행 비중</span><strong>${arch.kpis.ownerRate}%</strong></div>
+          </div>
+
+          <div class="wr-arch-grid">
+            <!-- Left/Main: Competency Bar Chart + Grouped STAR Performance Cards -->
+            <div class="wr-arch-main">
+              <section class="wr-arch-panel">
+                <div class="wr-arch-panel-head">
+                  <h3>📊 역량 태그별 성과 분포</h3>
+                  ${archiveCompetencyFilter ? `<button type="button" class="wr-btn-xs" id="wr-arch-comp-clear">필터 해제 (${esc(archiveCompetencyFilter)}) ✕</button>` : '<span class="wr-muted">막대를 클릭하면 해당 역량 성과만 필터링</span>'}
+                </div>
+                ${arch.compBars.length === 0
+                  ? '<div class="wr-arch-empty-sm">역량 태그가 기록된 핵심 성과가 아직 없습니다. 카드를 클릭해 ⭐ 핵심 성과와 역량 태그를 기록해 보세요.</div>'
+                  : `
+                    <div class="wr-comp-bars">
+                      ${arch.compBars.map((b) => `
+                        <button type="button" class="wr-comp-bar-row${archiveCompetencyFilter === b.tag ? ' is-selected' : ''}" data-wr-comp-filter="${esc(b.tag)}">
+                          <span class="wr-comp-bar-lbl">${esc(b.tag)}</span>
+                          <div class="wr-comp-bar-track"><div class="wr-comp-bar-fill" style="width:${Math.round((b.count / maxBar) * 100)}%;"></div></div>
+                          <span class="wr-comp-bar-val">${b.count}건</span>
+                        </button>
+                      `).join('')}
+                    </div>
+                  `}
+              </section>
+
+              <section class="wr-arch-panel">
+                <div class="wr-arch-panel-head">
+                  <h3>🏆 프로젝트 · 상위 목표(L1)별 핵심 성과 & STAR 기록</h3>
+                  <span class="wr-muted">${arch.highlights.length}건</span>
+                </div>
+                ${arch.groups.length === 0
+                  ? '<div class="wr-arch-empty-sm">조회 기간 내 ⭐ 핵심 성과로 지정된 항목이 없습니다. 스윔레인이나 데이터 시트에서 ⭐ 별표를 눌러 핵심 성과를 모아보세요.</div>'
+                  : arch.groups.map((grp) => `
+                    <div class="wr-arch-group">
+                      <div class="wr-arch-group-head" style="border-left-color:${esc(grp.color)};">
+                        <span class="wr-dot" style="background:${esc(grp.color)};"></span>
+                        ${grp.code ? `<span class="wr-lane-code">${esc(grp.code)}</span>` : ''}
+                        <strong>${esc(grp.l1Name)}</strong>
+                        ${grp.goalTitle ? `<span class="wr-goal-tag">🎯 ${esc(grp.goalTitle)}</span>` : ''}
+                        <span class="wr-muted">(${grp.items.length}건)</span>
+                      </div>
+                      <div class="wr-arch-cards">
+                        ${grp.items.map((rec) => {
+                          const starHtml = [
+                            rec.hm.starS ? `<div><b>S</b> ${esc(rec.hm.starS)}</div>` : '',
+                            rec.hm.starT ? `<div><b>T</b> ${esc(rec.hm.starT)}</div>` : '',
+                            rec.hm.starA ? `<div><b>A</b> ${esc(rec.hm.starA)}</div>` : '',
+                            rec.hm.starR ? `<div><b>R</b> ${esc(rec.hm.starR)}</div>` : '',
+                            (!rec.hm.starS && !rec.hm.starT && !rec.hm.starA && !rec.hm.starR && rec.hm.starNote) ? `<div><b>STAR</b> ${esc(rec.hm.starNote)}</div>` : ''
+                          ].filter(Boolean).join('');
+                          return `
+                            <article class="wr-star-card">
+                              <div class="wr-star-card-top">
+                                <button type="button" class="wr-card-title" data-wr-modal="${esc(rec.id)}">${esc(rec.title)}</button>
+                                <div class="wr-star-card-badges">
+                                  ${rec.hm.impactLevel ? `<span class="wr-badge is-impact-${esc(rec.hm.impactLevel.toLowerCase())}">${esc(rec.hm.impactLevel)}급</span>` : ''}
+                                  ${rec.hm.roleType ? `<span class="wr-badge is-role-type">${esc(rec.hm.roleType)}</span>` : ''}
+                                  ${rec.effDate ? `<span class="wr-date-txt">${esc(rec.effDate)}</span>` : ''}
+                                </div>
+                              </div>
+                              ${rec.hm.quantMetric ? `<div class="wr-card-metric">📈 ${esc(rec.hm.quantMetric)}</div>` : ''}
+                              ${starHtml ? `<div class="wr-star-lines">${starHtml}</div>` : ''}
+                              ${rec.hm.competencyTags.length ? `<div class="wr-tag-row">${rec.hm.competencyTags.map((t) => `<span class="wr-ctag">${esc(t)}</span>`).join('')}</div>` : ''}
+                              ${rec.deliverables.length ? `
+                                <div class="wr-deliv-row">
+                                  <span>📎 증빙 산출물:</span>
+                                  ${rec.deliverables.map((d) => `<button type="button" class="wr-deliv-link" data-wr-open-doc="${esc(d.id)}">${esc(String(d.name || '').replace(/\.md$/i, ''))}</button>`).join('')}
+                                </div>
+                              ` : ''}
+                            </article>
+                          `;
                         }).join('')}
-                      </tr>
+                      </div>
+                    </div>
+                  `).join('')}
+              </section>
+            </div>
+
+            <!-- Right: Weekly Snapshots Timeline -->
+            <aside class="wr-arch-side">
+              <section class="wr-arch-panel">
+                <div class="wr-arch-panel-head">
+                  <h3>📌 주간 스냅샷 타임라인</h3>
+                  <span class="wr-muted">${arch.snapshots.length}주 확정</span>
+                </div>
+                ${arch.snapshots.length === 0
+                  ? '<div class="wr-arch-empty-sm">확정된 주간 스냅샷이 없습니다. 주간 스윔레인 상단의 [📌 주간 확정] 버튼으로 매주 기록을 고정해 두세요.</div>'
+                  : `
+                    <div class="wr-snap-timeline">
+                      ${arch.snapshots.map((s) => `
+                        <div class="wr-snap-tl-item${archiveViewSnapshotKey === s.weekKey ? ' is-open' : ''}">
+                          <button type="button" class="wr-snap-tl-btn" data-wr-snap-inspect="${esc(s.weekKey)}">
+                            <div class="wr-snap-tl-head">
+                              <strong>${esc(s.label || s.weekKey)}</strong>
+                              <span class="wr-snap-tl-rate">${s.kpis?.rate ?? 0}%</span>
+                            </div>
+                            <div class="wr-snap-tl-meta">완료 ${s.kpis?.done ?? 0} · 예정 ${s.kpis?.next ?? 0} · ⭐ ${s.kpis?.highlights ?? 0}</div>
+                            ${s.comment ? `<div class="wr-snap-tl-cmt">"${esc(s.comment)}"</div>` : ''}
+                          </button>
+                          <button type="button" class="wr-snap-tl-jump" data-wr-snap-jump="${esc(s.weekKey)}" title="스윔레인 탭에서 이 주차 열기">↗</button>
+                        </div>
+                      `).join('')}
+                    </div>
+                  `}
+                ${viewingSnap ? `
+                  <div class="wr-snap-preview-box">
+                    <div class="wr-snap-preview-head">
+                      <strong>${esc(viewingSnap.label || viewingSnap.weekKey)} 확정본</strong>
+                      <button type="button" class="wr-btn-xs" id="wr-snap-copy-one">📋 요약 복사</button>
+                    </div>
+                    ${viewingSnap.comment ? `<div class="wr-snap-preview-cmt">💡 ${esc(viewingSnap.comment)}</div>` : ''}
+                    ${(viewingSnap.lanes || []).map((ln) => `
+                      <div class="wr-snap-preview-lane">
+                        <div class="wr-snap-pl-title"><span class="wr-dot" style="background:${esc(ln.color || '#6366f1')};"></span> ${esc(ln.name)}</div>
+                        ${(ln.done || []).map((c) => `<div class="wr-snap-pl-item">✅ ${esc(c.title)}${c.hm?.quantMetric ? ` <em>(${esc(c.hm.quantMetric)})</em>` : ''}</div>`).join('')}
+                        ${(ln.next || []).map((c) => `<div class="wr-snap-pl-item">${c.isDelayed ? '🚨' : '📌'} ${esc(c.title)}</div>`).join('')}
+                      </div>
                     `).join('')}
-                  </tbody>
-                </table>
-              `}
+                  </div>
+                ` : ''}
+              </section>
+            </aside>
           </div>
         </div>
       `;
+    }
 
-      // Bind controls
-      container.querySelector('#wr-start')?.addEventListener('change', (e) => { startYmd = e.target.value || startYmd; render(); });
-      container.querySelector('#wr-end')?.addEventListener('change', (e) => { endYmd = e.target.value || endYmd; render(); });
-      container.querySelector('#wr-status-sel')?.addEventListener('change', (e) => { statusFilter = e.target.value || 'all'; render(); });
-      container.querySelector('#wr-proj-sel')?.addEventListener('change', (e) => { projectFilter = e.target.value || 'all'; render(); });
-      container.querySelector('#wr-inc-rel')?.addEventListener('change', (e) => { includeRelatedMaterials = e.target.checked; render(); });
+    function renderStarModal() {
+      if (!modalDocId || !Store) return '';
+      const doc = Store.findNodeAndParent(modalDocId)?.node;
+      if (!doc) return '';
+      const hm = getHighlightMeta(doc);
+      const cleanTitle = String(doc.name || '').replace(/\.md$/i, '');
+      const delivs = getLinkedDeliverablesForDoc(doc);
+      const allTagChoices = Array.from(new Set([...COMPETENCY_PRESETS, ...hm.competencyTags]));
 
-      container.querySelectorAll('[data-wr-preset]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const now = new Date();
-          const p = b.dataset.wrPreset;
-          const mon = getMondayOfWeek(now);
-          if (p === 'this-week') {
-            startYmd = toYmd(mon);
-            endYmd = toYmd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6));
-          } else if (p === 'last-week') {
-            startYmd = toYmd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() - 7));
-            endYmd = toYmd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() - 1));
-          } else if (p === 'next-week') {
-            startYmd = toYmd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 7));
-            endYmd = toYmd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 13));
-            if (statusFilter === 'done') statusFilter = 'upcoming';
-          } else if (p === 'next-14d') {
-            startYmd = toYmd(now);
-            endYmd = toYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14));
-            if (statusFilter === 'done') statusFilter = 'upcoming';
-          } else if (p === 'month') {
-            startYmd = toYmd(new Date(now.getFullYear(), now.getMonth(), 1));
-            endYmd = toYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+      return `
+        <div class="wr-modal-backdrop" id="wr-star-modal-backdrop">
+          <div class="wr-modal-card" role="dialog" aria-modal="true">
+            <div class="wr-modal-head">
+              <div class="wr-modal-title-wrap">
+                <span class="wr-badge is-role-type">${esc(roleLabel(Store.getCardRole(doc)))}</span>
+                <h3>${esc(cleanTitle)}</h3>
+              </div>
+              <div class="wr-modal-head-acts">
+                <button type="button" class="wr-btn-xs" id="wr-m-open-md">📝 원문 열기</button>
+                <button type="button" class="wr-btn-xs" id="wr-m-open-props">⚙️ 카드 속성</button>
+                <button type="button" class="wr-modal-close" id="wr-m-close">✕</button>
+              </div>
+            </div>
+
+            <div class="wr-modal-body">
+              <div class="wr-m-toggle-row">
+                <label class="wr-m-pill-chk">
+                  <input type="checkbox" id="wr-m-key" ${hm.isKeyHighlight ? 'checked' : ''}>
+                  <span>⭐ 핵심 성과로 지정 (성과 아카이브 집계)</span>
+                </label>
+                <label class="wr-m-pill-chk">
+                  <input type="checkbox" id="wr-m-meet" ${hm.includeInMeeting !== false ? 'checked' : ''}>
+                  <span>📋 주간회의 요약·확정에 포함</span>
+                </label>
+              </div>
+
+              <div class="wr-m-grid2">
+                <div class="wr-m-field">
+                  <label>임팩트 등급</label>
+                  <div class="wr-m-seg" id="wr-m-impact-grp">
+                    ${['', 'S', 'A', 'B', 'C'].map((lv) => `
+                      <button type="button" class="wr-seg-btn${hm.impactLevel === lv ? ' is-on' : ''}" data-wr-m-impact="${lv}">${lv ? `${lv}급` : '미지정'}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="wr-m-field">
+                  <label>기여 역할</label>
+                  <div class="wr-m-seg" id="wr-m-role-grp">
+                    ${['', '주도', '협업', '지원'].map((rl) => `
+                      <button type="button" class="wr-seg-btn${hm.roleType === rl ? ' is-on' : ''}" data-wr-m-role="${rl}">${rl || '미지정'}</button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="wr-m-field">
+                <label for="wr-m-quant">📈 정량 성과 한 줄</label>
+                <input type="text" id="wr-m-quant" class="wr-m-inp" value="${esc(hm.quantMetric)}" placeholder="예: 회의 준비 시간 주 40분 단축 / 동기화 누락 0건 달성 / 효율 +12%">
+              </div>
+
+              <div class="wr-m-field">
+                <label>🏷️ 역량 태그</label>
+                <div class="wr-m-tag-chips" id="wr-m-tag-chips">
+                  ${allTagChoices.map((t) => `
+                    <button type="button" class="wr-chip${hm.competencyTags.includes(t) ? ' is-on' : ''}" data-wr-m-tag="${esc(t)}">${esc(t)}</button>
+                  `).join('')}
+                </div>
+                <div class="wr-m-tag-add">
+                  <input type="text" id="wr-m-tag-custom" class="wr-m-inp" placeholder="커스텀 역량 태그 추가 (예: #설계역량) 후 Enter">
+                  <button type="button" class="wr-btn-xs" id="wr-m-tag-add-btn">＋ 추가</button>
+                </div>
+              </div>
+
+              <div class="wr-m-field">
+                <label>📝 STAR 성과 메모</label>
+                <div class="wr-star-grid">
+                  <div class="wr-star-input-row">
+                    <span class="wr-star-lbl">S 상황</span>
+                    <input type="text" id="wr-m-star-s" class="wr-m-inp" value="${esc(hm.starS)}" placeholder="배경 및 기존 문제 상황">
+                  </div>
+                  <div class="wr-star-input-row">
+                    <span class="wr-star-lbl">T 과제</span>
+                    <input type="text" id="wr-m-star-t" class="wr-m-inp" value="${esc(hm.starT)}" placeholder="해결해야 할 핵심 목표·과제">
+                  </div>
+                  <div class="wr-star-input-row">
+                    <span class="wr-star-lbl">A 행동</span>
+                    <input type="text" id="wr-m-star-a" class="wr-m-inp" value="${esc(hm.starA)}" placeholder="직접 수행한 설계·개선·협업 행동">
+                  </div>
+                  <div class="wr-star-input-row">
+                    <span class="wr-star-lbl">R 결과</span>
+                    <input type="text" id="wr-m-star-r" class="wr-m-inp" value="${esc(hm.starR)}" placeholder="정량·정성적 성과 및 파급효과">
+                  </div>
+                </div>
+                <textarea id="wr-m-star-note" class="wr-m-textarea" rows="2" placeholder="자유 요약 메모 (선택)...">${esc(hm.starNote)}</textarea>
+              </div>
+
+              <div class="wr-m-field">
+                <label>📎 연결된 증빙 산출물(R) (${delivs.length}건)</label>
+                ${delivs.length === 0
+                  ? '<div class="wr-m-empty-deliv">하위 또는 참조로 연결된 산출물(R) 파일이 없습니다.</div>'
+                  : `
+                    <div class="wr-m-deliv-list">
+                      ${delivs.map((d) => `
+                        <button type="button" class="wr-deliv-link" data-wr-open-doc="${esc(d.id)}">📄 ${esc(String(d.name || '').replace(/\.md$/i, ''))}</button>
+                      `).join('')}
+                    </div>
+                  `}
+              </div>
+            </div>
+
+            <div class="wr-modal-foot">
+              <button type="button" class="wr-btn-subtle" id="wr-m-cancel">취소</button>
+              <button type="button" class="wr-btn-primary" id="wr-m-save">💾 성과 기록 저장</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindModalEvents() {
+      if (!modalDocId) return;
+      const doc = Store?.findNodeAndParent(modalDocId)?.node;
+      if (!doc) return;
+      const curHm = getHighlightMeta(doc);
+      let draftImpact = curHm.impactLevel;
+      let draftRole = curHm.roleType;
+      const draftTags = new Set(curHm.competencyTags);
+
+      const closeModal = () => { modalDocId = null; render(); };
+      container.querySelector('#wr-m-close')?.addEventListener('click', closeModal);
+      container.querySelector('#wr-m-cancel')?.addEventListener('click', closeModal);
+      container.querySelector('#wr-star-modal-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'wr-star-modal-backdrop') closeModal();
+      });
+
+      container.querySelector('#wr-m-open-md')?.addEventListener('click', () => {
+        hooks.launchItemDirectly?.(doc);
+      });
+      container.querySelector('#wr-m-open-props')?.addEventListener('click', () => {
+        modalDocId = null;
+        if (typeof hooks.openCardProps === 'function') hooks.openCardProps(doc, render);
+        else hooks.launchItemDirectly?.(doc);
+      });
+
+      container.querySelectorAll('[data-wr-m-impact]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draftImpact = btn.dataset.wrMImpact || '';
+          container.querySelectorAll('[data-wr-m-impact]').forEach((b) => b.classList.toggle('is-on', b === btn));
+        });
+      });
+      container.querySelectorAll('[data-wr-m-role]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draftRole = btn.dataset.wrMRole || '';
+          container.querySelectorAll('[data-wr-m-role]').forEach((b) => b.classList.toggle('is-on', b === btn));
+        });
+      });
+
+      const bindTagChip = (btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.dataset.wrMTag;
+          if (!t) return;
+          if (draftTags.has(t)) draftTags.delete(t);
+          else draftTags.add(t);
+          btn.classList.toggle('is-on', draftTags.has(t));
+        });
+      };
+      container.querySelectorAll('[data-wr-m-tag]').forEach(bindTagChip);
+
+      const addCustomTag = () => {
+        const inp = container.querySelector('#wr-m-tag-custom');
+        const raw = String(inp?.value || '').trim();
+        if (!raw) return;
+        const tag = raw.startsWith('#') ? raw : `#${raw}`;
+        draftTags.add(tag);
+        const host = container.querySelector('#wr-m-tag-chips');
+        if (host && !host.querySelector(`[data-wr-m-tag="${CSS.escape(tag)}"]`)) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'wr-chip is-on';
+          b.dataset.wrMTag = tag;
+          b.textContent = tag;
+          bindTagChip(b);
+          host.appendChild(b);
+        }
+        if (inp) inp.value = '';
+      };
+      container.querySelector('#wr-m-tag-add-btn')?.addEventListener('click', addCustomTag);
+      container.querySelector('#wr-m-tag-custom')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); addCustomTag(); }
+      });
+
+      container.querySelector('#wr-m-save')?.addEventListener('click', () => {
+        const starS = container.querySelector('#wr-m-star-s')?.value || '';
+        const starT = container.querySelector('#wr-m-star-t')?.value || '';
+        const starA = container.querySelector('#wr-m-star-a')?.value || '';
+        const starR = container.querySelector('#wr-m-star-r')?.value || '';
+        const starNote = container.querySelector('#wr-m-star-note')?.value || '';
+        Store?.updateHighlightMeta?.(doc, {
+          isKeyHighlight: Boolean(container.querySelector('#wr-m-key')?.checked),
+          includeInMeeting: Boolean(container.querySelector('#wr-m-meet')?.checked),
+          impactLevel: draftImpact,
+          roleType: draftRole,
+          quantMetric: container.querySelector('#wr-m-quant')?.value || '',
+          competencyTags: Array.from(draftTags),
+          starS,
+          starT,
+          starA,
+          starR,
+          starNote
+        });
+        hooks.saveAndRender?.();
+        modalDocId = null;
+        hooks.showToast?.('💾 성과 · STAR 기록이 저장되었습니다.');
+        render();
+      });
+
+      container.querySelectorAll('.wr-modal-card [data-wr-open-doc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetDoc = Store?.findNodeAndParent(btn.dataset.wrOpenDoc)?.node;
+          if (targetDoc) hooks.launchItemDirectly?.(targetDoc);
+        });
+      });
+    }
+
+    // ---- Main Render ----
+    function render() {
+      const liveData = buildLiveWeekData();
+      const confirmedSnap = getConfirmedSnapshotForWeek(liveData.weekKey);
+      const usingSnap = Boolean(confirmedSnap && !viewLiveWhenConfirmed);
+
+      container.innerHTML = `
+        <div class="wr-shell${presentationMode ? ' is-presentation' : ''}">
+          <!-- 3.1 Top Header Bar & 3-View Tabs & Week Navigator -->
+          <header class="wr-topbar">
+            <div class="wr-topbar-left">
+              <div class="wr-app-title">📊 주간회의 리포트</div>
+              ${!presentationMode ? `
+                <nav class="wr-tabs" role="tablist">
+                  <button type="button" class="wr-tab${activeTab === 'swimlane' ? ' active' : ''}" data-wr-tab="swimlane">📊 주간 스윔레인</button>
+                  <button type="button" class="wr-tab${activeTab === 'sheet' ? ' active' : ''}" data-wr-tab="sheet">📋 데이터 시트</button>
+                  <button type="button" class="wr-tab${activeTab === 'archive' ? ' active' : ''}" data-wr-tab="archive">🏆 성과 아카이브</button>
+                </nav>
+              ` : ''}
+              ${activeTab !== 'archive' ? `
+                <div class="wr-week-nav">
+                  <button type="button" class="wr-wnav-btn" id="wr-week-prev" title="이전 주">◀</button>
+                  <span class="wr-week-label" title="완료: ${esc(liveData.doneRange[0])}~${esc(liveData.doneRange[1])} / 예정: ${esc(liveData.nextRange[0])}~${esc(liveData.nextRange[1])}">${esc(liveData.label)}</span>
+                  <button type="button" class="wr-wnav-btn" id="wr-week-next" title="다음 주">▶</button>
+                  <button type="button" class="wr-wnav-today" id="wr-week-today">이번 주</button>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="wr-topbar-right">
+              ${presentationMode ? `
+                <button type="button" class="wr-btn-danger" id="wr-exit-pres">✕ 발표 모드 종료 (ESC)</button>
+              ` : `
+                ${activeTab === 'swimlane' ? `
+                  <button type="button" class="wr-btn-subtle" id="wr-btn-pres" title="발표 모드 (창 최대화 · 불필요 컨트롤 숨김)">🖥️ 발표 모드</button>
+                  <button type="button" class="wr-btn-subtle${confirmedSnap ? ' is-confirmed' : ''}" id="wr-btn-confirm-week" title="이번 주차 보고 내용을 불변 스냅샷으로 확정 저장">
+                    ${confirmedSnap ? '✅ 주간 확정됨' : '📌 주간 확정'}
+                  </button>
+                ` : ''}
+                ${activeTab !== 'archive' ? `
+                  <div class="wr-export-dd-wrap">
+                    <button type="button" class="wr-btn-primary" id="wr-copy-briefing">📋 회의 요약 복사</button>
+                    <button type="button" class="wr-btn-primary wr-btn-caret" id="wr-export-more" title="보조 내보내기 메뉴">▾</button>
+                    ${exportMenuOpen ? `
+                      <div class="wr-export-menu" id="wr-export-menu">
+                        <button type="button" class="wr-exp-item" id="wr-exp-briefing">📋 B안 회의 요약 복사 (Markdown)</button>
+                        <button type="button" class="wr-exp-item" id="wr-exp-md-table">📋 마크다운 표 복사</button>
+                        <button type="button" class="wr-exp-item" id="wr-exp-csv">📊 CSV 다운로드 (UTF-8)</button>
+                        <button type="button" class="wr-exp-item" id="wr-exp-ai">🤖 AI 주간보고 다듬기 프롬프트 복사</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              `}
+            </div>
+          </header>
+
+          <div class="wr-body">
+            ${activeTab === 'swimlane' ? renderSwimlaneTab(liveData, confirmedSnap) : ''}
+            ${activeTab === 'sheet' ? renderSheetTab(liveData) : ''}
+            ${activeTab === 'archive' ? renderArchiveTab() : ''}
+          </div>
+
+          ${renderStarModal()}
+        </div>
+      `;
+
+      // ---- Bind Topbar Events ----
+      container.querySelectorAll('[data-wr-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeTab = btn.dataset.wrTab || 'swimlane';
+          projDropdownOpen = false;
+          exportMenuOpen = false;
+          render();
+        });
+      });
+
+      container.querySelector('#wr-week-prev')?.addEventListener('click', () => {
+        doneMon = addDays(doneMon, -7);
+        viewLiveWhenConfirmed = false;
+        render();
+      });
+      container.querySelector('#wr-week-next')?.addEventListener('click', () => {
+        doneMon = addDays(doneMon, 7);
+        viewLiveWhenConfirmed = false;
+        render();
+      });
+      container.querySelector('#wr-week-today')?.addEventListener('click', () => {
+        doneMon = getDefaultReportDoneMonday(new Date());
+        viewLiveWhenConfirmed = false;
+        render();
+      });
+
+      container.querySelector('#wr-btn-pres')?.addEventListener('click', () => setPresentationMode(true));
+      container.querySelector('#wr-exit-pres')?.addEventListener('click', () => setPresentationMode(false));
+
+      container.querySelector('#wr-btn-confirm-week')?.addEventListener('click', () => {
+        if (confirmedSnap) {
+          if (!confirm(`${liveData.label}은(는) 이미 확정되었습니다.\n현재 실시간 데이터로 스냅샷을 다시 갱신할까요?`)) return;
+        }
+        confirmCurrentWeekSnapshot();
+      });
+
+      container.querySelector('#wr-copy-briefing')?.addEventListener('click', () => {
+        const md = buildBriefingMarkdown(usingSnap ? confirmedSnap : liveData, usingSnap);
+        copyToClipboard(md, '📋 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
+      });
+      container.querySelector('#wr-export-more')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        exportMenuOpen = !exportMenuOpen;
+        projDropdownOpen = false;
+        render();
+      });
+      container.querySelector('#wr-exp-briefing')?.addEventListener('click', () => {
+        exportMenuOpen = false;
+        const md = buildBriefingMarkdown(usingSnap ? confirmedSnap : liveData, usingSnap);
+        copyToClipboard(md, '📋 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
+        render();
+      });
+      container.querySelector('#wr-exp-md-table')?.addEventListener('click', () => {
+        exportMenuOpen = false;
+        const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
+        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.nextRange[1]}`);
+        render();
+      });
+      container.querySelector('#wr-exp-csv')?.addEventListener('click', () => {
+        exportMenuOpen = false;
+        const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
+        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.nextRange[1]}`);
+        render();
+      });
+      container.querySelector('#wr-exp-ai')?.addEventListener('click', () => {
+        exportMenuOpen = false;
+        const { prompt, excludedHidden } = buildAiWeeklyPrompt(liveData);
+        const note = excludedHidden > 0 ? ` (비공개 항목 ${excludedHidden}건 자동 제외됨)` : '';
+        copyToClipboard(prompt, `🤖 AI 주간보고 프롬프트를 복사했습니다.${note}`);
+        render();
+      });
+
+      // ---- Snapshot Banner Controls ----
+      container.querySelector('#wr-snap-toggle-live')?.addEventListener('click', () => {
+        viewLiveWhenConfirmed = !viewLiveWhenConfirmed;
+        render();
+      });
+      container.querySelector('#wr-snap-resync')?.addEventListener('click', () => {
+        confirmCurrentWeekSnapshot();
+      });
+      container.querySelector('#wr-snap-delete')?.addEventListener('click', () => {
+        if (!confirm(`${liveData.label}의 확정 스냅샷을 삭제하고 실시간 보기로 전환할까요?`)) return;
+        Store?.deleteWeeklySnapshot?.(liveData.weekKey);
+        viewLiveWhenConfirmed = false;
+        hooks.showToast?.('확정 스냅샷이 해제되었습니다.');
+        render();
+      });
+
+      // ---- Weekly One-Line Comment ----
+      const cmtInp = container.querySelector('#wr-comment-inp');
+      if (cmtInp) {
+        let cmtTimer = null;
+        cmtInp.addEventListener('input', () => {
+          const val = cmtInp.value;
+          if (cmtTimer) clearTimeout(cmtTimer);
+          cmtTimer = setTimeout(() => {
+            Store?.setWeeklyComment?.(liveData.weekKey, val);
+          }, 300);
+        });
+        cmtInp.addEventListener('blur', () => {
+          if (cmtTimer) clearTimeout(cmtTimer);
+          Store?.setWeeklyComment?.(liveData.weekKey, cmtInp.value);
+        });
+      }
+
+      // ---- Search Input (150ms Debounce) ----
+      const searchInp = container.querySelector('#wr-search-inp');
+      if (searchInp) {
+        searchInp.addEventListener('input', () => {
+          const val = searchInp.value;
+          if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = setTimeout(() => {
+            searchQuery = val;
+            render();
+            const el = container.querySelector('#wr-search-inp');
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          }, 150);
+        });
+      }
+      container.querySelector('#wr-search-clear')?.addEventListener('click', () => {
+        searchQuery = '';
+        render();
+      });
+
+      // ---- Project Multi-Select Dropdown ----
+      container.querySelector('#wr-proj-dd-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        projDropdownOpen = !projDropdownOpen;
+        exportMenuOpen = false;
+        render();
+        if (projDropdownOpen) {
+          container.querySelector('#wr-proj-dd-search')?.focus();
+        }
+      });
+      container.querySelector('#wr-proj-dd-search')?.addEventListener('input', (e) => {
+        projDropdownQuery = e.target.value;
+        render();
+        const s = container.querySelector('#wr-proj-dd-search');
+        if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
+      });
+      container.querySelector('#wr-proj-clear')?.addEventListener('click', () => {
+        selectedProjectIds.clear();
+        render();
+      });
+      container.querySelector('#wr-proj-select-inbox')?.addEventListener('click', () => {
+        selectedProjectIds.add('__inbox__');
+        render();
+      });
+      container.querySelectorAll('[data-wr-pchk]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const pid = chk.dataset.wrPchk;
+          if (chk.checked) selectedProjectIds.add(pid);
+          else selectedProjectIds.delete(pid);
+          render();
+        });
+      });
+
+      // ---- Role Chips & Quick Filter Chips & 2-Level Sort ----
+      container.querySelectorAll('[data-wr-role-chip]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.dataset.wrRoleChip;
+          if (k === 'S') {
+            hideDocs = !hideDocs;
+            if (!hideDocs) roleFilter.add('S');
+            else roleFilter.delete('S');
+          } else {
+            if (roleFilter.has(k)) roleFilter.delete(k);
+            else roleFilter.add(k);
           }
           render();
         });
       });
+      container.querySelector('#wr-show-empty')?.addEventListener('change', (e) => {
+        showEmptyLanes = e.target.checked;
+        render();
+      });
+      container.querySelectorAll('[data-wr-qfilter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          quickFilter = btn.dataset.wrQfilter || 'all';
+          render();
+        });
+      });
+      container.querySelector('#wr-lane-sort')?.addEventListener('change', (e) => { laneSort = e.target.value; render(); });
+      container.querySelector('#wr-card-sort1')?.addEventListener('change', (e) => { cardSort1 = e.target.value; render(); });
+      container.querySelector('#wr-card-sort1-dir')?.addEventListener('click', () => { cardSort1Asc = !cardSort1Asc; render(); });
+      container.querySelector('#wr-card-sort2')?.addEventListener('change', (e) => { cardSort2 = e.target.value; render(); });
+      container.querySelector('#wr-card-sort2-dir')?.addEventListener('click', () => { cardSort2Asc = !cardSort2Asc; render(); });
 
-      container.querySelectorAll('[data-wr-role]').forEach((chk) => {
-        chk.addEventListener('change', () => {
-          if (chk.checked) roleFilter.add(chk.dataset.wrRole);
-          else roleFilter.delete(chk.dataset.wrRole);
+      // ---- Filter Presets (max 5) ----
+      container.querySelector('#wr-preset-save')?.addEventListener('click', () => {
+        const curPresets = Store?.getWeeklyFilterPresets ? Store.getWeeklyFilterPresets() : [];
+        if (curPresets.length >= 5) {
+          hooks.showToast?.('필터 프리셋은 최대 5개까지 저장할 수 있습니다. 기존 프리셋을 삭제 후 저장해 주세요.');
+          return;
+        }
+        const name = prompt('저장할 필터 프리셋 이름을 입력하세요 (예: 월요 팀회의용):');
+        if (!name || !name.trim()) return;
+        const saved = Store?.saveWeeklyFilterPreset?.({
+          name: name.trim(),
+          hideDocs,
+          quickFilter,
+          sortLane: laneSort,
+          sortCard: [cardSort1, cardSort2, 'date'],
+          selectedProjects: Array.from(selectedProjectIds),
+          roles: Array.from(roleFilter),
+          search: searchQuery,
+          showEmptyLanes
+        });
+        if (saved?.error === 'LIMIT') {
+          hooks.showToast?.('프리셋은 최대 5개까지 저장할 수 있습니다.');
+        } else if (saved) {
+          hooks.showToast?.(`💾 필터 프리셋 "${saved.name}"이(가) 저장되었습니다.`);
+          render();
+        }
+      });
+      container.querySelectorAll('[data-wr-preset-apply]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = (Store?.getWeeklyFilterPresets?.() || []).find((x) => x.id === btn.dataset.wrPresetApply);
+          if (!p) return;
+          hideDocs = p.hideDocs !== false;
+          quickFilter = p.quickFilter || 'all';
+          laneSort = p.sortLane || 'default';
+          if (Array.isArray(p.sortCard) && p.sortCard.length >= 2) {
+            cardSort1 = p.sortCard[0];
+            cardSort2 = p.sortCard[1];
+          }
+          selectedProjectIds = new Set(Array.isArray(p.selectedProjects) ? p.selectedProjects : []);
+          roleFilter.clear();
+          (Array.isArray(p.roles) ? p.roles : ['T', 'M', 'R']).forEach((r) => roleFilter.add(r));
+          if (hideDocs) roleFilter.delete('S');
+          searchQuery = String(p.search || '');
+          showEmptyLanes = Boolean(p.showEmptyLanes);
+          hooks.showToast?.(`🎯 프리셋 "${p.name}" 적용됨`);
+          render();
+        });
+      });
+      container.querySelectorAll('[data-wr-preset-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          Store?.deleteWeeklyFilterPreset?.(btn.dataset.wrPresetDel);
+          render();
+        });
+      });
+      container.querySelector('#wr-filter-reset')?.addEventListener('click', () => {
+        searchQuery = '';
+        selectedProjectIds.clear();
+        roleFilter.clear();
+        ['T', 'M', 'R'].forEach((r) => roleFilter.add(r));
+        hideDocs = true;
+        quickFilter = 'all';
+        showEmptyLanes = false;
+        laneSort = 'default';
+        cardSort1 = 'priority'; cardSort1Asc = false;
+        cardSort2 = 'impact'; cardSort2Asc = false;
+        render();
+      });
+
+      // ---- Lane Collapse Toggle ----
+      container.querySelectorAll('[data-wr-lane-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lid = btn.dataset.wrLaneToggle;
+          if (collapsedLanes.has(lid)) collapsedLanes.delete(lid);
+          else collapsedLanes.add(lid);
           render();
         });
       });
 
+      // ---- Card Interactions (Star Toggle, Meeting Checkbox, STAR Modal, Reference Open) ----
+      container.querySelectorAll('[data-wr-star]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const doc = Store?.findNodeAndParent(btn.dataset.wrStar)?.node;
+          if (!doc) return;
+          const hm = getHighlightMeta(doc);
+          Store?.updateHighlightMeta?.(doc, { isKeyHighlight: !hm.isKeyHighlight });
+          hooks.saveAndRender?.();
+          render();
+        });
+      });
+      container.querySelectorAll('[data-wr-meet]').forEach((chk) => {
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const doc = Store?.findNodeAndParent(chk.dataset.wrMeet)?.node;
+          if (!doc) return;
+          Store?.updateHighlightMeta?.(doc, { includeInMeeting: chk.checked });
+          hooks.saveAndRender?.();
+          render();
+        });
+      });
+      container.querySelectorAll('[data-wr-modal]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.wrModal;
+          const doc = Store?.findNodeAndParent(id)?.node;
+          if (!doc) {
+            hooks.showToast?.('원본 카드가 삭제되었거나 찾을 수 없습니다. (확정 스냅샷 기록)');
+            return;
+          }
+          modalDocId = id;
+          render();
+        });
+      });
+      container.querySelectorAll('[data-wr-open-doc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const doc = Store?.findNodeAndParent(btn.dataset.wrOpenDoc)?.node;
+          if (doc) hooks.launchItemDirectly?.(doc);
+        });
+      });
+
+      // ---- Data Sheet Controls ----
+      container.querySelector('#wr-sheet-group')?.addEventListener('change', (e) => {
+        sheetGroupBy = e.target.value || 'none';
+        render();
+      });
+      container.querySelector('#wr-sheet-cols-toggle')?.addEventListener('click', () => {
+        sheetColsOpen = !sheetColsOpen;
+        render();
+      });
+      container.querySelectorAll('[data-wr-colpreset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const list = COL_PRESETS[btn.dataset.wrColpreset] || COL_PRESETS.meeting;
+          selectedCols.clear();
+          list.forEach((k) => selectedCols.add(k));
+          saveSelectedCols(selectedCols);
+          render();
+        });
+      });
       container.querySelectorAll('[data-wr-col]').forEach((chk) => {
         chk.addEventListener('change', () => {
           if (chk.checked) selectedCols.add(chk.dataset.wrCol);
@@ -440,36 +2432,138 @@
           render();
         });
       });
-
-      container.querySelectorAll('[data-wr-sort]').forEach((th) => {
-        th.addEventListener('click', () => {
-          const k = th.dataset.wrSort;
-          if (sortBy === k) sortAsc = !sortAsc;
-          else { sortBy = k; sortAsc = true; }
+      container.querySelectorAll('[data-wr-sheet-sort]').forEach((th) => {
+        th.addEventListener('click', (e) => {
+          const k = th.dataset.wrSheetSort;
+          const existingIdx = sheetSorts.findIndex((s) => s.key === k);
+          if (e.shiftKey) {
+            if (existingIdx >= 0) sheetSorts[existingIdx].asc = !sheetSorts[existingIdx].asc;
+            else sheetSorts.push({ key: k, asc: true });
+          } else {
+            if (existingIdx === 0 && sheetSorts.length === 1) sheetSorts[0].asc = !sheetSorts[0].asc;
+            else sheetSorts = [{ key: k, asc: true }];
+          }
           render();
         });
       });
-
-      container.querySelectorAll('[data-wr-open]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const doc = Store.findNodeAndParent(btn.dataset.wrOpen)?.node;
-          if (doc && typeof hooks.openCardProps === 'function') {
-            hooks.openCardProps(doc, render);
-          } else if (doc && typeof hooks.launchItemDirectly === 'function') {
-            hooks.launchItemDirectly(doc);
-          }
-        });
+      container.querySelector('#wr-copy-md')?.addEventListener('click', () => {
+        const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
+        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.nextRange[1]}`);
+      });
+      container.querySelector('#wr-export-csv')?.addEventListener('click', () => {
+        const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
+        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.nextRange[1]}`);
       });
 
-      container.querySelector('#wr-copy-md')?.addEventListener('click', () => copyMarkdownTable(rows, activeCols));
-      container.querySelector('#wr-export-csv')?.addEventListener('click', () => exportCsv(rows, activeCols));
+      // ---- Archive Tab Controls ----
+      container.querySelector('#wr-arch-year')?.addEventListener('change', (e) => {
+        archiveYear = Number(e.target.value) || today.getFullYear();
+        if (archivePreset !== '3m' && archivePreset !== 'custom') applyArchivePreset(archivePreset);
+        render();
+      });
+      container.querySelectorAll('[data-wr-arch-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyArchivePreset(btn.dataset.wrArchPreset);
+          render();
+        });
+      });
+      container.querySelector('#wr-arch-start')?.addEventListener('change', (e) => {
+        archivePreset = 'custom';
+        archiveStartYmd = e.target.value || archiveStartYmd;
+        render();
+      });
+      container.querySelector('#wr-arch-end')?.addEventListener('change', (e) => {
+        archivePreset = 'custom';
+        archiveEndYmd = e.target.value || archiveEndYmd;
+        render();
+      });
+      container.querySelectorAll('[data-wr-comp-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tag = btn.dataset.wrCompFilter;
+          archiveCompetencyFilter = archiveCompetencyFilter === tag ? '' : tag;
+          render();
+        });
+      });
+      container.querySelector('#wr-arch-comp-clear')?.addEventListener('click', () => {
+        archiveCompetencyFilter = '';
+        render();
+      });
+      container.querySelectorAll('[data-wr-snap-inspect]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wk = btn.dataset.wrSnapInspect;
+          archiveViewSnapshotKey = archiveViewSnapshotKey === wk ? '' : wk;
+          render();
+        });
+      });
+      container.querySelectorAll('[data-wr-snap-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wk = btn.dataset.wrSnapJump;
+          const snap = (Store?.getWeeklySnapshots?.() || []).find((s) => s.weekKey === wk);
+          if (snap && snap.doneRange?.[0]) {
+            const parsed = parseYmd(snap.doneRange[0]);
+            if (parsed) doneMon = getMondayOfWeek(parsed);
+          }
+          viewLiveWhenConfirmed = false;
+          activeTab = 'swimlane';
+          render();
+        });
+      });
+      container.querySelector('#wr-snap-copy-one')?.addEventListener('click', () => {
+        const snap = (Store?.getWeeklySnapshots?.() || []).find((s) => s.weekKey === archiveViewSnapshotKey);
+        if (snap) copyToClipboard(buildBriefingMarkdown(snap, true), '📋 확정 스냅샷 회의 요약을 복사했습니다.');
+      });
+      container.querySelector('#wr-arch-copy-md')?.addEventListener('click', () => {
+        const arch = buildArchiveData();
+        const { md } = buildArchiveMarkdownReport(arch, { enforceAiPrivacy: false });
+        copyToClipboard(md, `📄 누적 성과 리포트(${arch.highlights.length}건)를 클립보드에 복사했습니다.`);
+      });
+      container.querySelector('#wr-arch-print-html')?.addEventListener('click', () => {
+        openPrintableArchiveHtml(buildArchiveData());
+      });
+      container.querySelector('#wr-arch-ai-prompt')?.addEventListener('click', () => {
+        const arch = buildArchiveData();
+        const { md, excludedHidden } = buildArchiveMarkdownReport(arch, { enforceAiPrivacy: true });
+        const prompt = [
+          '아래 누적 성과 데이터를 바탕으로 분기·연간 업무 리뷰용 성과 요약 초안을 작성해 주세요.',
+          '- 프로젝트별 핵심 기여도와 정량 지표를 중심으로 구조화하고, 역량별 강점을 3~5줄로 정리해 주세요.',
+          '- 모든 문장은 객관적이고 전문적인 업무 성과 리뷰 어조로 작성해 주세요.',
+          '',
+          md
+        ].join('\n');
+        const note = excludedHidden > 0 ? ` (비공개 항목 ${excludedHidden}건 자동 제외됨)` : '';
+        copyToClipboard(prompt, `✨ AI 성과 요약 프롬프트를 복사했습니다.${note}`);
+      });
+
+      // Close dropdowns when clicking outside inside shell
+      container.querySelector('.wr-shell')?.addEventListener('click', (e) => {
+        if (projDropdownOpen && !e.target.closest('.wr-proj-dd-wrap')) {
+          projDropdownOpen = false;
+          render();
+        }
+        if (exportMenuOpen && !e.target.closest('.wr-export-dd-wrap')) {
+          exportMenuOpen = false;
+          render();
+        }
+      });
+
+      bindModalEvents();
     }
 
     render();
-    return { refresh: render };
+
+    return {
+      refresh: render,
+      destroy() {
+        document.removeEventListener('keydown', onGlobalKeyDown);
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      }
+    };
   }
 
   global.BrainWeeklyReport = {
-    mountWeeklyReportApp
+    mountWeeklyReportApp,
+    getIsoWeekKey,
+    getDefaultReportDoneMonday,
+    compareWithEmptyLast
   };
 })(window);

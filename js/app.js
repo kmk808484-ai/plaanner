@@ -3088,6 +3088,9 @@
       lifeGoals: state.lifeGoals || [],
       gtdTagOptions: state.gtdTagOptions || null,
       weeklyReviewConfig: state.weeklyReviewConfig || null,
+      weeklySnapshots: state.weeklySnapshots || [],
+      weeklyFilterPresets: state.weeklyFilterPresets || [],
+      weeklyComments: state.weeklyComments || {},
       changeLogs: state.changeLogs || [],
       dfpState: typeof loadDfpState === 'function' ? loadDfpState() : null,
       chatHistory: state.chatHistory || []
@@ -3136,6 +3139,12 @@
     }
     if (parsed.weeklyReviewConfig && typeof parsed.weeklyReviewConfig === 'object') {
       window.BrainStore.updateWeeklyReviewConfig(parsed.weeklyReviewConfig);
+    }
+    if (Array.isArray(parsed.weeklySnapshots) || Array.isArray(parsed.weeklyFilterPresets) || (parsed.weeklyComments && typeof parsed.weeklyComments === 'object')) {
+      if (Array.isArray(parsed.weeklySnapshots)) state.weeklySnapshots = parsed.weeklySnapshots;
+      if (Array.isArray(parsed.weeklyFilterPresets)) state.weeklyFilterPresets = parsed.weeklyFilterPresets;
+      if (parsed.weeklyComments && typeof parsed.weeklyComments === 'object') state.weeklyComments = parsed.weeklyComments;
+      window.BrainStore.persistWeeklyReportData?.({ silent: true });
     }
     if (Array.isArray(parsed.changeLogs)) {
       state.changeLogs = parsed.changeLogs;
@@ -5734,6 +5743,9 @@
       lifeGoals: state.lifeGoals || [],
       gtdTagOptions: state.gtdTagOptions || null,
       weeklyReviewConfig: state.weeklyReviewConfig || null,
+      weeklySnapshots: state.weeklySnapshots || [],
+      weeklyFilterPresets: state.weeklyFilterPresets || [],
+      weeklyComments: state.weeklyComments || {},
       dfpState: typeof loadDfpState === 'function' ? loadDfpState() : null,
       uiPrefs: collectSyncedUiPrefs()
     };
@@ -6077,6 +6089,28 @@
     if (data.weeklyReviewConfig && typeof data.weeklyReviewConfig === 'object') {
       state.weeklyReviewConfig = data.weeklyReviewConfig;
       BrainStore.persistWeeklyReviewConfig?.();
+    }
+    if (Array.isArray(data.weeklySnapshots) || Array.isArray(data.weeklyFilterPresets) || (data.weeklyComments && typeof data.weeklyComments === 'object')) {
+      if (Array.isArray(data.weeklySnapshots)) {
+        const snapMap = new Map((state.weeklySnapshots || []).map((s) => [s.weekKey, s]));
+        data.weeklySnapshots.forEach((cs) => {
+          if (!cs || !cs.weekKey) return;
+          const prev = snapMap.get(cs.weekKey);
+          const prevTs = prev?.confirmedAt ? Date.parse(prev.confirmedAt) : 0;
+          const nextTs = cs.confirmedAt ? Date.parse(cs.confirmedAt) : 0;
+          if (!prev || nextTs >= prevTs) {
+            snapMap.set(cs.weekKey, JSON.parse(JSON.stringify(cs)));
+          }
+        });
+        state.weeklySnapshots = Array.from(snapMap.values()).sort((a, b) => String(b.weekKey || '').localeCompare(String(a.weekKey || '')));
+      }
+      if (Array.isArray(data.weeklyFilterPresets)) {
+        state.weeklyFilterPresets = JSON.parse(JSON.stringify(data.weeklyFilterPresets)).slice(0, 5);
+      }
+      if (data.weeklyComments && typeof data.weeklyComments === 'object') {
+        state.weeklyComments = { ...(state.weeklyComments || {}), ...data.weeklyComments };
+      }
+      BrainStore.persistWeeklyReportData?.({ silent: true });
     }
     if (data.dfpState && typeof saveDfpState === 'function') {
       saveDfpState(data.dfpState);
@@ -11230,26 +11264,39 @@
     }
     const host = document.createElement('div');
     host.style.cssText = 'width:100%; height:100%; overflow:hidden;';
-    window.BrainWeeklyReport.mountWeeklyReportApp(host, {
+    let winHandle = null;
+    const ctrl = window.BrainWeeklyReport.mountWeeklyReportApp(host, {
       isItemVisible,
       showToast,
       launchItemDirectly,
+      saveAndRender,
       openCardProps: (doc, cb) => {
         if (window.BrainParaDashboard && typeof window.BrainParaDashboard.openCardProps === 'function') {
           window.BrainParaDashboard.openCardProps(doc, cb);
         } else {
           launchItemDirectly(doc);
         }
+      },
+      isWindowMaximized: () => Boolean(winHandle?.el?.classList?.contains('maximized')),
+      setWindowMaximized: (wantMax) => {
+        if (!winHandle || !winHandle.el) return;
+        const isMax = winHandle.el.classList.contains('maximized');
+        if (Boolean(wantMax) !== isMax) {
+          winHandle.toggleMaximize();
+        }
       }
     });
-    WinManager.openWindow({
+    winHandle = WinManager.openWindow({
       id: winId,
-      title: '주간회의 리포트 (기간별 완료 이력 데이터 시트)',
-      icon: '📋',
-      meta: '속성 선택 · CSV/마크다운 내보내기',
-      width: Math.min(1240, Math.max(860, window.innerWidth - 70)),
-      height: Math.min(780, Math.max(560, window.innerHeight - 70)),
-      contentEl: host
+      title: '주간회의 리포트',
+      icon: '📊',
+      meta: '프로젝트 스윔레인 보드 · 데이터 시트 · 성과 아카이브',
+      width: Math.min(1320, Math.max(920, window.innerWidth - 60)),
+      height: Math.min(820, Math.max(580, window.innerHeight - 60)),
+      contentEl: host,
+      onClose: () => {
+        try { ctrl?.destroy?.(); } catch (_) {}
+      }
     });
   }
 
