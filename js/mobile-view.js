@@ -1600,35 +1600,72 @@
         const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
 
         const Supa = global.BrainSupabaseDailyCards;
-        const mobSupaCards = (mobTodayDayOffset === 0 && todayProjFilterSet.size === 0 && Supa?.getCardsForDate)
-          ? Supa.getCardsForDate(todayStr)
-          : [];
-        const renderMobSupaCardsHtml = () => {
-          if (!mobSupaCards.length) return '';
-          return mobSupaCards.map((card) => {
-            const isDone = card.status === 'done' || card.completed;
-            const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
-            const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
-            const srcLabel = card.source_app || '외부 앱';
-            return `
-              <div class="sbm-item is-external-card${isDone ? ' is-done' : ''}" data-m-supa-id="${esc(card.id)}">
-                <button type="button" class="sbm-chk${isDone ? ' is-checked' : ''}" data-m-supa-act="toggle" aria-label="외부 카드 완료 토글">${isDone ? '✓' : ''}</button>
-                <div class="sbm-item-body" data-m-supa-act="open">
-                  <div class="sbm-item-title-row">
-                    <span class="sb-ext-source-badge">⚡ ${esc(srcLabel)}</span>
-                    ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
-                    <span class="sbm-item-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
-                  </div>
-                  ${subtitle ? `<div class="sbm-item-sub">${esc(subtitle)}</div>` : ''}
+        const Ext = global.BrainExternalAppSync;
+        const mobSupaCards = (Supa?.getCardsForDate) ? Supa.getCardsForDate(todayStr) : [];
+        const mobSecCol = Ext?.getTodaySectionCollapseState ? Ext.getTodaySectionCollapseState() : { todayTasks: false, externalApps: false, quickMemo: false };
+        const mobAllCol = Boolean(mobSecCol.todayTasks && mobSecCol.externalApps && mobSecCol.quickMemo);
+        const mobExtSet = Ext?.getSettings ? Ext.getSettings() : { externalViewMode: 'group_by_app' };
+        const mobViewMode = mobExtSet.externalViewMode === 'timeline' ? 'timeline' : 'group_by_app';
+        const mobGcal = Ext?.getGcalSyncSummary ? Ext.getGcalSyncSummary() : { enabled: false, status: 'off' };
+
+        const renderMobOneSupaCard = (card, meta) => {
+          const isDone = card.status === 'done' || card.completed;
+          const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
+          const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
+          const syncEntry = Ext?.getSyncEntry ? Ext.getSyncEntry(card.id) : null;
+          const hasMd = Boolean(syncEntry?.mdCardId && global.BrainStore?.findNodeAndParent?.(syncEntry.mdCardId)?.node);
+          const styleAttr = `style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};"`;
+          return `
+            <div class="sbm-item is-external-card${isDone ? ' is-done' : ''}" ${styleAttr} data-m-supa-id="${esc(card.id)}">
+              <button type="button" class="sbm-chk${isDone ? ' is-checked' : ''}" data-m-supa-act="toggle" aria-label="외부 카드 완료 토글">${isDone ? '✓' : ''}</button>
+              <div class="sbm-item-body" data-m-supa-act="open">
+                <div class="sbm-item-title-row">
+                  <span class="sb-ext-source-badge" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)}; border-color:${esc(meta.borderRgba)};">${esc(meta.icon)} ${esc(meta.displayName)}</span>
+                  ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
+                  <span class="sbm-item-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
+                  ${hasMd ? `<span class="sb-ext-md-pill">MD</span>` : ''}
                 </div>
-                ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" data-m-supa-act="deeplink" title="원본 앱 열기">↗</button>` : ''}
+                ${subtitle ? `<div class="sbm-item-sub">${esc(subtitle)}</div>` : ''}
+              </div>
+              ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" style="color:${esc(meta.colorHex)}; border-color:${esc(meta.borderRgba)};" data-m-supa-act="deeplink" title="원본 앱 열기">↗</button>` : ''}
+            </div>
+          `;
+        };
+
+        const mobExtGroups = Ext?.groupCardsByApp ? Ext.groupCardsByApp(mobSupaCards) : [];
+        let mobExtBodyHtml = '';
+        if (!mobSupaCards.length) {
+          mobExtBodyHtml = `<div class="sbm-empty">오늘 연동된 외부 앱 카드가 없습니다.</div>`;
+        } else if (mobViewMode === 'timeline') {
+          const sortedExt = Ext?.sortCardsForTimeline ? Ext.sortCardsForTimeline(mobSupaCards) : mobSupaCards;
+          mobExtBodyHtml = sortedExt.map((c) => renderMobOneSupaCard(c, Ext.getAppMeta(c.source_app, c))).join('');
+        } else {
+          mobExtBodyHtml = mobExtGroups.map((g) => {
+            const meta = g.meta;
+            const isCol = Boolean(meta.collapsed);
+            return `
+              <div class="sb-ext-app-group${isCol ? ' is-collapsed' : ''}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
+                <div class="sb-ext-group-head" data-m-ext-group-toggle="${esc(g.appId)}">
+                  <span class="sb-ext-group-left">
+                    <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex)};"></span>
+                    <span>${esc(meta.icon)}</span>
+                    <span class="sb-ext-group-name">${esc(meta.displayName)}</span>
+                    <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};">${g.doneCount}/${g.totalCount}</span>
+                  </span>
+                  <span class="sb-ext-group-chev">${isCol ? '▸' : '▾'}</span>
+                </div>
+                <div class="sb-sec-collapse-wrap">
+                  <div class="sb-sec-collapse-inner sb-ext-group-body">
+                    ${g.cards.map((c) => renderMobOneSupaCard(c, meta)).join('')}
+                  </div>
+                </div>
               </div>
             `;
           }).join('');
-        };
+        }
 
         let todayBodyHtml = '';
-        if (filteredTodayDocs.length === 0 && mobSupaCards.length === 0) {
+        if (filteredTodayDocs.length === 0) {
           todayBodyHtml = (todayProjFilterSet.size > 0 && dayTaskList.length > 0)
             ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 ${mobTodayDayOffset === 1 ? '내일' : '오늘'} 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
             : `<div class="sbm-empty">${mobTodayDayOffset === 1 ? '내일 예정된 할일이 없습니다.' : '오늘 예정된 할일이 없습니다.'}</div>`;
@@ -1679,72 +1716,110 @@
           todayBodyHtml = sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null, moveDayOffset: moveTaskToOffset })).join('');
         }
 
-        const mobExtHtml = renderMobSupaCardsHtml();
-        if (mobExtHtml) {
-          todayBodyHtml += `${todayBodyHtml ? '<div class="sb-ext-divider"><span>⚡ 외부 앱 연동 카드</span></div>' : ''}${mobExtHtml}`;
-        }
-
         const memoTargetStr = mobMemoDayOffset === 1 ? tomorrowStr : todayStr;
         const dayMemoDocs = Engine?.getTodayMemoDocs
           ? Engine.getTodayMemoDocs(allDocs, memoTargetStr)
           : [];
         const moveMemoToOffset = mobMemoDayOffset === 1 ? 0 : 1;
-        const totalMobToday = dayTaskList.length + mobSupaCards.length;
+        const taskDoneCnt = dayTaskList.filter((d) => d?.completed).length;
+        const taskIncCnt = Math.max(0, dayTaskList.length - taskDoneCnt);
+        const extDoneCnt = mobSupaCards.filter((c) => c.status === 'done' || c.completed).length;
+        const extIncCnt = Math.max(0, mobSupaCards.length - extDoneCnt);
+        const mobMemoPreview = dayMemoDocs[0] ? String(dayMemoDocs[0].name || '').replace(/\.md$/i, '').slice(0, 26) : '메모 없음';
+        const gcalDotCls = mobGcal.enabled ? `is-${mobGcal.status || 'pending'}` : 'is-off';
 
         return `
           <section class="sbm-card" data-m-mod="today">
-            <div class="sbm-card-head">
-              <span style="display:inline-flex; align-items:center; gap:5px;">
-                <span>📌 ${mobTodayDayOffset === 1 ? '내일 할일' : '오늘 할일'}</span>
-                <span class="sb-day-seg">
-                  <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 0 ? ' active' : ''}" data-m-td-day="0">오늘</button>
-                  <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 1 ? ' active' : ''}" data-m-td-day="1">내일</button>
-                </span>
-              </span>
-              <div class="sbm-head-right">
-                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${dayTaskList.length}건` : `${totalMobToday}건`}</span>
-                <button type="button" class="sbm-mini-btn${isGroupMode ? ' active' : ''}" id="sbm-today-group-toggle" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 접기·펼치기">📂 묶음</button>
-                <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링 · L1 컬러 설정">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
-                <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
-                <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️ 속성</button>
+            <div class="sb-today-sections-ctrl-bar" style="margin-bottom:8px;">
+              <button type="button" class="sb-ctrl-chip-btn" id="sbm-collapse-all-btn">${mobAllCol ? '▸ 전체 펼치기' : '▾ 전체 접기'}</button>
+              <div class="sb-ext-view-seg">
+                <button type="button" class="sb-ext-view-btn${mobViewMode === 'group_by_app' ? ' active' : ''}" data-m-ext-view="group_by_app">묶음</button>
+                <button type="button" class="sb-ext-view-btn${mobViewMode === 'timeline' ? ' active' : ''}" data-m-ext-view="timeline">시간순</button>
               </div>
             </div>
-            ${renderMobileTodayProjFilterHtml(activeProjects, dayTaskList, todayProjFilterSet)}
-            ${renderOptsPanelHtml('today', todayOpts, [
-              { k: 'taskTitle', lbl: '할일제목' }, { k: 'nextAction', lbl: '다음행동' },
-              { k: 'parentCard', lbl: '상위카드' }, { k: 'subCards', lbl: '하위카드' },
-              { k: 'project', lbl: '프로젝트' }, { k: 'energy', lbl: '에너지' },
-              { k: 'urgent', lbl: '긴급' }, { k: 'time', lbl: '예상시간' }, { k: 'period', lbl: '기간' }
-            ])}
-            ${renderMobileTodayProjActiveChipsHtml(activeProjects, todayProjFilterSet)}
-            <div class="sbm-list">
-              ${todayBodyHtml}
-            </div>
-            <form class="sbm-add-row" id="sbm-today-add-form">
-              <input type="text" id="sbm-today-add-inp" placeholder="${mobTodayDayOffset === 1 ? '내일 할일' : '오늘 할일'} 바로 추가...">
-              <button type="submit" class="sbm-btn is-primary">추가</button>
-            </form>
 
-            <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border, rgba(148,163,184,0.35));">
-              <div class="sbm-card-head" style="margin-bottom:6px;">
-                <span style="display:inline-flex; align-items:center; gap:5px;">
-                  <span>📝 ${mobMemoDayOffset === 1 ? '내일 메모' : '오늘 메모'}</span>
+            <!-- 1. 오늘할일 -->
+            <div class="sb-collapsible-sec${mobSecCol.todayTasks ? ' is-collapsed' : ''}" data-m-sec-key="todayTasks">
+              <div class="sbm-card-head sb-sec-acc-head" data-m-sec-toggle="todayTasks" role="button" tabindex="0" aria-expanded="${mobSecCol.todayTasks ? 'false' : 'true'}">
+                <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                  <span class="sb-sec-chev">${mobSecCol.todayTasks ? '▸' : '▾'}</span>
+                  <span>📌 ${mobTodayDayOffset === 1 ? '내일 할일' : '오늘할일'}</span>
+                  <span class="sb-sec-summary-pill">${taskIncCnt}/${dayTaskList.length}</span>
+                  <span class="sb-day-seg">
+                    <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 0 ? ' active' : ''}" data-m-td-day="0">오늘</button>
+                    <button type="button" class="sb-day-seg-btn${mobTodayDayOffset === 1 ? ' active' : ''}" data-m-td-day="1">내일</button>
+                  </span>
+                </span>
+                <div class="sbm-head-right">
+                  <button type="button" class="sbm-mini-btn${isGroupMode ? ' active' : ''}" id="sbm-today-group-toggle">📂</button>
+                  <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter">🔍${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
+                  <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn">⏰</button>
+                  <button type="button" class="sbm-mini-btn${openOptsPanel === 'today' ? ' active' : ''}" data-m-toggle-opts="today">⚙️</button>
+                </div>
+              </div>
+              <div class="sb-sec-collapse-wrap">
+                <div class="sb-sec-collapse-inner">
+                  ${renderMobileTodayProjFilterHtml(activeProjects, dayTaskList, todayProjFilterSet)}
+                  ${renderOptsPanelHtml('today', todayOpts, [
+                    { k: 'taskTitle', lbl: '할일제목' }, { k: 'nextAction', lbl: '다음행동' },
+                    { k: 'parentCard', lbl: '상위카드' }, { k: 'subCards', lbl: '하위카드' },
+                    { k: 'project', lbl: '프로젝트' }, { k: 'energy', lbl: '에너지' },
+                    { k: 'urgent', lbl: '긴급' }, { k: 'time', lbl: '예상시간' }, { k: 'period', lbl: '기간' }
+                  ])}
+                  ${renderMobileTodayProjActiveChipsHtml(activeProjects, todayProjFilterSet)}
+                  <div class="sbm-list">${todayBodyHtml}</div>
+                  <form class="sbm-add-row" id="sbm-today-add-form">
+                    <input type="text" id="sbm-today-add-inp" placeholder="${mobTodayDayOffset === 1 ? '내일 할일' : '오늘 할일'} 바로 추가...">
+                    <button type="submit" class="sbm-btn is-primary">추가</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. 외부앱연동 -->
+            <div class="sb-collapsible-sec sb-mob-sec-divider${mobSecCol.externalApps ? ' is-collapsed' : ''}" data-m-sec-key="externalApps">
+              <div class="sbm-card-head sb-sec-acc-head" data-m-sec-toggle="externalApps" role="button" tabindex="0" aria-expanded="${mobSecCol.externalApps ? 'false' : 'true'}">
+                <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                  <span class="sb-sec-chev">${mobSecCol.externalApps ? '▸' : '▾'}</span>
+                  <span>⚡ 외부앱연동</span>
+                  <span class="sb-sec-summary-pill sb-sec-ext-pill">${mobExtGroups.length}개 앱 · ${extIncCnt}/${mobSupaCards.length}</span>
+                  <span class="sb-ext-gcal-dot ${gcalDotCls}"></span>
+                </span>
+                <button type="button" class="sbm-mini-btn" id="sbm-ext-refresh-btn">🔄</button>
+              </div>
+              <div class="sb-sec-collapse-wrap">
+                <div class="sb-sec-collapse-inner">
+                  <div class="sbm-list">${mobExtBodyHtml}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. 메모 -->
+            <div class="sb-collapsible-sec sb-mob-sec-divider${mobSecCol.quickMemo ? ' is-collapsed' : ''}" data-m-sec-key="quickMemo">
+              <div class="sbm-card-head sb-sec-acc-head" data-m-sec-toggle="quickMemo" role="button" tabindex="0" aria-expanded="${mobSecCol.quickMemo ? 'false' : 'true'}">
+                <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                  <span class="sb-sec-chev">${mobSecCol.quickMemo ? '▸' : '▾'}</span>
+                  <span>📝 ${mobMemoDayOffset === 1 ? '내일 메모' : '메모'}</span>
+                  ${mobSecCol.quickMemo ? `<span class="sb-sec-memo-preview">${esc(mobMemoPreview)}</span>` : `<span class="sb-sec-summary-pill">${dayMemoDocs.length}건</span>`}
                   <span class="sb-day-seg">
                     <button type="button" class="sb-day-seg-btn${mobMemoDayOffset === 0 ? ' active' : ''}" data-m-tm-day="0">오늘</button>
                     <button type="button" class="sb-day-seg-btn${mobMemoDayOffset === 1 ? ' active' : ''}" data-m-tm-day="1">내일</button>
                   </span>
                 </span>
-                <span class="sbm-cnt">${dayMemoDocs.length}건</span>
               </div>
-              <div class="sbm-list">
-                ${dayMemoDocs.length
-                  ? dayMemoDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { moveDayOffset: moveMemoToOffset, moveIsMemo: true })).join('')
-                  : `<div class="sbm-empty">${mobMemoDayOffset === 1 ? '내일 메모가 없습니다.' : '오늘 메모가 없습니다.'}</div>`}
+              <div class="sb-sec-collapse-wrap">
+                <div class="sb-sec-collapse-inner">
+                  <div class="sbm-list">
+                    ${dayMemoDocs.length
+                      ? dayMemoDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { moveDayOffset: moveMemoToOffset, moveIsMemo: true })).join('')
+                      : `<div class="sbm-empty">${mobMemoDayOffset === 1 ? '내일 메모가 없습니다.' : '오늘 메모가 없습니다.'}</div>`}
+                  </div>
+                  <form class="sbm-add-row" id="sbm-memo-add-form">
+                    <input type="text" id="sbm-memo-add-inp" placeholder="${mobMemoDayOffset === 1 ? '내일 메모' : '오늘 메모'} 바로 추가...">
+                    <button type="submit" class="sbm-btn">추가</button>
+                  </form>
+                </div>
               </div>
-              <form class="sbm-add-row" id="sbm-memo-add-form">
-                <input type="text" id="sbm-memo-add-inp" placeholder="${mobMemoDayOffset === 1 ? '내일 메모' : '오늘 메모'} 바로 추가...">
-                <button type="submit" class="sbm-btn">추가</button>
-              </form>
             </div>
           </section>
         `;
@@ -2772,19 +2847,68 @@
       });
     });
 
-    // ---- Supabase External daily_cards (Bidirectional Completion & Deep Link) ----
+    // ---- Supabase External daily_cards + FR-01..FR-05 Mobile Controls ----
+    shell.querySelector('#sbm-collapse-all-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const Ext = global.BrainExternalAppSync;
+      if (!Ext) return;
+      Ext.setAllTodaySectionsCollapsed(!Ext.areAllTodaySectionsCollapsed());
+      renderMobileShell();
+    });
+    shell.querySelectorAll('[data-m-ext-view]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const Ext = global.BrainExternalAppSync;
+        if (!Ext) return;
+        Ext.updateSettings({ externalViewMode: btn.dataset.mExtView === 'timeline' ? 'timeline' : 'group_by_app' });
+        renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-m-sec-toggle]').forEach((head) => {
+      head.addEventListener('click', (e) => {
+        if (e.target.closest('button, input, select, label, .sb-day-seg')) return;
+        const Ext = global.BrainExternalAppSync;
+        if (!Ext) return;
+        Ext.toggleTodaySectionCollapsed(head.dataset.mSecToggle);
+        renderMobileShell();
+      });
+    });
+    shell.querySelectorAll('[data-m-ext-group-toggle]').forEach((head) => {
+      head.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const Ext = global.BrainExternalAppSync;
+        if (!Ext) return;
+        Ext.toggleAppGroupCollapsed(head.dataset.mExtGroupToggle);
+        renderMobileShell();
+      });
+    });
+    shell.querySelector('#sbm-ext-refresh-btn')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const Supa = global.BrainSupabaseDailyCards;
+      if (!Supa) return;
+      await Supa.fetchTodayCards({ force: true, silent: true });
+      renderMobileShell();
+    });
     shell.querySelectorAll('[data-m-supa-id]').forEach((row) => {
       const Supa = global.BrainSupabaseDailyCards;
+      const Ext = global.BrainExternalAppSync;
       const cardId = row.dataset.mSupaId;
       const card = Supa?.getCardById?.(cardId);
       if (!Supa || !card) return;
       row.querySelector('[data-m-supa-act="toggle"]')?.addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (!card.source_app) return;
-        const res = await Supa.toggleCardStatus(cardId);
-        if (!res?.ok) {
-          quickMemoToast = `⚠️ Supabase 동기화 실패`;
+        if (Ext?.completeExternalCard) {
+          const res = await Ext.completeExternalCard(card);
+          if (!res?.ok && !res?.queued && !res?.modalOpened) {
+            quickMemoToast = `⚠️ Supabase 동기화 실패`;
+          }
           renderMobileShell();
+        } else {
+          const res = await Supa.toggleCardStatus(cardId);
+          if (!res?.ok) {
+            quickMemoToast = `⚠️ Supabase 동기화 실패`;
+            renderMobileShell();
+          }
         }
       });
       const openFn = (e) => {

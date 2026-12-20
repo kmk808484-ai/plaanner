@@ -3212,7 +3212,9 @@
         completedAt: n.completedAt || undefined,
         extractStage: n.extractStage || undefined,
         reuseCount: n.reuseCount || undefined,
-        highlightMeta: (n.highlightMeta && typeof n.highlightMeta === 'object') ? n.highlightMeta : undefined
+        highlightMeta: (n.highlightMeta && typeof n.highlightMeta === 'object') ? n.highlightMeta : undefined,
+        cardOrigin: n.cardOrigin || undefined,
+        externalOrigin: (n.externalOrigin && typeof n.externalOrigin === 'object') ? n.externalOrigin : undefined
       };
     });
 
@@ -3362,6 +3364,8 @@
       if (fm.extractStage) node.extractStage = fm.extractStage;
       if (fm.reuseCount) node.reuseCount = fm.reuseCount;
       if (fm.highlightMeta && typeof fm.highlightMeta === 'object') node.highlightMeta = JSON.parse(JSON.stringify(fm.highlightMeta));
+      if (fm.cardOrigin) node.cardOrigin = String(fm.cardOrigin);
+      if (fm.externalOrigin && typeof fm.externalOrigin === 'object') node.externalOrigin = JSON.parse(JSON.stringify(fm.externalOrigin));
       normalizeDocStatus(node);
       metaApplied++;
     });

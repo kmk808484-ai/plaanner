@@ -528,6 +528,8 @@
       const docsToPush = Store.collectAllNodes(Store.state.fileSystem)
         .filter((d) => {
           if (!d || d.type !== 'doc') return false;
+          // 외부 앱 연동(Supabase daily_cards) 카드는 Google Calendar 전용 경로로만 동기화하고 Google Tasks에서는 제외
+          if (d.cardOrigin === 'external_app' || d.externalOrigin?.externalCardId) return false;
           // 메모/노트/소스/자료/장소/행동 카드는 Google Tasks로 보내지 않음
           const role = Store.getCardRole ? Store.getCardRole(d) : String(d.cardRole || '');
           if (role === 'N' || role === 'S' || role === 'R' || role === 'L' || role === 'A' || d.cardKind === 'memo' || d.cardKind === 'note' || d.isQuickMemo) {

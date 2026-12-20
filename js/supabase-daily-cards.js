@@ -5,17 +5,38 @@
   const STORAGE_KEY = 'brainOS_supabase_daily_config_v1';
   const IDB_NAME = 'brainOS_supabase_daily_idb_v1';
   const IDB_STORE = 'kv';
-  const SELECT_FIELDS = 'id, source_app, plan_date, title, category, status, deep_link, payload, updated_at';
+  const SELECT_FIELDS_LEGACY = 'id, source_app, plan_date, title, category, status, deep_link, payload, updated_at';
+  const SELECT_FIELDS_EXTENDED = 'id, source_app, source_app_label, source_app_color, plan_date, title, category, status, deep_link, external_url, description, start_time, end_time, duration_min, sb_md_card_id, gcal_event_id, sync_version, payload, updated_at';
+  const PENDING_STATUS_QUEUE_KEY = 'sb_supa_pending_status_v1';
   const VISIBILITY_COOLDOWN_MS = 3000;
 
   let memoryConfig = null; // Always kept in memory even if localStorage hits QuotaExceededError
   let cachedClient = null;
   let cachedClientSig = '';
   let cardsByDate = new Map(); // planDate (YYYY-MM-DD) -> normalized card[]
+  let supportsExtendedColumns = null; // null = untried, true/false after probe
+  let pendingStatusQueue = [];
   let lastFetchAt = 0;
   let lastError = '';
   let isFetching = false;
   let lifecycleBound = false;
+
+  try {
+    const rawQ = global.localStorage?.getItem(PENDING_STATUS_QUEUE_KEY);
+    const parsedQ = rawQ ? JSON.parse(rawQ) : [];
+    if (Array.isArray(parsedQ)) pendingStatusQueue = parsedQ;
+  } catch (_) {}
+
+  function persistStatusQueue() {
+    try {
+      global.localStorage?.setItem(PENDING_STATUS_QUEUE_KEY, JSON.stringify(pendingStatusQueue));
+    } catch (_) {}
+  }
+
+  function isMissingColumnError(err) {
+    const msg = String(err?.message || err || '').toLowerCase();
+    return msg.includes('does not exist') || msg.includes('pgrst204') || msg.includes('42703') || msg.includes('could not find');
+  }
 
   function openConfigIdb() {
     return new Promise((resolve, reject) => {
@@ -247,20 +268,36 @@
 
   function normalizeCard(row) {
     if (!row || !row.id) return null;
-    const statusRaw = String(row.status || 'todo').trim().toLowerCase();
-    const status = statusRaw === 'done' ? 'done' : 'todo';
     const payload = (row.payload && typeof row.payload === 'object') ? row.payload : null;
+    const isCompletedBool = row.is_completed === true || row.is_completed === 'true';
+    const statusRaw = String(row.status || (isCompletedBool ? 'done' : 'todo')).trim().toLowerCase();
+    const status = (statusRaw === 'done' || statusRaw === 'completed' || isCompletedBool) ? 'done' : 'todo';
+    const rawSourceApp = String(row.source_app || payload?.source_app || '').trim();
+    const normalizedAppId = (rawSourceApp.toLowerCase()) || 'external_default';
     return {
       id: String(row.id),
-      source_app: String(row.source_app || '').trim(),
+      source_app: normalizedAppId,
+      source_app_raw: rawSourceApp,
+      source_app_label: String(row.source_app_label || payload?.source_app_label || payload?.appLabel || '').trim(),
+      source_app_color: String(row.source_app_color || payload?.source_app_color || payload?.appColor || '').trim(),
       plan_date: String(row.plan_date || '').slice(0, 10),
       title: String(row.title || '').trim() || '(제목 없음)',
       category: String(row.category || '').trim(),
       status,
       completed: status === 'done',
-      deep_link: String(row.deep_link || '').trim(),
+      is_completed: status === 'done',
+      start_time: String(row.start_time || payload?.start_time || '').trim(),
+      end_time: String(row.end_time || payload?.end_time || '').trim(),
+      duration_min: Number(row.duration_min || payload?.duration_min || 0) || null,
+      description: String(row.description || payload?.description || '').trim(),
+      deep_link: String(row.deep_link || row.external_url || payload?.external_url || '').trim(),
+      external_url: String(row.external_url || row.deep_link || payload?.external_url || '').trim(),
+      sb_md_card_id: String(row.sb_md_card_id || '').trim(),
+      gcal_event_id: String(row.gcal_event_id || '').trim(),
+      sync_version: Number(row.sync_version || 1) || 1,
       payload,
       updated_at: row.updated_at || '',
+      card_origin: 'external_app',
       isExternalDailyCard: true
     };
   }
@@ -326,38 +363,70 @@
       return { ok: true, cached: true, cards: getCardsForDate(planDate) };
     }
 
-    isFetching = true;
-    lastError = '';
-    try {
-      let rows = [];
+    const queryRowsWithFields = async (selectFields) => {
       const client = getSupabaseClient(cfg);
       if (client) {
         const res = await client
           .from('daily_cards')
-          .select(SELECT_FIELDS)
+          .select(selectFields)
           .eq('plan_date', planDate)
           .order('updated_at', { ascending: false });
         if (res.error) throw new Error(res.error.message || 'Supabase 조회 실패');
-        rows = Array.isArray(res.data) ? res.data : [];
+        return Array.isArray(res.data) ? res.data : [];
+      }
+      const params = new URLSearchParams({
+        select: selectFields,
+        plan_date: `eq.${planDate}`,
+        order: 'updated_at.desc'
+      });
+      const resp = await global.fetch(`${cfg.url}/rest/v1/daily_cards?${params.toString()}`, {
+        method: 'GET',
+        headers: buildRestHeaders(cfg)
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        throw new Error(`HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+      }
+      const data = await resp.json();
+      return Array.isArray(data) ? data : [];
+    };
+
+    isFetching = true;
+    lastError = '';
+    try {
+      let rows = [];
+      if (supportsExtendedColumns === false) {
+        rows = await queryRowsWithFields(SELECT_FIELDS_LEGACY);
       } else {
-        const params = new URLSearchParams({
-          select: SELECT_FIELDS,
-          plan_date: `eq.${planDate}`,
-          order: 'updated_at.desc'
-        });
-        const resp = await global.fetch(`${cfg.url}/rest/v1/daily_cards?${params.toString()}`, {
-          method: 'GET',
-          headers: buildRestHeaders(cfg)
-        });
-        if (!resp.ok) {
-          const errText = await resp.text().catch(() => '');
-          throw new Error(`HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+        try {
+          rows = await queryRowsWithFields(SELECT_FIELDS_EXTENDED);
+          supportsExtendedColumns = true;
+        } catch (extErr) {
+          if (isMissingColumnError(extErr)) {
+            supportsExtendedColumns = false;
+            rows = await queryRowsWithFields(SELECT_FIELDS_LEGACY);
+          } else {
+            throw extErr;
+          }
         }
-        const data = await resp.json();
-        rows = Array.isArray(data) ? data : [];
       }
 
-      const normalized = rows.map(normalizeCard).filter(Boolean);
+      // LWW merge against pending offline status mutations
+      const pendingById = new Map(pendingStatusQueue.map((q) => [String(q.cardId), q]));
+      const normalized = rows.map(normalizeCard).filter(Boolean).map((card) => {
+        const pq = pendingById.get(card.id);
+        if (pq) {
+          const remoteTs = Date.parse(card.updated_at || '') || 0;
+          const localTs = Date.parse(pq.updated_at || '') || 0;
+          if (localTs >= remoteTs) {
+            card.status = pq.status;
+            card.completed = pq.status === 'done';
+            card.is_completed = pq.status === 'done';
+            card.updated_at = pq.updated_at;
+          }
+        }
+        return card;
+      });
       cardsByDate.set(planDate, normalized);
       lastFetchAt = Date.now();
       emitUpdated(planDate);
@@ -372,21 +441,63 @@
     }
   }
 
+  function enqueueStatusMutation(cardId, status, updatedAt) {
+    pendingStatusQueue = pendingStatusQueue.filter((q) => String(q.cardId) !== String(cardId));
+    pendingStatusQueue.push({ cardId: String(cardId), status, updated_at: updatedAt });
+    persistStatusQueue();
+  }
+
+  async function patchCardRow(cfg, cardId, patchBody, selectFields) {
+    const client = getSupabaseClient(cfg);
+    if (client) {
+      const res = await client
+        .from('daily_cards')
+        .update(patchBody)
+        .eq('id', cardId)
+        .select(selectFields)
+        .single();
+      if (res.error) throw new Error(res.error.message || 'Supabase 상태 업데이트 실패');
+      return res.data || null;
+    }
+    const params = new URLSearchParams({ id: `eq.${cardId}` });
+    const resp = await global.fetch(`${cfg.url}/rest/v1/daily_cards?${params.toString()}`, {
+      method: 'PATCH',
+      headers: buildRestHeaders(cfg, {
+        'Content-Type': 'application/json',
+        Prefer: 'return=representation'
+      }),
+      body: JSON.stringify(patchBody)
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+    }
+    const data = await resp.json().catch(() => null);
+    return Array.isArray(data) ? data[0] : data;
+  }
+
+  async function updateExtendedFields(cardId, fields = {}) {
+    if (supportsExtendedColumns === false) return { ok: false, skipped: true };
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) cfg = await hydrateConfigFromIdb();
+    if (!isConfigured(cfg)) return { ok: false, skipped: true };
+    try {
+      const body = { ...fields, updated_at: new Date().toISOString() };
+      await patchCardRow(cfg, cardId, body, SELECT_FIELDS_EXTENDED);
+      supportsExtendedColumns = true;
+      return { ok: true };
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        supportsExtendedColumns = false;
+        return { ok: false, skipped: true };
+      }
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   async function updateCardStatus(cardId, nextStatus) {
     const card = getCardById(cardId);
     if (!card) return { ok: false, error: '카드를 찾을 수 없습니다.' };
-    // Only sync cards originating from external apps (source_app present)
-    if (!card.source_app) {
-      return { ok: false, skipped: true, error: '외부 앱 출처(source_app)가 없는 카드입니다.' };
-    }
-
-    let cfg = getConfig();
-    if (!isConfigured(cfg)) {
-      cfg = await hydrateConfigFromIdb();
-    }
-    if (!isConfigured(cfg)) {
-      return { ok: false, error: 'Supabase 연동 토큰(x-sync-token)이 설정되지 않았습니다.' };
-    }
 
     const targetStatus = nextStatus === 'done' ? 'done' : 'todo';
     const prevStatus = card.status;
@@ -397,55 +508,77 @@
     // Optimistic local update (never touches BrainStore or Google Drive)
     card.status = targetStatus;
     card.completed = targetStatus === 'done';
+    card.is_completed = targetStatus === 'done';
     card.updated_at = nowIso;
     emitUpdated(card.plan_date);
 
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) {
+      cfg = await hydrateConfigFromIdb();
+    }
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!isConfigured(cfg) || isOffline) {
+      enqueueStatusMutation(card.id, targetStatus, nowIso);
+      return { ok: true, queued: true, card };
+    }
+
     try {
-      const client = getSupabaseClient(cfg);
-      if (client) {
-        const res = await client
-          .from('daily_cards')
-          .update({ status: targetStatus, updated_at: nowIso })
-          .eq('id', card.id)
-          .select(SELECT_FIELDS)
-          .single();
-        if (res.error) throw new Error(res.error.message || 'Supabase 상태 업데이트 실패');
-        if (res.data) {
-          const refreshed = normalizeCard(res.data);
-          if (refreshed) Object.assign(card, refreshed);
-        }
-      } else {
-        const params = new URLSearchParams({ id: `eq.${card.id}` });
-        const resp = await global.fetch(`${cfg.url}/rest/v1/daily_cards?${params.toString()}`, {
-          method: 'PATCH',
-          headers: buildRestHeaders(cfg, {
-            'Content-Type': 'application/json',
-            Prefer: 'return=representation'
-          }),
-          body: JSON.stringify({ status: targetStatus, updated_at: nowIso })
+      const selectFields = supportsExtendedColumns === false ? SELECT_FIELDS_LEGACY : SELECT_FIELDS_EXTENDED;
+      const first = await patchCardRow(cfg, card.id, { status: targetStatus, updated_at: nowIso }, selectFields)
+        .catch(async (err) => {
+          if (selectFields !== SELECT_FIELDS_LEGACY && isMissingColumnError(err)) {
+            supportsExtendedColumns = false;
+            return patchCardRow(cfg, card.id, { status: targetStatus, updated_at: nowIso }, SELECT_FIELDS_LEGACY);
+          }
+          throw err;
         });
-        if (!resp.ok) {
-          const errText = await resp.text().catch(() => '');
-          throw new Error(`HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
-        }
-        const data = await resp.json().catch(() => null);
-        const first = Array.isArray(data) ? data[0] : data;
-        if (first) {
-          const refreshed = normalizeCard(first);
-          if (refreshed) Object.assign(card, refreshed);
-        }
+      if (first) {
+        const refreshed = normalizeCard(first);
+        if (refreshed) Object.assign(card, refreshed);
       }
+      pendingStatusQueue = pendingStatusQueue.filter((q) => String(q.cardId) !== String(card.id));
+      persistStatusQueue();
       emitUpdated(card.plan_date);
       return { ok: true, card };
     } catch (err) {
-      // Roll back optimistic state on failure
+      const msg = err?.message || String(err);
+      const isNetworkErr = /failed to fetch|network|timeout|offline/i.test(msg);
+      if (isNetworkErr) {
+        enqueueStatusMutation(card.id, targetStatus, nowIso);
+        return { ok: true, queued: true, card };
+      }
+      // Roll back optimistic state on explicit server error
       card.status = prevStatus;
       card.completed = prevCompleted;
+      card.is_completed = prevCompleted;
       card.updated_at = prevUpdatedAt;
-      lastError = err?.message || String(err);
+      lastError = msg;
       emitUpdated(card.plan_date);
       return { ok: false, error: lastError, card };
     }
+  }
+
+  async function flushPendingStatusQueue() {
+    if (!pendingStatusQueue.length) return { ok: true, flushed: 0 };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, offline: true };
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) cfg = await hydrateConfigFromIdb();
+    if (!isConfigured(cfg)) return { ok: false, skipped: true };
+
+    const items = pendingStatusQueue.slice();
+    const failed = [];
+    let flushed = 0;
+    for (const q of items) {
+      try {
+        await patchCardRow(cfg, q.cardId, { status: q.status, updated_at: q.updated_at }, SELECT_FIELDS_LEGACY);
+        flushed++;
+      } catch (_) {
+        failed.push(q);
+      }
+    }
+    pendingStatusQueue = failed;
+    persistStatusQueue();
+    return { ok: true, flushed, remaining: failed.length };
   }
 
   async function toggleCardStatus(cardId) {
@@ -541,6 +674,9 @@
     openDeepLink,
     fetchTodayCards,
     updateCardStatus,
+    updateExtendedFields,
+    flushPendingStatusQueue,
+    getPendingStatusCount: () => pendingStatusQueue.length,
     toggleCardStatus,
     testConnection,
     initLifecycleSync

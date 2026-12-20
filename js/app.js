@@ -3099,7 +3099,8 @@
       weeklyComments: state.weeklyComments || {},
       changeLogs: state.changeLogs || [],
       dfpState: typeof loadDfpState === 'function' ? loadDfpState() : null,
-      chatHistory: state.chatHistory || []
+      chatHistory: state.chatHistory || [],
+      ...(window.BrainExternalAppSync?.exportSyncState ? window.BrainExternalAppSync.exportSyncState() : {})
     };
   }
 
@@ -3164,6 +3165,9 @@
       renderChatMessages();
     }
     normalizeParaWorkspace();
+    if (window.BrainExternalAppSync?.importSyncState) {
+      window.BrainExternalAppSync.importSyncState(parsed);
+    }
     saveAndRender();
     if (typeof refreshHomeDashboard === 'function') refreshHomeDashboard();
     if (window.BrainMobileView?.isActive?.()) window.BrainMobileView.render();
@@ -3272,6 +3276,10 @@
       }
     }
 
+    if (window.BrainExternalAppSync) {
+      renderExternalSyncSettingsUI();
+    }
+
     if ($('key-storage-mode') && BrainSecurity) {
       $('key-storage-mode').value = BrainSecurity.hasEncryptedVault() ? 'vault' : BrainSecurity.getKeyStorageMode();
     }
@@ -3280,6 +3288,121 @@
     renderBackupSnapshotList();
 
     elSettingsModal.style.display = 'flex';
+  }
+
+  function renderExternalSyncSettingsUI() {
+    const Ext = window.BrainExternalAppSync;
+    if (!Ext) return;
+    const extCfg = Ext.getSettings();
+    if ($('ext-md-create-mode')) $('ext-md-create-mode').value = extCfg.mdCreateMode || 'auto';
+    if ($('ext-md-folder-mode')) $('ext-md-folder-mode').value = extCfg.mdFolderMode || 'inbox';
+    if ($('ext-compact-single-chk')) $('ext-compact-single-chk').checked = Boolean(extCfg.compactSingleCardHeader);
+    if ($('ext-autocollapse-done-chk')) $('ext-autocollapse-done-chk').checked = Boolean(extCfg.autoCollapseOnAllDone);
+    if ($('ext-gcal-enabled-chk')) $('ext-gcal-enabled-chk').checked = Boolean(extCfg.gcalEnabled);
+    if ($('ext-gcal-delete-policy')) $('ext-gcal-delete-policy').value = extCfg.gcalDeletePolicy || 'delete';
+
+    const calSel = $('ext-gcal-calendar-select');
+    if (calSel) {
+      const curId = extCfg.gcalCalendarId || 'primary';
+      const curLabel = extCfg.gcalCalendarLabel || Ext.DEDICATED_CAL_NAME;
+      calSel.innerHTML = `<option value="primary">기본 캘린더 (primary)</option>${curId !== 'primary' ? `<option value="${curId.replace(/"/g, '&quot;')}">${curLabel}</option>` : ''}`;
+      calSel.value = curId;
+    }
+
+    const authInfo = Ext.getGcalAuthStatus();
+    const badge = $('ext-gcal-auth-badge');
+    const consentBtn = $('ext-gcal-request-consent-btn');
+    if (badge) {
+      badge.textContent = authInfo.label;
+      badge.className = `sb-ext-auth-badge is-${authInfo.state}`;
+    }
+    if (consentBtn) {
+      consentBtn.style.display = authInfo.state === 'auth_needed' ? 'inline-flex' : 'none';
+    }
+
+    const sum = Ext.getGcalSyncSummary();
+    const syncSt = $('ext-gcal-sync-status');
+    if (syncSt) {
+      if (!sum.enabled) syncSt.textContent = 'Google Calendar 자동 반영 꺼짐';
+      else if (sum.status === 'error') syncSt.textContent = `⚠️ 마지막 오류: ${sum.lastError}`;
+      else if (sum.pendingCount > 0) syncSt.textContent = `⏳ 오프라인/대기 큐 ${sum.pendingCount}건 대기 중`;
+      else if (sum.lastSyncAt) syncSt.textContent = `✅ 최근 동기화: ${new Date(sum.lastSyncAt).toLocaleTimeString('ko-KR')}`;
+      else syncSt.textContent = 'ℹ️ 동기화 대기 중';
+    }
+
+    const listEl = $('ext-app-registry-list');
+    if (!listEl) return;
+    const cards = window.BrainSupabaseDailyCards?.getTodayCards?.() || [];
+    Ext.ensureAppsRegistered(cards);
+    const apps = Ext.getRegisteredApps();
+    if (!apps.length) {
+      listEl.innerHTML = '<div class="settings-desc" style="margin:4px 0;">아직 감지된 외부 앱이 없습니다. 연결 · 동기화 후 자동으로 목록에 추가됩니다.</div>';
+      return;
+    }
+    const swatches = Ext.APP_COLOR_PALETTE.map((p) => p.hex);
+    listEl.innerHTML = apps.map((app) => {
+      const meta = Ext.getAppMeta(app.appId);
+      const swatchBtns = swatches.map((hex) => `<button type="button" class="sb-ext-swatch${meta.colorHex.toUpperCase() === hex.toUpperCase() ? ' is-active' : ''}" data-ext-swatch="${app.appId}" data-hex="${hex}" style="background:${hex};" title="${hex}"></button>`).join('');
+      return `
+        <div class="sb-ext-reg-row" data-ext-app-row="${app.appId}">
+          <div class="sb-ext-reg-top">
+            <span class="sb-ext-app-dot" style="background:${meta.colorHex};"></span>
+            <input type="text" class="edit-input input-sm sb-ext-reg-name" data-ext-name="${app.appId}" value="${String(meta.displayName || '').replace(/"/g, '&quot;')}" placeholder="앱 표시명">
+            <code class="sb-ext-reg-id">${app.appId}</code>
+            <input type="color" class="sb-ext-reg-color" data-ext-color="${app.appId}" value="${meta.colorHex}" title="커스텀 HEX 색상">
+            <input type="text" class="edit-input input-sm sb-ext-reg-hex" data-ext-hex="${app.appId}" value="${meta.colorHex}" maxlength="7" placeholder="#0284C7">
+          </div>
+          <div class="sb-ext-reg-bottom">
+            <div class="sb-ext-swatch-row">${swatchBtns}</div>
+            <div class="sb-ext-reg-flags">
+              <label class="sb-inline-chk"><input type="checkbox" data-ext-collapsed="${app.appId}"${meta.collapsed ? ' checked' : ''}> 기본 접힘</label>
+              <label class="sb-inline-chk"><input type="checkbox" data-ext-gcal="${app.appId}"${meta.syncToGoogleCalendar ? ' checked' : ''}> 캘린더</label>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-ext-name]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        Ext.updateAppRegistry(inp.dataset.extName, { displayName: inp.value.trim() });
+      });
+    });
+    listEl.querySelectorAll('[data-ext-color]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const appId = inp.dataset.extColor;
+        Ext.updateAppRegistry(appId, { colorHex: inp.value });
+        renderExternalSyncSettingsUI();
+      });
+    });
+    listEl.querySelectorAll('[data-ext-hex]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const appId = inp.dataset.extHex;
+        const val = inp.value.trim();
+        if (!val || Ext.isValidHexColor(val)) {
+          Ext.updateAppRegistry(appId, { colorHex: val });
+          renderExternalSyncSettingsUI();
+        } else {
+          showToast('⚠️ 유효한 HEX 색상 코드(#RRGGBB)를 입력해 주세요.');
+        }
+      });
+    });
+    listEl.querySelectorAll('[data-ext-swatch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Ext.updateAppRegistry(btn.dataset.extSwatch, { colorHex: btn.dataset.hex });
+        renderExternalSyncSettingsUI();
+      });
+    });
+    listEl.querySelectorAll('[data-ext-collapsed]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        Ext.updateAppRegistry(chk.dataset.extCollapsed, { collapsed: chk.checked });
+      });
+    });
+    listEl.querySelectorAll('[data-ext-gcal]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        Ext.updateAppRegistry(chk.dataset.extGcal, { syncToGoogleCalendar: chk.checked });
+      });
+    });
   }
 
   function closeSettingsModal() {
@@ -3301,10 +3424,65 @@
     if (res.ok) {
       if (stEl) stEl.textContent = `✅ 연결 성공 · 오늘(plan_date) 카드 ${res.count}건을 불러왔습니다.`;
       showToast(`⚡ Supabase 오늘 카드 ${res.count}건을 동기화했습니다.`);
+      renderExternalSyncSettingsUI();
     } else {
       if (stEl) stEl.textContent = `⚠️ 연결 실패: ${res.error}`;
       showToast(`⚠️ Supabase 연결 실패: ${res.error}`);
     }
+  });
+
+  $('ext-gcal-enabled-chk')?.addEventListener('change', async (e) => {
+    const Ext = window.BrainExternalAppSync;
+    if (!Ext) return;
+    const enabled = Boolean(e.target.checked);
+    Ext.updateSettings({ gcalEnabled: enabled });
+    if (enabled) {
+      const auth = Ext.getGcalAuthStatus();
+      if (auth.state === 'auth_needed') {
+        try {
+          await Ext.requestCalendarConsent();
+          showToast('✅ Google Calendar 권한이 연결되었습니다.');
+        } catch (err) {
+          showToast(`⚠️ 권한 요청 실패: ${err?.message || err}`);
+        }
+      } else if (auth.state === 'connected') {
+        Ext.scheduleGcalSync(window.BrainSupabaseDailyCards?.getTodayCards?.() || []);
+      }
+    }
+    renderExternalSyncSettingsUI();
+  });
+
+  $('ext-gcal-request-consent-btn')?.addEventListener('click', async () => {
+    const Ext = window.BrainExternalAppSync;
+    if (!Ext) return;
+    try {
+      await Ext.requestCalendarConsent();
+      showToast('✅ Google Calendar 권한이 연결되었습니다.');
+      renderExternalSyncSettingsUI();
+    } catch (err) {
+      showToast(`⚠️ 권한 요청 실패: ${err?.message || err}`);
+    }
+  });
+
+  $('ext-gcal-create-cal-btn')?.addEventListener('click', async () => {
+    const Ext = window.BrainExternalAppSync;
+    if (!Ext) return;
+    try {
+      const cal = await Ext.createOrFindDedicatedCalendar();
+      if (cal?.id) {
+        showToast(`📅 전용 보조 캘린더 "${Ext.DEDICATED_CAL_NAME}" 선택 완료!`);
+        renderExternalSyncSettingsUI();
+      }
+    } catch (err) {
+      showToast(`⚠️ 전용 캘린더 생성 실패: ${err?.message || err}`);
+    }
+  });
+
+  $('ext-gcal-reconcile-btn')?.addEventListener('click', async () => {
+    const Ext = window.BrainExternalAppSync;
+    if (!Ext) return;
+    await Ext.reconcileAll({ syncNow: true, showToast: true });
+    renderExternalSyncSettingsUI();
   });
 
   $('key-storage-mode')?.addEventListener('change', updateVaultModalUI);
@@ -3386,6 +3564,25 @@
       });
       if (supaToken) {
         window.BrainSupabaseDailyCards.fetchTodayCards({ force: true, silent: true });
+      }
+    }
+
+    if (window.BrainExternalAppSync) {
+      const calSel = $('ext-gcal-calendar-select');
+      const selectedCalId = calSel?.value || 'primary';
+      const selectedCalLabel = calSel?.options?.[calSel.selectedIndex]?.text || '기본 캘린더';
+      window.BrainExternalAppSync.updateSettings({
+        mdCreateMode: $('ext-md-create-mode')?.value || 'auto',
+        mdFolderMode: $('ext-md-folder-mode')?.value || 'inbox',
+        compactSingleCardHeader: Boolean($('ext-compact-single-chk')?.checked),
+        autoCollapseOnAllDone: Boolean($('ext-autocollapse-done-chk')?.checked),
+        gcalEnabled: Boolean($('ext-gcal-enabled-chk')?.checked),
+        gcalCalendarId: selectedCalId,
+        gcalCalendarLabel: selectedCalLabel,
+        gcalDeletePolicy: $('ext-gcal-delete-policy')?.value || 'delete'
+      });
+      if (window.BrainExternalAppSync.getSettings().gcalEnabled) {
+        window.BrainExternalAppSync.scheduleGcalSync(window.BrainSupabaseDailyCards?.getTodayCards?.() || []);
       }
     }
 
@@ -13667,6 +13864,13 @@
         if (elLoginStatusText) elLoginStatusText.textContent = '';
       });
     refreshBridgeStatus(false);
+    window.BrainExternalAppSync?.init?.({
+      getOrCreateDailyMemoFolder,
+      getUniqueNameInFolder,
+      openDoc: (doc) => { if (typeof launchItemDirectly === 'function') launchItemDirectly(doc); else openNode(doc); },
+      saveAndRender,
+      showToast
+    });
     window.BrainSupabaseDailyCards?.initLifecycleSync?.();
   }
 })();

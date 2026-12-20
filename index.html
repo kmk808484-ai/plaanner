@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=153">
+  <link rel="stylesheet" href="css/style.css?v=154">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
@@ -849,6 +849,74 @@
             </div>
           </div>
           <div class="settings-desc" id="supa-daily-status-text"></div>
+
+          <div class="sb-ext-settings-block">
+            <div class="sb-ext-subhead">
+              <span>🎨 연동된 외부 앱 관리 (색상 · 표시명 · 기본 접힘 · 캘린더)</span>
+              <span class="sb-muted-sm">수신된 source_app 자동 감지</span>
+            </div>
+            <div id="ext-app-registry-list" class="sb-ext-registry-list">
+              <div class="settings-desc" style="margin:4px 0;">아직 감지된 외부 앱이 없습니다. 연결 · 동기화 후 자동으로 목록에 추가됩니다.</div>
+            </div>
+          </div>
+
+          <div class="sb-ext-settings-block">
+            <div class="sb-ext-subhead"><span>📝 완료 시 MD 카드 자동 등록 설정</span></div>
+            <div class="sb-ext-grid-2">
+              <div class="api-field">
+                <label for="ext-md-create-mode"><span>완료 처리 모드</span></label>
+                <select id="ext-md-create-mode" class="edit-input input-sm">
+                  <option value="auto">자동 즉시 생성 (기본)</option>
+                  <option value="modal">완료 모달(MD 메모장) 열기</option>
+                  <option value="off">사용 안 함</option>
+                </select>
+              </div>
+              <div class="api-field">
+                <label for="ext-md-folder-mode"><span>기본 저장 폴더</span></label>
+                <select id="ext-md-folder-mode" class="edit-input input-sm">
+                  <option value="inbox">수신함 / 일일 메모함 (기본)</option>
+                  <option value="resource_app">자료/외부연동로그/{앱명} 자동 생성</option>
+                </select>
+              </div>
+            </div>
+            <div class="sb-ext-chk-row">
+              <label class="sb-inline-chk"><input type="checkbox" id="ext-compact-single-chk"> 1건일 때 앱 헤더 축약</label>
+              <label class="sb-inline-chk"><input type="checkbox" id="ext-autocollapse-done-chk"> 앱의 모든 카드 완료 시 자동 접기</label>
+            </div>
+          </div>
+
+          <div class="sb-ext-settings-block">
+            <div class="sb-ext-subhead">
+              <span>📅 Google Calendar 연동 설정 (외부 앱 전용 · Google Tasks 제외)</span>
+              <span id="ext-gcal-auth-badge" class="sb-ext-auth-badge">확인 중</span>
+            </div>
+            <div class="sb-ext-chk-row">
+              <label class="sb-inline-chk"><input type="checkbox" id="ext-gcal-enabled-chk"> 외부 앱 카드 Google Calendar 단방향 자동 반영</label>
+              <button type="button" class="btn btn-secondary btn-sm" id="ext-gcal-request-consent-btn" style="display:none;">🔑 권한 연결</button>
+            </div>
+            <div class="sb-ext-grid-2">
+              <div class="api-field">
+                <label for="ext-gcal-calendar-select"><span>대상 캘린더</span></label>
+                <div class="link-input-row">
+                  <select id="ext-gcal-calendar-select" class="edit-input input-sm">
+                    <option value="primary">기본 캘린더 (primary)</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-sm" id="ext-gcal-create-cal-btn" style="flex:0 0 auto;" title="Second Brain 외부연동 전용 보조 캘린더 자동 생성">＋ 전용 캘린더</button>
+                </div>
+              </div>
+              <div class="api-field">
+                <label for="ext-gcal-delete-policy"><span>외부 카드 삭제 정책</span></label>
+                <select id="ext-gcal-delete-policy" class="edit-input input-sm">
+                  <option value="delete">캘린더 이벤트도 삭제 (기본)</option>
+                  <option value="cancel_label">[취소됨] 표기 유지</option>
+                </select>
+              </div>
+            </div>
+            <div class="action-row" style="margin-top:6px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+              <span class="settings-desc" id="ext-gcal-sync-status" style="margin:0;"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="ext-gcal-reconcile-btn">🔄 지금 캘린더 정합성 재동기화</button>
+            </div>
+          </div>
         </div>
 
         <div class="settings-section">
@@ -1547,6 +1615,37 @@
     </div>
   </div>
 
+  <!-- 외부 앱 카드 완료 처리 모달 (MD 템플릿 메모장 · Mode B) -->
+  <div id="ext-card-complete-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-card sb-modal-compact" style="max-width:560px;">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span id="ecm-app-badge" class="sb-ext-source-badge">⚡ 외부 앱</span>
+          <h3 style="margin:0; font-size:0.95rem;">외부 카드 완료 · MD 기록</h3>
+        </div>
+        <button type="button" class="icon-btn-sm" id="ecm-close-btn">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div id="ecm-card-title" style="font-weight:700; font-size:0.92rem;"></div>
+        <div class="api-field">
+          <label for="ecm-md-textarea"><span>완료 기록 및 회고 (Markdown)</span></label>
+          <textarea id="ecm-md-textarea" class="edit-input" rows="6" placeholder="완료 기록, 배운 점, 회고를 입력하세요..."></textarea>
+        </div>
+        <label class="sb-inline-chk" style="font-size:0.8rem;">
+          <input type="checkbox" id="ecm-create-meta-chk" checked>
+          첨부 없이 단순 완료 시에도 최소 메타 MD 카드 생성
+        </label>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="ecm-simple-btn">첨부 없이 단순 완료</button>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-secondary" id="ecm-cancel-btn">취소</button>
+          <button type="button" class="btn btn-ai" id="ecm-save-btn">✅ 완료 · MD 등록</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- OS 멀티 윈도우 레이어 (이동 · 크기조절 · 최소화 · 최대화 · 닫기) -->
   <div id="os-window-layer" class="os-window-layer"></div>
 
@@ -1556,7 +1655,7 @@
   <!-- 스크립트 (file:// 및 GitHub Pages 모두 호환) -->
   <script src="js/markdown.js?v=53"></script>
   <script src="js/security-backup.js?v=41"></script>
-  <script src="js/store.js?v=132"></script>
+  <script src="js/store.js?v=133"></script>
   <script src="js/shared-view-engine.js?v=14"></script>
   <script src="js/ai-guard.js?v=8"></script>
   <script src="js/ai-client.js?v=43"></script>
@@ -1577,15 +1676,16 @@
   <script src="js/qr-sync.js?v=69"></script>
   <script src="js/gtd-secondbrain.js?v=96"></script>
   <script src="js/google-calendar.js?v=94"></script>
-  <script src="js/google-tasks.js?v=14"></script>
+  <script src="js/google-tasks.js?v=15"></script>
   <script src="js/naver-route-widget.js?v=15"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
-  <script src="js/supabase-daily-cards.js?v=2"></script>
+  <script src="js/supabase-daily-cards.js?v=3"></script>
+  <script src="js/external-app-sync.js?v=1"></script>
   <script src="js/project-workspace.js?v=83"></script>
-  <script src="js/para-dashboard.js?v=155"></script>
+  <script src="js/para-dashboard.js?v=156"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=124"></script>
-  <script src="js/mobile-view.js?v=19"></script>
+  <script src="js/app.js?v=125"></script>
+  <script src="js/mobile-view.js?v=20"></script>
 </body>
 </html>
 

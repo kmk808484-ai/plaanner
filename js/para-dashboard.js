@@ -3952,16 +3952,47 @@
           `);
         }
         if (w.id === 'top3') {
+          const Ext = global.BrainExternalAppSync;
           const tmrYmd = shiftYmdByDays(hooks.getTodayYMD(), 1);
+          const todayYmdNow = hooks.getTodayYMD();
           const activeDayTaskDocs = todayTasksDayOffset === 1 ? (periodBuckets.tomorrowDocs || []) : (periodBuckets.todayDocs || []);
           const todaySupaCards = (todayTasksDayOffset === 0 && global.BrainSupabaseDailyCards?.getCardsForDate)
-            ? global.BrainSupabaseDailyCards.getCardsForDate(hooks.getTodayYMD())
-            : [];
-          const totalTodayWithExt = activeDayTaskDocs.length + todaySupaCards.length;
+            ? global.BrainSupabaseDailyCards.getCardsForDate(todayYmdNow)
+            : (global.BrainSupabaseDailyCards?.getTodayCards ? global.BrainSupabaseDailyCards.getTodayCards() : []);
           const allVisibleDocsForMemo = Store.getAllDocs ? Store.getAllDocs() : [];
           const activeDayMemoDocs = todayMemosDayOffset === 1
             ? (global.BrainViewEngine?.getTodayMemoDocs ? global.BrainViewEngine.getTodayMemoDocs(allVisibleDocsForMemo, tmrYmd) : [])
             : (periodBuckets.todayMemoDocs || []);
+
+          // FR-05: 3-Section Collapse States (isolated from explorer toggles & per-app collapsed)
+          const secCollapse = Ext?.getTodaySectionCollapseState ? Ext.getTodaySectionCollapseState() : { todayTasks: false, externalApps: false, quickMemo: false };
+          const allCollapsed = Boolean(secCollapse.todayTasks && secCollapse.externalApps && secCollapse.quickMemo);
+          const extSettings = Ext?.getSettings ? Ext.getSettings() : { externalViewMode: 'group_by_app' };
+          const extViewMode = extSettings.externalViewMode === 'timeline' ? 'timeline' : 'group_by_app';
+          const gcalSum = Ext?.getGcalSyncSummary ? Ext.getGcalSyncSummary() : { enabled: false, status: 'off' };
+
+          // Summary metrics for collapsed headers
+          const taskTotal = activeDayTaskDocs.length;
+          const taskDone = activeDayTaskDocs.filter((d) => d?.completed).length;
+          const taskIncomplete = Math.max(0, taskTotal - taskDone);
+          const taskDueTodayCnt = activeDayTaskDocs.filter((d) => !d?.completed && d?.endDate === todayYmdNow).length;
+
+          const extGroups = Ext?.groupCardsByApp ? Ext.groupCardsByApp(todaySupaCards) : [];
+          const extAppCnt = extGroups.length;
+          const extTotal = todaySupaCards.length;
+          const extDone = todaySupaCards.filter((c) => c.status === 'done' || c.completed).length;
+          const extIncomplete = Math.max(0, extTotal - extDone);
+
+          const memoDraftTxt = Ext?.getMemoDraft ? Ext.getMemoDraft() : '';
+          const firstMemoTitle = activeDayMemoDocs[0] ? String(activeDayMemoDocs[0].name || '').replace(/\.md$/i, '').trim() : '';
+          const memoPreviewRaw = memoDraftTxt.trim() || firstMemoTitle;
+          const memoPreviewText = memoPreviewRaw ? (memoPreviewRaw.split(/\r?\n/)[0].slice(0, 30) + (memoPreviewRaw.length > 30 ? '…' : '')) : '메모 없음';
+          const memoIsDirty = Boolean(memoDraftTxt.trim());
+          const gcalDotClass = gcalSum.enabled ? `is-${gcalSum.status || 'pending'}` : 'is-off';
+          const gcalDotTitle = gcalSum.enabled
+            ? (gcalSum.status === 'synced' ? 'Google Calendar 동기화됨' : gcalSum.status === 'error' ? 'Google Calendar 동기화 오류' : 'Google Calendar 대기/권한 필요')
+            : 'Google Calendar 연동 꺼짐';
+
           return wrap('top3', `
             <div class="sb-card sb-top3-card${cols >= 10 ? ' is-wide-top3' : ''}">
               <div class="sb-card-head">
@@ -3977,50 +4008,100 @@
                 </div>
               </div>
               <div class="sb-top3-list" id="sb-home-top3-list"></div>
-              <div class="sb-today-sub-sec">
-                <div class="sb-today-sub-head">
-                  <span style="display:inline-flex; align-items:center; gap:6px;">
-                    <span>📌 ${todayTasksDayOffset === 1 ? '내일 할일' : '오늘 할일'}</span>
-                    <span class="sb-day-seg">
+
+              <!-- FR-05 상단 제어 바: 전체 펼치기/접기 + 외부 앱 보기 토글 -->
+              <div class="sb-today-sections-ctrl-bar">
+                <button type="button" class="sb-ctrl-chip-btn" id="sb-today-collapse-all-btn" title="오늘할일 · 외부앱연동 · 메모 섹션 전체 접기/펼치기">
+                  <span>${allCollapsed ? '▸ 전체 펼치기' : '▾ 전체 접기'}</span>
+                </button>
+                <div class="sb-ext-view-seg" role="group" aria-label="외부 앱 보기 모드">
+                  <button type="button" class="sb-ext-view-btn${extViewMode === 'group_by_app' ? ' active' : ''}" data-ext-view="group_by_app" title="앱 단위 묶음 보기">묶음 보기</button>
+                  <button type="button" class="sb-ext-view-btn${extViewMode === 'timeline' ? ' active' : ''}" data-ext-view="timeline" title="시간순 통합 보기">시간순 통합</button>
+                </div>
+              </div>
+
+              <!-- 섹션 1: 오늘할일 (내부 PARA 카드 전용) -->
+              <section class="sb-today-sub-sec sb-collapsible-sec${secCollapse.todayTasks ? ' is-collapsed' : ''}" data-sec-key="todayTasks">
+                <div class="sb-today-sub-head sb-sec-acc-head" role="button" tabindex="0" aria-expanded="${secCollapse.todayTasks ? 'false' : 'true'}" aria-controls="section-body-todayTasks" data-sec-toggle="todayTasks">
+                  <span class="sb-sec-title-group">
+                    <span class="sb-sec-chev" aria-hidden="true">${secCollapse.todayTasks ? '▸' : '▾'}</span>
+                    <span>📌 ${todayTasksDayOffset === 1 ? '내일 할일' : '오늘할일'}</span>
+                    <span class="sb-sec-summary-pill" title="미완료 / 전체">${taskIncomplete} / ${taskTotal}</span>
+                    ${taskDueTodayCnt > 0 ? `<span class="sb-sec-due-pill" title="당일 마감 미완료">마감 ${taskDueTodayCnt}</span>` : ''}
+                    <span class="sb-day-seg" data-stop-prop="1">
                       <button type="button" class="sb-day-seg-btn${todayTasksDayOffset === 0 ? ' active' : ''}" data-td-day="0">오늘</button>
                       <button type="button" class="sb-day-seg-btn${todayTasksDayOffset === 1 ? ' active' : ''}" data-td-day="1">내일</button>
                     </span>
                   </span>
-                  <div style="display:flex; align-items:center; gap:8px;">
+                  <div class="sb-sec-head-acts" data-stop-prop="1">
                     <button type="button" class="sb-link-btn sb-tpf-trigger${todayProjGroupMode ? ' is-active' : ''}" id="sb-today-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
                     ${renderTodayProjFilterPopoverHtml(activeDayTaskDocs)}
                     ${renderTodayTaskOptsPopoverHtml()}
-                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(activeDayTaskDocs).length} / ${activeDayTaskDocs.length}건` : `${totalTodayWithExt}건`}${todaySupaCards.length > 0 && todayProjFilterIds.size === 0 ? ` <span class="sb-ext-cnt-pill" title="외부 앱 연동 카드 (Supabase)">⚡${todaySupaCards.length}</span>` : ''}</span>
                   </div>
                 </div>
-                ${renderTodayProjActiveChipsHtml()}
-                <div class="sb-today-sub-list" id="sb-home-today-tasks-list"></div>
-                <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-task-quick-form">
-                  <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="${todayTasksDayOffset === 1 ? '내일 할일' : '오늘 할일'} 입력 (@로 프로젝트 호출) 후 Enter...">
-                  <input type="time" id="sb-today-task-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
-                  <button type="submit" class="sb-btn-subtle">추가</button>
-                </form>
-              </div>
-              <div class="sb-today-memo-sec" id="sb-today-memo-sec">
-                <div class="sb-today-sub-head">
-                  <span style="display:inline-flex; align-items:center; gap:6px;">
-                    <span>📝 ${todayMemosDayOffset === 1 ? '내일 메모' : '오늘 메모'}</span>
-                    <span class="sb-day-seg">
+                <div id="section-body-todayTasks" class="sb-sec-collapse-wrap">
+                  <div class="sb-sec-collapse-inner">
+                    ${renderTodayProjActiveChipsHtml()}
+                    <div class="sb-today-sub-list" id="sb-home-today-tasks-list"></div>
+                    <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-task-quick-form">
+                      <input type="text" id="sb-today-task-quick-input" class="sb-inline-input" placeholder="${todayTasksDayOffset === 1 ? '내일 할일' : '오늘 할일'} 입력 (@로 프로젝트 호출) 후 Enter...">
+                      <input type="time" id="sb-today-task-quick-time" class="sb-time-mini-input" title="목표 시각 (선택)">
+                      <button type="submit" class="sb-btn-subtle">추가</button>
+                    </form>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 섹션 2: 외부앱연동 (Supabase daily_cards 전용 · 앱별 색상 및 묶음) -->
+              <section class="sb-today-ext-sec sb-collapsible-sec${secCollapse.externalApps ? ' is-collapsed' : ''}" data-sec-key="externalApps">
+                <div class="sb-today-sub-head sb-sec-acc-head" role="button" tabindex="0" aria-expanded="${secCollapse.externalApps ? 'false' : 'true'}" aria-controls="section-body-externalApps" data-sec-toggle="externalApps">
+                  <span class="sb-sec-title-group">
+                    <span class="sb-sec-chev" aria-hidden="true">${secCollapse.externalApps ? '▸' : '▾'}</span>
+                    <span>⚡ 외부앱연동</span>
+                    <span class="sb-sec-summary-pill sb-sec-ext-pill" title="연동 앱 수 · 미완료 / 전체">${extAppCnt}개 앱 · ${extIncomplete}/${extTotal}</span>
+                    <span class="sb-ext-gcal-dot ${gcalDotClass}" title="${esc(gcalDotTitle)}"></span>
+                  </span>
+                  <div class="sb-sec-head-acts" data-stop-prop="1">
+                    <button type="button" class="sb-link-btn" id="sb-ext-refresh-btn" title="외부 앱 카드 즉시 새로고침">🔄 동기화</button>
+                  </div>
+                </div>
+                <div id="section-body-externalApps" class="sb-sec-collapse-wrap">
+                  <div class="sb-sec-collapse-inner">
+                    <div class="sb-today-sub-list sb-ext-apps-list" id="sb-home-external-apps-list"></div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 섹션 3: 메모 (오늘/내일 메모) -->
+              <section class="sb-today-memo-sec sb-collapsible-sec${secCollapse.quickMemo ? ' is-collapsed' : ''}" id="sb-today-memo-sec" data-sec-key="quickMemo">
+                <div class="sb-today-sub-head sb-sec-acc-head" role="button" tabindex="0" aria-expanded="${secCollapse.quickMemo ? 'false' : 'true'}" aria-controls="section-body-quickMemo" data-sec-toggle="quickMemo">
+                  <span class="sb-sec-title-group">
+                    <span class="sb-sec-chev" aria-hidden="true">${secCollapse.quickMemo ? '▸' : '▾'}</span>
+                    <span>📝 ${todayMemosDayOffset === 1 ? '내일 메모' : '메모'}</span>
+                    ${secCollapse.quickMemo
+                      ? `<span class="sb-sec-memo-preview">${esc(memoPreviewText)}</span>`
+                      : `<span class="sb-sec-summary-pill">${activeDayMemoDocs.length}건</span>`}
+                    <span class="sb-sec-save-badge${memoIsDirty ? ' is-dirty' : ''}" id="sb-memo-save-state">${memoIsDirty ? '수정 중' : '저장됨'}</span>
+                    <span class="sb-day-seg" data-stop-prop="1">
                       <button type="button" class="sb-day-seg-btn${todayMemosDayOffset === 0 ? ' active' : ''}" data-tm-day="0">오늘</button>
                       <button type="button" class="sb-day-seg-btn${todayMemosDayOffset === 1 ? ' active' : ''}" data-tm-day="1">내일</button>
                     </span>
                   </span>
-                  <div style="display:flex; align-items:center; gap:8px;">
+                  <div class="sb-sec-head-acts" data-stop-prop="1">
                     <button type="button" class="sb-link-btn sb-tpf-trigger${todayMemoGroupMode ? ' is-active' : ''}" id="sb-today-memo-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
-                    <span class="sb-muted-sm">${activeDayMemoDocs.length}건</span>
                   </div>
                 </div>
-                <div class="sb-today-sub-list sb-today-memo-list" id="sb-home-today-memos-list"></div>
-                <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-memo-quick-form">
-                  <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="${todayMemosDayOffset === 1 ? '내일 메모' : '오늘 메모'} 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
-                  <button type="submit" class="sb-btn-subtle">추가</button>
-                </form>
-              </div>
+                <div id="section-body-quickMemo" class="sb-sec-collapse-wrap">
+                  <div class="sb-sec-collapse-inner">
+                    <div class="sb-today-sub-list sb-today-memo-list" id="sb-home-today-memos-list"></div>
+                    <form class="sb-top3-quick-form sb-today-quick-form" id="sb-today-memo-quick-form">
+                      <input type="text" id="sb-today-memo-quick-input" class="sb-inline-input" placeholder="${todayMemosDayOffset === 1 ? '내일 메모' : '오늘 메모'} 입력 (@로 프로젝트 호출 · 미분류함에서 드래그 가능) 후 Enter...">
+                      <button type="submit" class="sb-btn-subtle">추가</button>
+                    </form>
+                  </div>
+                </div>
+              </section>
+
               <div class="sb-card-foot-right">
                 <button type="button" class="sb-link-btn" data-jump-inbox-tab="today">오늘 할일 전체 보기 ${svg('arrowRight', 13)}</button>
               </div>
@@ -4580,6 +4661,148 @@
         $('sb-home-today-tasks-list'),
         todayTasksDayOffset === 1 ? (periodBuckets.tomorrowDocs || []) : (periodBuckets.todayDocs || [])
       );
+      renderHomeExternalAppsInto(
+        $('sb-home-external-apps-list'),
+        global.BrainSupabaseDailyCards?.getCardsForDate
+          ? global.BrainSupabaseDailyCards.getCardsForDate(hooks.getTodayYMD())
+          : []
+      );
+
+      // FR-05: 3-Section Collapse / Expand & Top Control Bar
+      const ExtDash = global.BrainExternalAppSync;
+      const updateAllCollapseBtnLabel = () => {
+        const btn = $('sb-today-collapse-all-btn');
+        if (!btn || !ExtDash) return;
+        const allCol = ExtDash.areAllTodaySectionsCollapsed();
+        btn.innerHTML = `<span>${allCol ? '▸ 전체 펼치기' : '▾ 전체 접기'}</span>`;
+      };
+      const applySectionCollapseDom = (key, isCol) => {
+        const secEl = canvas.querySelector(`.sb-collapsible-sec[data-sec-key="${key}"]`);
+        if (!secEl) return;
+        secEl.classList.toggle('is-collapsed', isCol);
+        const headEl = secEl.querySelector(`[data-sec-toggle="${key}"]`);
+        if (headEl) headEl.setAttribute('aria-expanded', isCol ? 'false' : 'true');
+        const chevEl = headEl?.querySelector('.sb-sec-chev');
+        if (chevEl) chevEl.textContent = isCol ? '▸' : '▾';
+        // Update memo preview text dynamically when collapsed
+        if (key === 'quickMemo' && isCol && headEl) {
+          const inp = $('sb-today-memo-quick-input');
+          const draft = String(inp?.value || '').trim();
+          const stBadge = $('sb-memo-save-state');
+          if (stBadge) {
+            stBadge.textContent = draft ? '수정 중' : '저장됨';
+            stBadge.classList.toggle('is-dirty', Boolean(draft));
+          }
+        }
+      };
+
+      canvas.querySelectorAll('[data-stop-prop="1"]').forEach((el) => {
+        el.addEventListener('click', (e) => e.stopPropagation());
+        el.addEventListener('keydown', (e) => e.stopPropagation());
+      });
+
+      canvas.querySelectorAll('[data-sec-toggle]').forEach((headEl) => {
+        const key = headEl.dataset.secToggle;
+        if (!key) return;
+        const doToggle = () => {
+          if (!ExtDash) return;
+          const nextState = ExtDash.toggleTodaySectionCollapsed(key);
+          applySectionCollapseDom(key, Boolean(nextState[key]));
+          updateAllCollapseBtnLabel();
+        };
+        headEl.addEventListener('click', (e) => {
+          if (e.target.closest('button, input, select, label, [data-stop-prop="1"]')) return;
+          doToggle();
+        });
+        headEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target !== headEl) return;
+            e.preventDefault();
+            doToggle();
+          }
+        });
+        // Drag hover >= 500ms auto-expand on collapsed section header
+        let hoverTimer = null;
+        headEl.addEventListener('dragenter', () => {
+          if (!ExtDash?.isTodaySectionCollapsed?.(key)) return;
+          headEl.classList.add('is-drag-hover-expand');
+          if (hoverTimer) clearTimeout(hoverTimer);
+          hoverTimer = setTimeout(() => {
+            hoverTimer = null;
+            if (ExtDash.isTodaySectionCollapsed(key)) {
+              ExtDash.setTodaySectionCollapsed(key, false);
+              applySectionCollapseDom(key, false);
+              updateAllCollapseBtnLabel();
+            }
+            headEl.classList.remove('is-drag-hover-expand');
+          }, 500);
+        });
+        headEl.addEventListener('dragover', (e) => {
+          if (ExtDash?.isTodaySectionCollapsed?.(key)) e.preventDefault();
+        });
+        headEl.addEventListener('dragleave', (e) => {
+          if (headEl.contains(e.relatedTarget)) return;
+          if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+          headEl.classList.remove('is-drag-hover-expand');
+        });
+        headEl.addEventListener('drop', () => {
+          if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+          headEl.classList.remove('is-drag-hover-expand');
+        });
+      });
+
+      $('sb-today-collapse-all-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!ExtDash) return;
+        const target = !ExtDash.areAllTodaySectionsCollapsed();
+        const next = ExtDash.setAllTodaySectionsCollapsed(target);
+        ['todayTasks', 'externalApps', 'quickMemo'].forEach((k) => applySectionCollapseDom(k, Boolean(next[k])));
+        updateAllCollapseBtnLabel();
+      });
+
+      canvas.querySelectorAll('[data-ext-view]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!ExtDash) return;
+          const mode = btn.dataset.extView === 'timeline' ? 'timeline' : 'group_by_app';
+          ExtDash.updateSettings({ externalViewMode: mode });
+          renderAll();
+        });
+      });
+
+      $('sb-ext-refresh-btn')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const Supa = global.BrainSupabaseDailyCards;
+        if (!Supa) return;
+        hooks.showToast?.('🔄 외부 앱 카드를 동기화 중...');
+        const res = await Supa.fetchTodayCards({ force: true, silent: false });
+        if (res?.ok) {
+          if (ExtDash?.getSettings?.().gcalEnabled) {
+            ExtDash.flushPendingQueue?.().catch(() => {});
+          }
+          hooks.showToast?.(`✅ 외부 앱 카드 ${res.cards?.length || 0}건 동기화 완료`);
+        } else if (res?.skipped) {
+          hooks.showToast?.('ℹ️ 설정에서 Supabase x-sync-token을 먼저 입력해 주세요.');
+        } else {
+          hooks.showToast?.(`⚠️ 동기화 실패: ${res?.error || '오류'}`);
+        }
+      });
+
+      // Memo quick input draft restore & dirty indicator
+      const memoInp = $('sb-today-memo-quick-input');
+      if (memoInp && ExtDash) {
+        const savedDraft = ExtDash.getMemoDraft();
+        if (savedDraft && !memoInp.value) memoInp.value = savedDraft;
+        memoInp.addEventListener('input', () => {
+          ExtDash.saveMemoDraft(memoInp.value);
+          const stBadge = $('sb-memo-save-state');
+          if (stBadge) {
+            const dirty = Boolean(memoInp.value.trim());
+            stBadge.textContent = dirty ? '수정 중' : '저장됨';
+            stBadge.classList.toggle('is-dirty', dirty);
+          }
+        });
+      }
       canvas.querySelectorAll('[data-td-day]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -4785,6 +5008,9 @@
         const title = String(inp?.value || '').trim();
         if (!title) return;
         if (inp) inp.value = '';
+        global.BrainExternalAppSync?.saveMemoDraft?.('');
+        const stBadge = $('sb-memo-save-state');
+        if (stBadge) { stBadge.textContent = '저장됨'; stBadge.classList.remove('is-dirty'); }
         const targetYmd = shiftYmdByDays(hooks.getTodayYMD(), todayMemosDayOffset);
         const created = captureQuickMemo({
           title,
@@ -7759,72 +7985,136 @@
       });
     }
 
-    function renderHomeTodayTasksInto(container, todayDocs = []) {
+    function renderHomeExternalAppsInto(container, supaCards = []) {
       if (!container) return;
-      const projFilteredDocs = filterTodayDocsByProjects(todayDocs);
-      const dedupedTodayDocs = filterOutParentsWhenChildPresent(projFilteredDocs);
       const Supa = global.BrainSupabaseDailyCards;
-      const externalCards = (todayTasksDayOffset === 0 && todayProjFilterIds.size === 0 && Supa?.getCardsForDate)
-        ? Supa.getCardsForDate(hooks.getTodayYMD())
-        : [];
+      const Ext = global.BrainExternalAppSync;
+      const list = Array.isArray(supaCards) ? supaCards : [];
+      if (!list.length) {
+        const cfgOk = Supa?.isConfigured?.();
+        container.innerHTML = `<div class="sb-today-sub-empty">${cfgOk ? '오늘 연동된 외부 앱 카드가 없습니다.' : '외부 앱 연동 미설정 · 설정에서 Supabase 토큰을 입력해 주세요.'}</div>`;
+        return;
+      }
 
-      const renderExternalCardsHtml = () => {
-        if (!externalCards.length) return '';
-        return externalCards.map((card) => {
-          const isDone = card.status === 'done' || card.completed;
-          const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
-          const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
-          const srcLabel = card.source_app || '외부 앱';
-          return `
-            <div class="sb-today-sub-row is-external-card${isDone ? ' is-ext-done' : ''}" data-supa-card-id="${esc(card.id)}" title="${hasLink ? `${esc(srcLabel)}에서 열기` : `${esc(srcLabel)} 연동 카드 (Supabase)`}">
-              <div class="sb-today-sub-headrow">
-                <button type="button" class="sb-checkbox-box sb-checkbox-xs${isDone ? ' is-checked' : ''}" data-supa-act="toggle" title="${isDone ? '완료 해제 (Supabase 동기화)' : '완료 처리 (Supabase 동기화)'}">${isDone ? svg('check', 10) : ''}</button>
-                <div class="sb-today-sub-main" data-supa-act="open">
-                  <div class="sb-today-sub-top">
-                    <span class="sb-ext-source-badge" title="출처 앱: ${esc(srcLabel)}">⚡ ${esc(srcLabel)}</span>
-                    ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
-                    <span class="sb-today-sub-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
-                  </div>
-                  ${subtitle ? `<div class="sb-card-sub-na">${esc(subtitle)}</div>` : ''}
+      const extSettings = Ext?.getSettings ? Ext.getSettings() : { externalViewMode: 'group_by_app', compactSingleCardHeader: false, autoCollapseOnAllDone: false };
+      const viewMode = extSettings.externalViewMode === 'timeline' ? 'timeline' : 'group_by_app';
+      const gcalSum = Ext?.getGcalSyncSummary ? Ext.getGcalSyncSummary() : { enabled: false };
+
+      const renderOneExtCard = (card, meta) => {
+        const isDone = card.status === 'done' || card.completed;
+        const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
+        const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
+        const syncEntry = Ext?.getSyncEntry ? Ext.getSyncEntry(card.id) : null;
+        const mdDocId = syncEntry?.mdCardId || '';
+        const hasMdDoc = Boolean(mdDocId && Store.findNodeAndParent?.(mdDocId)?.node);
+        const startHM = card.start_time ? (String(card.start_time).match(/(\d{1,2}:\d{2})/)?.[1] || '') : '';
+        const styleAttr = `style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};"`;
+        return `
+          <div class="sb-today-sub-row is-external-card${isDone ? ' is-ext-done' : ''}" draggable="false" ${styleAttr} data-supa-card-id="${esc(card.id)}" title="${hasLink ? `${esc(meta.displayName)}에서 열기` : `${esc(meta.displayName)} 연동 카드`}">
+            <div class="sb-today-sub-headrow">
+              <button type="button" class="sb-checkbox-box sb-checkbox-xs${isDone ? ' is-checked' : ''}" data-supa-act="toggle" title="${isDone ? '완료 해제 (MD 상태: reopened)' : '완료 처리 (MD 등록 · 동기화)'}">${isDone ? svg('check', 10) : ''}</button>
+              <div class="sb-today-sub-main" data-supa-act="open">
+                <div class="sb-today-sub-top">
+                  <span class="sb-ext-source-badge" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)}; border-color:${esc(meta.borderRgba)};" title="출처 앱: ${esc(meta.appId)}">${esc(meta.icon)} ${esc(meta.displayName)}</span>
+                  ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
+                  <span class="sb-today-sub-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
+                  ${startHM ? `<span class="sb-top3-time">${esc(startHM)}</span>` : ''}
+                  ${hasMdDoc ? `<button type="button" class="sb-ext-md-pill" data-supa-act="open-md" data-md-id="${esc(mdDocId)}" title="등록된 MD 카드 열기">MD</button>` : ''}
                 </div>
-                ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" data-supa-act="deeplink" title="원본 앱에서 열기">↗</button>` : ''}
+                ${subtitle ? `<div class="sb-card-sub-na">${esc(subtitle)}</div>` : ''}
+              </div>
+              ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" style="color:${esc(meta.colorHex)}; border-color:${esc(meta.borderRgba)};" data-supa-act="deeplink" title="원본 앱에서 열기">↗</button>` : ''}
+            </div>
+          </div>
+        `;
+      };
+
+      if (viewMode === 'timeline') {
+        const sorted = Ext?.sortCardsForTimeline ? Ext.sortCardsForTimeline(list) : list;
+        container.innerHTML = sorted.map((card) => {
+          const meta = Ext?.getAppMeta ? Ext.getAppMeta(card.source_app, card) : { appId: 'external_default', displayName: card.source_app || '외부 앱', icon: '⚡', colorHex: '#0D9488', tintRgba: 'rgba(13,148,136,0.08)', tintStrongRgba: 'rgba(13,148,136,0.14)', borderRgba: 'rgba(13,148,136,0.35)' };
+          return renderOneExtCard(card, meta);
+        }).join('');
+      } else {
+        const groups = Ext?.groupCardsByApp ? Ext.groupCardsByApp(list) : [];
+        container.innerHTML = groups.map((g) => {
+          const meta = g.meta;
+          const isCompactSingle = Boolean(extSettings.compactSingleCardHeader && g.totalCount === 1);
+          const autoCol = Boolean(extSettings.autoCollapseOnAllDone && g.allDone && !global.BrainExternalAppSync?.getRegisteredApps?.().find((a) => a.appId === g.appId)?.autoCollapsedHandled);
+          const isCollapsed = Boolean(meta.collapsed || autoCol);
+          const syncIcon = !gcalSum.enabled ? '' : (g.syncStatus === 'synced' ? '<span class="sb-ext-gcal-ico is-synced" title="Google Calendar 동기화됨">📅</span>' : (g.syncStatus === 'error' ? '<span class="sb-ext-gcal-ico is-error" title="Google Calendar 오류">⚠️</span>' : '<span class="sb-ext-gcal-ico is-pending" title="Google Calendar 동기화 대기">⏳</span>'));
+          return `
+            <div class="sb-ext-app-group${isCollapsed ? ' is-collapsed' : ''}${isCompactSingle ? ' is-compact-single' : ''}" data-ext-group="${esc(g.appId)}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
+              <div class="sb-ext-group-head" role="button" tabindex="0" aria-expanded="${isCollapsed ? 'false' : 'true'}" data-ext-group-toggle="${esc(g.appId)}" data-all-done="${g.allDone ? '1' : '0'}">
+                <span class="sb-ext-group-left">
+                  <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex)};"></span>
+                  <span class="sb-ext-group-ico">${esc(meta.icon)}</span>
+                  <span class="sb-ext-group-name">${esc(meta.displayName)}</span>
+                  <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};">${g.doneCount} / ${g.totalCount}</span>
+                  ${syncIcon}
+                </span>
+                <span class="sb-ext-group-chev" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+              </div>
+              <div class="sb-sec-collapse-wrap">
+                <div class="sb-sec-collapse-inner sb-ext-group-body">
+                  ${g.cards.map((c) => renderOneExtCard(c, meta)).join('')}
+                </div>
               </div>
             </div>
           `;
         }).join('');
-      };
 
-      const bindExternalCardEvents = () => {
-        if (!externalCards.length || !Supa) return;
-        container.querySelectorAll('.sb-today-sub-row[data-supa-card-id]').forEach((row) => {
-          const cardId = row.dataset.supaCardId;
-          const card = Supa.getCardById?.(cardId);
-          if (!card) return;
-          row.querySelector('[data-supa-act="toggle"]')?.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!card.source_app) return;
-            const res = await Supa.toggleCardStatus(cardId);
-            if (!res?.ok) {
-              hooks.showToast?.(`⚠️ Supabase 상태 동기화 실패: ${res?.error || '알 수 없는 오류'}`);
-            } else {
-              const doneNow = res.card?.status === 'done';
-              hooks.showToast?.(doneNow
-                ? `✅ [${card.source_app}] "${card.title}" 완료 처리됨 (Supabase 동기화)`
-                : `↩️ [${card.source_app}] "${card.title}" 진행 중으로 복원됨`);
-            }
-          });
-          const openHandler = (e) => {
-            e.stopPropagation();
-            if (Supa.isSafeDeepLink?.(card.deep_link)) {
-              Supa.openDeepLink(card);
-            }
+        container.querySelectorAll('[data-ext-group-toggle]').forEach((head) => {
+          const toggleFn = () => {
+            const appId = head.dataset.extGroupToggle;
+            const allDone = head.dataset.allDone === '1';
+            if (!appId || !Ext?.toggleAppGroupCollapsed) return;
+            Ext.toggleAppGroupCollapsed(appId, allDone);
+            renderHomeExternalAppsInto(container, list);
           };
-          row.querySelector('[data-supa-act="deeplink"]')?.addEventListener('click', openHandler);
-          row.querySelector('[data-supa-act="open"]')?.addEventListener('click', openHandler);
+          head.addEventListener('click', (e) => { e.stopPropagation(); toggleFn(); });
+          head.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFn(); }
+          });
         });
-      };
+      }
 
-      if ((!dedupedTodayDocs || dedupedTodayDocs.length === 0) && externalCards.length === 0) {
+      // Bind external card interactions (drag isolated, completion -> MD pipeline + GCal)
+      container.querySelectorAll('.sb-today-sub-row[data-supa-card-id]').forEach((row) => {
+        const cardId = row.dataset.supaCardId;
+        const card = Supa?.getCardById?.(cardId);
+        if (!card) return;
+        row.querySelector('[data-supa-act="toggle"]')?.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (Ext?.completeExternalCard) {
+            await Ext.completeExternalCard(card);
+          } else {
+            await Supa.toggleCardStatus(cardId);
+          }
+        });
+        row.querySelector('[data-supa-act="open-md"]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const mdId = e.currentTarget?.dataset?.mdId;
+          const doc = mdId ? Store.findNodeAndParent?.(mdId)?.node : null;
+          if (doc) hooks.launchItemDirectly(doc);
+        });
+        const openHandler = (e) => {
+          e.stopPropagation();
+          if (Supa.isSafeDeepLink?.(card.deep_link)) {
+            Supa.openDeepLink(card);
+          }
+        };
+        row.querySelector('[data-supa-act="deeplink"]')?.addEventListener('click', openHandler);
+        row.querySelector('[data-supa-act="open"]')?.addEventListener('click', openHandler);
+      });
+    }
+
+    function renderHomeTodayTasksInto(container, todayDocs = []) {
+      if (!container) return;
+      const projFilteredDocs = filterTodayDocsByProjects(todayDocs);
+      const dedupedTodayDocs = filterOutParentsWhenChildPresent(projFilteredDocs);
+
+      if (!dedupedTodayDocs || dedupedTodayDocs.length === 0) {
         if (todayProjFilterIds.size > 0 && todayDocs.length > 0) {
           container.innerHTML = `<div class="sb-today-sub-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sb-link-btn" data-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`;
           container.querySelector('[data-tpf-reset]')?.addEventListener('click', () => {
@@ -7936,11 +8226,7 @@
         }
       }
 
-      const extHtml = renderExternalCardsHtml();
-      const extSectionHtml = extHtml
-        ? `${nativeHtml ? '<div class="sb-ext-divider"><span>⚡ 외부 앱 연동 카드</span></div>' : ''}${extHtml}`
-        : '';
-      container.innerHTML = nativeHtml + extSectionHtml;
+      container.innerHTML = nativeHtml;
 
       container.querySelectorAll('[data-tg-toggle]').forEach((el) => {
         el.addEventListener('click', (e) => {
@@ -7953,8 +8239,6 @@
           renderHomeTodayTasksInto(container, todayDocs);
         });
       });
-
-      bindExternalCardEvents();
 
       container.querySelectorAll('.sb-today-sub-row[data-tdoc]').forEach((row) => {
         const doc = Store.findNodeAndParent(row.dataset.tdoc)?.node;
@@ -12060,6 +12344,14 @@
     // Supabase 외부 daily_cards 조회/상태 변경 시 오늘 화면 즉시 반영
     window.addEventListener('supabase-daily-cards:updated', () => {
       try {
+        if (activeView === 'home') renderAll();
+      } catch (_) {}
+    });
+    // 외부 앱 설정/레지스트리/Google Calendar 상태 변경 시 오늘 화면 즉시 반영
+    window.addEventListener('external-app-sync:changed', (e) => {
+      try {
+        const tp = e?.detail?.type;
+        if (tp === 'today-sections' || tp === 'registry') return;
         if (activeView === 'home') renderAll();
       } catch (_) {}
     });
