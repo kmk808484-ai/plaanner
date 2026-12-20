@@ -6,7 +6,8 @@
   const IDB_NAME = 'brainOS_supabase_daily_idb_v1';
   const IDB_STORE = 'kv';
   const SELECT_FIELDS_LEGACY = 'id, source_app, plan_date, title, category, status, deep_link, payload, updated_at';
-  const SELECT_FIELDS_EXTENDED = 'id, source_app, source_app_label, source_app_color, plan_date, title, category, status, deep_link, external_url, description, start_time, end_time, duration_min, sb_md_card_id, gcal_event_id, sync_version, payload, updated_at';
+  const SELECT_FIELDS_V2 = 'id, source_app, plan_date, title, category, status, duration_minutes, deep_link, payload, updated_at';
+  const SELECT_FIELDS_EXTENDED = 'id, source_app, source_app_label, source_app_color, plan_date, title, category, status, duration_minutes, deep_link, external_url, description, start_time, end_time, duration_min, sb_md_card_id, gcal_event_id, sync_version, payload, updated_at';
   const PENDING_STATUS_QUEUE_KEY = 'sb_supa_pending_status_v1';
   const VISIBILITY_COOLDOWN_MS = 3000;
 
@@ -14,7 +15,7 @@
   let cachedClient = null;
   let cachedClientSig = '';
   let cardsByDate = new Map(); // planDate (YYYY-MM-DD) -> normalized card[]
-  let supportsExtendedColumns = null; // null = untried, true/false after probe
+  let supportsExtendedColumns = null; // null = untried, 'extended' | 'v2' | 'legacy'
   let pendingStatusQueue = [];
   let lastFetchAt = 0;
   let lastError = '';
@@ -109,12 +110,25 @@
     });
   }
 
+  function getKstTodayYmd(dateObj = new Date()) {
+    const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+    if (Number.isNaN(d.getTime())) return getKstTodayYmd(new Date());
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Seoul',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(d);
+    } catch (_) {
+      // Fallback: shift by UTC+9 explicitly
+      const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+      return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+
   function getLocalTodayYmd(dateObj = new Date()) {
-    const d = dateObj instanceof Date ? dateObj : new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return getKstTodayYmd(dateObj);
   }
 
   function readEnvVar(...names) {
@@ -266,6 +280,13 @@
     return headers;
   }
 
+  function parseDurationMinutes(rawVal) {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return 0;
+    const n = Number(rawVal);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.floor(n));
+  }
+
   function normalizeCard(row) {
     if (!row || !row.id) return null;
     const payload = (row.payload && typeof row.payload === 'object') ? row.payload : null;
@@ -274,6 +295,9 @@
     const status = (statusRaw === 'done' || statusRaw === 'completed' || isCompletedBool) ? 'done' : 'todo';
     const rawSourceApp = String(row.source_app || payload?.source_app || '').trim();
     const normalizedAppId = (rawSourceApp.toLowerCase()) || 'external_default';
+    // Priority: row.duration_minutes ?? row.duration_min ?? row.payload?.duration_minutes ?? row.payload?.duration_min ?? 0
+    const rawDuration = row.duration_minutes ?? row.duration_min ?? payload?.duration_minutes ?? payload?.duration_min ?? 0;
+    const durationMinutes = parseDurationMinutes(rawDuration);
     return {
       id: String(row.id),
       source_app: normalizedAppId,
@@ -288,7 +312,8 @@
       is_completed: status === 'done',
       start_time: String(row.start_time || payload?.start_time || '').trim(),
       end_time: String(row.end_time || payload?.end_time || '').trim(),
-      duration_min: Number(row.duration_min || payload?.duration_min || 0) || null,
+      duration_minutes: durationMinutes,
+      duration_min: durationMinutes,
       description: String(row.description || payload?.description || '').trim(),
       deep_link: String(row.deep_link || row.external_url || payload?.external_url || '').trim(),
       external_url: String(row.external_url || row.deep_link || payload?.external_url || '').trim(),
@@ -395,16 +420,27 @@
     lastError = '';
     try {
       let rows = [];
-      if (supportsExtendedColumns === false) {
+      if (supportsExtendedColumns === 'legacy' || supportsExtendedColumns === false) {
         rows = await queryRowsWithFields(SELECT_FIELDS_LEGACY);
+      } else if (supportsExtendedColumns === 'v2') {
+        rows = await queryRowsWithFields(SELECT_FIELDS_V2);
       } else {
         try {
           rows = await queryRowsWithFields(SELECT_FIELDS_EXTENDED);
-          supportsExtendedColumns = true;
+          supportsExtendedColumns = 'extended';
         } catch (extErr) {
           if (isMissingColumnError(extErr)) {
-            supportsExtendedColumns = false;
-            rows = await queryRowsWithFields(SELECT_FIELDS_LEGACY);
+            try {
+              rows = await queryRowsWithFields(SELECT_FIELDS_V2);
+              supportsExtendedColumns = 'v2';
+            } catch (v2Err) {
+              if (isMissingColumnError(v2Err)) {
+                supportsExtendedColumns = 'legacy';
+                rows = await queryRowsWithFields(SELECT_FIELDS_LEGACY);
+              } else {
+                throw v2Err;
+              }
+            }
           } else {
             throw extErr;
           }
@@ -477,18 +513,18 @@
   }
 
   async function updateExtendedFields(cardId, fields = {}) {
-    if (supportsExtendedColumns === false) return { ok: false, skipped: true };
+    if (supportsExtendedColumns === false || supportsExtendedColumns === 'legacy' || supportsExtendedColumns === 'v2') return { ok: false, skipped: true };
     let cfg = getConfig();
     if (!isConfigured(cfg)) cfg = await hydrateConfigFromIdb();
     if (!isConfigured(cfg)) return { ok: false, skipped: true };
     try {
       const body = { ...fields, updated_at: new Date().toISOString() };
       await patchCardRow(cfg, cardId, body, SELECT_FIELDS_EXTENDED);
-      supportsExtendedColumns = true;
+      supportsExtendedColumns = 'extended';
       return { ok: true };
     } catch (err) {
       if (isMissingColumnError(err)) {
-        supportsExtendedColumns = false;
+        supportsExtendedColumns = 'v2';
         return { ok: false, skipped: true };
       }
       return { ok: false, error: err?.message || String(err) };
@@ -523,11 +559,21 @@
     }
 
     try {
-      const selectFields = supportsExtendedColumns === false ? SELECT_FIELDS_LEGACY : SELECT_FIELDS_EXTENDED;
+      const selectFields = (supportsExtendedColumns === 'legacy' || supportsExtendedColumns === false)
+        ? SELECT_FIELDS_LEGACY
+        : (supportsExtendedColumns === 'v2' ? SELECT_FIELDS_V2 : SELECT_FIELDS_EXTENDED);
       const first = await patchCardRow(cfg, card.id, { status: targetStatus, updated_at: nowIso }, selectFields)
         .catch(async (err) => {
           if (selectFields !== SELECT_FIELDS_LEGACY && isMissingColumnError(err)) {
-            supportsExtendedColumns = false;
+            if (selectFields === SELECT_FIELDS_EXTENDED) {
+              try {
+                supportsExtendedColumns = 'v2';
+                return await patchCardRow(cfg, card.id, { status: targetStatus, updated_at: nowIso }, SELECT_FIELDS_V2);
+              } catch (v2Err) {
+                if (!isMissingColumnError(v2Err)) throw v2Err;
+              }
+            }
+            supportsExtendedColumns = 'legacy';
             return patchCardRow(cfg, card.id, { status: targetStatus, updated_at: nowIso }, SELECT_FIELDS_LEGACY);
           }
           throw err;
@@ -555,6 +601,83 @@
       lastError = msg;
       emitUpdated(card.plan_date);
       return { ok: false, error: lastError, card };
+    }
+  }
+
+  /**
+   * Remove past incomplete (plan_date < todayKst && status === 'todo') external cards from LOCAL state ONLY.
+   * NEVER deletes or modifies Supabase daily_cards rows!
+   */
+  function pruneExpiredLocalCards(todayKst = getKstTodayYmd()) {
+    const expired = [];
+    const targetToday = String(todayKst || getKstTodayYmd()).slice(0, 10);
+    for (const [dateKey, list] of Array.from(cardsByDate.entries())) {
+      if (!Array.isArray(list) || !list.length) continue;
+      const keep = [];
+      for (const card of list) {
+        const pDate = String(card?.plan_date || dateKey || '').slice(0, 10);
+        const isTodo = card && card.status !== 'done' && !card.completed;
+        if (pDate && pDate < targetToday && isTodo) {
+          expired.push(card);
+        } else {
+          keep.push(card);
+        }
+      }
+      if (keep.length === 0 && dateKey < targetToday) {
+        cardsByDate.delete(dateKey);
+      } else if (keep.length !== list.length) {
+        cardsByDate.set(dateKey, keep);
+      }
+    }
+    if (expired.length > 0) {
+      // Remove any queued status mutations for expired local cards? Keep queue untouched so Supabase isn't mutated unexpectedly.
+      emitUpdated(targetToday);
+    }
+    return expired;
+  }
+
+  /**
+   * READ-ONLY query against Supabase for past incomplete (plan_date < todayKst && status === 'todo') rows
+   * solely so Second Brain can remove stale local Google Calendar events without mutating Supabase.
+   */
+  async function fetchOverdueTodoCards(todayKst = getKstTodayYmd()) {
+    let cfg = getConfig();
+    if (!isConfigured(cfg)) cfg = await hydrateConfigFromIdb();
+    if (!isConfigured(cfg)) return { ok: false, skipped: true, cards: [] };
+    const targetToday = String(todayKst || getKstTodayYmd()).slice(0, 10);
+    const selectFields = (supportsExtendedColumns === 'legacy' || supportsExtendedColumns === false)
+      ? SELECT_FIELDS_LEGACY
+      : (supportsExtendedColumns === 'v2' ? SELECT_FIELDS_V2 : SELECT_FIELDS_EXTENDED);
+    try {
+      const client = getSupabaseClient(cfg);
+      let rows = [];
+      if (client) {
+        const res = await client
+          .from('daily_cards')
+          .select(selectFields)
+          .lt('plan_date', targetToday)
+          .eq('status', 'todo')
+          .limit(200);
+        if (res.error) throw new Error(res.error.message || 'Supabase 과거 미완료 조회 실패');
+        rows = Array.isArray(res.data) ? res.data : [];
+      } else {
+        const params = new URLSearchParams({
+          select: selectFields,
+          plan_date: `lt.${targetToday}`,
+          status: 'eq.todo',
+          limit: '200'
+        });
+        const resp = await global.fetch(`${cfg.url}/rest/v1/daily_cards?${params.toString()}`, {
+          method: 'GET',
+          headers: buildRestHeaders(cfg)
+        });
+        if (!resp.ok) return { ok: false, cards: [] };
+        const data = await resp.json().catch(() => []);
+        rows = Array.isArray(data) ? data : [];
+      }
+      return { ok: true, cards: rows.map(normalizeCard).filter(Boolean) };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err), cards: [] };
     }
   }
 
@@ -658,7 +781,10 @@
   global.BrainSupabaseDailyCards = {
     DEFAULT_SUPABASE_URL,
     STORAGE_KEY,
+    getKstTodayYmd,
     getLocalTodayYmd,
+    parseDurationMinutes,
+    normalizeCard,
     getConfig,
     saveConfig,
     clearConfig,
@@ -673,6 +799,8 @@
     isSafeDeepLink,
     openDeepLink,
     fetchTodayCards,
+    fetchOverdueTodoCards,
+    pruneExpiredLocalCards,
     updateCardStatus,
     updateExtendedFields,
     flushPendingStatusQueue,

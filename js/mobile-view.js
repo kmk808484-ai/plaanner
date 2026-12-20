@@ -41,6 +41,11 @@
   let mobFocusTimerInterval = null;
   const mobFocusDeferredOrder = [];
   let mobFocusRestExpanded = false;
+  let fileSearchOpen = false;
+  let fileSearchQuery = '';
+  let fileSearchDebounceTimer = null;
+  let viewportMode = 'auto'; // 'auto' | 'pc' | 'iphone14pro'
+  let savedPcPanelState = null; // In-memory only: never overwrites PC localStorage settings!
 
   function stopMobFocusTimer() {
     if (mobFocusTimerInterval) {
@@ -568,24 +573,126 @@
     return isPhoneDevice();
   }
 
-  function setMobileMode(enable) {
-    mobileActive = Boolean(enable);
-    try { sessionStorage.setItem(MOBILE_MODE_OVERRIDE_KEY, mobileActive ? 'mobile' : 'desktop'); } catch (_) {}
-    document.body.classList.toggle('is-mobile-view', mobileActive);
-    if (!mobileActive) {
-      iphone14Preview = false;
-      document.body.classList.remove('is-iphone14-preview');
-      const btn = document.getElementById('btn-iphone14-preview');
-      if (btn) btn.classList.remove('active');
-      if (iphone14BarEl) {
-        iphone14BarEl.remove();
-        iphone14BarEl = null;
-      }
-      document.documentElement.style.removeProperty('--sbm-preview-scale');
+  function snapshotPcPanelState() {
+    if (savedPcPanelState) return;
+    const sidebar = document.getElementById('sidebar');
+    const rightPanel = document.getElementById('right-panel');
+    const resizerL = document.getElementById('resizer-left');
+    const resizerR = document.getElementById('resizer-right');
+    savedPcPanelState = {
+      sidebarDisplay: sidebar ? sidebar.style.display : '',
+      sidebarWidth: sidebar ? sidebar.style.width : '',
+      rightDisplay: rightPanel ? rightPanel.style.display : '',
+      rightWidth: rightPanel ? rightPanel.style.width : '',
+      resizerLDisplay: resizerL ? resizerL.style.display : '',
+      resizerRDisplay: resizerR ? resizerR.style.display : ''
+    };
+  }
+
+  function restorePcPanelState() {
+    if (!savedPcPanelState) return;
+    const sidebar = document.getElementById('sidebar');
+    const rightPanel = document.getElementById('right-panel');
+    const resizerL = document.getElementById('resizer-left');
+    const resizerR = document.getElementById('resizer-right');
+    if (sidebar) {
+      sidebar.style.display = savedPcPanelState.sidebarDisplay;
+      sidebar.style.width = savedPcPanelState.sidebarWidth;
     }
-    const shell = document.getElementById('sb-mobile-shell');
-    if (shell) shell.style.display = mobileActive ? 'flex' : 'none';
-    if (mobileActive) renderMobileShell();
+    if (rightPanel) {
+      rightPanel.style.display = savedPcPanelState.rightDisplay;
+      rightPanel.style.width = savedPcPanelState.rightWidth;
+    }
+    if (resizerL) resizerL.style.display = savedPcPanelState.resizerLDisplay;
+    if (resizerR) resizerR.style.display = savedPcPanelState.resizerRDisplay;
+    savedPcPanelState = null;
+  }
+
+  function cleanupViewportInlineArtifacts() {
+    const clearProps = (el) => {
+      if (!el || !el.style) return;
+      ['width', 'height', 'maxWidth', 'max-width', 'minWidth', 'transform', 'transformOrigin', 'zoom', 'overflow', 'overflowX', 'overflowY', 'paddingTop'].forEach((prop) => {
+        try { el.style[prop] = ''; } catch (_) {}
+      });
+    };
+    clearProps(document.documentElement);
+    clearProps(document.body);
+    clearProps(document.getElementById('os-window'));
+    clearProps(document.getElementById('sb-mobile-shell'));
+    document.documentElement.style.removeProperty('--sbm-preview-scale');
+    document.body.classList.remove('is-iphone14-preview', 'mode-iphone14pro', 'mode-pc', 'mode-auto', 'is-mobile-view');
+    const existingBar = document.getElementById('sbm-iphone14-bar');
+    if (existingBar) existingBar.remove();
+    if (iphone14BarEl) {
+      try { iphone14BarEl.remove(); } catch (_) {}
+      iphone14BarEl = null;
+    }
+  }
+
+  function setViewportMode(nextMode) {
+    const target = (nextMode === 'pc' || nextMode === 'iphone14pro' || nextMode === 'auto') ? nextMode : 'auto';
+    const prevMode = viewportMode;
+
+    // Save PC panel state strictly in memory before entering mobile/preview mode (never writes to localStorage!)
+    if (prevMode !== 'iphone14pro' && !mobileActive && (target === 'iphone14pro' || (target === 'auto' && isPhoneDevice()))) {
+      snapshotPcPanelState();
+    }
+
+    // Complete cleanup of all previous mode classes, bars, and inline style artifacts
+    cleanupViewportInlineArtifacts();
+
+    viewportMode = target;
+    const effectiveMobile = target === 'iphone14pro' ? true : (target === 'pc' ? false : isPhoneDevice());
+    iphone14Preview = target === 'iphone14pro';
+    mobileActive = effectiveMobile;
+
+    try {
+      if (target === 'auto') sessionStorage.removeItem(MOBILE_MODE_OVERRIDE_KEY);
+      else sessionStorage.setItem(MOBILE_MODE_OVERRIDE_KEY, effectiveMobile ? 'mobile' : 'desktop');
+    } catch (_) {}
+
+    document.body.classList.add(`mode-${target}`);
+    document.body.classList.toggle('is-mobile-view', effectiveMobile);
+    document.body.classList.toggle('is-iphone14-preview', iphone14Preview);
+    document.body.classList.toggle('mode-iphone14pro', iphone14Preview);
+
+    const btn = document.getElementById('btn-iphone14-preview');
+    if (btn) btn.classList.toggle('active', iphone14Preview);
+
+    const shell = ensureShellElement();
+    if (iphone14Preview) {
+      ensureIphone14Bar();
+      updateIphone14Scale();
+      shell.style.display = 'flex';
+      renderMobileShell();
+    } else if (effectiveMobile) {
+      shell.style.display = 'flex';
+      renderMobileShell();
+    } else {
+      shell.style.display = 'none';
+      // Close mobile search overlay cleanly when leaving mobile/preview
+      fileSearchOpen = false;
+      // Restore exact PC sidebar & right-panel visibility from memory
+      restorePcPanelState();
+    }
+    return viewportMode;
+  }
+
+  function setMobileMode(enable) {
+    if (enable) {
+      // Preserve iphone14pro mode if already active; otherwise enter mobile auto/preview cleanly
+      if (viewportMode === 'iphone14pro') {
+        setViewportMode('iphone14pro');
+      } else {
+        setViewportMode(window.innerWidth > 820 ? 'iphone14pro' : 'auto');
+        if (!mobileActive) {
+          // Explicit mobile request on wide viewport -> use iphone14pro frame
+          setViewportMode('iphone14pro');
+        }
+      }
+    } else {
+      setViewportMode('pc');
+    }
   }
 
   function ensureShellElement() {
@@ -1560,6 +1667,25 @@
         `;
       }
       if (mod.id === 'top3') {
+        const SupaM = global.BrainSupabaseDailyCards;
+        const ExtM = global.BrainExternalAppSync;
+        const focusedExt = ExtM?.getFocusedAppGroups
+          ? ExtM.getFocusedAppGroups(SupaM?.getCardsForDate ? SupaM.getCardsForDate(todayStr) : [])
+          : [];
+        const extFocusHtml = focusedExt.map((g) => {
+          const meta = g.meta || {};
+          const summaryTxt = g.summaryLabel || `${g.doneCount}/${g.totalCount} · ${ExtM?.formatDurationKo ? ExtM.formatDurationKo(g.totalDurationMinutes || 0) : '0분'}`;
+          return `
+            <div class="sb-top3-ext-focus-card" role="button" tabindex="0" data-m-focus-ext-app="${esc(g.appId)}" style="--ext-color:${esc(meta.colorHex || '#0D9488')}; --ext-tint:${esc(meta.tintRgba || 'rgba(13,148,136,0.08)')}; --ext-border:${esc(meta.borderRgba || 'rgba(13,148,136,0.35)')};">
+              <div class="sb-top3-ext-left">
+                <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex || '#0D9488')};"></span>
+                <span>${esc(meta.icon || '⚡')}</span>
+                <span class="sb-top3-ext-label">${esc(meta.displayName || g.appId)} · ${esc(summaryTxt)}</span>
+              </div>
+              <span class="sb-top3-ext-jump">이동 →</span>
+            </div>
+          `;
+        }).join('');
         return `
           <section class="sbm-card" data-m-mod="top3">
             <div class="sbm-card-head">
@@ -1576,7 +1702,8 @@
               { k: 'urgent', lbl: '긴급' }, { k: 'time', lbl: '예상시간' }, { k: 'period', lbl: '기간' }
             ])}
             <div class="sbm-list">
-              ${coreDocs.length ? coreDocs.map((d) => renderCardListItem(d, top3Opts, todayStr)).join('') : `<div class="sbm-empty">오늘의 핵심이 비어 있습니다.</div>`}
+              ${extFocusHtml}
+              ${coreDocs.length ? coreDocs.map((d) => renderCardListItem(d, top3Opts, todayStr)).join('') : (!extFocusHtml ? `<div class="sbm-empty">오늘의 핵심이 비어 있습니다.</div>` : '')}
             </div>
             <form class="sbm-add-row" id="sbm-core-add-form">
               <input type="text" id="sbm-core-add-inp" placeholder="핵심 할일 바로 추가...">
@@ -1643,16 +1770,21 @@
           mobExtBodyHtml = mobExtGroups.map((g) => {
             const meta = g.meta;
             const isCol = Boolean(meta.collapsed);
+            const isFocused = Boolean(g.isFocus || meta.isFocus);
+            const summaryTxt = g.summaryLabel || `${g.doneCount}/${g.totalCount} · ${Ext?.formatDurationKo ? Ext.formatDurationKo(g.totalDurationMinutes || 0) : '0분'}`;
             return `
-              <div class="sb-ext-app-group${isCol ? ' is-collapsed' : ''}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
+              <div class="sb-ext-app-group${isCol ? ' is-collapsed' : ''}${isFocused ? ' is-focus-group' : ''}" data-m-ext-group="${esc(g.appId)}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
                 <div class="sb-ext-group-head" data-m-ext-group-toggle="${esc(g.appId)}">
                   <span class="sb-ext-group-left">
                     <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex)};"></span>
                     <span>${esc(meta.icon)}</span>
                     <span class="sb-ext-group-name">${esc(meta.displayName)}</span>
-                    <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};">${g.doneCount}/${g.totalCount}</span>
+                    <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};">${esc(summaryTxt)}</span>
                   </span>
-                  <span class="sb-ext-group-chev">${isCol ? '▸' : '▾'}</span>
+                  <span class="sb-ext-group-right">
+                    <button type="button" class="sb-ext-focus-btn${isFocused ? ' is-active' : ''}" data-m-ext-group-focus="${esc(g.appId)}" title="${isFocused ? '중점업무 해제' : '중점업무 지정'}">${isFocused ? '⭐' : '☆'}</button>
+                    <span class="sb-ext-group-chev">${isCol ? '▸' : '▾'}</span>
+                  </span>
                 </div>
                 <div class="sb-sec-collapse-wrap">
                   <div class="sb-sec-collapse-inner sb-ext-group-body">
@@ -2146,6 +2278,7 @@
       <header class="sbm-topbar">
         <div class="sbm-brand">🧠 세컨드 브레인 <small>모바일</small></div>
         <div class="sbm-top-acts">
+          <button type="button" class="sbm-top-btn${fileSearchOpen ? ' active' : ''}" id="sbm-open-file-search" title="파일 · 메모 · 시트 · 폴더 검색" aria-label="파일 검색">🔍</button>
           <button type="button" class="sbm-top-btn ai-only" id="sbm-open-ai-manager" title="AI비서 열기">🤖 AI비서</button>
           <button type="button" class="sbm-top-btn" id="sbm-open-syntax-guide" title="빠른 입력 기호 사용법 (@ · ! · # · $)">💡 기호</button>
           <button type="button" class="sbm-top-btn" id="sbm-open-reverse" title="일정 역산 (출발·준비·이동시간 계산)">⏰ 역산</button>
@@ -2157,6 +2290,17 @@
           <button type="button" class="sbm-top-btn" id="sbm-switch-desktop">🖥️ PC</button>
         </div>
       </header>
+
+      ${fileSearchOpen ? `
+        <div class="sbm-file-search-overlay" id="sbm-file-search-overlay">
+          <div class="sbm-fs-bar">
+            <span class="sbm-fs-ico">🔍</span>
+            <input type="search" id="sbm-file-search-input" class="sbm-fs-input" value="${esc(fileSearchQuery)}" placeholder="파일명, 폴더, #태그, 내용 검색..." autocomplete="off">
+            <button type="button" class="sbm-mini-btn" id="sbm-file-search-close">닫기</button>
+          </div>
+          <div class="sbm-fs-results" id="sbm-file-search-results"></div>
+        </div>
+      ` : ''}
 
       ${backupPanelOpen ? (() => {
         const accInfo = global.BrainAppAuth?.getAccountMismatchInfo ? global.BrainAppAuth.getAccountMismatchInfo(signedInEmail) : { currentEmail: signedInEmail, lastEmail: '', isMismatch: false };
@@ -2293,6 +2437,165 @@
     };
     shell.querySelector('#sbm-open-ai-manager')?.addEventListener('click', openMobileAiManager);
     shell.querySelector('#sbm-nav-ai-manager')?.addEventListener('click', openMobileAiManager);
+
+    // ---- Mobile File Search (reuses PC Store.searchAll with title, #tag, path match & debounce) ----
+    const renderMobileFileSearchResults = (rawQuery) => {
+      const resEl = shell.querySelector('#sbm-file-search-results');
+      if (!resEl) return;
+      const q = String(rawQuery || '').trim();
+      if (!q) {
+        resEl.innerHTML = `<div class="sbm-fs-empty">검색어를 입력하면 폴더 · 메모 · 시트 · 업로드 파일을 찾습니다.</div>`;
+        return;
+      }
+      const qLower = q.toLowerCase();
+      const baseRes = Store.searchAll ? Store.searchAll(q, null) : { files: [], paraEntities: [] };
+      const fileHits = new Map();
+      (baseRes.files || []).forEach((n) => { if (n?.id) fileHits.set(n.id, n); });
+      // Also match relative folder path string
+      if (Store.collectAllNodes && Store.state?.fileSystem) {
+        const getPathStr = (node) => {
+          const parts = [];
+          let cur = node;
+          const seen = new Set();
+          while (cur && cur.id !== 'root' && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            parts.unshift(cur.name || '');
+            const found = Store.findNodeAndParent?.(cur.id);
+            cur = found?.parent || null;
+          }
+          return parts.filter(Boolean).join(' / ');
+        };
+        Store.collectAllNodes(Store.state.fileSystem).forEach((n) => {
+          if (!n || n.id === 'root' || fileHits.has(n.id)) return;
+          const pathStr = getPathStr(n).toLowerCase();
+          const tagStr = `${n.tag || ''} ${(Array.isArray(n.customTags) ? n.customTags.join(' ') : '')}`.toLowerCase();
+          if (pathStr.includes(qLower) || tagStr.includes(qLower)) {
+            fileHits.set(n.id, n);
+          }
+        });
+      }
+      const files = Array.from(fileHits.values()).slice(0, 30);
+      const paraList = (baseRes.paraEntities || []).slice(0, 8);
+      if (!files.length && !paraList.length) {
+        resEl.innerHTML = `<div class="sbm-fs-empty">"${esc(q)}"에 해당하는 파일·폴더·프로젝트가 없습니다.</div>`;
+        return;
+      }
+      const getDisplayPath = (n) => {
+        try {
+          const parts = [];
+          let cur = Store.findNodeAndParent?.(n.id)?.parent;
+          const seen = new Set();
+          while (cur && cur.id !== 'root' && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            parts.unshift(cur.name || '');
+            cur = Store.findNodeAndParent?.(cur.id)?.parent;
+          }
+          return parts.filter(Boolean).join(' / ') || '루트';
+        } catch (_) {
+          return '';
+        }
+      };
+      const iconForNode = (n) => {
+        if (n.type === 'folder') return '📁';
+        if (/\.(xlsx?|xlsm|csv)$/i.test(n.name || '')) return '📊';
+        if (/\.pdf$/i.test(n.name || '')) return '📖';
+        return n.icon || '📝';
+      };
+      const badgeForNode = (n) => {
+        if (n.type === 'folder') return '폴더';
+        if (/\.(xlsx?|xlsm|csv)$/i.test(n.name || '')) return '시트';
+        if (/\.(md|markdown)$/i.test(n.name || '')) return '메모';
+        return '파일';
+      };
+      let html = '';
+      if (files.length) {
+        html += `<div class="sbm-fs-sec-title">파일 · 폴더 (${files.length})</div>`;
+        html += files.map((n) => `
+          <button type="button" class="sbm-fs-row" data-m-fs-kind="node" data-m-fs-id="${esc(n.id)}">
+            <span class="sbm-fs-row-ico">${iconForNode(n)}</span>
+            <span class="sbm-fs-row-main">
+              <span class="sbm-fs-row-name">${esc(String(n.name || '').replace(/\.md$/i, ''))}</span>
+              <span class="sbm-fs-row-path">${esc(getDisplayPath(n))}${n.tag ? ` · ${esc(String(n.tag).split(/\s+/)[0])}` : ''}</span>
+            </span>
+            <span class="sbm-fs-row-badge">${badgeForNode(n)}</span>
+          </button>
+        `).join('');
+      }
+      if (paraList.length) {
+        html += `<div class="sbm-fs-sec-title">프로젝트 · 영역 · 자료 (${paraList.length})</div>`;
+        html += paraList.map((e) => `
+          <button type="button" class="sbm-fs-row" data-m-fs-kind="para" data-m-fs-id="${esc(e.id)}">
+            <span class="sbm-fs-row-ico">${e.icon || '🚀'}</span>
+            <span class="sbm-fs-row-main">
+              <span class="sbm-fs-row-name">${esc(e.name)}</span>
+              <span class="sbm-fs-row-path">${esc(e.paraType === 'project' ? '프로젝트' : (e.paraType === 'area' ? '영역' : '자료'))}</span>
+            </span>
+            <span class="sbm-fs-row-badge">PARA</span>
+          </button>
+        `).join('');
+      }
+      resEl.innerHTML = html;
+
+      resEl.querySelectorAll('[data-m-fs-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.mFsKind;
+          const id = btn.dataset.mFsId;
+          fileSearchOpen = false;
+          if (kind === 'node') {
+            const node = Store.findNodeAndParent?.(id)?.node;
+            if (node) {
+              if (node.type === 'folder') {
+                // Show folder's docs cleanly or open first child / switch to PC explorer if requested
+                const firstDoc = (node.children || []).find((c) => c && c.type === 'doc');
+                if (firstDoc) {
+                  openMobileDocReader(firstDoc, false);
+                } else {
+                  setViewportMode('pc');
+                  global.BrainApp?.openFolder?.(node);
+                }
+              } else {
+                openMobileDocReader(node, false);
+              }
+            }
+          } else if (kind === 'para') {
+            const ent = Store.findParaEntity?.(id);
+            if (ent) openProjectPropsSafe(ent);
+          }
+          renderMobileShell();
+        });
+      });
+    };
+
+    shell.querySelector('#sbm-open-file-search')?.addEventListener('click', () => {
+      fileSearchOpen = !fileSearchOpen;
+      if (fileSearchOpen) {
+        backupPanelOpen = false;
+        layoutEditorOpen = false;
+      }
+      renderMobileShell();
+      if (fileSearchOpen) {
+        setTimeout(() => shell.querySelector('#sbm-file-search-input')?.focus(), 40);
+      }
+    });
+    shell.querySelector('#sbm-file-search-close')?.addEventListener('click', () => {
+      fileSearchOpen = false;
+      renderMobileShell();
+    });
+    if (fileSearchOpen) {
+      const fsInp = shell.querySelector('#sbm-file-search-input');
+      renderMobileFileSearchResults(fileSearchQuery);
+      fsInp?.addEventListener('input', () => {
+        fileSearchQuery = fsInp.value;
+        if (fileSearchDebounceTimer) clearTimeout(fileSearchDebounceTimer);
+        fileSearchDebounceTimer = setTimeout(() => renderMobileFileSearchResults(fileSearchQuery), 180);
+      });
+      fsInp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          fileSearchOpen = false;
+          renderMobileShell();
+        }
+      });
+    }
 
     shell.querySelector('#sbm-open-syntax-guide')?.addEventListener('click', () => {
       if (global.BrainSyntaxGuide?.open) {
@@ -2873,8 +3176,43 @@
         renderMobileShell();
       });
     });
+    shell.querySelectorAll('[data-m-ext-group-focus]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const Ext = global.BrainExternalAppSync;
+        const appId = btn.dataset.mExtGroupFocus;
+        if (!Ext?.toggleAppGroupFocus || !appId) return;
+        Ext.toggleAppGroupFocus(appId);
+        renderMobileShell();
+        global.BrainParaDashboard?.renderAll?.();
+      });
+    });
+    shell.querySelectorAll('[data-m-focus-ext-app]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const Ext = global.BrainExternalAppSync;
+        const appId = el.dataset.mFocusExtApp;
+        if (!appId) return;
+        Ext?.setTodaySectionCollapsed?.('externalApps', false);
+        Ext?.updateAppRegistry?.(appId, { collapsed: false });
+        if (Ext?.getSettings?.().externalViewMode === 'timeline') {
+          Ext.updateSettings({ externalViewMode: 'group_by_app' });
+        }
+        activeTab = 'all';
+        renderMobileShell();
+        setTimeout(() => {
+          const target = shell.querySelector(`[data-m-ext-group="${appId}"]`);
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.classList.add('sb-pulse-highlight');
+            setTimeout(() => target.classList.remove('sb-pulse-highlight'), 1600);
+          }
+        }, 80);
+      });
+    });
     shell.querySelectorAll('[data-m-ext-group-toggle]').forEach((head) => {
       head.addEventListener('click', (e) => {
+        if (e.target.closest('[data-m-ext-group-focus]')) return;
         e.stopPropagation();
         const Ext = global.BrainExternalAppSync;
         if (!Ext) return;
@@ -3357,22 +3695,7 @@
   }
 
   function setIphone14Preview(enable) {
-    iphone14Preview = !!enable;
-    document.body.classList.toggle('is-iphone14-preview', iphone14Preview);
-    const btn = document.getElementById('btn-iphone14-preview');
-    if (btn) btn.classList.toggle('active', iphone14Preview);
-    if (iphone14Preview) {
-      ensureIphone14Bar();
-      updateIphone14Scale();
-      setMobileMode(true);
-    } else {
-      if (iphone14BarEl) {
-        iphone14BarEl.remove();
-        iphone14BarEl = null;
-      }
-      document.documentElement.style.removeProperty('--sbm-preview-scale');
-      setMobileMode(isPhoneDevice());
-    }
+    setViewportMode(enable ? 'iphone14pro' : 'pc');
   }
 
   function installMobileLongPressToContextMenu(shell) {
@@ -3566,18 +3889,26 @@
       });
     }
     if (shouldShowMobile()) {
-      setTimeout(() => setMobileMode(true), 120);
+      setTimeout(() => setViewportMode(window.innerWidth > 820 ? 'iphone14pro' : 'auto'), 120);
     }
     window.addEventListener('resize', () => {
-      if (iphone14Preview) {
+      if (viewportMode === 'iphone14pro') {
         updateIphone14Scale();
         return;
       }
-      if (!sessionStorage.getItem(MOBILE_MODE_OVERRIDE_KEY)) {
-        setMobileMode(isPhoneDevice());
+      if (viewportMode === 'pc') {
+        return;
+      }
+      // viewportMode === 'auto'
+      const shouldBeMobile = isPhoneDevice();
+      if (shouldBeMobile !== mobileActive) {
+        setViewportMode('auto');
       }
     });
     window.addEventListener('supabase-daily-cards:updated', () => {
+      if (mobileActive) renderMobileShell();
+    });
+    window.addEventListener('external-app-sync:changed', () => {
       if (mobileActive) renderMobileShell();
     });
   }
@@ -3585,6 +3916,8 @@
   global.BrainMobileView = {
     init: initMobileView,
     render: renderMobileShell,
+    setViewportMode,
+    getViewportMode: () => viewportMode,
     setMobileMode,
     setIphone14Preview,
     openDocReader: openMobileDocReader,

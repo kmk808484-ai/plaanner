@@ -1976,6 +1976,8 @@
         const ent = proj || area || res;
         if (ent) {
           pills.push(`<span class="sb-inbox-proj-pill">${esc(Store.getParaCode(ent))} ${esc(ent.name)}</span>`);
+        } else if (Store.getCardRole(doc) === 'T' || Store.getCardRole(doc) === 'M') {
+          pills.push(`<span class="sb-no-proj-pill" title="프로젝트 미배정 단독 할 일">프로젝트 없음</span>`);
         }
       }
       if (inboxMetaOpts.urgent && doc.isUrgent) {
@@ -2066,11 +2068,24 @@
       if (!doc || doc.id === 'root') return false;
       const found = Store.findNodeAndParent(doc.id);
       if (!found || !found.parent || !Array.isArray(found.parent.children)) return false;
+      // Collect linked project IDs before removal so Lv.2+ projects auto-demote if <= 1 task remains
+      const affectedProjectIds = new Set();
+      const rels = Store.getRelationsForNode?.(doc.id);
+      (rels?.projects || []).forEach((x) => { if (x?.node?.id) affectedProjectIds.add(x.node.id); });
+      if (doc.projectId) affectedProjectIds.add(doc.projectId);
+      if (doc.promotedProjectId) affectedProjectIds.add(doc.promotedProjectId);
+      if (doc.parentCardId) {
+        const pNode = Store.findNodeAndParent(doc.parentCardId)?.node;
+        if (pNode?.promotedProjectId) affectedProjectIds.add(pNode.promotedProjectId);
+      }
       Store.saveStateForUndo();
       Store.recordDeletedNode?.(doc);
       found.parent.children = found.parent.children.filter((c) => c.id !== doc.id);
       Store.state.relations = (Store.state.relations || []).filter((r) => r.sourceId !== doc.id && r.targetId !== doc.id);
       Store.persistRelations();
+      affectedProjectIds.forEach((pid) => {
+        Store.demoteProjectIfNeeded?.(pid, { sourceDocId: doc.id });
+      });
       hooks.saveAndRender();
       renderAll();
       return true;
@@ -7526,6 +7541,7 @@
                 : (lv > 1 ? `<span class="sb-sub-arrow">↳</span>` : `<span class="sb-proj-fold-spacer"></span>`)}
               <button type="button" class="sb-proj-name-btn" data-pact="detail" title="클릭하여 열기 · 우클릭하여 그룹/태그/테두리 색 지정 · 드래그하여 위아래 정렬 또는 하위 편입">
                 ${p.isImportant ? `<span class="sb-proj-star-mark" title="중요">★</span>` : ''}
+                ${isCardHead ? `<span class="sb-comp-badge is-project" title="프로젝트 컴포넌트 (Lv.${lv})">프로젝트</span>` : ''}
                 <span class="sb-proj-name">${esc(p.name)}</span>
                 <span class="sb-proj-meta-inline">
                   ${p.groupName && projGroupMode !== 'custom' ? `<span class="sb-proj-grp-chip">📁 ${esc(p.groupName)}</span>` : ''}
@@ -8042,18 +8058,23 @@
           const isCompactSingle = Boolean(extSettings.compactSingleCardHeader && g.totalCount === 1);
           const autoCol = Boolean(extSettings.autoCollapseOnAllDone && g.allDone && !global.BrainExternalAppSync?.getRegisteredApps?.().find((a) => a.appId === g.appId)?.autoCollapsedHandled);
           const isCollapsed = Boolean(meta.collapsed || autoCol);
+          const summaryTxt = g.summaryLabel || `${g.doneCount}/${g.totalCount} · ${Ext?.formatDurationKo ? Ext.formatDurationKo(g.totalDurationMinutes || 0) : '0분'}`;
+          const isFocused = Boolean(g.isFocus || meta.isFocus);
           const syncIcon = !gcalSum.enabled ? '' : (g.syncStatus === 'synced' ? '<span class="sb-ext-gcal-ico is-synced" title="Google Calendar 동기화됨">📅</span>' : (g.syncStatus === 'error' ? '<span class="sb-ext-gcal-ico is-error" title="Google Calendar 오류">⚠️</span>' : '<span class="sb-ext-gcal-ico is-pending" title="Google Calendar 동기화 대기">⏳</span>'));
           return `
-            <div class="sb-ext-app-group${isCollapsed ? ' is-collapsed' : ''}${isCompactSingle ? ' is-compact-single' : ''}" data-ext-group="${esc(g.appId)}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
+            <div class="sb-ext-app-group${isCollapsed ? ' is-collapsed' : ''}${isCompactSingle ? ' is-compact-single' : ''}${isFocused ? ' is-focus-group' : ''}" data-ext-group="${esc(g.appId)}" style="--ext-color:${esc(meta.colorHex)}; --ext-tint:${esc(meta.tintRgba)}; --ext-border:${esc(meta.borderRgba)};">
               <div class="sb-ext-group-head" role="button" tabindex="0" aria-expanded="${isCollapsed ? 'false' : 'true'}" data-ext-group-toggle="${esc(g.appId)}" data-all-done="${g.allDone ? '1' : '0'}">
                 <span class="sb-ext-group-left">
                   <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex)};"></span>
                   <span class="sb-ext-group-ico">${esc(meta.icon)}</span>
                   <span class="sb-ext-group-name">${esc(meta.displayName)}</span>
-                  <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};">${g.doneCount} / ${g.totalCount}</span>
+                  <span class="sb-ext-group-cnt" style="color:${esc(meta.colorHex)}; background:${esc(meta.tintStrongRgba)};" title="완료/전체 · 총 소요시간">${esc(summaryTxt)}</span>
                   ${syncIcon}
                 </span>
-                <span class="sb-ext-group-chev" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+                <span class="sb-ext-group-right">
+                  <button type="button" class="sb-ext-focus-btn${isFocused ? ' is-active' : ''}" data-ext-group-focus="${esc(g.appId)}" title="${isFocused ? '중점업무에서 해제' : '이 외부 앱 탭을 중점업무로 지정'}" aria-label="중점업무 토글">${isFocused ? '⭐' : '☆'}</button>
+                  <span class="sb-ext-group-chev" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+                </span>
               </div>
               <div class="sb-sec-collapse-wrap">
                 <div class="sb-sec-collapse-inner sb-ext-group-body">
@@ -8064,6 +8085,17 @@
           `;
         }).join('');
 
+        container.querySelectorAll('[data-ext-group-focus]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const appId = btn.dataset.extGroupFocus;
+            if (!appId || !Ext?.toggleAppGroupFocus) return;
+            const next = Ext.toggleAppGroupFocus(appId);
+            hooks.showToast?.(next?.isFocus ? `⭐ [${next.displayName || appId}] 탭을 중점업무로 지정했습니다.` : `[${next?.displayName || appId}] 탭을 중점업무에서 해제했습니다.`);
+            renderAll();
+          });
+        });
+
         container.querySelectorAll('[data-ext-group-toggle]').forEach((head) => {
           const toggleFn = () => {
             const appId = head.dataset.extGroupToggle;
@@ -8072,8 +8104,13 @@
             Ext.toggleAppGroupCollapsed(appId, allDone);
             renderHomeExternalAppsInto(container, list);
           };
-          head.addEventListener('click', (e) => { e.stopPropagation(); toggleFn(); });
+          head.addEventListener('click', (e) => {
+            if (e.target.closest('[data-ext-group-focus]')) return;
+            e.stopPropagation();
+            toggleFn();
+          });
           head.addEventListener('keydown', (e) => {
+            if (e.target.closest('[data-ext-group-focus]')) return;
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFn(); }
           });
         });
@@ -8313,8 +8350,16 @@
       if (!container) return;
       const coreDocs = filterOutParentsWhenChildPresent(getTodayCoreCards());
       const legacyTasks = (dfp.top3 || []).filter((t) => !t.docId || !coreDocs.some((d) => d.id === t.docId));
+      const Ext = global.BrainExternalAppSync;
+      const focusedExtGroups = Ext?.getFocusedAppGroups
+        ? Ext.getFocusedAppGroups(
+            global.BrainSupabaseDailyCards?.getCardsForDate
+              ? global.BrainSupabaseDailyCards.getCardsForDate(hooks.getTodayYMD())
+              : []
+          )
+        : [];
 
-      if (coreDocs.length === 0 && legacyTasks.length === 0) {
+      if (coreDocs.length === 0 && legacyTasks.length === 0 && focusedExtGroups.length === 0) {
         container.innerHTML = `
           <div class="sb-empty-line">
             <span>오늘의 핵심으로 지정된 카드가 없어요</span>
@@ -8324,6 +8369,24 @@
         $('sb-empty-focus-top3')?.addEventListener('click', () => $('sb-top3-quick-input')?.focus());
         return;
       }
+
+      const extFocusHtml = focusedExtGroups.map((g) => {
+        const meta = g.meta || {};
+        const summaryTxt = g.summaryLabel || `${g.doneCount}/${g.totalCount} · ${Ext?.formatDurationKo ? Ext.formatDurationKo(g.totalDurationMinutes || 0) : '0분'}`;
+        return `
+          <div class="sb-top3-ext-focus-card" role="button" tabindex="0" data-focus-ext-app="${esc(g.appId)}" data-focus-item-type="external_app_group" style="--ext-color:${esc(meta.colorHex || '#0D9488')}; --ext-tint:${esc(meta.tintRgba || 'rgba(13,148,136,0.08)')}; --ext-border:${esc(meta.borderRgba || 'rgba(13,148,136,0.35)')};" title="클릭하여 ${esc(meta.displayName || g.appId)} 탭으로 이동 · 펼침">
+            <div class="sb-top3-ext-left">
+              <span class="sb-ext-app-dot" style="background:${esc(meta.colorHex || '#0D9488')};"></span>
+              <span class="sb-top3-ext-ico">${esc(meta.icon || '⚡')}</span>
+              <span class="sb-top3-ext-label">${esc(meta.displayName || g.appId)} · ${esc(summaryTxt)}</span>
+            </div>
+            <div class="sb-top3-ext-acts">
+              <button type="button" class="sb-mini-icon-act" data-focus-ext-unpin="${esc(g.appId)}" title="중점업무에서 해제">✕</button>
+              <span class="sb-top3-ext-jump">이동 →</span>
+            </div>
+          </div>
+        `;
+      }).join('');
 
       const docsHtml = coreDocs.map((doc, idx) => {
         const subKids = Store.getSubCards(doc.id, hooks.isItemVisible);
@@ -8337,7 +8400,7 @@
         const top3HierHtml = renderTop3HierarchyTextHtml(doc, top3MetaOpts);
         const isCompactCore = !subNaText && !top3MetaHtml && !top3HierHtml;
         return `
-          <div class="sb-top3-card-block${rankCls}${isCompactCore ? ' is-compact-row' : ''}${top3HierHtml ? ' has-hier' : ''}" draggable="true" data-core-doc="${esc(doc.id)}" title="드래그하여 구글 캘린더 시간표로 바로 배치할 수 있습니다">
+          <div class="sb-top3-card-block${rankCls}${isCompactCore ? ' is-compact-row' : ''}${top3HierHtml ? ' has-hier' : ''}" draggable="true" data-core-doc="${esc(doc.id)}" data-focus-item-type="task" title="드래그하여 구글 캘린더 시간표로 바로 배치할 수 있습니다">
             <div class="sb-top3-row">
               <span class="sb-rank-num is-rank-${idx + 1}">${idx + 1}</span>
               ${hasSub
@@ -8376,7 +8439,43 @@
         </div>
       `).join('');
 
-      container.innerHTML = docsHtml + legacyHtml;
+      container.innerHTML = extFocusHtml + docsHtml + legacyHtml;
+
+      // Bind external_app_group focus summary card click -> expand & scroll to tab
+      container.querySelectorAll('[data-focus-ext-app]').forEach((cardEl) => {
+        const appId = cardEl.dataset.focusExtApp;
+        const jumpToExtGroup = () => {
+          if (!appId || !Ext) return;
+          // Ensure outer externalApps section AND target app group are expanded
+          Ext.setTodaySectionCollapsed?.('externalApps', false);
+          Ext.updateAppRegistry?.(appId, { collapsed: false });
+          if (Ext.getSettings?.().externalViewMode === 'timeline') {
+            Ext.updateSettings({ externalViewMode: 'group_by_app' });
+          }
+          renderAll();
+          setTimeout(() => {
+            const target = document.querySelector(`[data-ext-group="${appId}"]`);
+            if (target) {
+              target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              target.classList.add('sb-pulse-highlight');
+              setTimeout(() => target.classList.remove('sb-pulse-highlight'), 1600);
+            }
+          }, 80);
+        };
+        cardEl.addEventListener('click', (e) => {
+          if (e.target.closest('[data-focus-ext-unpin]')) return;
+          jumpToExtGroup();
+        });
+        cardEl.addEventListener('keydown', (e) => {
+          if (e.target.closest('[data-focus-ext-unpin]')) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jumpToExtGroup(); }
+        });
+        cardEl.querySelector('[data-focus-ext-unpin]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          Ext?.setAppGroupFocus?.(appId, false);
+          renderAll();
+        });
+      });
 
       container.querySelectorAll('.sb-top3-card-block[data-core-doc]').forEach((block) => {
         const doc = Store.findNodeAndParent(block.dataset.coreDoc)?.node;
@@ -8509,7 +8608,7 @@
         if (area) return { key: `area::${area.id}`, kind: 'area', badge: '영역', title: `${Store.getParaCode(area)} ${area.name}`, order: 2 };
         const res = (rels.resources || []).find((x) => x.node?.type === 'para-entity')?.node;
         if (res) return { key: `resource::${res.id}`, kind: 'resource', badge: '자료', title: `${Store.getParaCode(res)} ${res.name}`, order: 3 };
-        return { key: 'unassigned', kind: 'unassigned', badge: '미분류', title: '미분류 (수신함)', order: 4 };
+        return { key: 'unassigned', kind: 'unassigned', badge: '프로젝트 없음', title: '프로젝트 없음 (단독 할 일)', order: 4 };
       };
       (docs || []).forEach((doc) => {
         const g = getGroupInfo(doc);
@@ -11183,7 +11282,17 @@
         window.addEventListener('brainos:task-promoted', (ev) => {
           const p = ev?.detail?.project;
           if (p) {
-            hooks.showToast?.(`🚀 하위 할일이 2개 이상 모여 "${p.name}" 프로젝트로 자동 승격되었습니다!`);
+            hooks.showToast?.(`🚀 할 일이 2개 이상 모여 "${p.name}" 프로젝트 컴포넌트로 자동 승격되었습니다!`);
+          }
+        });
+        window.addEventListener('brainos:project-demoted', (ev) => {
+          const info = ev?.detail;
+          if (info) {
+            hooks.showToast?.(
+              info.remainingTaskName
+                ? `↩️ Lv.${info.level} "${info.projectName}"이(가) 할일 1개 이하로 강등되어 "${info.remainingTaskName}"이(가) '프로젝트 없음' 단독 할일로 전환되었습니다.`
+                : `↩️ Lv.${info.level} "${info.projectName}" 프로젝트가 해제되었습니다.`
+            );
           }
         });
         window.addEventListener('brainos:parent-period-extended', (ev) => {

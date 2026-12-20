@@ -1635,10 +1635,10 @@
         <div class="sb-cpm-section">
           <div class="sb-cpm-sec-title">🔗 소속 프로젝트 · 영역 · 자료 <span class="sb-muted-sm">(여러 개 중복 선택 가능)</span></div>
 
-          <div class="sb-cpm-para-block">
+          <div class="sb-cpm-para-block" id="cpm-proj-section-block">
             <div class="sb-cpm-para-head">
               <div style="display:flex; align-items:center; gap:6px;">
-                <span>🚀 프로젝트 (${cpmSelectedProjects.size}개 선택)</span>
+                <span>🚀 프로젝트 컴포넌트 (${cpmSelectedProjects.size}개 선택)</span>
                 <button type="button" class="sb-btn-soft-sm" id="cpm-proj-top-only-btn" style="font-size:11px; padding:2px 7px;" title="1레벨 상위 프로젝트만 보거나 전체 펼치기">${cpmProjTopOnly ? '＋ 모두 펼치기' : '− 1레벨만'}</button>
               </div>
               <div class="sb-cpm-quick-add">
@@ -1646,7 +1646,23 @@
                 <button type="button" class="sb-btn-soft-sm" id="cpm-add-proj-btn">＋</button>
               </div>
             </div>
-            <div class="sb-cpm-chip-list">${renderHierarchicalProjectChips(projects, cpmSelectedProjects)}</div>
+            ${cpmSelectedProjects.size === 0 ? `
+              <div class="sb-cpm-no-proj-box" id="cpm-no-proj-box">
+                <div class="sb-cpm-no-proj-title">
+                  <span class="sb-no-proj-badge">프로젝트 없음</span>
+                  <span>단독 할 일 상태입니다 (할 일 2개 이상 묶음 시 프로젝트로 자동 승격)</span>
+                </div>
+                <div class="sb-cpm-no-proj-actions">
+                  <button type="button" class="sb-btn-soft-sm" id="cpm-assign-existing-proj-btn">기존 프로젝트에 배정</button>
+                  <button type="button" class="sb-btn-primary-sm" id="cpm-promote-bundle-btn">＋ 할 일 추가/묶기로 새 프로젝트 전환</button>
+                </div>
+                <div id="cpm-bundle-form-wrap" style="display:none; margin-top:8px; gap:6px; align-items:center;">
+                  <input type="text" id="cpm-bundle-task-input" class="edit-input input-sm" style="flex:1;" placeholder="함께 묶을 할 일 제목 입력 (Enter)...">
+                  <button type="button" class="sb-btn-primary-sm" id="cpm-bundle-task-submit">묶기·전환</button>
+                </div>
+              </div>
+            ` : ''}
+            <div class="sb-cpm-chip-list" id="cpm-proj-chip-list">${renderHierarchicalProjectChips(projects, cpmSelectedProjects)}</div>
           </div>
 
           <div class="sb-cpm-para-block">
@@ -1802,6 +1818,65 @@
       `;
 
       // Bind Project & Workflow Picker Level-1 (-) collapse / expand toggles
+      bodyEl.querySelector('#cpm-assign-existing-proj-btn')?.addEventListener('click', () => {
+        const listEl = bodyEl.querySelector('#cpm-proj-chip-list');
+        if (listEl) {
+          listEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          listEl.classList.add('sb-pulse-highlight');
+          setTimeout(() => listEl.classList.remove('sb-pulse-highlight'), 1400);
+        }
+      });
+      bodyEl.querySelector('#cpm-promote-bundle-btn')?.addEventListener('click', () => {
+        const wrap = bodyEl.querySelector('#cpm-bundle-form-wrap');
+        if (wrap) {
+          wrap.style.display = 'flex';
+          bodyEl.querySelector('#cpm-bundle-task-input')?.focus();
+        }
+      });
+      const submitBundlePromote = () => {
+        const inp = bodyEl.querySelector('#cpm-bundle-task-input');
+        const newTitle = String(inp?.value || '').trim();
+        if (!newTitle) return;
+        syncDraftFieldsToDoc(doc);
+        const root = Store.state.fileSystem;
+        let inbox = (root.children || []).find((c) => c && c.type === 'folder' && (c.id === 'daily-memo-inbox' || c.name === '일일 메모함'));
+        if (!inbox) {
+          inbox = Store.touchNode({ id: 'daily-memo-inbox', type: 'folder', name: '일일 메모함', icon: '🗂️', tag: '#일일메모', children: [] });
+          if (!Array.isArray(root.children)) root.children = [];
+          root.children.unshift(inbox);
+        }
+        const safeName = newTitle.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+        const newDoc = Store.touchNode({
+          id: `doc-${Store.genId()}`,
+          type: 'doc',
+          name: safeName.endsWith('.md') ? safeName : `${safeName}.md`,
+          icon: '☑️',
+          cardRole: 'T',
+          cardKind: 'task',
+          projectId: null,
+          summary: `# ${newTitle}\n\n`,
+          completed: false,
+          startDate: doc.startDate || Store.getLocalYmd(),
+          endDate: doc.endDate || doc.startDate || Store.getLocalYmd(),
+          createdAt: Date.now()
+        });
+        if (!Array.isArray(inbox.children)) inbox.children = [];
+        inbox.children.unshift(newDoc);
+        Store.setCardRole(doc, 'T');
+        Store.linkSubCard(doc, newDoc, { inheritPara: true });
+        const relsAfter = Store.getRelationsForNode(doc.id);
+        cpmSelectedProjects = new Set((relsAfter.projects || []).map((x) => x.node?.id).filter(Boolean));
+        Store.persistFS();
+        hooks.saveAndRender();
+        if (cpmOnUpdated) cpmOnUpdated();
+        hooks.showToast(`🚀 "${newTitle}" 할 일이 묶여 프로젝트 컴포넌트로 전환되었습니다!`);
+        renderCardPropsBody(doc);
+      };
+      bodyEl.querySelector('#cpm-bundle-task-submit')?.addEventListener('click', submitBundlePromote);
+      bodyEl.querySelector('#cpm-bundle-task-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); submitBundlePromote(); }
+      });
+
       bodyEl.querySelector('#cpm-proj-top-only-btn')?.addEventListener('click', () => {
         cpmProjTopOnly = !cpmProjTopOnly;
         if (!cpmProjTopOnly) cpmProjCollapsedIds.clear();
@@ -2160,10 +2235,13 @@
           if (pid) {
             cpmSelectedProjects.delete(pid);
             Store.state.relations = (Store.state.relations || []).filter((r) => !(r.type === 'project' && ((r.sourceId === doc.id && r.targetId === pid) || (r.sourceId === pid && r.targetId === doc.id))));
+            doc.projectId = Store.getDocProjectId ? Store.getDocProjectId(doc) : null;
+            Store.touchNode(doc);
             Store.persistRelations?.();
+            const demoted = Store.demoteProjectIfNeeded?.(pid, { sourceDocId: doc.id });
             hooks.saveAndRender();
             if (cpmOnUpdated) cpmOnUpdated();
-            hooks.showToast('🚀 상위 프로젝트 지정이 취소되었습니다.');
+            hooks.showToast(demoted ? `↩️ 하위 프로젝트 "${demoted.projectName}"이(가) 단독 할일로 강등되었습니다.` : '🚀 상위 프로젝트 지정이 취소되었습니다.');
             renderCardPropsBody(doc);
           }
         });

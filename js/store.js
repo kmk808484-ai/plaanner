@@ -618,6 +618,12 @@
       if (typeof e.ganttOrder !== 'number' || !Number.isFinite(e.ganttOrder)) e.ganttOrder = e.paraNumber || 0;
       if (typeof e.nextProjectId !== 'string') e.nextProjectId = '';
       if (typeof e.taskKind !== 'string' || !e.taskKind.trim()) e.taskKind = 'general';
+      e.componentType = 'project';
+      if (!Number.isInteger(Number(e.level)) || Number(e.level) < 1) {
+        e.level = e.parentProjectId ? 2 : 1;
+      } else {
+        e.level = Number(e.level);
+      }
     }
     return e;
   }
@@ -1027,6 +1033,18 @@
       }
     });
     if (cleanupEmptyAutoParaFolders(fs)) changed = true;
+    // Step 1 backward-compat migration: ensure componentType='project', level, and doc.projectId (string|null)
+    (state.paraEntities || []).forEach((e) => { if (e) normalizeParaEntityFields(e); });
+    recomputeAllProjectLevels();
+    collectDocs(fs).forEach((d) => {
+      if (d && d.type === 'doc') {
+        const nextPid = getDocProjectId(d);
+        if (d.projectId !== nextPid) {
+          d.projectId = nextPid;
+          changed = true;
+        }
+      }
+    });
     return changed;
   }
 
@@ -3023,12 +3041,22 @@
     return false;
   }
 
+  function recomputeAllProjectLevels() {
+    (state.paraEntities || []).forEach((e) => {
+      if (e && e.paraType === 'project') {
+        e.componentType = 'project';
+        e.level = getProjectLevel(e.id);
+      }
+    });
+  }
+
   function setProjectParent(childId, parentId = '') {
     const child = findParaEntity(childId);
     if (!child || child.paraType !== 'project') return false;
     if (parentId && (parentId === childId || isProjectAncestor(childId, parentId))) return false;
     child.parentProjectId = parentId ? String(parentId) : '';
     child.updatedAt = Date.now();
+    recomputeAllProjectLevels();
     persistParaEntities();
     const parent = parentId ? findParaEntity(parentId) : null;
     logChange({
@@ -6040,9 +6068,172 @@
     return { added, removed, propagatedSubCount: descendants.length };
   }
 
+  function getDocProjectId(docOrId) {
+    const doc = typeof docOrId === 'string' ? findNodeAndParent(docOrId)?.node : docOrId;
+    if (!doc || !doc.id) return null;
+    const rels = getRelationsForNode(doc.id);
+    const directProj = (rels.projects || []).find((x) => x.node?.type === 'para-entity')?.node;
+    if (directProj?.id) return directProj.id;
+    if (doc.projectId && findParaEntity(doc.projectId)) return doc.projectId;
+    return null;
+  }
+
+  function normalizeDocSchema(doc) {
+    if (!doc || typeof doc !== 'object' || doc.type !== 'doc') return doc;
+    const resolvedPid = getDocProjectId(doc);
+    doc.projectId = resolvedPid || null;
+    return doc;
+  }
+
+  function migrateDemotedProjectMetaToTask(proj, targetTask) {
+    if (!proj || !targetTask || targetTask.type !== 'doc') return;
+    // Preserve meaningful summary/purpose, dueDate, color, aiVisibility (skip auto-promotion boilerplate)
+    const projSummary = String(proj.summary || '').trim();
+    const isBoilerplate = projSummary === '할 일 2개 이상이 모여 자동 승격된 프로젝트' || projSummary === '하위 할일 2개 이상이 모여 자동 승격된 프로젝트';
+    const curPurpose = String(targetTask.taskPurpose || '').trim();
+    const curIsBoilerplate = curPurpose === '할 일 2개 이상이 모여 자동 승격된 프로젝트' || curPurpose === '하위 할일 2개 이상이 모여 자동 승격된 프로젝트';
+    if (projSummary && !isBoilerplate && (!curPurpose || curIsBoilerplate)) {
+      targetTask.taskPurpose = projSummary;
+    }
+    if (!String(targetTask.endDate || '').trim() && String(proj.dueDate || '').trim()) {
+      targetTask.endDate = String(proj.dueDate).trim();
+    }
+    if (!String(targetTask.color || '').trim() && String(proj.color || '').trim()) {
+      targetTask.color = String(proj.color).trim();
+    }
+    if ((!targetTask.aiVisibility || targetTask.aiVisibility === 'open') && proj.aiVisibility && proj.aiVisibility !== 'open') {
+      targetTask.aiVisibility = proj.aiVisibility;
+    }
+    // Migrate connected deliverables (R) and memos (N) to the remaining task
+    const rels = getRelationsForNode(proj.id);
+    const relatedDocs = [
+      ...(rels.docs || []),
+      ...(rels.deliverables || [])
+    ].map((x) => x?.node).filter((n) => n && n.type === 'doc' && n.id !== targetTask.id);
+    const migratedSet = new Set();
+    relatedDocs.forEach((rd) => {
+      if (migratedSet.has(rd.id)) return;
+      migratedSet.add(rd.id);
+      const rRole = getCardRole(rd);
+      if (rRole === 'R' || rRole === 'N' || rRole === 'S') {
+        addRelation({ sourceId: targetTask.id, targetId: rd.id, type: 'reference', label: '강등 이관' });
+      }
+    });
+    touchNode(targetTask);
+  }
+
+  /**
+   * Auto-demote a Lv.2+ project when its linked task count drops to <= 1 (and has no child sub-projects).
+   * MANDATORY EXCEPTION: Lv.1 (level === 1) projects are NEVER auto-demoted even with 0 or 1 task.
+   */
+  function demoteProjectIfNeeded(projectId, { sourceDocId = '' } = {}) {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId) return null;
+    const proj = findParaEntity(cleanId);
+    if (!proj || proj.paraType !== 'project') return null;
+
+    // MANDATORY Lv.1 Exception Rule
+    const lv = getProjectLevel(proj.id);
+    if (lv <= 1) return null;
+
+    // Keep container if it still has child sub-projects
+    const childProjs = (state.paraEntities || []).filter((e) => e && e.paraType === 'project' && e.parentProjectId === proj.id);
+    if (childProjs.length > 0) return null;
+
+    // Count remaining task/milestone docs linked directly to this project via relations (single source of truth!)
+    const allDocs = collectAllNodes(state.fileSystem).filter((n) => n && n.type === 'doc');
+    const directLinkedTaskDocs = [];
+    const seenIds = new Set();
+    (state.relations || []).forEach((r) => {
+      if (r.type !== 'project') return;
+      const docId = r.sourceId === proj.id ? r.targetId : (r.targetId === proj.id ? r.sourceId : '');
+      if (!docId || seenIds.has(docId)) return;
+      const d = findNodeAndParent(docId)?.node;
+      if (d && d.type === 'doc' && ['T', 'M'].includes(getCardRole(d))) {
+        seenIds.add(docId);
+        directLinkedTaskDocs.push(d);
+      }
+    });
+
+    if (directLinkedTaskDocs.length > 1) return null;
+
+    const parentProjIdBeforeDemote = proj.parentProjectId || '';
+    const remainingTask = directLinkedTaskDocs[0] || null;
+    if (remainingTask) {
+      migrateDemotedProjectMetaToTask(proj, remainingTask);
+      // Remove relation linking remaining task to the demoted project
+      state.relations = (state.relations || []).filter((r) => !(
+        r.type === 'project' && ((r.sourceId === remainingTask.id && r.targetId === proj.id) || (r.sourceId === proj.id && r.targetId === remainingTask.id))
+      ));
+      remainingTask.projectId = getDocProjectId(remainingTask);
+      if (remainingTask.promotedProjectId === proj.id) {
+        remainingTask.promotedProjectId = '';
+      }
+      if (remainingTask.parentCardId) {
+        const pNode = findNodeAndParent(remainingTask.parentCardId)?.node;
+        if (!pNode || pNode.promotedProjectId === proj.id || pNode.id === sourceDocId) {
+          remainingTask.parentCardId = '';
+        }
+      }
+      touchNode(remainingTask);
+    }
+
+    // Clear stale promotedProjectId/projectId on any doc referencing this dissolved project
+    allDocs.forEach((d) => {
+      if (d.promotedProjectId === proj.id) {
+        d.promotedProjectId = '';
+        touchNode(d);
+      }
+      if (d.projectId === proj.id) {
+        d.projectId = getDocProjectId(d);
+        if (d.projectId === proj.id) d.projectId = null;
+        touchNode(d);
+      }
+    });
+
+    const demotedInfo = {
+      projectId: proj.id,
+      projectName: proj.name,
+      level: lv,
+      remainingTaskId: remainingTask?.id || null,
+      remainingTaskName: remainingTask ? String(remainingTask.name || '').replace(/\.md$/i, '') : ''
+    };
+
+    removeParaEntity(proj.id);
+    if (remainingTask) {
+      remainingTask.projectId = getDocProjectId(remainingTask);
+      touchNode(remainingTask);
+    }
+    persistFS();
+    persistRelations();
+    logChange({
+      category: 'project',
+      projectName: demotedInfo.projectName,
+      message: `Lv.${lv} 프로젝트 "${demotedInfo.projectName}" 할일 1개 이하로 단독 할일 자동 강등${demotedInfo.remainingTaskName ? ` (이관: "${demotedInfo.remainingTaskName}")` : ''}`
+    });
+    if (typeof global.dispatchEvent === 'function') {
+      try {
+        global.dispatchEvent(new CustomEvent('brainos:project-demoted', { detail: demotedInfo }));
+      } catch (_) {}
+    }
+    // Cascade check to parent Lv.2+ project (never demotes Lv.1 due to guard at top)
+    if (parentProjIdBeforeDemote) {
+      demoteProjectIfNeeded(parentProjIdBeforeDemote, { sourceDocId });
+    }
+    return demotedInfo;
+  }
+
   function unlinkSubCard(parentId, childId) {
     if (!childId) return false;
     const child = findNodeAndParent(childId)?.node;
+    const parentDoc = parentId ? findNodeAndParent(parentId)?.node : null;
+    const prevProjectIds = new Set();
+    if (parentDoc?.promotedProjectId) prevProjectIds.add(parentDoc.promotedProjectId);
+    if (child) {
+      const cRels = getRelationsForNode(child.id);
+      (cRels.projects || []).forEach((x) => { if (x?.node?.id) prevProjectIds.add(x.node.id); });
+      if (child.projectId) prevProjectIds.add(child.projectId);
+    }
     if (child && (!parentId || child.parentCardId === parentId)) {
       child.parentCardId = '';
       touchNode(child);
@@ -6053,6 +6244,19 @@
       return r.targetId !== childId;
     });
     persistRelations();
+    // If child belonged to parent's auto-promoted Lv.2+ project, unlink child from it & check demotion
+    if (child && parentDoc?.promotedProjectId) {
+      const promoPid = parentDoc.promotedProjectId;
+      state.relations = (state.relations || []).filter((r) => !(
+        r.type === 'project' && ((r.sourceId === child.id && r.targetId === promoPid) || (r.sourceId === promoPid && r.targetId === child.id))
+      ));
+      child.projectId = getDocProjectId(child);
+      touchNode(child);
+      persistRelations();
+    }
+    prevProjectIds.forEach((pid) => {
+      demoteProjectIfNeeded(pid, { sourceDocId: parentId || '' });
+    });
     persistFS();
     return true;
   }
@@ -6060,12 +6264,16 @@
   function promoteTaskToProjectIfNeeded(parentDoc) {
     if (!parentDoc || parentDoc.type !== 'doc') return null;
     const subTasks = getSubCards(parentDoc.id).filter((c) => ['T', 'M'].includes(getCardRole(c)));
-    if (subTasks.length < 2) return null;
+    const parentIsTask = ['T', 'M'].includes(getCardRole(parentDoc));
+    const totalBundledTasks = subTasks.length + (parentIsTask ? 1 : 0);
+    // 2개 이상 할 일 묶음 = 프로젝트 컴포넌트로 자동 승격!
+    if (totalBundledTasks < 2) return null;
 
     if (parentDoc.promotedProjectId) {
       const existingProj = findParaEntity(parentDoc.promotedProjectId);
       if (existingProj) {
         [parentDoc, ...subTasks, ...getAllDescendantCards(parentDoc.id)].forEach((d) => {
+          d.projectId = existingProj.id;
           addRelation({ sourceId: d.id, targetId: existingProj.id, type: 'project', skipPropagate: true });
         });
         return null;
@@ -6081,22 +6289,30 @@
     const promoted = declareParaEntity({
       paraType: 'project',
       name: cleanName,
-      summary: String(parentDoc.taskPurpose || '').trim() || '하위 할일 2개 이상이 모여 자동 승격된 프로젝트',
+      summary: String(parentDoc.taskPurpose || '').trim() || '할 일 2개 이상이 모여 자동 승격된 프로젝트',
       parentProjectId: parentProj ? parentProj.id : '',
       lifeGoalId: parentProj?.lifeGoalId || '',
       dueDate: parentDoc.endDate || ''
     });
     if (!promoted) return null;
 
+    promoted.componentType = 'project';
+    promoted.isAutoPromoted = true;
+
     // 원래 속해 있던 상위 프로젝트가 있으면 반드시 하위 프로젝트로 종속 보장!
     if (parentProj && promoted.id !== parentProj.id) {
       setProjectParent(promoted.id, parentProj.id);
+    } else {
+      promoted.level = getProjectLevel(promoted.id);
     }
 
     parentDoc.promotedProjectId = promoted.id;
+    parentDoc.projectId = promoted.id;
     touchNode(parentDoc);
     [parentDoc, ...subTasks, ...getAllDescendantCards(parentDoc.id)].forEach((d) => {
+      d.projectId = promoted.id;
       addRelation({ sourceId: d.id, targetId: promoted.id, type: 'project', skipPropagate: true });
+      touchNode(d);
     });
     persistFS();
     persistParaEntities();
@@ -6113,7 +6329,10 @@
       const targets = [childDoc, ...getAllDescendantCards(childDoc.id)];
       (parentRels.projects || []).forEach(({ node }) => {
         if (node?.type === 'para-entity') {
-          targets.forEach((d) => addRelation({ sourceId: d.id, targetId: node.id, type: 'project', skipPropagate: true }));
+          targets.forEach((d) => {
+            d.projectId = node.id;
+            addRelation({ sourceId: d.id, targetId: node.id, type: 'project', skipPropagate: true });
+          });
         }
       });
       (parentRels.areas || []).forEach(({ node }) => {
@@ -6629,6 +6848,7 @@
     logChange,
     getChangeLogsGroupedByDate,
     getProjectLevel,
+    recomputeAllProjectLevels,
     setProjectParent,
     isTaskCurrentlyRunning,
     addNextActionToDoc,
@@ -6663,7 +6883,10 @@
     getSubCards,
     getAllDescendantCards,
     syncCardParaRelations,
+    getDocProjectId,
+    normalizeDocSchema,
     promoteTaskToProjectIfNeeded,
+    demoteProjectIfNeeded,
     linkSubCard,
     unlinkSubCard,
     DEFAULT_PROJECT_TEMPLATES,

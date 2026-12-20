@@ -14,6 +14,7 @@
   const SYNC_MAP_KEY = 'sb_external_sync_map_v1';
   const SETTINGS_KEY = 'sb_external_settings_v1';
   const PENDING_QUEUE_KEY = 'sb_external_pending_queue_v1';
+  const PENDING_CAL_DELETES_KEY = 'sb_external_pending_cal_deletes_v1';
   const MEMO_DRAFT_KEY = 'sb_today_quick_memo_draft_v1';
   const GCAL_API_ROOT = 'https://www.googleapis.com/calendar/v3';
   const DEDICATED_CAL_NAME = 'Second Brain 외부연동';
@@ -22,6 +23,12 @@
   const MAX_CONCURRENCY = 3;
   const BATCH_DEBOUNCE_MS = 300;
   const RETRY_DELAYS_MS = [1000, 2000, 4000];
+
+  const KNOWN_APP_DEFAULTS = {
+    cleanvibe: { displayName: 'CleanVibe', icon: '🧹', colorHex: '#0D9488' },
+    pulseai: { displayName: 'PulseAI', icon: '💪', colorHex: '#E11D48' },
+    echonote: { displayName: 'EchoNote', icon: '🎙️', colorHex: '#4F46E5' }
+  };
 
   // Spec §3.1 내장 10색 팔레트 및 Google Calendar colorId 매핑표
   const APP_COLOR_PALETTE = [
@@ -61,9 +68,11 @@
   let externalSyncMap = {};
   let externalSettings = { ...DEFAULT_SETTINGS };
   let pendingGcalQueue = [];
+  let pendingCalendarDeletes = [];
   let inFlightMdLocks = new Set();
   let inFlightGcalLocks = new Set();
   let batchGcalTimer = null;
+  let midnightExpiryTimer = null;
   let lastGcalSyncStatus = 'off'; // 'off' | 'synced' | 'pending' | 'error' | 'auth_needed'
   let lastGcalSyncError = '';
   let lastGcalSyncAt = 0;
@@ -90,6 +99,18 @@
     } catch (_) {}
   }
 
+  function normalizeRegistryEntry(appId, raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    return {
+      ...src,
+      appId,
+      isFocus: Boolean(src.isFocus),
+      collapsed: Boolean(src.collapsed),
+      autoCreateMdOnComplete: src.autoCreateMdOnComplete !== undefined ? Boolean(src.autoCreateMdOnComplete) : true,
+      syncToGoogleCalendar: src.syncToGoogleCalendar !== undefined ? Boolean(src.syncToGoogleCalendar) : true
+    };
+  }
+
   function loadAllStateFromStorage() {
     const savedSec = safeReadJson(TODAY_SECTIONS_KEY, null);
     todaySectionCollapseState = {
@@ -98,7 +119,13 @@
       quickMemo: Boolean(savedSec?.quickMemo)
     };
     const savedReg = safeReadJson(REGISTRY_KEY, null);
-    externalAppRegistry = (savedReg && typeof savedReg === 'object' && !Array.isArray(savedReg)) ? { ...savedReg } : {};
+    externalAppRegistry = {};
+    if (savedReg && typeof savedReg === 'object' && !Array.isArray(savedReg)) {
+      Object.keys(savedReg).forEach((k) => {
+        const nid = normalizeAppId(k);
+        externalAppRegistry[nid] = normalizeRegistryEntry(nid, savedReg[k]);
+      });
+    }
     const savedMap = safeReadJson(SYNC_MAP_KEY, null);
     externalSyncMap = (savedMap && typeof savedMap === 'object' && !Array.isArray(savedMap)) ? { ...savedMap } : {};
     const savedSet = safeReadJson(SETTINGS_KEY, null);
@@ -108,6 +135,8 @@
     };
     const savedQ = safeReadJson(PENDING_QUEUE_KEY, []);
     pendingGcalQueue = Array.isArray(savedQ) ? savedQ : [];
+    const savedDelQ = safeReadJson(PENDING_CAL_DELETES_KEY, []);
+    pendingCalendarDeletes = Array.isArray(savedDelQ) ? savedDelQ : [];
     refreshGcalStatusFlag();
   }
 
@@ -129,6 +158,34 @@
 
   function persistPendingQueue() {
     safeWriteJson(PENDING_QUEUE_KEY, pendingGcalQueue);
+  }
+
+  function persistPendingCalendarDeletes() {
+    safeWriteJson(PENDING_CAL_DELETES_KEY, pendingCalendarDeletes);
+  }
+
+  function getKstTodayYmd(dateObj = new Date()) {
+    const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+    if (Number.isNaN(d.getTime())) return getKstTodayYmd(new Date());
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Seoul',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(d);
+    } catch (_) {
+      const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+      return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+
+  function formatDurationKo(totalMinutes) {
+    const mins = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+    if (mins < 60) return `${mins}분`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
   }
 
   function emitChange(type = 'state', detail = {}) {
@@ -226,8 +283,9 @@
     const hintColor = String(cardHint?.source_app_color || cardHint?.payload?.source_app_color || cardHint?.payload?.appColor || '').trim();
     const hintLabel = String(cardHint?.source_app_label || cardHint?.payload?.source_app_label || cardHint?.payload?.appLabel || '').trim();
 
-    let colorHex = pal.hex;
-    let colorSource = 'palette';
+    const knownDef = KNOWN_APP_DEFAULTS[appId] || null;
+    let colorHex = knownDef?.colorHex || pal.hex;
+    let colorSource = knownDef ? 'known_default' : 'palette';
     if (reg?.colorHex && isValidHexColor(reg.colorHex)) {
       colorHex = reg.colorHex.toUpperCase();
       colorSource = 'custom';
@@ -243,6 +301,7 @@
     const displayName = String(
       reg?.displayName
       || hintLabel
+      || knownDef?.displayName
       || (appId === DEFAULT_APP_ID ? DEFAULT_APP_LABEL : (cardHint?.source_app || appId))
     ).trim() || DEFAULT_APP_LABEL;
 
@@ -254,8 +313,9 @@
       tintStrongRgba: hexToTint(colorHex, 0.14),
       borderRgba: hexToTint(colorHex, 0.35),
       gcalColorId,
-      icon: String(reg?.icon || getDefaultIconForApp(appId)),
+      icon: String(reg?.icon || knownDef?.icon || getDefaultIconForApp(appId)),
       collapsed: Boolean(reg?.collapsed),
+      isFocus: Boolean(reg?.isFocus),
       sortOrder: Number.isFinite(Number(reg?.sortOrder)) ? Number(reg.sortOrder) : 100,
       autoCreateMdOnComplete: reg?.autoCreateMdOnComplete !== undefined ? Boolean(reg.autoCreateMdOnComplete) : true,
       defaultParaTarget: reg?.defaultParaTarget || externalSettings.mdFolderMode || 'inbox',
@@ -271,17 +331,19 @@
       const appId = normalizeAppId(card.source_app);
       if (!externalAppRegistry[appId]) {
         const pal = getPaletteForAppId(appId);
+        const knownDef = KNOWN_APP_DEFAULTS[appId] || null;
         const remoteColor = String(card.source_app_color || card.payload?.source_app_color || '').trim();
         const remoteLabel = String(card.source_app_label || card.payload?.source_app_label || '').trim();
         const nextOrder = Object.keys(externalAppRegistry).length + 1;
         externalAppRegistry[appId] = {
           appId,
-          displayName: remoteLabel || (appId === DEFAULT_APP_ID ? DEFAULT_APP_LABEL : String(card.source_app || appId).trim()),
-          colorHex: '', // empty means follow remote > palette until user customizes
-          detectedColorHex: isValidHexColor(remoteColor) ? remoteColor.toUpperCase() : pal.hex,
-          gcalColorId: isValidHexColor(remoteColor) ? findNearestGcalColorId(remoteColor) : pal.gcalColorId,
-          icon: getDefaultIconForApp(appId),
+          displayName: remoteLabel || knownDef?.displayName || (appId === DEFAULT_APP_ID ? DEFAULT_APP_LABEL : String(card.source_app || appId).trim()),
+          colorHex: '', // empty means follow remote > known > palette until user customizes
+          detectedColorHex: isValidHexColor(remoteColor) ? remoteColor.toUpperCase() : (knownDef?.colorHex || pal.hex),
+          gcalColorId: isValidHexColor(remoteColor) ? findNearestGcalColorId(remoteColor) : (knownDef ? findNearestGcalColorId(knownDef.colorHex) : pal.gcalColorId),
+          icon: knownDef?.icon || getDefaultIconForApp(appId),
           collapsed: false,
+          isFocus: false,
           sortOrder: nextOrder,
           autoCreateMdOnComplete: true,
           defaultParaTarget: externalSettings.mdFolderMode || 'inbox',
@@ -290,6 +352,7 @@
         changed = true;
       } else {
         const existing = externalAppRegistry[appId];
+        if (existing.isFocus === undefined) { existing.isFocus = false; changed = true; }
         const remoteLabel = String(card.source_app_label || card.payload?.source_app_label || '').trim();
         const remoteColor = String(card.source_app_color || card.payload?.source_app_color || '').trim();
         if (!existing.detectedColorHex && isValidHexColor(remoteColor)) {
@@ -308,24 +371,26 @@
 
   function updateAppRegistry(appIdRaw, patch = {}) {
     const appId = normalizeAppId(appIdRaw);
+    const knownDef = KNOWN_APP_DEFAULTS[appId] || null;
     const base = externalAppRegistry[appId] || {
       appId,
-      displayName: appId === DEFAULT_APP_ID ? DEFAULT_APP_LABEL : appId,
+      displayName: knownDef?.displayName || (appId === DEFAULT_APP_ID ? DEFAULT_APP_LABEL : appId),
       colorHex: '',
-      gcalColorId: getPaletteForAppId(appId).gcalColorId,
-      icon: getDefaultIconForApp(appId),
+      gcalColorId: knownDef ? findNearestGcalColorId(knownDef.colorHex) : getPaletteForAppId(appId).gcalColorId,
+      icon: knownDef?.icon || getDefaultIconForApp(appId),
       collapsed: false,
+      isFocus: false,
       sortOrder: Object.keys(externalAppRegistry).length + 1,
       autoCreateMdOnComplete: true,
       defaultParaTarget: 'inbox',
       syncToGoogleCalendar: true
     };
-    const next = { ...base, ...patch, appId };
+    const next = normalizeRegistryEntry(appId, { ...base, ...patch });
     if (patch.colorHex !== undefined) {
       const cleanHex = String(patch.colorHex || '').trim();
       if (!cleanHex) {
         next.colorHex = '';
-        next.gcalColorId = getPaletteForAppId(appId).gcalColorId;
+        next.gcalColorId = knownDef ? findNearestGcalColorId(knownDef.colorHex) : getPaletteForAppId(appId).gcalColorId;
       } else if (isValidHexColor(cleanHex)) {
         next.colorHex = cleanHex.toUpperCase();
         next.gcalColorId = findNearestGcalColorId(next.colorHex);
@@ -335,6 +400,19 @@
     persistRegistry();
     emitChange('registry', { appId });
     return next;
+  }
+
+  function setAppGroupFocus(appIdRaw, isFocus) {
+    const appId = normalizeAppId(appIdRaw);
+    const next = updateAppRegistry(appId, { isFocus: Boolean(isFocus) });
+    emitChange('focus', { appId, isFocus: next.isFocus });
+    return next;
+  }
+
+  function toggleAppGroupFocus(appIdRaw) {
+    const appId = normalizeAppId(appIdRaw);
+    const cur = Boolean(externalAppRegistry[appId]?.isFocus);
+    return setAppGroupFocus(appId, !cur);
   }
 
   function getRegisteredApps() {
@@ -478,8 +556,16 @@
     const groups = Array.from(map.values()).map((g) => {
       g.cards.sort(compareCardsWithinGroup);
       g.totalCount = g.cards.length;
-      g.doneCount = g.cards.filter((c) => c.status === 'done' || c.completed).length;
+      g.doneCount = g.cards.filter((c) => c.status === 'done').length;
       g.incompleteCount = g.totalCount - g.doneCount;
+      g.totalDurationMinutes = g.cards.reduce((sum, c) => {
+        const raw = c?.duration_minutes ?? c?.duration_min ?? c?.payload?.duration_minutes ?? c?.payload?.duration_min ?? 0;
+        const n = Number(raw);
+        return sum + (Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);
+      }, 0);
+      g.durationLabel = formatDurationKo(g.totalDurationMinutes);
+      g.summaryLabel = `${g.doneCount}/${g.totalCount} · ${g.durationLabel}`;
+      g.isFocus = Boolean(externalAppRegistry[g.appId]?.isFocus);
       g.allDone = g.totalCount > 0 && g.incompleteCount === 0;
       g.syncStatus = getGroupGcalStatus(g);
       return g;
@@ -495,6 +581,40 @@
     });
 
     return groups;
+  }
+
+  function getFocusedAppGroups(cards = null) {
+    const srcCards = Array.isArray(cards) ? cards : (global.BrainSupabaseDailyCards?.getTodayCards?.() || []);
+    const groups = groupCardsByApp(srcCards);
+    const byId = new Map(groups.map((g) => [g.appId, g]));
+    const focused = [];
+    // Include focused apps that have cards today first
+    groups.forEach((g) => {
+      if (g.isFocus) focused.push({ type: 'external_app_group', sourceApp: g.appId, ...g });
+    });
+    // Also include focused apps registered with 0 cards today
+    getRegisteredApps().forEach((reg) => {
+      if (reg?.isFocus && !byId.has(reg.appId)) {
+        const meta = getAppMeta(reg.appId);
+        focused.push({
+          type: 'external_app_group',
+          sourceApp: reg.appId,
+          appId: reg.appId,
+          meta,
+          cards: [],
+          totalCount: 0,
+          doneCount: 0,
+          incompleteCount: 0,
+          totalDurationMinutes: 0,
+          durationLabel: '0분',
+          summaryLabel: '0/0 · 0분',
+          isFocus: true,
+          allDone: false,
+          syncStatus: 'off'
+        });
+      }
+    });
+    return focused;
   }
 
   function sortCardsForTimeline(cards = []) {
@@ -960,6 +1080,7 @@
   // Called whenever Supabase pulls cards — auto-create MD once for remotely-completed cards
   function handleIncomingCards(cards = [], planDate = '') {
     ensureAppsRegistered(cards);
+    const todayKst = getKstTodayYmd();
     const mode = externalSettings.mdCreateMode || 'auto';
     if (mode !== 'off') {
       (cards || []).forEach((card) => {
@@ -975,9 +1096,31 @@
       });
     }
 
+    // Track status & planDate in syncMap for expiry/calendar mapping accuracy
+    (cards || []).forEach((card) => {
+      if (!card || !card.id) return;
+      const existing = getSyncEntry(card.id);
+      if (existing) {
+        const nextStatus = card.status === 'done' || card.completed ? 'done' : 'todo';
+        if (existing.status !== nextStatus || (card.plan_date && existing.planDate !== card.plan_date)) {
+          upsertSyncEntry(card.id, { status: nextStatus, planDate: card.plan_date || existing.planDate || '' });
+        }
+      }
+    });
+
+    // Only keep today/future cards for GCal sync; expire past todo cards locally (never mutate Supabase!)
+    const activeCards = (cards || []).filter((c) => {
+      if (!c) return false;
+      const pd = String(c.plan_date || planDate || '').slice(0, 10);
+      const isTodo = c.status !== 'done' && !c.completed;
+      return !(pd && pd < todayKst && isTodo);
+    });
+
+    expirePastIncompleteExternalCards({ checkRemoteReadOnly: false }).catch(() => {});
+
     // Detect deleted cards for this planDate when GCal sync is enabled
-    if (externalSettings.gcalEnabled && planDate && Array.isArray(cards)) {
-      const currentIds = new Set(cards.map((c) => String(c.id)));
+    if (externalSettings.gcalEnabled && planDate && Array.isArray(activeCards)) {
+      const currentIds = new Set(activeCards.map((c) => String(c.id)));
       Object.values(externalSyncMap).forEach((entry) => {
         if (!entry || !entry.gcalEventId || entry.deletedHandled) return;
         if (entry.planDate && entry.planDate === planDate && !currentIds.has(entry.externalCardId)) {
@@ -986,8 +1129,8 @@
       });
     }
 
-    if (externalSettings.gcalEnabled) {
-      scheduleGcalSync(cards);
+    if (externalSettings.gcalEnabled && activeCards.length > 0) {
+      scheduleGcalSync(activeCards);
     }
   }
 
@@ -1094,24 +1237,28 @@
   }
 
   function addOneDayYmd(ymd) {
-    const d = new Date(`${String(ymd).slice(0, 10)}T00:00:00`);
-    if (Number.isNaN(d.getTime())) return ymd;
-    d.setDate(d.getDate() + 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return ymd;
+    const utcMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+    const d = new Date(utcMs);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
 
   function buildGcalEventPayload(card, appMeta, mdCardId = '') {
     const isDone = card.status === 'done' || card.completed;
-    const planDate = String(card.plan_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
-    const rawStart = String(card.start_time || card.payload?.start_time || '').trim();
-    const rawEnd = String(card.end_time || card.payload?.end_time || '').trim();
-    const durMin = Number(card.duration_min || card.payload?.duration_min || 0);
-    const ianaTz = (Intl.DateTimeFormat?.().resolvedOptions?.().timeZone) || 'Asia/Seoul';
+    const planDate = String(card.plan_date || getKstTodayYmd()).slice(0, 10);
+    const rawStart = String(card.payload?.start_time || card.start_time || '').trim();
+    const rawEnd = String(card.payload?.end_time || card.end_time || '').trim();
+    const rawDur = card.duration_minutes ?? card.duration_min ?? card.payload?.duration_minutes ?? card.payload?.duration_min ?? 0;
+    const durMin = Math.max(0, Math.floor(Number(rawDur) || 0));
+    const ianaTz = 'Asia/Seoul';
 
     const parseStartDate = (raw) => {
       if (!raw) return null;
       if (/^\d{1,2}:\d{2}/.test(raw)) {
-        const d = new Date(`${planDate}T${raw.slice(0, 5)}:00`);
+        const hhmm = raw.match(/^(\d{1,2}):(\d{2})/);
+        if (!hhmm) return null;
+        const d = new Date(`${planDate}T${String(hhmm[1]).padStart(2, '0')}:${hhmm[2]}:00+09:00`);
         return Number.isNaN(d.getTime()) ? null : d;
       }
       const d = new Date(raw);
@@ -1130,12 +1277,21 @@
       startObj = { dateTime: startDt.toISOString(), timeZone: ianaTz };
       endObj = { dateTime: endDt.toISOString(), timeZone: ianaTz };
     } else {
+      // No payload.start_time -> All-day event (start.date = plan_date, end.date = plan_date + 1 day)
       startObj = { date: planDate };
       endObj = { date: addOneDayYmd(planDate) };
     }
 
-    const summary = `${isDone ? '✅ ' : ''}[${appMeta.displayName}] ${card.title}`;
+    const durLabel = durMin > 0 ? formatDurationKo(durMin) : '';
+    const appTag = appMeta.appId && appMeta.appId !== DEFAULT_APP_ID ? appMeta.appId : appMeta.displayName;
+    const summary = `${isDone ? '✅ ' : ''}[${appTag}] ${card.title}${durLabel ? ` · ${durLabel}` : ''}`;
     const descLines = [];
+    if (card.category) {
+      descLines.push(`분류: ${card.category}`);
+    }
+    if (durMin > 0) {
+      descLines.push(`소요시간: ${durLabel} (${durMin}분)`);
+    }
     if (card.description || card.payload?.description) {
       descLines.push(String(card.description || card.payload.description).trim());
     }
@@ -1150,6 +1306,7 @@
     const hashInput = [
       card.title, planDate, rawStart, rawEnd, String(durMin),
       String(isDone), appMeta.appId, appMeta.displayName, appMeta.gcalColorId,
+      String(card.category || ''), String(card.deep_link || ''),
       String(card.description || ''), String(mdCardId || '')
     ].join('|');
     const syncHash = fnv1aHash(hashInput);
@@ -1166,6 +1323,7 @@
           private: {
             sb_origin: 'external_app',
             sb_source_app: appMeta.appId,
+            externalCardId: String(card.id),
             sb_external_card_id: String(card.id),
             sb_md_card_id: String(mdCardId || ''),
             sb_sync_hash: syncHash
@@ -1220,12 +1378,17 @@
       let eventId = (entry?.gcalCalendarId === calendarId) ? (entry?.gcalEventId || '') : '';
       let existingOriginOk = true;
 
-      // Recovery lookup before INSERT to prevent duplicates (e.g. after snapshot restore)
+      // Recovery lookup before INSERT to prevent duplicates (checks externalCardId AND legacy sb_external_card_id)
       if (!eventId) {
-        const searchUrl = `${eventsBase}?privateExtendedProperty=${encodeURIComponent(`sb_external_card_id=${extId}`)}&maxResults=3`;
-        const searchRes = await gcalFetchWithRetry(searchUrl, token, { method: 'GET' });
-        const found = (searchRes?.items || []).find((ev) => ev?.extendedProperties?.private?.sb_origin === 'external_app' && ev.status !== 'cancelled');
-        if (found?.id) eventId = found.id;
+        for (const propKey of ['externalCardId', 'sb_external_card_id']) {
+          const searchUrl = `${eventsBase}?privateExtendedProperty=${encodeURIComponent(`${propKey}=${extId}`)}&maxResults=3`;
+          const searchRes = await gcalFetchWithRetry(searchUrl, token, { method: 'GET' });
+          const found = (searchRes?.items || []).find((ev) => ev?.extendedProperties?.private?.sb_origin === 'external_app' && ev.status !== 'cancelled');
+          if (found?.id) {
+            eventId = found.id;
+            break;
+          }
+        }
       }
 
       if (eventId) {
@@ -1475,28 +1638,244 @@
     }
   }
 
+  function enqueueCalendarDelete({ externalCardId, calendarEventId, calendarId, planDate }) {
+    const extId = String(externalCardId || '').trim();
+    const evId = String(calendarEventId || '').trim();
+    if (!evId) return;
+    pendingCalendarDeletes = pendingCalendarDeletes.filter((item) => item.calendarEventId !== evId && (!extId || item.externalCardId !== extId));
+    pendingCalendarDeletes.push({
+      externalCardId: extId,
+      calendarEventId: evId,
+      calendarId: calendarId || externalSettings.gcalCalendarId || 'primary',
+      planDate: String(planDate || '').slice(0, 10),
+      queuedAt: Date.now()
+    });
+    persistPendingCalendarDeletes();
+    emitChange('pending-cal-deletes');
+  }
+
+  async function deleteSingleGcalEventNow({ externalCardId, calendarEventId, calendarId }, token) {
+    const evId = String(calendarEventId || '').trim();
+    const calId = calendarId || externalSettings.gcalCalendarId || 'primary';
+    if (!evId) return { ok: true, skipped: true };
+    const evUrl = `${GCAL_API_ROOT}/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(evId)}`;
+    try {
+      await gcalFetchWithRetry(evUrl, token, { method: 'DELETE' });
+      if (externalCardId) {
+        upsertSyncEntry(externalCardId, { deletedHandled: true, gcalEventId: '', syncStatus: 'synced' });
+      }
+      return { ok: true, deleted: true };
+    } catch (err) {
+      // Spec: 404 / 410 already deleted -> treat as normal completion
+      if (err?.status === 404 || err?.status === 410) {
+        if (externalCardId) {
+          upsertSyncEntry(externalCardId, { deletedHandled: true, gcalEventId: '', syncStatus: 'synced' });
+        }
+        return { ok: true, alreadyDeleted: true };
+      }
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  async function flushPendingCalendarDeletes() {
+    if (!pendingCalendarDeletes.length) return { ok: true, deleted: 0, remaining: 0 };
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const token = global.BrainAuth?.getDriveAccessToken?.();
+    if (!isOnline || !token) return { ok: false, deferred: true, remaining: pendingCalendarDeletes.length };
+
+    const items = pendingCalendarDeletes.slice();
+    const failed = [];
+    let deleted = 0;
+    for (const item of items) {
+      const res = await deleteSingleGcalEventNow(item, token);
+      if (res.ok) deleted++;
+      else failed.push(item);
+    }
+    pendingCalendarDeletes = failed;
+    persistPendingCalendarDeletes();
+    emitChange('pending-cal-deletes');
+    return { ok: true, deleted, remaining: failed.length };
+  }
+
+  /**
+   * Auto-expire past incomplete (plan_date < todayKst && status === 'todo') external tasks.
+   * 1. Removes from Second Brain local state ONLY (never carried over).
+   * 2. Deletes mapped Google Calendar event (or queues in pendingCalendarDeletes if offline/logged-out).
+   * 3. NEVER deletes or modifies Supabase daily_cards records!
+   * 4. NEVER deletes completed ('done') MD cards!
+   */
+  async function expirePastIncompleteExternalCards({ checkRemoteReadOnly = false } = {}) {
+    const todayKst = getKstTodayYmd();
+    const Supa = global.BrainSupabaseDailyCards;
+    const candidates = new Map(); // cardId -> { externalCardId, calendarEventId, calendarId, planDate }
+
+    // 1) Local in-memory pruning (strictly status === 'todo' && plan_date < todayKst)
+    const localExpired = Supa?.pruneExpiredLocalCards ? Supa.pruneExpiredLocalCards(todayKst) : [];
+    localExpired.forEach((card) => {
+      if (!card?.id) return;
+      const entry = getSyncEntry(card.id);
+      const evId = entry?.gcalEventId || card.gcal_event_id || '';
+      if (evId && !entry?.deletedHandled) {
+        candidates.set(String(card.id), {
+          externalCardId: String(card.id),
+          calendarEventId: evId,
+          calendarId: entry?.gcalCalendarId || externalSettings.gcalCalendarId || 'primary',
+          planDate: card.plan_date || entry?.planDate || ''
+        });
+      }
+    });
+
+    // 2) Check local syncMap for past todo entries whose event wasn't deleted yet
+    Object.values(externalSyncMap).forEach((entry) => {
+      if (!entry || !entry.gcalEventId || entry.deletedHandled) return;
+      const pDate = String(entry.planDate || '').slice(0, 10);
+      if (pDate && pDate < todayKst && entry.status !== 'done') {
+        candidates.set(String(entry.externalCardId), {
+          externalCardId: String(entry.externalCardId),
+          calendarEventId: entry.gcalEventId,
+          calendarId: entry.gcalCalendarId || externalSettings.gcalCalendarId || 'primary',
+          planDate: pDate
+        });
+      }
+    });
+
+    // 3) Optional READ-ONLY Supabase check for past todo rows (never mutates Supabase!)
+    if (checkRemoteReadOnly && Supa?.fetchOverdueTodoCards) {
+      const remoteRes = await Supa.fetchOverdueTodoCards(todayKst).catch(() => ({ ok: false, cards: [] }));
+      if (remoteRes?.ok && Array.isArray(remoteRes.cards)) {
+        remoteRes.cards.forEach((card) => {
+          if (!card?.id) return;
+          const entry = getSyncEntry(card.id);
+          const evId = entry?.gcalEventId || card.gcal_event_id || '';
+          if (evId && !entry?.deletedHandled) {
+            candidates.set(String(card.id), {
+              externalCardId: String(card.id),
+              calendarEventId: evId,
+              calendarId: entry?.gcalCalendarId || externalSettings.gcalCalendarId || 'primary',
+              planDate: card.plan_date || entry?.planDate || ''
+            });
+          }
+        });
+      }
+    }
+
+    const toDelete = Array.from(candidates.values());
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const token = global.BrainAuth?.getDriveAccessToken?.();
+    let deletedNow = 0;
+    let queued = 0;
+
+    for (const item of toDelete) {
+      if (isOnline && token) {
+        const res = await deleteSingleGcalEventNow(item, token);
+        if (res.ok) deletedNow++;
+        else {
+          enqueueCalendarDelete(item);
+          queued++;
+        }
+      } else {
+        enqueueCalendarDelete(item);
+        queued++;
+      }
+    }
+
+    if (localExpired.length > 0 || deletedNow > 0 || queued > 0) {
+      emitChange('expired', { todayKst, removedLocal: localExpired.length, deletedNow, queued });
+    }
+    return { todayKst, removedLocal: localExpired.length, deletedNow, queued };
+  }
+
+  function scheduleMidnightKstExpiry() {
+    if (midnightExpiryTimer) {
+      clearTimeout(midnightExpiryTimer);
+      midnightExpiryTimer = null;
+    }
+    // Calculate ms until next 00:00:05 KST (UTC+9)
+    const nowMs = Date.now();
+    const kstOffsetMs = 9 * 60 * 60 * 1000;
+    const kstNow = new Date(nowMs + kstOffsetMs);
+    const nextMidnightKstUtc = Date.UTC(
+      kstNow.getUTCFullYear(),
+      kstNow.getUTCMonth(),
+      kstNow.getUTCDate() + 1,
+      0, 0, 5
+    ) - kstOffsetMs;
+    const delayMs = Math.max(10000, Math.min(24 * 60 * 60 * 1000 + 60000, nextMidnightKstUtc - nowMs));
+    midnightExpiryTimer = setTimeout(() => {
+      expirePastIncompleteExternalCards({ checkRemoteReadOnly: true }).catch(() => {});
+      global.BrainSupabaseDailyCards?.fetchTodayCards?.({ force: true, silent: true }).catch?.(() => {});
+      scheduleMidnightKstExpiry();
+    }, delayMs);
+  }
+
   async function reconcileAll({ syncNow = false, showToast = false } = {}) {
     const mdRepaired = reconcileMdMappings();
-    const gcalRepaired = await reconcileGcalMappings();
+    // Always run expiry & pending calendar delete flush first
+    const expiryRes = await expirePastIncompleteExternalCards({ checkRemoteReadOnly: Boolean(syncNow) });
+    let deleteFlushRes = null;
+    let gcalRepaired = 0;
     let syncRes = null;
-    if (syncNow && externalSettings.gcalEnabled) {
-      await flushPendingQueue();
-      syncRes = await syncExternalCardsToGcal(null, { showToast: false });
+    let failReason = '';
+
+    if (externalSettings.gcalEnabled) {
+      const authStatus = getGcalAuthStatus();
+      if (authStatus.state === 'guest') {
+        failReason = 'Google 로그인이 필요합니다.';
+      } else if (authStatus.state === 'auth_needed') {
+        failReason = 'Google Calendar 권한이 만료되었거나 연결되지 않았습니다. [권한 연결]을 눌러 재인증해 주세요.';
+      } else if (!externalSettings.gcalCalendarId) {
+        failReason = '연동할 Google Calendar가 선택되지 않았습니다.';
+      } else {
+        deleteFlushRes = await flushPendingCalendarDeletes();
+        gcalRepaired = await reconcileGcalMappings();
+        if (syncNow) {
+          await flushPendingQueue();
+          syncRes = await syncExternalCardsToGcal(null, { showToast: false });
+          if (syncRes && !syncRes.ok && !syncRes.skipped) {
+            failReason = syncRes.error || (syncRes.reason === 'offline' ? '오프라인 상태입니다.' : 'Google Calendar API 오류');
+          }
+        }
+      }
     }
-    if (showToast) {
-      hooks.showToast?.(`🔄 정합성 복구 완료 (MD ${mdRepaired}건 · 캘린더 ${gcalRepaired}건 재매핑${syncRes?.ok ? ` · ${syncRes.count}건 동기화` : ''})`);
+
+    if (failReason) {
+      lastGcalSyncError = failReason;
+      refreshGcalStatusFlag();
+      if (showToast) {
+        hooks.showToast?.(`⚠️ 캘린더 재동기화 실패: ${failReason}`);
+      }
+    } else if (showToast) {
+      const expiredNote = (expiryRes?.deletedNow || expiryRes?.removedLocal)
+        ? ` · 만료 정리 ${Math.max(expiryRes.deletedNow, expiryRes.removedLocal)}건`
+        : '';
+      hooks.showToast?.(`🔄 정합성 복구 완료 (MD ${mdRepaired}건 · 캘린더 ${gcalRepaired}건 재매핑${syncRes?.ok ? ` · ${syncRes.count}건 동기화` : ''}${expiredNote})`);
     }
-    emitChange('reconcile', { mdRepaired, gcalRepaired });
-    return { mdRepaired, gcalRepaired, syncRes };
+    emitChange('reconcile', { mdRepaired, gcalRepaired, failReason, expiryRes, deleteFlushRes });
+    return { ok: !failReason, failReason, mdRepaired, gcalRepaired, syncRes, expiryRes, deleteFlushRes };
   }
 
   // ---------------- Backup / Drive JSON Export & Import ----------------
   function exportSyncState() {
+    // Include normalized aliases for calendar mapping & externalAppSettings (Step 1 schema spec)
+    const exportedMap = {};
+    Object.keys(externalSyncMap).forEach((k) => {
+      const entry = externalSyncMap[k];
+      if (!entry || typeof entry !== 'object') return;
+      exportedMap[k] = {
+        ...entry,
+        calendarEventId: entry.gcalEventId || entry.calendarEventId || '',
+        calendarId: entry.gcalCalendarId || entry.calendarId || externalSettings.gcalCalendarId || 'primary',
+        planDate: entry.planDate || ''
+      };
+    });
+    const exportedRegistry = JSON.parse(JSON.stringify(externalAppRegistry));
     return {
       todaySectionCollapseState: { ...todaySectionCollapseState },
-      externalAppRegistry: JSON.parse(JSON.stringify(externalAppRegistry)),
-      externalSyncMap: JSON.parse(JSON.stringify(externalSyncMap)),
-      externalSettings: { ...externalSettings }
+      externalAppRegistry: exportedRegistry,
+      externalAppSettings: JSON.parse(JSON.stringify(exportedRegistry)),
+      externalSyncMap: exportedMap,
+      externalSettings: { ...externalSettings },
+      pendingCalendarDeletes: JSON.parse(JSON.stringify(pendingCalendarDeletes))
     };
   }
 
@@ -1510,20 +1889,47 @@
       };
       persistTodaySections();
     }
-    if (payload.externalAppRegistry && typeof payload.externalAppRegistry === 'object') {
-      externalAppRegistry = { ...externalAppRegistry, ...payload.externalAppRegistry };
+    const rawReg = payload.externalAppRegistry || payload.externalAppSettings || null;
+    if (rawReg && typeof rawReg === 'object' && !Array.isArray(rawReg)) {
+      const merged = { ...externalAppRegistry };
+      Object.keys(rawReg).forEach((k) => {
+        const nid = normalizeAppId(k);
+        merged[nid] = normalizeRegistryEntry(nid, { ...(merged[nid] || {}), ...(rawReg[k] || {}) });
+      });
+      externalAppRegistry = merged;
       persistRegistry();
     }
-    if (payload.externalSyncMap && typeof payload.externalSyncMap === 'object') {
-      externalSyncMap = { ...externalSyncMap, ...payload.externalSyncMap };
+    if (payload.externalSyncMap && typeof payload.externalSyncMap === 'object' && !Array.isArray(payload.externalSyncMap)) {
+      const mergedMap = { ...externalSyncMap };
+      Object.keys(payload.externalSyncMap).forEach((k) => {
+        const rawEntry = payload.externalSyncMap[k];
+        if (!rawEntry || typeof rawEntry !== 'object') return;
+        const gcalEventId = String(rawEntry.gcalEventId || rawEntry.calendarEventId || '').trim();
+        const gcalCalendarId = String(rawEntry.gcalCalendarId || rawEntry.calendarId || externalSettings.gcalCalendarId || 'primary').trim();
+        mergedMap[k] = {
+          ...(mergedMap[k] || {}),
+          ...rawEntry,
+          externalCardId: rawEntry.externalCardId || k,
+          gcalEventId,
+          gcalCalendarId,
+          calendarEventId: gcalEventId,
+          calendarId: gcalCalendarId,
+          planDate: String(rawEntry.planDate || '').slice(0, 10)
+        };
+      });
+      externalSyncMap = mergedMap;
       persistSyncMap();
     }
     if (payload.externalSettings && typeof payload.externalSettings === 'object') {
       externalSettings = { ...DEFAULT_SETTINGS, ...payload.externalSettings };
       persistSettings();
     }
+    if (Array.isArray(payload.pendingCalendarDeletes)) {
+      pendingCalendarDeletes = payload.pendingCalendarDeletes.filter((x) => x && x.calendarEventId);
+      persistPendingCalendarDeletes();
+    }
     refreshGcalStatusFlag();
-    // Run reconcile right after snapshot restore
+    // Run reconcile & expiry safely after snapshot restore
     reconcileAll({ syncNow: false, showToast: false }).catch(() => {});
     emitChange('import');
   }
@@ -1551,27 +1957,38 @@
       handleIncomingCards(cards, planDate);
     });
 
-    // Flush offline queues when network or OAuth token recovers
+    // Flush offline queues & pending calendar deletes when network or OAuth token recovers
     global.addEventListener?.('online', () => {
+      flushPendingCalendarDeletes().catch(() => {});
       flushPendingQueue().catch(() => {});
       global.BrainSupabaseDailyCards?.flushPendingStatusQueue?.().catch?.(() => {});
     });
     global.addEventListener?.('brain-oauth-token-ready', () => {
       refreshGcalStatusFlag();
+      flushPendingCalendarDeletes().catch(() => {});
       flushPendingQueue().catch(() => {});
       emitChange('gcal-auth');
     });
+
+    // Initial expiry check + midnight KST timer
+    expirePastIncompleteExternalCards({ checkRemoteReadOnly: true }).catch(() => {});
+    scheduleMidnightKstExpiry();
   }
 
   loadAllStateFromStorage();
 
   global.BrainExternalAppSync = {
     APP_COLOR_PALETTE,
+    KNOWN_APP_DEFAULTS,
     DEFAULT_APP_ID,
     DEFAULT_APP_LABEL,
     TODAY_SECTIONS_KEY,
     DEDICATED_CAL_NAME,
     init,
+    // KST & formatting helpers
+    getKstTodayYmd,
+    formatDurationKo,
+    addOneDayYmd,
     // Colors & registry (FR-01)
     normalizeAppId,
     isValidHexColor,
@@ -1581,6 +1998,9 @@
     ensureAppsRegistered,
     updateAppRegistry,
     getRegisteredApps,
+    setAppGroupFocus,
+    toggleAppGroupFocus,
+    getFocusedAppGroups,
     // Grouping & sorting (FR-02)
     groupCardsByApp,
     sortCardsForTimeline,
@@ -1592,7 +2012,8 @@
     closeExternalCompletionModal,
     completeExternalCard,
     handleIncomingCards,
-    // Google Calendar (FR-04)
+    // Google Calendar (FR-04) & Expiry
+    buildGcalEventPayload,
     getGcalAuthStatus,
     getGcalSyncSummary: () => ({
       enabled: externalSettings.gcalEnabled,
@@ -1600,6 +2021,7 @@
       lastError: lastGcalSyncError,
       lastSyncAt: lastGcalSyncAt,
       pendingCount: pendingGcalQueue.length,
+      pendingDeleteCount: pendingCalendarDeletes.length,
       calendarId: externalSettings.gcalCalendarId,
       calendarLabel: externalSettings.gcalCalendarLabel
     }),
@@ -1608,6 +2030,9 @@
     scheduleGcalSync,
     syncExternalCardsToGcal,
     flushPendingQueue,
+    expirePastIncompleteExternalCards,
+    flushPendingCalendarDeletes,
+    getPendingCalendarDeletes: () => pendingCalendarDeletes.slice(),
     // Today 3-Section Collapse (FR-05)
     getTodaySectionCollapseState,
     isTodaySectionCollapsed,
@@ -1621,6 +2046,7 @@
     getSettings,
     updateSettings,
     getSyncEntry,
+    upsertSyncEntry,
     reconcileMdMappings,
     reconcileGcalMappings,
     reconcileAll,
