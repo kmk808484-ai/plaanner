@@ -296,6 +296,12 @@
     paraDashboard?.setActiveView('home');
   });
 
+  $('btn-mode-weekly-report')?.addEventListener('click', () => {
+    closeOsNavMenu();
+    closeMoreMenu();
+    openWeeklyReportWindow();
+  });
+
   $('btn-mode-explorer')?.addEventListener('click', () => {
     setHomeMode(false);
   });
@@ -3500,6 +3506,7 @@
     clearSelectionView();
     updateLocalLockBanner();
     setHomeMode(true);
+    paraDashboard?.setActiveView?.('home');
     initLocalFolderSyncForWorkspace().then((st) => {
       if (st?.connected) {
         showToast(`👤 게스트 모드 입장 · 📂 로컬 폴더(${st.folderName}) 자동 저장 활성화됨`);
@@ -3609,6 +3616,7 @@
     onAuthStateChanged();
     renderChatMessages();
     setHomeMode(true);
+    paraDashboard?.setActiveView?.('home');
     initLocalFolderSyncForWorkspace().catch(() => {});
 
     // 새롭게 로그인한 경우 항상 서버로부터 최신 데이터 받아오기
@@ -11254,10 +11262,27 @@
     });
   }
 
+  function closeAllGlobalContextMenus() {
+    try {
+      if (elContextMenu) elContextMenu.style.display = 'none';
+      const cardCtx = document.getElementById('sb-card-ctx-menu');
+      if (cardCtx) cardCtx.style.display = 'none';
+      const selCardCtx = document.getElementById('sb-sel-card-ctx-menu');
+      if (selCardCtx) selCardCtx.style.display = 'none';
+      closeOsNavMenu();
+      closeMoreMenu();
+    } catch (_) {}
+  }
+
   function openWeeklyReportWindow() {
-    const winId = 'app-weekly-report';
+    const winId = 'win-weekly-report';
     const existing = WinManager.getWindow(winId);
-    if (existing) { existing.restore(); return; }
+    if (existing) {
+      existing.restore();
+      existing.focus();
+      $('btn-mode-weekly-report')?.classList.add('active');
+      return;
+    }
     if (!window.BrainWeeklyReport) {
       showToast('주간회의 리포트 모듈을 불러오지 못했습니다.');
       return;
@@ -11270,6 +11295,17 @@
       showToast,
       launchItemDirectly,
       saveAndRender,
+      pushDriveNow: () => scheduleDriveSync({ immediate: true }),
+      closeAllGlobalMenus: closeAllGlobalContextMenus,
+      openDeliverableModal: (doc, projectId) => {
+        if (paraDashboard && typeof paraDashboard.openTaskCompletionModal === 'function') {
+          paraDashboard.openTaskCompletionModal(doc, projectId || '');
+        } else if (window.BrainParaDashboard && typeof window.BrainParaDashboard.openCardProps === 'function') {
+          window.BrainParaDashboard.openCardProps(doc);
+        } else {
+          launchItemDirectly(doc);
+        }
+      },
       openCardProps: (doc, cb) => {
         if (window.BrainParaDashboard && typeof window.BrainParaDashboard.openCardProps === 'function') {
           window.BrainParaDashboard.openCardProps(doc, cb);
@@ -11289,15 +11325,17 @@
     winHandle = WinManager.openWindow({
       id: winId,
       title: '주간회의 리포트',
-      icon: '📊',
-      meta: '프로젝트 스윔레인 보드 · 데이터 시트 · 성과 아카이브',
-      width: Math.min(1320, Math.max(920, window.innerWidth - 60)),
-      height: Math.min(820, Math.max(580, window.innerHeight - 60)),
+      icon: '📋',
+      meta: '3단 스윔레인 보드 (완료 · 진행 · 예정) · 데이터 시트 · 성과 아카이브',
+      width: Math.min(1380, Math.max(960, window.innerWidth - 48)),
+      height: Math.min(840, Math.max(580, window.innerHeight - 56)),
       contentEl: host,
       onClose: () => {
+        $('btn-mode-weekly-report')?.classList.remove('active');
         try { ctrl?.destroy?.(); } catch (_) {}
       }
     });
+    $('btn-mode-weekly-report')?.classList.add('active');
   }
 
   function openPdfViewerWindow() {

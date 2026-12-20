@@ -281,7 +281,7 @@
       }
     }
 
-    let activeView = 'status-board'; // 'status-board' | 'home' | 'inbox' | 'next-actions' | 'calendar' | 'project' | 'project-detail' | 'task-detail' | 'master-gantt' | 'area' | 'resource' | 'archive' | 'review' | 'history'
+    let activeView = 'home'; // 'home' (오늘) | 'status-board' | 'inbox' | 'next-actions' | 'calendar' | 'project' | 'project-detail' | 'task-detail' | 'master-gantt' | 'area' | 'resource' | 'archive' | 'review' | 'history'
     let statusBoardSubTab = 'board'; // 'board' | 'slim-gantt'
     let statusBoardDoneExpanded = false;
     function isLocalHostEnv() {
@@ -11964,6 +11964,7 @@
     };
 
     global.BrainParaDashboard.openCardProps = openCardProps;
+    global.BrainParaDashboard.openTaskCompletionModal = api.openTaskCompletionModal;
     global.BrainParaDashboard.openCardContextMenu = openCardContextMenu;
     global.BrainParaDashboard.openProjectTagColorMenu = openProjectTagColorMenu;
     global.BrainParaDashboard.openProjectModal = openProjectModal;
@@ -11973,6 +11974,13 @@
     global.BrainParaDashboard.renderUnifiedGantt = renderUnifiedGantt;
     global.BrainParaDashboard.getGoogleCalendar = getGoogleCalendar;
     global.BrainParaDashboard.attachProjectMentionAutocomplete = attachProjectMentionAutocomplete;
+
+    // 주간회의 리포트 등 외부 창에서 카드 상태·날짜 변경 시 오늘 화면·캘린더 즉시 동기화
+    window.addEventListener('tasks:updated', () => {
+      try {
+        renderAll();
+      } catch (_) {}
+    });
 
     return api;
   }

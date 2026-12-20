@@ -80,13 +80,13 @@
   }
 
   function formatWeekBadgeLabel(doneMon) {
-    const doneSun = addDays(doneMon, 6);
-    const thu = addDays(doneMon, 3);
+    const refMon = addDays(doneMon, 7); // 이번주 (기준주)
+    const thu = addDays(refMon, 3);
     const month = thu.getMonth() + 1;
     const year = thu.getFullYear();
     const firstOfMonth = new Date(year, thu.getMonth(), 1);
     const weekOfMonth = Math.ceil((thu.getDate() + ((firstOfMonth.getDay() + 6) % 7)) / 7);
-    return `${year}년 ${month}월 ${weekOfMonth}주차 (${shortMd(toYmd(doneMon))}~${shortMd(toYmd(doneSun))})`;
+    return `${year}년 ${month}월 ${weekOfMonth}주차 (기준주)`;
   }
 
   function diffDaysYmd(fromYmd, toYmdStr) {
@@ -246,8 +246,17 @@
     let archiveCompetencyFilter = '';
     let archiveViewSnapshotKey = '';
 
-    // ---- Modal State ----
+    // ---- Modal, Context Menu, Drag & Drop, Undo Toast & Grace State ----
     let modalDocId = null;
+    let ctxMenuEl = null;
+    let ctxMenuDocId = null;
+    let draggedCardId = null;
+    let draggedFromBucket = null;
+    let draggedFromLaneId = null;
+    let actionToastTimer = null;
+    let pendingFlashCardId = null;
+    const filterGraceTimers = new Map(); // docId -> timeoutId
+    let lastRenderedLiveData = null;
 
     // ---- Helpers: Store & L1 Colors ----
     function getHighlightMeta(doc) {
@@ -341,12 +350,34 @@
 
     function getWeekRanges() {
       const doneStart = toYmd(doneMon);
-      const doneEnd = toYmd(addDays(doneMon, 6));
-      const nextStart = toYmd(addDays(doneMon, 7));
-      const nextEnd = toYmd(addDays(doneMon, 11)); // Mon~Fri
+      const doneEnd = toYmd(addDays(doneMon, 6)); // 지난주 월~일
+      const doneFri = toYmd(addDays(doneMon, 4));
+      const inProgStart = toYmd(addDays(doneMon, 7));
+      const inProgEnd = toYmd(addDays(doneMon, 13)); // 이번주 월~일
+      const inProgFri = toYmd(addDays(doneMon, 11));
+      const upStart = toYmd(addDays(doneMon, 14));
+      const upEnd = toYmd(addDays(doneMon, 20)); // 다음주 월~일
+      const upMon = upStart;
+      const upWed = toYmd(addDays(doneMon, 16));
       const weekKey = getIsoWeekKey(doneMon);
       const label = formatWeekBadgeLabel(doneMon);
-      return { doneStart, doneEnd, nextStart, nextEnd, weekKey, label };
+      return {
+        doneStart,
+        doneEnd,
+        doneFri,
+        inProgStart,
+        inProgEnd,
+        inProgFri,
+        upStart,
+        upEnd,
+        upMon,
+        upWed,
+        // backward-compatible aliases
+        nextStart: inProgStart,
+        nextEnd: upEnd,
+        weekKey,
+        label
+      };
     }
 
     function buildDocRecord(doc, projMetaMap) {
@@ -485,7 +516,12 @@
     }
 
     function buildLiveWeekData() {
-      const { doneStart, doneEnd, nextStart, nextEnd, weekKey, label } = getWeekRanges();
+      const {
+        doneStart, doneEnd,
+        inProgStart, inProgEnd,
+        upStart, upEnd,
+        weekKey, label
+      } = getWeekRanges();
       const { ordered, projMetaMap } = getProjectOrderingAndColors();
       const allDocs = getAllVisibleDocs();
       const records = allDocs.map((d) => buildDocRecord(d, projMetaMap));
@@ -494,20 +530,22 @@
       const overlaps = (s1, e1, s2, e2) => Boolean(s1 && e1 && s1 <= e2 && e1 >= s2);
 
       const doneItems = [];
-      const nextItems = [];
+      const inProgressItems = [];
+      const upcomingItems = [];
       const refDocs = [];
       const seenDone = new Set();
-      const seenNext = new Set();
+      const seenInProg = new Set();
+      const seenUpcoming = new Set();
 
       records.forEach((rec) => {
         if (rec.role === 'N' || rec.role === 'L' || rec.role === 'A') return;
 
         // Reference docs ('S') always go to the collapsible reference drawer when hideDocs is ON
         if (rec.role === 'S') {
-          const inWeek = inRange(rec.updYmd, doneStart, nextEnd)
-            || inRange(rec.sYmd, doneStart, nextEnd)
-            || inRange(rec.eYmd, doneStart, nextEnd);
-          if (inWeek && matchesCommonFilters(rec, { ignoreRoleS: true })) {
+          const inWindow = inRange(rec.updYmd, doneStart, upEnd)
+            || inRange(rec.sYmd, doneStart, upEnd)
+            || inRange(rec.eYmd, doneStart, upEnd);
+          if (inWindow && matchesCommonFilters(rec, { ignoreRoleS: true })) {
             refDocs.push(rec);
           }
           if (hideDocs || !roleFilter.has('S')) return;
@@ -516,21 +554,23 @@
         if (!matchesCommonFilters(rec)) return;
 
         if (rec.role === 'R') {
-          // Deliverable created/updated in done range -> Done lane
           if (inRange(rec.compYmd || rec.updYmd, doneStart, doneEnd) || inRange(rec.eYmd, doneStart, doneEnd)) {
             if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
-          } else if (inRange(rec.sYmd, nextStart, nextEnd) || inRange(rec.eYmd, nextStart, nextEnd)) {
-            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
+          } else if (inRange(rec.sYmd, inProgStart, inProgEnd) || inRange(rec.eYmd, inProgStart, inProgEnd) || inRange(rec.updYmd, inProgStart, inProgEnd)) {
+            if (!seenInProg.has(rec.id)) { seenInProg.add(rec.id); inProgressItems.push(rec); }
+          } else if (inRange(rec.sYmd, upStart, upEnd) || inRange(rec.eYmd, upStart, upEnd)) {
+            if (!seenUpcoming.has(rec.id)) { seenUpcoming.add(rec.id); upcomingItems.push(rec); }
           }
           return;
         }
 
         if (rec.role === 'S') {
-          // Only enters swimlane when user explicitly turned off hideDocs and checked '자료'
           if (inRange(rec.updYmd, doneStart, doneEnd)) {
             if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
-          } else if (inRange(rec.sYmd || rec.eYmd || rec.updYmd, nextStart, nextEnd)) {
-            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
+          } else if (inRange(rec.sYmd || rec.eYmd || rec.updYmd, inProgStart, inProgEnd)) {
+            if (!seenInProg.has(rec.id)) { seenInProg.add(rec.id); inProgressItems.push(rec); }
+          } else if (inRange(rec.sYmd || rec.eYmd || rec.updYmd, upStart, upEnd)) {
+            if (!seenUpcoming.has(rec.id)) { seenUpcoming.add(rec.id); upcomingItems.push(rec); }
           }
           return;
         }
@@ -541,14 +581,27 @@
           if (inRange(cDate, doneStart, doneEnd)) {
             if (!seenDone.has(rec.id)) { seenDone.add(rec.id); doneItems.push(rec); }
           }
-        } else {
-          const inNext = inRange(rec.sYmd, nextStart, nextEnd)
-            || inRange(rec.eYmd, nextStart, nextEnd)
-            || overlaps(rec.sYmd, rec.eYmd, nextStart, nextEnd)
-            || rec.isDelayed;
-          if (inNext) {
-            if (!seenNext.has(rec.id)) { seenNext.add(rec.id); nextItems.push(rec); }
-          }
+          return;
+        }
+
+        const docStatus = Store?.getDocStatus ? Store.getDocStatus(rec.doc) : (rec.doc.status || 'todo');
+        const inThisWeek = inRange(rec.sYmd, inProgStart, inProgEnd)
+          || inRange(rec.eYmd, inProgStart, inProgEnd)
+          || overlaps(rec.sYmd, rec.eYmd, inProgStart, inProgEnd)
+          || rec.isDelayed
+          || (docStatus === 'doing' && (!rec.targetYmd || rec.targetYmd <= inProgEnd));
+
+        if (inThisWeek) {
+          if (!seenInProg.has(rec.id)) { seenInProg.add(rec.id); inProgressItems.push(rec); }
+          return;
+        }
+
+        const inNextWeek = inRange(rec.sYmd, upStart, upEnd)
+          || inRange(rec.eYmd, upStart, upEnd)
+          || overlaps(rec.sYmd, rec.eYmd, upStart, upEnd);
+
+        if (inNextWeek) {
+          if (!seenUpcoming.has(rec.id)) { seenUpcoming.add(rec.id); upcomingItems.push(rec); }
         }
       });
 
@@ -568,7 +621,8 @@
             order: 999999,
             isInbox: true,
             done: [],
-            next: []
+            inProgress: [],
+            upcoming: []
           };
           laneMap.set(projId, inboxLane);
           return inboxLane;
@@ -587,7 +641,8 @@
           isInbox: false,
           proj,
           done: [],
-          next: []
+          inProgress: [],
+          upcoming: []
         };
         laneMap.set(projId, lane);
         return lane;
@@ -602,14 +657,18 @@
       }
 
       doneItems.forEach((rec) => ensureLane(rec.projId).done.push(rec));
-      nextItems.forEach((rec) => ensureLane(rec.projId).next.push(rec));
+      inProgressItems.forEach((rec) => ensureLane(rec.projId).inProgress.push(rec));
+      upcomingItems.forEach((rec) => ensureLane(rec.projId).upcoming.push(rec));
 
-      let lanes = Array.from(laneMap.values()).filter((ln) => showEmptyLanes || ln.done.length > 0 || ln.next.length > 0);
+      let lanes = Array.from(laneMap.values()).filter(
+        (ln) => showEmptyLanes || ln.done.length > 0 || ln.inProgress.length > 0 || ln.upcoming.length > 0
+      );
       lanes.forEach((ln) => {
         ln.done = sortCards(ln.done);
-        ln.next = sortCards(ln.next);
-        ln.delayedCount = ln.next.filter((x) => x.isDelayed).length;
-        ln.highlightCount = [...ln.done, ...ln.next].filter((x) => x.hm.isKeyHighlight).length;
+        ln.inProgress = sortCards(ln.inProgress);
+        ln.upcoming = sortCards(ln.upcoming);
+        ln.delayedCount = ln.inProgress.filter((x) => x.isDelayed).length;
+        ln.highlightCount = [...ln.done, ...ln.inProgress, ...ln.upcoming].filter((x) => x.hm.isKeyHighlight).length;
       });
 
       // Level-1 Lane Sort (keep Inbox at bottom)
@@ -636,26 +695,45 @@
       });
 
       const doneCount = doneItems.length;
-      const nextCount = nextItems.length;
-      const total = doneCount + nextCount;
-      const rate = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-      const milestones = [...doneItems, ...nextItems].filter((x) => x.role === 'M').length;
-      const delayed = nextItems.filter((x) => x.isDelayed).length;
-      const highlights = [...doneItems, ...nextItems].filter((x) => x.hm.isKeyHighlight).length;
+      const inProgCount = inProgressItems.length;
+      const upCount = upcomingItems.length;
+      const allItems = [...doneItems, ...inProgressItems, ...upcomingItems];
+      const activeTotal = doneCount + inProgCount;
+      const rate = activeTotal > 0 ? Math.round((doneCount / activeTotal) * 100) : 0;
+      const milestones = allItems.filter((x) => x.role === 'M').length;
+      const delayed = inProgressItems.filter((x) => x.isDelayed).length;
+      const highlights = allItems.filter((x) => x.hm.isKeyHighlight).length;
 
       refDocs.sort((a, b) => String(b.updYmd || '').localeCompare(String(a.updYmd || '')));
 
       return {
         weekKey,
         label,
+        ranges: {
+          done: [doneStart, doneEnd],
+          inProgress: [inProgStart, inProgEnd],
+          upcoming: [upStart, upEnd]
+        },
         doneRange: [doneStart, doneEnd],
-        nextRange: [nextStart, nextEnd],
+        inProgressRange: [inProgStart, inProgEnd],
+        upcomingRange: [upStart, upEnd],
+        nextRange: [inProgStart, upEnd],
         lanes,
         doneItems,
-        nextItems,
-        allItems: [...doneItems, ...nextItems],
+        inProgressItems,
+        upcomingItems,
+        allItems,
         refDocs,
-        kpis: { rate, done: doneCount, next: nextCount, milestones, delayed, highlights }
+        kpis: {
+          rate,
+          done: doneCount,
+          inProgress: inProgCount,
+          upcoming: upCount,
+          next: inProgCount + upCount,
+          milestones,
+          delayed,
+          highlights
+        }
       };
     }
 
@@ -677,6 +755,43 @@
       };
     }
 
+    function normalizeSnapshotForView(snap) {
+      if (!snap) return null;
+      const ranges = snap.ranges || {
+        done: snap.doneRange || ['', ''],
+        inProgress: snap.inProgressRange || snap.nextRange || ['', ''],
+        upcoming: snap.upcomingRange || ['', '']
+      };
+      const lanes = (snap.lanes || []).map((ln) => ({
+        ...ln,
+        done: Array.isArray(ln.done) ? ln.done : [],
+        inProgress: Array.isArray(ln.inProgress) ? ln.inProgress : (Array.isArray(ln.next) ? ln.next : []),
+        upcoming: Array.isArray(ln.upcoming) ? ln.upcoming : []
+      }));
+      const doneCnt = lanes.reduce((s, l) => s + l.done.length, 0);
+      const inProgCnt = lanes.reduce((s, l) => s + l.inProgress.length, 0);
+      const upCnt = lanes.reduce((s, l) => s + l.upcoming.length, 0);
+      const kpis = {
+        rate: snap.kpis?.rate ?? ((doneCnt + inProgCnt) > 0 ? Math.round((doneCnt / (doneCnt + inProgCnt)) * 100) : 0),
+        done: snap.kpis?.done ?? doneCnt,
+        inProgress: snap.kpis?.inProgress ?? snap.kpis?.next ?? inProgCnt,
+        upcoming: snap.kpis?.upcoming ?? upCnt,
+        milestones: snap.kpis?.milestones ?? 0,
+        delayed: snap.kpis?.delayed ?? lanes.reduce((s, l) => s + l.inProgress.filter((c) => c.isDelayed).length, 0),
+        highlights: snap.kpis?.highlights ?? lanes.flatMap((l) => [...l.done, ...l.inProgress, ...l.upcoming]).filter((c) => c.hm?.isKeyHighlight).length
+      };
+      return {
+        ...snap,
+        ranges,
+        doneRange: ranges.done,
+        inProgressRange: ranges.inProgress,
+        upcomingRange: ranges.upcoming,
+        nextRange: [ranges.inProgress[0] || '', ranges.upcoming[1] || ranges.inProgress[1] || ''],
+        lanes,
+        kpis
+      };
+    }
+
     function confirmCurrentWeekSnapshot() {
       const live = buildLiveWeekData();
       const comment = Store?.getWeeklyComment ? Store.getWeeklyComment(live.weekKey) : '';
@@ -690,24 +805,31 @@
         progress: ln.progress,
         isInbox: ln.isInbox,
         done: ln.done.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize),
-        next: ln.next.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize)
-      })).filter((ln) => ln.done.length > 0 || ln.next.length > 0);
+        inProgress: ln.inProgress.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize),
+        upcoming: ln.upcoming.filter((c) => c.hm.includeInMeeting !== false).map(snapshotCardSerialize)
+      })).filter((ln) => ln.done.length > 0 || ln.inProgress.length > 0 || ln.upcoming.length > 0);
 
       const doneCnt = snapLanes.reduce((s, l) => s + l.done.length, 0);
-      const nextCnt = snapLanes.reduce((s, l) => s + l.next.length, 0);
-      const allSnapCards = snapLanes.flatMap((l) => [...l.done, ...l.next]);
+      const inProgCnt = snapLanes.reduce((s, l) => s + l.inProgress.length, 0);
+      const upCnt = snapLanes.reduce((s, l) => s + l.upcoming.length, 0);
+      const allSnapCards = snapLanes.flatMap((l) => [...l.done, ...l.inProgress, ...l.upcoming]);
       const kpis = {
-        rate: (doneCnt + nextCnt) > 0 ? Math.round((doneCnt / (doneCnt + nextCnt)) * 100) : 0,
+        rate: (doneCnt + inProgCnt) > 0 ? Math.round((doneCnt / (doneCnt + inProgCnt)) * 100) : 0,
         done: doneCnt,
-        next: nextCnt,
+        inProgress: inProgCnt,
+        upcoming: upCnt,
+        next: inProgCnt + upCnt,
         milestones: allSnapCards.filter((c) => c.role === 'M').length,
-        delayed: snapLanes.reduce((s, l) => s + l.next.filter((c) => c.isDelayed).length, 0),
+        delayed: snapLanes.reduce((s, l) => s + l.inProgress.filter((c) => c.isDelayed).length, 0),
         highlights: allSnapCards.filter((c) => c.hm?.isKeyHighlight).length
       };
       const snap = {
         weekKey: live.weekKey,
         label: live.label,
+        ranges: live.ranges,
         doneRange: live.doneRange,
+        inProgressRange: live.inProgressRange,
+        upcomingRange: live.upcomingRange,
         nextRange: live.nextRange,
         comment,
         kpis,
@@ -716,48 +838,74 @@
       };
       Store?.saveWeeklySnapshot?.(snap);
       viewLiveWhenConfirmed = false;
-      hooks.showToast?.(`📌 ${live.label} 주간 스냅샷이 확정 저장되었습니다. (완료 ${doneCnt} · 예정 ${nextCnt})`);
-      render();
+      hooks.showToast?.(`📌 ${live.label} 주간 스냅샷이 확정 저장되었습니다. (완료 ${doneCnt} · 진행 ${inProgCnt} · 예정 ${upCnt})`);
+      renderPreserveScroll();
     }
 
     function getConfirmedSnapshotForWeek(weekKey) {
       const list = Store?.getWeeklySnapshots ? Store.getWeeklySnapshots() : [];
-      return list.find((s) => s && s.weekKey === weekKey) || null;
+      const found = list.find((s) => s && s.weekKey === weekKey) || null;
+      return found ? normalizeSnapshotForView(found) : null;
     }
 
-    // ---- Export Builders ----
-    function buildBriefingMarkdown(data, isSnapshotView) {
+    // ---- Export Builders (3-Column Briefing & AI Prompt) ----
+    function buildBriefingMarkdown(rawData, isSnapshotView) {
+      const data = isSnapshotView ? normalizeSnapshotForView(rawData) : rawData;
       const comment = isSnapshotView ? (data.comment || '') : (Store?.getWeeklyComment?.(data.weekKey) || '');
+      const rDone = data.ranges?.done || data.doneRange || ['', ''];
+      const rProg = data.ranges?.inProgress || data.inProgressRange || data.nextRange || ['', ''];
+      const rUp = data.ranges?.upcoming || data.upcomingRange || ['', ''];
       const lines = [
-        `## 주간회의 브리핑 (${data.doneRange[0]} ~ ${data.doneRange[1]})`
+        `## 주간회의 브리핑 — ${data.label || data.weekKey}`,
+        `- 지난주 완료: ${rDone[0]} ~ ${rDone[1]} | 이번주 진행: ${rProg[0]} ~ ${rProg[1]}${rUp[0] ? ` | 다음주 예정: ${rUp[0]} ~ ${rUp[1]}` : ''}`
       ];
       if (comment.trim()) {
-        lines.push(`> 총평: ${comment.trim()}`);
+        lines.push(`> 💡 총평: ${comment.trim()}`);
       }
       lines.push('');
 
       (data.lanes || []).forEach((ln) => {
-        const doneList = isSnapshotView ? ln.done : ln.done.filter((c) => c.hm.includeInMeeting !== false);
-        const nextList = isSnapshotView ? ln.next : ln.next.filter((c) => c.hm.includeInMeeting !== false);
-        if (!doneList.length && !nextList.length) return;
+        const pick = (arr) => (isSnapshotView ? (arr || []) : (arr || []).filter((c) => c.hm?.includeInMeeting !== false));
+        const doneList = pick(ln.done);
+        const progAll = pick(ln.inProgress || ln.next);
+        const delayedList = progAll.filter((c) => c.isDelayed);
+        const progList = progAll.filter((c) => !c.isDelayed);
+        const upList = pick(ln.upcoming);
+        if (!doneList.length && !progList.length && !delayedList.length && !upList.length) return;
+
         const headPrefix = ln.code && !ln.isInbox ? `${ln.code} ` : '';
         const progStr = Number.isFinite(ln.progress) ? ` (진행률 ${ln.progress}%)` : '';
         lines.push(`### [${headPrefix}${ln.name}]${progStr}`);
-        doneList.forEach((c) => {
-          const metric = c.hm?.quantMetric ? ` (성과: ${c.hm.quantMetric})` : '';
-          const deliv = c.deliverableCount > 0 ? ` [산출물 ${c.deliverableCount}건]` : '';
-          const star = c.hm?.isKeyHighlight ? ' ⭐' : '';
-          lines.push(`- [완료] ${c.title}${star}${metric}${deliv}`);
-        });
-        nextList.forEach((c) => {
-          if (c.isDelayed) {
-            const rsn = c.delayReason ? ` — ${c.delayReason}` : '';
-            lines.push(`- [이슈/지연] ${c.title}${rsn}`);
-          } else {
+        if (doneList.length) {
+          lines.push('#### ✅ 지난주 완료');
+          doneList.forEach((c) => {
+            const metric = c.hm?.quantMetric ? ` (성과: ${c.hm.quantMetric})` : '';
+            const deliv = c.deliverableCount > 0 ? ` [산출물 ${c.deliverableCount}건]` : '';
+            const star = c.hm?.isKeyHighlight ? ' ⭐' : '';
+            lines.push(`- ${c.title}${star}${metric}${deliv}`);
+          });
+        }
+        if (progList.length) {
+          lines.push('#### 🔄 이번주 진행');
+          progList.forEach((c) => {
             const due = c.targetYmd ? ` (~${shortMd(c.targetYmd)})` : '';
-            lines.push(`- [예정] ${c.title}${due}`);
-          }
-        });
+            lines.push(`- ${c.title}${due}`);
+          });
+        }
+        if (upList.length) {
+          lines.push('#### 🗓️ 다음주 예정');
+          upList.forEach((c) => {
+            const due = c.targetYmd ? ` (~${shortMd(c.targetYmd)})` : '';
+            lines.push(`- ${c.title}${due}`);
+          });
+        }
+        if (delayedList.length) {
+          lines.push('#### 🚨 이슈 · 지연');
+          delayedList.forEach((c) => {
+            const rsn = c.delayReason ? ` — ${c.delayReason}` : '';
+            lines.push(`- ${c.title}${rsn}`);
+          });
+        }
         lines.push('');
       });
 
@@ -784,10 +932,10 @@
       let excludedHidden = 0;
       const lines = [
         '아래 주간 업무 현황을 바탕으로, 팀/부서 주간회의에서 2분 내에 간결하고 명확하게 브리핑할 수 있도록 다듬어 주세요.',
-        '- 핵심 성과와 정량 지표를 앞에 강조하고, 지연·이슈 항목은 원인 및 대응 계획을 1줄로 정리해 주세요.',
+        '- 핵심 성과와 정량 지표를 앞에 강조하고, 지난주 완료 → 이번주 진행 → 다음주 예정 → 지연·이슈 순으로 1줄씩 명료하게 정리해 주세요.',
         '- 모든 표현은 중립적이고 전문적인 업무 보고 어조로 작성해 주세요.',
         '',
-        `기간: ${liveData.doneRange[0]} ~ ${liveData.doneRange[1]} (다음 주 예정: ${liveData.nextRange[0]} ~ ${liveData.nextRange[1]})`
+        `기준 주차: ${liveData.label} | 지난주 완료(${liveData.doneRange[0]}~${liveData.doneRange[1]}) · 이번주 진행(${liveData.inProgressRange[0]}~${liveData.inProgressRange[1]}) · 다음주 예정(${liveData.upcomingRange[0]}~${liveData.upcomingRange[1]})`
       ];
       const comment = Store?.getWeeklyComment?.(liveData.weekKey) || '';
       if (comment.trim()) lines.push(`주간 총평 초안: ${comment.trim()}`);
@@ -807,8 +955,9 @@
           const rsn = c.isDelayed && c.delayReason ? ` | 사유: ${c.delayReason}` : '';
           laneLines.push(`- [${bucket}] ${c.title}${metric}${rsn}`);
         };
-        ln.done.forEach((c) => handleCard(c, '완료'));
-        ln.next.forEach((c) => handleCard(c, c.isDelayed ? '이슈/지연' : '예정'));
+        ln.done.forEach((c) => handleCard(c, '지난주 완료'));
+        ln.inProgress.forEach((c) => handleCard(c, c.isDelayed ? '이슈/지연' : '이번주 진행'));
+        ln.upcoming.forEach((c) => handleCard(c, '다음주 예정'));
         if (laneLines.length) {
           lines.push(`### ${ln.code ? `[${ln.code}] ` : ''}${ln.name}`);
           lines.push(...laneLines, '');
@@ -1171,10 +1320,529 @@
       }
     }
 
+    // ---- Cross-View Sync, Undo Snapshot, Drag-Drop, Quick Date, Action Toast, Context Menu & Scroll Lock ----
+    function emitTasksUpdated(detail = {}) {
+      try {
+        window.dispatchEvent(new CustomEvent('tasks:updated', {
+          detail: { source: 'weekly-report', ...detail }
+        }));
+      } catch (_) {}
+    }
+
+    function persistAndSyncDoc(doc, { completionChanged = false, skipGlobalRender = false } = {}) {
+      if (!Store || !doc) return;
+      Store.touchNode?.(doc);
+      Store.persistFS?.();
+      Store.persistRelations?.();
+      if (completionChanged) {
+        try { Store.notifyDocCompletionChanged?.(doc); } catch (_) {}
+      }
+      hooks.pushDriveNow?.();
+      emitTasksUpdated({ docId: doc.id });
+      if (!skipGlobalRender) {
+        hooks.saveAndRender?.();
+      }
+    }
+
+    function captureDocUndoSnapshot(doc) {
+      const rels = Store?.getRelationsForNode ? Store.getRelationsForNode(doc.id) : { projects: [] };
+      const projectIds = (rels.projects || [])
+        .map((x) => x?.node?.id)
+        .filter(Boolean);
+      return {
+        docId: doc.id,
+        completed: Boolean(doc.completed),
+        completedAt: doc.completedAt ?? null,
+        status: doc.status || 'todo',
+        endDate: doc.endDate || '',
+        startDate: doc.startDate || '',
+        projectIds
+      };
+    }
+
+    function restoreDocProjectRelations(docId, projectIds) {
+      if (!Store) return;
+      const curRels = Store.getRelationsForNode ? Store.getRelationsForNode(docId) : { projects: [] };
+      (curRels.projects || []).forEach((x) => {
+        const relId = x?.rel?.id || x?.relation?.id;
+        if (relId) Store.removeRelation?.(relId);
+      });
+      (projectIds || []).forEach((pid) => {
+        if (pid && pid !== '__inbox__') {
+          Store.addRelation?.({ sourceId: docId, targetId: pid, type: 'project' });
+        }
+      });
+    }
+
+    function restoreDocUndoSnapshot(snap) {
+      if (!snap || !Store) return;
+      const doc = Store.findNodeAndParent(snap.docId)?.node;
+      if (!doc) return;
+      const prevComp = Boolean(doc.completed);
+      doc.completed = snap.completed;
+      doc.completedAt = snap.completedAt;
+      doc.status = snap.status;
+      doc.endDate = snap.endDate;
+      doc.startDate = snap.startDate;
+      restoreDocProjectRelations(doc.id, snap.projectIds);
+      persistAndSyncDoc(doc, { completionChanged: prevComp !== Boolean(doc.completed) });
+      renderPreserveScroll({ flashCardId: doc.id });
+      showActionToast('↩️ 변경 사항을 되돌렸습니다.', [], 2400);
+    }
+
+    function clearActionToast() {
+      if (actionToastTimer) {
+        clearTimeout(actionToastTimer);
+        actionToastTimer = null;
+      }
+      const host = container.querySelector('#wr-action-toast');
+      if (host) {
+        host.classList.remove('is-show');
+        host.innerHTML = '';
+      }
+    }
+
+    function showActionToast(message, actions = [], durationMs = 5000) {
+      const host = container.querySelector('#wr-action-toast');
+      if (!host) {
+        hooks.showToast?.(message);
+        return;
+      }
+      if (actionToastTimer) {
+        clearTimeout(actionToastTimer);
+        actionToastTimer = null;
+      }
+      host.innerHTML = `
+        <span class="wr-atoast-msg">${esc(message)}</span>
+        <div class="wr-atoast-acts">
+          ${actions.map((a, idx) => `<button type="button" class="wr-atoast-btn${a.primary ? ' is-primary' : ''}" data-wr-atoast="${idx}">${esc(a.label)}</button>`).join('')}
+        </div>
+      `;
+      host.classList.add('is-show');
+      host.querySelectorAll('[data-wr-atoast]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.wrAtoast);
+          clearActionToast();
+          try { actions[idx]?.onClick?.(); } catch (_) {}
+        });
+      });
+      actionToastTimer = setTimeout(() => clearActionToast(), durationMs);
+    }
+
+    function moveCardToColumnAndLane(docId, targetBucket, targetLaneId) {
+      if (!Store || presentationMode) return;
+      const doc = Store.findNodeAndParent(docId)?.node;
+      if (!doc) return;
+
+      const ranges = getWeekRanges();
+      const undoSnap = captureDocUndoSnapshot(doc);
+      const prevComp = Boolean(doc.completed);
+      const curProjId = undoSnap.projectIds[0] || '__inbox__';
+      const eYmd = String(doc.endDate || '').slice(0, 10);
+      const compYmd = tsToYmd(doc.completedAt);
+
+      let statusLabel = '';
+      let dateNote = '';
+
+      if (targetBucket === 'done') {
+        doc.completed = true;
+        if (Store.setDocStatus) Store.setDocStatus(doc, 'done', { syncDates: false });
+        else doc.status = 'done';
+        if (!compYmd || compYmd < ranges.doneStart || compYmd > ranges.doneEnd) {
+          doc.completedAt = Date.parse(`${ranges.doneFri}T17:00:00`);
+        }
+        statusLabel = '완료';
+        dateNote = `완료일: ${shortMd(tsToYmd(doc.completedAt))}`;
+      } else if (targetBucket === 'inProgress') {
+        doc.completed = false;
+        doc.completedAt = null;
+        if (Store.setDocStatus) Store.setDocStatus(doc, 'doing', { syncDates: false });
+        else doc.status = 'doing';
+        if (!eYmd || eYmd < ranges.inProgStart || eYmd > ranges.inProgEnd) {
+          doc.endDate = ranges.inProgFri;
+        }
+        statusLabel = '진행중';
+        dateNote = `마감일: ${shortMd(doc.endDate)}`;
+      } else if (targetBucket === 'upcoming') {
+        doc.completed = false;
+        doc.completedAt = null;
+        if (Store.setDocStatus) Store.setDocStatus(doc, 'todo', { syncDates: false });
+        else doc.status = 'todo';
+        if (!eYmd || eYmd < ranges.upStart || eYmd > ranges.upEnd) {
+          doc.endDate = ranges.upWed;
+        }
+        statusLabel = '예정';
+        dateNote = `예정일: ${shortMd(doc.endDate)}`;
+      }
+
+      let projNote = '';
+      if (targetLaneId && targetLaneId !== curProjId) {
+        restoreDocProjectRelations(doc.id, targetLaneId === '__inbox__' ? [] : [targetLaneId]);
+        const targetProj = targetLaneId === '__inbox__'
+          ? null
+          : (Store.getParaEntities('project', { onlyActive: false }) || []).find((p) => p.id === targetLaneId);
+        projNote = ` · 프로젝트: ${targetProj ? targetProj.name : '미분류(수신함)'}`;
+      }
+
+      persistAndSyncDoc(doc, { completionChanged: prevComp !== Boolean(doc.completed) });
+      renderPreserveScroll({ flashCardId: doc.id });
+
+      const colName = targetBucket === 'done' ? '지난주 완료' : (targetBucket === 'inProgress' ? '이번주 진행' : '다음주 예정');
+      const actions = [];
+      if (targetBucket === 'done') {
+        actions.push({
+          label: '📎 산출물 연결',
+          primary: true,
+          onClick: () => hooks.openDeliverableModal?.(doc, targetLaneId === '__inbox__' ? '' : targetLaneId)
+        });
+      }
+      actions.push({
+        label: '↩️ 실행 취소',
+        onClick: () => restoreDocUndoSnapshot(undoSnap)
+      });
+      showActionToast(`${colName}로 이동 (상태: ${statusLabel}, ${dateNote}${projNote})`, actions, 5000);
+    }
+
+    function applyQuickDateToDoc(docId, ymd) {
+      if (!Store || !ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return;
+      const doc = Store.findNodeAndParent(docId)?.node;
+      if (!doc) return;
+      const undoSnap = captureDocUndoSnapshot(doc);
+      const ranges = getWeekRanges();
+
+      let colMovedNote = '';
+      if (doc.completed) {
+        doc.completedAt = Date.parse(`${ymd}T17:00:00`);
+        colMovedNote = `완료일 → ${shortMd(ymd)}`;
+      } else {
+        doc.endDate = ymd;
+        if (ymd >= ranges.upStart && ymd <= ranges.upEnd) {
+          if (Store.setDocStatus) Store.setDocStatus(doc, 'todo', { syncDates: false });
+          else doc.status = 'todo';
+          colMovedNote = `마감일 → ${shortMd(ymd)} (다음주 예정 이동)`;
+        } else if (ymd >= ranges.inProgStart && ymd <= ranges.inProgEnd) {
+          if (Store.setDocStatus) Store.setDocStatus(doc, 'doing', { syncDates: false });
+          else doc.status = 'doing';
+          colMovedNote = `마감일 → ${shortMd(ymd)} (이번주 진행 이동)`;
+        } else {
+          colMovedNote = `마감일 → ${shortMd(ymd)}`;
+        }
+      }
+
+      persistAndSyncDoc(doc, { completionChanged: false });
+      closeCardContextMenu();
+      renderPreserveScroll({ flashCardId: doc.id });
+      showActionToast(`📅 날짜 변경 완료: ${colMovedNote}`, [
+        { label: '↩️ 실행 취소', onClick: () => restoreDocUndoSnapshot(undoSnap) }
+      ], 5000);
+    }
+
+    function updateMiniKpisInPlace() {
+      const kpiHost = container.querySelector('.wr-mini-kpis');
+      if (!kpiHost) return;
+      const live = buildLiveWeekData();
+      lastRenderedLiveData = live;
+      const k = live.kpis;
+      const starEl = kpiHost.querySelector('.wr-mkpi.is-star b');
+      if (starEl) starEl.textContent = `${k.highlights}건`;
+      const rateEl = kpiHost.querySelector('.wr-mkpi.is-rate b');
+      if (rateEl) rateEl.textContent = `${k.rate}%`;
+    }
+
+    function scheduleFilterGraceRemoval(docId, cardEl, revertPatch) {
+      if (filterGraceTimers.has(docId)) {
+        clearTimeout(filterGraceTimers.get(docId));
+        filterGraceTimers.delete(docId);
+      }
+      cardEl.classList.add('is-filter-leaving');
+      let banner = cardEl.querySelector('.wr-grace-banner');
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.className = 'wr-grace-banner';
+        cardEl.appendChild(banner);
+      }
+      banner.innerHTML = '<span>필터 조건 해제됨</span><button type="button" class="wr-grace-undo">↩️ 되돌리기</button>';
+      banner.querySelector('.wr-grace-undo')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (filterGraceTimers.has(docId)) {
+          clearTimeout(filterGraceTimers.get(docId));
+          filterGraceTimers.delete(docId);
+        }
+        const doc = Store?.findNodeAndParent(docId)?.node;
+        if (doc) {
+          Store.updateHighlightMeta?.(doc, revertPatch);
+          persistAndSyncDoc(doc, { skipGlobalRender: true });
+          cardEl.classList.remove('is-filter-leaving');
+          banner.remove();
+          patchCardInPlace(docId, { checkFilterGrace: false });
+        }
+      });
+      const tid = setTimeout(() => {
+        filterGraceTimers.delete(docId);
+        renderPreserveScroll();
+      }, 1500);
+      filterGraceTimers.set(docId, tid);
+    }
+
+    // Layer 1 Zero-Jump Scroll Preservation: Surgical In-Place DOM Update
+    function patchCardInPlace(docId, { checkFilterGrace = true } = {}) {
+      const doc = Store?.findNodeAndParent(docId)?.node;
+      if (!doc) return;
+      const hm = getHighlightMeta(doc);
+
+      const cardEls = container.querySelectorAll(`[data-wr-card="${CSS.escape(docId)}"]`);
+      cardEls.forEach((cardEl) => {
+        cardEl.classList.toggle('is-key-card', Boolean(hm.isKeyHighlight));
+
+        const starBtn = cardEl.querySelector('[data-wr-star]');
+        if (starBtn) {
+          starBtn.classList.toggle('is-on', Boolean(hm.isKeyHighlight));
+          starBtn.textContent = hm.isKeyHighlight ? '⭐' : '☆';
+          starBtn.title = hm.isKeyHighlight ? '핵심 성과 해제' : '⭐ 핵심 성과로 표시';
+        }
+
+        const meetChk = cardEl.querySelector('[data-wr-meet]');
+        if (meetChk) {
+          meetChk.checked = hm.includeInMeeting !== false;
+        }
+
+        // Update Impact & RoleType badges inside .wr-card-row2 without full re-render
+        let row2 = cardEl.querySelector('.wr-card-row2');
+        if (!row2 && (hm.impactLevel || hm.roleType)) {
+          row2 = document.createElement('div');
+          row2.className = 'wr-card-row2';
+          cardEl.appendChild(row2);
+        }
+        if (row2) {
+          row2.querySelectorAll('.wr-badge-impact, .wr-badge-roletype').forEach((n) => n.remove());
+          if (hm.impactLevel) {
+            const b = document.createElement('span');
+            b.className = `wr-badge wr-badge-impact is-impact-${hm.impactLevel.toLowerCase()}`;
+            b.textContent = `${hm.impactLevel}급`;
+            row2.prepend(b);
+          }
+          if (hm.roleType) {
+            const r = document.createElement('span');
+            r.className = 'wr-badge wr-badge-roletype is-role-type';
+            r.textContent = hm.roleType;
+            row2.appendChild(r);
+          }
+        }
+
+        // Filter grace period (1.5s) when user toggles off active quick filter condition
+        if (checkFilterGrace) {
+          if (quickFilter === 'highlights' && !hm.isKeyHighlight) {
+            scheduleFilterGraceRemoval(docId, cardEl, { isKeyHighlight: true });
+          } else if (quickFilter === 'meeting' && hm.includeInMeeting === false) {
+            scheduleFilterGraceRemoval(docId, cardEl, { includeInMeeting: true });
+          } else if (filterGraceTimers.has(docId)) {
+            clearTimeout(filterGraceTimers.get(docId));
+            filterGraceTimers.delete(docId);
+            cardEl.classList.remove('is-filter-leaving');
+            cardEl.querySelector('.wr-grace-banner')?.remove();
+          }
+        }
+      });
+
+      // Also patch Data Sheet inline row if active
+      const sheetRow = container.querySelector(`tr[data-wr-doc="${CSS.escape(docId)}"]`);
+      if (sheetRow) {
+        const sb = sheetRow.querySelector('[data-wr-star]');
+        if (sb) {
+          sb.classList.toggle('is-on', Boolean(hm.isKeyHighlight));
+          sb.textContent = hm.isKeyHighlight ? '⭐' : '☆';
+        }
+        const mc = sheetRow.querySelector('[data-wr-meet]');
+        if (mc) mc.checked = hm.includeInMeeting !== false;
+      }
+
+      updateMiniKpisInPlace();
+    }
+
+    function closeCardContextMenu() {
+      if (ctxMenuEl) {
+        ctxMenuEl.remove();
+        ctxMenuEl = null;
+      }
+      ctxMenuDocId = null;
+    }
+
+    function openCardContextMenu(docId, clientX, clientY) {
+      closeCardContextMenu();
+      if (presentationMode) return;
+      const doc = Store?.findNodeAndParent(docId)?.node;
+      if (!doc) return;
+      hooks.closeAllGlobalMenus?.();
+
+      ctxMenuDocId = docId;
+      const shell = container.querySelector('.wr-shell') || container;
+      const ranges = getWeekRanges();
+      const menu = document.createElement('div');
+      menu.className = 'wr-ctx-menu';
+      menu.id = 'wr-card-ctx-menu';
+      ctxMenuEl = menu;
+
+      const renderMenuInner = () => {
+        const curHm = getHighlightMeta(doc);
+        const curDateVal = doc.completed
+          ? (tsToYmd(doc.completedAt) || todayYmd)
+          : (String(doc.endDate || '').slice(0, 10) || '');
+        const cleanTitle = String(doc.name || '').replace(/\.md$/i, '').trim();
+        menu.innerHTML = `
+          <div class="wr-ctx-head" title="${esc(cleanTitle)}">${esc(cleanTitle)}</div>
+          <button type="button" class="wr-ctx-item is-strong" data-wr-ctx="toggle-star">
+            <span>${curHm.isKeyHighlight ? '⭐ 핵심 성과 해제' : '⭐ 핵심 성과 지정'}</span>
+          </button>
+          <div class="wr-ctx-sep"></div>
+          <div class="wr-ctx-sec">
+            <div class="wr-ctx-sec-lbl">임팩트 등급</div>
+            <div class="wr-ctx-seg">
+              ${['S', 'A', 'B', 'C', ''].map((lv) => `
+                <button type="button" class="wr-ctx-seg-btn${curHm.impactLevel === lv ? ' is-on' : ''}" data-wr-ctx-impact="${lv}">${lv || '없음'}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="wr-ctx-sec">
+            <div class="wr-ctx-sec-lbl">기여 역할</div>
+            <div class="wr-ctx-seg">
+              ${['주도', '협업', '지원'].map((rl) => `
+                <button type="button" class="wr-ctx-seg-btn${curHm.roleType === rl ? ' is-on' : ''}" data-wr-ctx-role="${rl}">${rl}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="wr-ctx-sep"></div>
+          <div class="wr-ctx-sec">
+            <div class="wr-ctx-sec-lbl">📅 ${doc.completed ? '완료일 지정' : '마감·예정일 지정'}</div>
+            <div class="wr-ctx-quick-dates">
+              <button type="button" class="wr-ctx-qdate" data-wr-ctx-qdate="${esc(todayYmd)}">오늘</button>
+              <button type="button" class="wr-ctx-qdate" data-wr-ctx-qdate="${esc(ranges.doneFri)}">지난주 금</button>
+              <button type="button" class="wr-ctx-qdate" data-wr-ctx-qdate="${esc(ranges.inProgFri)}">이번주 금</button>
+              <button type="button" class="wr-ctx-qdate" data-wr-ctx-qdate="${esc(ranges.upMon)}">다음주 월</button>
+            </div>
+            <input type="date" class="wr-ctx-date-inp" id="wr-ctx-date-inp" value="${esc(curDateVal)}">
+          </div>
+          <div class="wr-ctx-sep"></div>
+          <button type="button" class="wr-ctx-item" data-wr-ctx="toggle-meet">
+            <span>${curHm.includeInMeeting !== false ? '🎯 이번 주 회의 안건 제외' : '🎯 이번 주 회의 안건 포함'}</span>
+          </button>
+          <button type="button" class="wr-ctx-item" data-wr-ctx="open-star">
+            <span>📝 STAR 성과 메모 편집</span>
+          </button>
+          <button type="button" class="wr-ctx-item" data-wr-ctx="open-props">
+            <span>📋 카드 속성 · 소속 설정 열기</span>
+          </button>
+        `;
+
+        menu.querySelector('[data-wr-ctx="toggle-star"]')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const cur = getHighlightMeta(doc);
+          Store?.updateHighlightMeta?.(doc, { isKeyHighlight: !cur.isKeyHighlight });
+          persistAndSyncDoc(doc, { skipGlobalRender: true });
+          patchCardInPlace(doc.id, { checkFilterGrace: true });
+          renderMenuInner();
+        });
+
+        menu.querySelectorAll('[data-wr-ctx-impact]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const lv = btn.dataset.wrCtxImpact || '';
+            Store?.updateHighlightMeta?.(doc, { impactLevel: lv });
+            persistAndSyncDoc(doc, { skipGlobalRender: true });
+            patchCardInPlace(doc.id, { checkFilterGrace: false });
+            renderMenuInner();
+          });
+        });
+
+        menu.querySelectorAll('[data-wr-ctx-role]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const cur = getHighlightMeta(doc);
+            const rl = btn.dataset.wrCtxRole || '';
+            Store?.updateHighlightMeta?.(doc, { roleType: cur.roleType === rl ? '' : rl });
+            persistAndSyncDoc(doc, { skipGlobalRender: true });
+            patchCardInPlace(doc.id, { checkFilterGrace: false });
+            renderMenuInner();
+          });
+        });
+
+        menu.querySelectorAll('[data-wr-ctx-qdate]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            applyQuickDateToDoc(doc.id, btn.dataset.wrCtxQdate);
+          });
+        });
+
+        menu.querySelector('#wr-ctx-date-inp')?.addEventListener('change', (ev) => {
+          ev.stopPropagation();
+          if (ev.target.value) applyQuickDateToDoc(doc.id, ev.target.value);
+        });
+
+        menu.querySelector('[data-wr-ctx="toggle-meet"]')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const cur = getHighlightMeta(doc);
+          Store?.updateHighlightMeta?.(doc, { includeInMeeting: !(cur.includeInMeeting !== false) });
+          persistAndSyncDoc(doc, { skipGlobalRender: true });
+          patchCardInPlace(doc.id, { checkFilterGrace: true });
+          renderMenuInner();
+        });
+
+        menu.querySelector('[data-wr-ctx="open-star"]')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closeCardContextMenu();
+          modalDocId = doc.id;
+          renderPreserveScroll();
+        });
+
+        menu.querySelector('[data-wr-ctx="open-props"]')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closeCardContextMenu();
+          if (typeof hooks.openCardProps === 'function') hooks.openCardProps(doc, () => renderPreserveScroll());
+          else hooks.launchItemDirectly?.(doc);
+        });
+      };
+
+      renderMenuInner();
+      shell.appendChild(menu);
+
+      // Position menu relative to shell & clamp within right/bottom boundaries
+      const shellRect = shell.getBoundingClientRect ? shell.getBoundingClientRect() : { left: 0, top: 0, width: 1200, height: 800 };
+      const menuW = menu.offsetWidth || 256;
+      const menuH = menu.offsetHeight || 340;
+      let relX = clientX - shellRect.left;
+      let relY = clientY - shellRect.top;
+      if (relX + menuW > shellRect.width - 8) relX = Math.max(8, shellRect.width - menuW - 8);
+      if (relY + menuH > shellRect.height - 8) relY = Math.max(8, shellRect.height - menuH - 8);
+      menu.style.left = `${Math.max(8, Math.round(relX))}px`;
+      menu.style.top = `${Math.max(8, Math.round(relY))}px`;
+    }
+
+    // Layer 2 Zero-Jump Fallback Lock: Preserve & restore scroll coordinates across full re-render
+    function renderPreserveScroll({ flashCardId = null } = {}) {
+      const prevBoardScroll = container.querySelector('.wr-board-scroll')?.scrollTop || 0;
+      const prevTableScroll = container.querySelector('.wr-table-wrap')?.scrollTop || 0;
+      const prevArchScroll = container.querySelector('.wr-arch-scroll')?.scrollTop || 0;
+      pendingFlashCardId = flashCardId || null;
+      render();
+      const applyScroll = () => {
+        const b = container.querySelector('.wr-board-scroll');
+        if (b && prevBoardScroll > 0) b.scrollTop = prevBoardScroll;
+        const t = container.querySelector('.wr-table-wrap');
+        if (t && prevTableScroll > 0) t.scrollTop = prevTableScroll;
+        const a = container.querySelector('.wr-arch-scroll');
+        if (a && prevArchScroll > 0) a.scrollTop = prevArchScroll;
+      };
+      applyScroll();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(applyScroll);
+      }
+    }
+
     // ---- Presentation Mode Toggle ----
     function setPresentationMode(enable) {
       const next = Boolean(enable);
       if (next === presentationMode) return;
+      closeCardContextMenu();
       presentationMode = next;
       if (presentationMode) {
         prevWindowMaxBeforePres = Boolean(hooks.isWindowMaximized?.());
@@ -1184,22 +1852,26 @@
           hooks.setWindowMaximized?.(false);
         }
       }
-      render();
+      renderPreserveScroll();
     }
 
-    // ---- Keyboard Shortcuts (`/` to focus search, `ESC` to exit modal / presentation mode) ----
+    // ---- Keyboard Shortcuts & Global Outside Click ----
     const onGlobalKeyDown = (e) => {
       if (!document.body.contains(container)) return;
       if (e.key === 'Escape') {
+        if (ctxMenuEl) {
+          closeCardContextMenu();
+          return;
+        }
         if (modalDocId) {
           modalDocId = null;
-          render();
+          renderPreserveScroll();
           return;
         }
         if (projDropdownOpen || exportMenuOpen) {
           projDropdownOpen = false;
           exportMenuOpen = false;
-          render();
+          renderPreserveScroll();
           return;
         }
         if (presentationMode) {
@@ -1218,22 +1890,33 @@
         }
       }
     };
+    const onGlobalMouseDown = (e) => {
+      if (ctxMenuEl && !ctxMenuEl.contains(e.target)) {
+        closeCardContextMenu();
+      }
+    };
     document.addEventListener('keydown', onGlobalKeyDown);
+    document.addEventListener('mousedown', onGlobalMouseDown);
 
     // ---- Render Sub-components ----
-    function renderSwimlaneCard(card, bucket, isSnapshot) {
+    function renderSwimlaneCard(card, bucket, laneId, isSnapshot) {
       const hm = card.hm || {};
-      const isDelayed = bucket === 'next' && card.isDelayed;
-      const dday = (bucket === 'next' && card.targetYmd) ? diffDaysYmd(todayYmd, card.targetYmd) : null;
+      const isDelayed = bucket === 'inProgress' && card.isDelayed;
+      const dday = (bucket !== 'done' && card.targetYmd) ? diffDaysYmd(todayYmd, card.targetYmd) : null;
       const ddayText = dday === null ? '' : (dday === 0 ? 'D-Day' : (dday > 0 ? `D-${dday}` : `D+${Math.abs(dday)}`));
+      const editable = !isSnapshot && !presentationMode;
+      const bucketCls = bucket === 'done' ? 'is-done' : (bucket === 'upcoming' ? 'is-upcoming' : 'is-inprog');
+      const isFlashing = pendingFlashCardId && pendingFlashCardId === card.id;
 
       const metaParts = [];
+      if (hm.impactLevel) {
+        metaParts.push(`<span class="wr-badge wr-badge-impact is-impact-${esc(hm.impactLevel.toLowerCase())}">${esc(hm.impactLevel)}급</span>`);
+      }
       if (bucket === 'done') {
         if (card.priorityLabel && card.priorityLabel !== '일반') {
           metaParts.push(`<span class="wr-badge is-prio-${card.priorityRank}">${esc(card.priorityLabel)}</span>`);
         }
         if (card.role === 'R') metaParts.push('<span class="wr-badge is-role-r">산출물</span>');
-        if (hm.impactLevel) metaParts.push(`<span class="wr-badge is-impact-${esc(hm.impactLevel.toLowerCase())}">${esc(hm.impactLevel)}급</span>`);
         if (card.compYmd || card.effDate) metaParts.push(`<span class="wr-date-txt">${esc(shortMd(card.compYmd || card.effDate))} 완료</span>`);
         if (card.deliverableCount > 0) metaParts.push(`<span class="wr-chip-deliv">📎 산출물 ${card.deliverableCount}건</span>`);
       } else {
@@ -1250,11 +1933,14 @@
         }
         if (card.deliverableCount > 0) metaParts.push(`<span class="wr-chip-deliv">📎 ${card.deliverableCount}</span>`);
       }
+      if (hm.roleType) {
+        metaParts.push(`<span class="wr-badge wr-badge-roletype is-role-type">${esc(hm.roleType)}</span>`);
+      }
 
       return `
-        <article class="wr-card ${bucket === 'done' ? 'is-done' : 'is-next'}${isDelayed ? ' is-delayed-card' : ''}${hm.isKeyHighlight ? ' is-key-card' : ''}" data-wr-card="${esc(card.id)}">
+        <article class="wr-card wr-swimlane-card ${bucketCls}${isDelayed ? ' is-delayed-card' : ''}${hm.isKeyHighlight ? ' is-key-card' : ''}${isFlashing ? ' is-just-moved' : ''}" data-wr-card="${esc(card.id)}" data-card-id="${esc(card.id)}" data-wr-bucket="${esc(bucket)}" data-wr-lane-id="${esc(laneId)}" draggable="${editable ? 'true' : 'false'}">
           <div class="wr-card-row1">
-            <button type="button" class="wr-card-title" data-wr-modal="${esc(card.id)}" title="클릭하여 상세 · STAR 성과 편집">${highlightText(card.title, searchQuery)}</button>
+            <button type="button" class="wr-card-title" data-wr-modal="${esc(card.id)}" title="${editable ? '클릭: 상세 · STAR 편집 / 우클릭: 빠른 속성 메뉴 / 드래그: 컬럼 이동' : '클릭하여 상세 보기'}">${highlightText(card.title, searchQuery)}</button>
             <div class="wr-card-controls">
               ${isSnapshot ? (hm.isKeyHighlight ? '<span class="wr-star-static" title="핵심 성과">⭐</span>' : '') : `
                 <button type="button" class="wr-star-btn${hm.isKeyHighlight ? ' is-on' : ''}" data-wr-star="${esc(card.id)}" title="${hm.isKeyHighlight ? '핵심 성과 해제' : '⭐ 핵심 성과로 표시'}">${hm.isKeyHighlight ? '⭐' : '☆'}</button>
@@ -1277,10 +1963,13 @@
       const usingSnap = Boolean(confirmedSnap && !viewLiveWhenConfirmed);
       const viewData = usingSnap ? confirmedSnap : liveData;
       const lanes = viewData.lanes || [];
-      const kpis = viewData.kpis || { rate: 0, done: 0, milestones: 0, delayed: 0, highlights: 0 };
+      const kpis = viewData.kpis || { rate: 0, done: 0, inProgress: 0, upcoming: 0, delayed: 0, highlights: 0 };
       const commentVal = usingSnap ? (confirmedSnap.comment || '') : (Store?.getWeeklyComment?.(liveData.weekKey) || '');
       const presets = Store?.getWeeklyFilterPresets ? Store.getWeeklyFilterPresets() : [];
       const { ordered, projMetaMap } = getProjectOrderingAndColors();
+      const rDone = viewData.ranges?.done || viewData.doneRange || ['', ''];
+      const rProg = viewData.ranges?.inProgress || viewData.inProgressRange || viewData.nextRange || ['', ''];
+      const rUp = viewData.ranges?.upcoming || viewData.upcomingRange || ['', ''];
 
       const filteredProjOpts = ordered.filter((p) => {
         if (!projDropdownQuery.trim()) return true;
@@ -1291,7 +1980,7 @@
         ${confirmedSnap ? `
           <div class="wr-snap-banner${usingSnap ? '' : ' is-live-preview'}">
             <div class="wr-snap-banner-left">
-              <span>${usingSnap ? '📌 <b>확정 스냅샷 열람 중</b>' : '👁️ <b>실시간 데이터 미리보기 중</b>'}</span>
+              <span>${usingSnap ? '🔒 <b>확정 이력 · 편집 잠금 (읽기 전용 스냅샷)</b>' : '👁️ <b>실시간 데이터 편집 중</b>'}</span>
               <span class="wr-snap-time">확정 시각: ${esc(tsToYmdHm(Date.parse(confirmedSnap.confirmedAt)))}</span>
             </div>
             ${!presentationMode ? `
@@ -1314,15 +2003,16 @@
           </div>
           <div class="wr-mini-kpis">
             <span class="wr-mkpi is-rate">완료율 <b>${kpis.rate}%</b></span>
-            <span class="wr-mkpi is-done">완료 <b>${kpis.done}건</b></span>
-            <span class="wr-mkpi is-ms">마일스톤 <b>${kpis.milestones}건</b></span>
-            <span class="wr-mkpi is-delay${kpis.delayed > 0 ? ' has-alert' : ''}">🚨 지연 <b>${kpis.delayed}건</b></span>
+            <span class="wr-mkpi is-done">지난주 완료 <b>${kpis.done}건</b></span>
+            <span class="wr-mkpi is-inprog">이번주 진행 <b>${kpis.inProgress ?? kpis.next ?? 0}건</b></span>
+            <span class="wr-mkpi is-upcoming">다음주 예정 <b>${kpis.upcoming ?? 0}건</b></span>
+            ${kpis.delayed > 0 ? `<span class="wr-mkpi is-delay has-alert">🚨 지연 <b>${kpis.delayed}건</b></span>` : ''}
             <span class="wr-mkpi is-star">⭐ 핵심 성과 <b>${kpis.highlights}건</b></span>
           </div>
         </div>
 
         ${!presentationMode && !usingSnap ? `
-          <!-- 4.1 & 4.2 Search, Filter, Presets & 2-Level Sort Bar -->
+          <!-- 6.1 & 6.2 Search, Filter, Presets & 2-Level Sort Bar -->
           <div class="wr-filter-bar">
             <div class="wr-filter-row">
               <div class="wr-search-wrap">
@@ -1375,7 +2065,7 @@
                 }).join('')}
               </div>
 
-              <label class="wr-inline-toggle" title="완료·예정이 모두 0건인 프로젝트 레인 표시">
+              <label class="wr-inline-toggle" title="완료·진행·예정이 모두 0건인 프로젝트 레인 표시">
                 <input type="checkbox" id="wr-show-empty" ${showEmptyLanes ? 'checked' : ''}>
                 <span>빈 프로젝트 표시</span>
               </label>
@@ -1436,16 +2126,18 @@
               `).join('')}
               <button type="button" class="wr-btn-xs" id="wr-preset-save">＋ 현재 조건 저장</button>
               <button type="button" class="wr-btn-xs" id="wr-filter-reset">초기화</button>
+              <span class="wr-dnd-hint">💡 카드 드래그로 상태·날짜 자동 이동 · 우클릭으로 빠른 속성 편집</span>
             </div>
           </div>
         ` : ''}
 
-        <!-- 3.3 12-Column Project Swimlane Board -->
+        <!-- 3.3 3-Column Project Swimlane Board (190px + 3x 1fr) -->
         <div class="wr-board-scroll">
           <div class="wr-board-col-headers">
             <div class="wr-col-h is-proj">프로젝트 · 진척도</div>
-            <div class="wr-col-h is-done">✅ 지난주 완료 실적 (${shortMd(viewData.doneRange[0])}~${shortMd(viewData.doneRange[1])})</div>
-            <div class="wr-col-h is-next">📌 이번주 예정 · 진행 (${shortMd(viewData.nextRange[0])}~${shortMd(viewData.nextRange[1])} + 지연)</div>
+            <div class="wr-col-h is-done">✅ 지난주 완료 (${shortMd(rDone[0])}~${shortMd(rDone[1])})</div>
+            <div class="wr-col-h is-inprog">🔄 이번주 진행 (${shortMd(rProg[0])}~${shortMd(rProg[1])} + 지연)</div>
+            <div class="wr-col-h is-upcoming">🗓️ 다음주 예정 (${shortMd(rUp[0])}~${shortMd(rUp[1])})</div>
           </div>
 
           ${lanes.length === 0 ? `
@@ -1458,7 +2150,10 @@
             <div class="wr-lanes">
               ${lanes.map((ln) => {
                 const isCollapsed = collapsedLanes.has(ln.id);
-                const delayedCnt = (ln.next || []).filter((x) => x.isDelayed).length;
+                const doneArr = ln.done || [];
+                const progArr = ln.inProgress || ln.next || [];
+                const upArr = ln.upcoming || [];
+                const delayedCnt = progArr.filter((x) => x.isDelayed).length;
                 return `
                   <section class="wr-lane${isCollapsed ? ' is-collapsed' : ''}" data-wr-lane="${esc(ln.id)}">
                     <div class="wr-lane-proj" style="background:${esc(ln.bg)}; border-right-color:${esc(ln.border)};">
@@ -1472,7 +2167,7 @@
                         </div>
                         <button type="button" class="wr-lane-toggle" data-wr-lane-toggle="${esc(ln.id)}" title="${isCollapsed ? '레인 펼치기' : '레인 접기'}">${isCollapsed ? '▸' : '▾'}</button>
                       </div>
-                      <div class="wr-lane-counts">완료 <b>${ln.done.length}건</b> · 예정 <b>${ln.next.length}건</b></div>
+                      <div class="wr-lane-counts">완료 <b>${doneArr.length}</b> · 진행 <b>${progArr.length}</b> · 예정 <b>${upArr.length}</b></div>
                       ${Number.isFinite(ln.progress) ? `
                         <div class="wr-lane-prog">
                           <div class="wr-lane-prog-track"><div class="wr-lane-prog-fill" style="width:${Math.max(0, Math.min(100, ln.progress))}%; background:${esc(ln.color)};"></div></div>
@@ -1483,19 +2178,27 @@
                     </div>
 
                     ${!isCollapsed ? `
-                      <div class="wr-lane-done">
-                        ${ln.done.length === 0
+                      <div class="wr-lane-col wr-lane-done wr-drop-zone" data-wr-drop-col="done" data-wr-drop-lane="${esc(ln.id)}">
+                        <div class="wr-col-mobile-lbl is-done">✅ 지난주 완료 (${doneArr.length})</div>
+                        ${doneArr.length === 0
                           ? '<div class="wr-lane-empty">완료 실적 없음</div>'
-                          : ln.done.map((c) => renderSwimlaneCard(c, 'done', usingSnap)).join('')}
+                          : doneArr.map((c) => renderSwimlaneCard(c, 'done', ln.id, usingSnap)).join('')}
                       </div>
-                      <div class="wr-lane-next">
-                        ${ln.next.length === 0
+                      <div class="wr-lane-col wr-lane-inprog wr-drop-zone" data-wr-drop-col="inProgress" data-wr-drop-lane="${esc(ln.id)}">
+                        <div class="wr-col-mobile-lbl is-inprog">🔄 이번주 진행 (${progArr.length})</div>
+                        ${progArr.length === 0
+                          ? '<div class="wr-lane-empty">진행 항목 없음</div>'
+                          : progArr.map((c) => renderSwimlaneCard(c, 'inProgress', ln.id, usingSnap)).join('')}
+                      </div>
+                      <div class="wr-lane-col wr-lane-upcoming wr-drop-zone" data-wr-drop-col="upcoming" data-wr-drop-lane="${esc(ln.id)}">
+                        <div class="wr-col-mobile-lbl is-upcoming">🗓️ 다음주 예정 (${upArr.length})</div>
+                        ${upArr.length === 0
                           ? '<div class="wr-lane-empty">예정 항목 없음</div>'
-                          : ln.next.map((c) => renderSwimlaneCard(c, 'next', usingSnap)).join('')}
+                          : upArr.map((c) => renderSwimlaneCard(c, 'upcoming', ln.id, usingSnap)).join('')}
                       </div>
                     ` : `
                       <div class="wr-lane-collapsed-summary">
-                        접힘 — 지난주 완료 ${ln.done.length}건 · 이번주 예정 ${ln.next.length}건${delayedCnt > 0 ? ` · 🚨 지연 ${delayedCnt}건` : ''}
+                        접힘 — 지난주 완료 ${doneArr.length}건 · 이번주 진행 ${progArr.length}건 · 다음주 예정 ${upArr.length}건${delayedCnt > 0 ? ` · 🚨 지연 ${delayedCnt}건` : ''}
                       </div>
                     `}
                   </section>
@@ -1796,7 +2499,8 @@
                       <div class="wr-snap-preview-lane">
                         <div class="wr-snap-pl-title"><span class="wr-dot" style="background:${esc(ln.color || '#6366f1')};"></span> ${esc(ln.name)}</div>
                         ${(ln.done || []).map((c) => `<div class="wr-snap-pl-item">✅ ${esc(c.title)}${c.hm?.quantMetric ? ` <em>(${esc(c.hm.quantMetric)})</em>` : ''}</div>`).join('')}
-                        ${(ln.next || []).map((c) => `<div class="wr-snap-pl-item">${c.isDelayed ? '🚨' : '📌'} ${esc(c.title)}</div>`).join('')}
+                        ${(ln.inProgress || ln.next || []).map((c) => `<div class="wr-snap-pl-item">${c.isDelayed ? '🚨' : '🔄'} ${esc(c.title)}</div>`).join('')}
+                        ${(ln.upcoming || []).map((c) => `<div class="wr-snap-pl-item">🗓️ ${esc(c.title)}</div>`).join('')}
                       </div>
                     `).join('')}
                   </div>
@@ -1936,7 +2640,7 @@
       let draftRole = curHm.roleType;
       const draftTags = new Set(curHm.competencyTags);
 
-      const closeModal = () => { modalDocId = null; render(); };
+      const closeModal = () => { modalDocId = null; renderPreserveScroll(); };
       container.querySelector('#wr-m-close')?.addEventListener('click', closeModal);
       container.querySelector('#wr-m-cancel')?.addEventListener('click', closeModal);
       container.querySelector('#wr-star-modal-backdrop')?.addEventListener('click', (e) => {
@@ -1948,7 +2652,7 @@
       });
       container.querySelector('#wr-m-open-props')?.addEventListener('click', () => {
         modalDocId = null;
-        if (typeof hooks.openCardProps === 'function') hooks.openCardProps(doc, render);
+        if (typeof hooks.openCardProps === 'function') hooks.openCardProps(doc, () => renderPreserveScroll());
         else hooks.launchItemDirectly?.(doc);
       });
 
@@ -2018,10 +2722,10 @@
           starR,
           starNote
         });
-        hooks.saveAndRender?.();
+        persistAndSyncDoc(doc, { completionChanged: false });
         modalDocId = null;
         hooks.showToast?.('💾 성과 · STAR 기록이 저장되었습니다.');
-        render();
+        renderPreserveScroll();
       });
 
       container.querySelectorAll('.wr-modal-card [data-wr-open-doc]').forEach((btn) => {
@@ -2034,7 +2738,9 @@
 
     // ---- Main Render ----
     function render() {
+      closeCardContextMenu();
       const liveData = buildLiveWeekData();
+      lastRenderedLiveData = liveData;
       const confirmedSnap = getConfirmedSnapshotForWeek(liveData.weekKey);
       const usingSnap = Boolean(confirmedSnap && !viewLiveWhenConfirmed);
 
@@ -2043,7 +2749,7 @@
           <!-- 3.1 Top Header Bar & 3-View Tabs & Week Navigator -->
           <header class="wr-topbar">
             <div class="wr-topbar-left">
-              <div class="wr-app-title">📊 주간회의 리포트</div>
+              <div class="wr-app-title">📋 주간회의 리포트</div>
               ${!presentationMode ? `
                 <nav class="wr-tabs" role="tablist">
                   <button type="button" class="wr-tab${activeTab === 'swimlane' ? ' active' : ''}" data-wr-tab="swimlane">📊 주간 스윔레인</button>
@@ -2054,9 +2760,9 @@
               ${activeTab !== 'archive' ? `
                 <div class="wr-week-nav">
                   <button type="button" class="wr-wnav-btn" id="wr-week-prev" title="이전 주">◀</button>
-                  <span class="wr-week-label" title="완료: ${esc(liveData.doneRange[0])}~${esc(liveData.doneRange[1])} / 예정: ${esc(liveData.nextRange[0])}~${esc(liveData.nextRange[1])}">${esc(liveData.label)}</span>
+                  <span class="wr-week-label" title="완료: ${esc(liveData.doneRange[0])}~${esc(liveData.doneRange[1])} / 진행: ${esc(liveData.inProgressRange[0])}~${esc(liveData.inProgressRange[1])} / 예정: ${esc(liveData.upcomingRange[0])}~${esc(liveData.upcomingRange[1])}">${esc(liveData.label)}</span>
                   <button type="button" class="wr-wnav-btn" id="wr-week-next" title="다음 주">▶</button>
-                  <button type="button" class="wr-wnav-today" id="wr-week-today">이번 주</button>
+                  <button type="button" class="wr-wnav-today" id="wr-week-today">이번 주로</button>
                 </div>
               ` : ''}
             </div>
@@ -2066,7 +2772,7 @@
                 <button type="button" class="wr-btn-danger" id="wr-exit-pres">✕ 발표 모드 종료 (ESC)</button>
               ` : `
                 ${activeTab === 'swimlane' ? `
-                  <button type="button" class="wr-btn-subtle" id="wr-btn-pres" title="발표 모드 (창 최대화 · 불필요 컨트롤 숨김)">🖥️ 발표 모드</button>
+                  <button type="button" class="wr-btn-subtle" id="wr-btn-pres" title="발표 모드 (창 최대화 · 드래그/우클릭 자동 잠금)">🖥️ 발표 모드</button>
                   <button type="button" class="wr-btn-subtle${confirmedSnap ? ' is-confirmed' : ''}" id="wr-btn-confirm-week" title="이번 주차 보고 내용을 불변 스냅샷으로 확정 저장">
                     ${confirmedSnap ? '✅ 주간 확정됨' : '📌 주간 확정'}
                   </button>
@@ -2077,7 +2783,7 @@
                     <button type="button" class="wr-btn-primary wr-btn-caret" id="wr-export-more" title="보조 내보내기 메뉴">▾</button>
                     ${exportMenuOpen ? `
                       <div class="wr-export-menu" id="wr-export-menu">
-                        <button type="button" class="wr-exp-item" id="wr-exp-briefing">📋 B안 회의 요약 복사 (Markdown)</button>
+                        <button type="button" class="wr-exp-item" id="wr-exp-briefing">📋 3단 회의 요약 복사 (Markdown)</button>
                         <button type="button" class="wr-exp-item" id="wr-exp-md-table">📋 마크다운 표 복사</button>
                         <button type="button" class="wr-exp-item" id="wr-exp-csv">📊 CSV 다운로드 (UTF-8)</button>
                         <button type="button" class="wr-exp-item" id="wr-exp-ai">🤖 AI 주간보고 다듬기 프롬프트 복사</button>
@@ -2095,9 +2801,26 @@
             ${activeTab === 'archive' ? renderArchiveTab() : ''}
           </div>
 
+          <div class="wr-action-toast" id="wr-action-toast" aria-live="polite"></div>
           ${renderStarModal()}
         </div>
       `;
+
+      // Clear temporary move-flash class after 1s
+      if (pendingFlashCardId) {
+        const flashId = pendingFlashCardId;
+        pendingFlashCardId = null;
+        setTimeout(() => {
+          container.querySelectorAll(`[data-wr-card="${CSS.escape(flashId)}"]`).forEach((el) => {
+            el.classList.remove('is-just-moved');
+          });
+        }, 1050);
+      }
+
+      // Close right-click context menu on board scroll
+      container.querySelector('.wr-board-scroll')?.addEventListener('scroll', () => {
+        if (ctxMenuEl) closeCardContextMenu();
+      }, { passive: true });
 
       // ---- Bind Topbar Events ----
       container.querySelectorAll('[data-wr-tab]').forEach((btn) => {
@@ -2137,44 +2860,44 @@
 
       container.querySelector('#wr-copy-briefing')?.addEventListener('click', () => {
         const md = buildBriefingMarkdown(usingSnap ? confirmedSnap : liveData, usingSnap);
-        copyToClipboard(md, '📋 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
+        copyToClipboard(md, '📋 3단 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
       });
       container.querySelector('#wr-export-more')?.addEventListener('click', (e) => {
         e.stopPropagation();
         exportMenuOpen = !exportMenuOpen;
         projDropdownOpen = false;
-        render();
+        renderPreserveScroll();
       });
       container.querySelector('#wr-exp-briefing')?.addEventListener('click', () => {
         exportMenuOpen = false;
         const md = buildBriefingMarkdown(usingSnap ? confirmedSnap : liveData, usingSnap);
-        copyToClipboard(md, '📋 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
-        render();
+        copyToClipboard(md, '📋 3단 주간회의 브리핑 요약을 클립보드에 복사했습니다.');
+        renderPreserveScroll();
       });
       container.querySelector('#wr-exp-md-table')?.addEventListener('click', () => {
         exportMenuOpen = false;
         const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
-        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.nextRange[1]}`);
-        render();
+        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.upcomingRange[1]}`);
+        renderPreserveScroll();
       });
       container.querySelector('#wr-exp-csv')?.addEventListener('click', () => {
         exportMenuOpen = false;
         const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
-        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.nextRange[1]}`);
-        render();
+        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.upcomingRange[1]}`);
+        renderPreserveScroll();
       });
       container.querySelector('#wr-exp-ai')?.addEventListener('click', () => {
         exportMenuOpen = false;
         const { prompt, excludedHidden } = buildAiWeeklyPrompt(liveData);
         const note = excludedHidden > 0 ? ` (비공개 항목 ${excludedHidden}건 자동 제외됨)` : '';
         copyToClipboard(prompt, `🤖 AI 주간보고 프롬프트를 복사했습니다.${note}`);
-        render();
+        renderPreserveScroll();
       });
 
       // ---- Snapshot Banner Controls ----
       container.querySelector('#wr-snap-toggle-live')?.addEventListener('click', () => {
         viewLiveWhenConfirmed = !viewLiveWhenConfirmed;
-        render();
+        renderPreserveScroll();
       });
       container.querySelector('#wr-snap-resync')?.addEventListener('click', () => {
         confirmCurrentWeekSnapshot();
@@ -2184,7 +2907,7 @@
         Store?.deleteWeeklySnapshot?.(liveData.weekKey);
         viewLiveWhenConfirmed = false;
         hooks.showToast?.('확정 스냅샷이 해제되었습니다.');
-        render();
+        renderPreserveScroll();
       });
 
       // ---- Weekly One-Line Comment ----
@@ -2212,7 +2935,7 @@
           if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
           searchDebounceTimer = setTimeout(() => {
             searchQuery = val;
-            render();
+            renderPreserveScroll();
             const el = container.querySelector('#wr-search-inp');
             if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
           }, 150);
@@ -2220,7 +2943,7 @@
       }
       container.querySelector('#wr-search-clear')?.addEventListener('click', () => {
         searchQuery = '';
-        render();
+        renderPreserveScroll();
       });
 
       // ---- Project Multi-Select Dropdown ----
@@ -2228,31 +2951,31 @@
         e.stopPropagation();
         projDropdownOpen = !projDropdownOpen;
         exportMenuOpen = false;
-        render();
+        renderPreserveScroll();
         if (projDropdownOpen) {
           container.querySelector('#wr-proj-dd-search')?.focus();
         }
       });
       container.querySelector('#wr-proj-dd-search')?.addEventListener('input', (e) => {
         projDropdownQuery = e.target.value;
-        render();
+        renderPreserveScroll();
         const s = container.querySelector('#wr-proj-dd-search');
         if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
       });
       container.querySelector('#wr-proj-clear')?.addEventListener('click', () => {
         selectedProjectIds.clear();
-        render();
+        renderPreserveScroll();
       });
       container.querySelector('#wr-proj-select-inbox')?.addEventListener('click', () => {
         selectedProjectIds.add('__inbox__');
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-pchk]').forEach((chk) => {
         chk.addEventListener('change', () => {
           const pid = chk.dataset.wrPchk;
           if (chk.checked) selectedProjectIds.add(pid);
           else selectedProjectIds.delete(pid);
-          render();
+          renderPreserveScroll();
         });
       });
 
@@ -2268,24 +2991,24 @@
             if (roleFilter.has(k)) roleFilter.delete(k);
             else roleFilter.add(k);
           }
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelector('#wr-show-empty')?.addEventListener('change', (e) => {
         showEmptyLanes = e.target.checked;
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-qfilter]').forEach((btn) => {
         btn.addEventListener('click', () => {
           quickFilter = btn.dataset.wrQfilter || 'all';
-          render();
+          renderPreserveScroll();
         });
       });
-      container.querySelector('#wr-lane-sort')?.addEventListener('change', (e) => { laneSort = e.target.value; render(); });
-      container.querySelector('#wr-card-sort1')?.addEventListener('change', (e) => { cardSort1 = e.target.value; render(); });
-      container.querySelector('#wr-card-sort1-dir')?.addEventListener('click', () => { cardSort1Asc = !cardSort1Asc; render(); });
-      container.querySelector('#wr-card-sort2')?.addEventListener('change', (e) => { cardSort2 = e.target.value; render(); });
-      container.querySelector('#wr-card-sort2-dir')?.addEventListener('click', () => { cardSort2Asc = !cardSort2Asc; render(); });
+      container.querySelector('#wr-lane-sort')?.addEventListener('change', (e) => { laneSort = e.target.value; renderPreserveScroll(); });
+      container.querySelector('#wr-card-sort1')?.addEventListener('change', (e) => { cardSort1 = e.target.value; renderPreserveScroll(); });
+      container.querySelector('#wr-card-sort1-dir')?.addEventListener('click', () => { cardSort1Asc = !cardSort1Asc; renderPreserveScroll(); });
+      container.querySelector('#wr-card-sort2')?.addEventListener('change', (e) => { cardSort2 = e.target.value; renderPreserveScroll(); });
+      container.querySelector('#wr-card-sort2-dir')?.addEventListener('click', () => { cardSort2Asc = !cardSort2Asc; renderPreserveScroll(); });
 
       // ---- Filter Presets (max 5) ----
       container.querySelector('#wr-preset-save')?.addEventListener('click', () => {
@@ -2311,7 +3034,7 @@
           hooks.showToast?.('프리셋은 최대 5개까지 저장할 수 있습니다.');
         } else if (saved) {
           hooks.showToast?.(`💾 필터 프리셋 "${saved.name}"이(가) 저장되었습니다.`);
-          render();
+          renderPreserveScroll();
         }
       });
       container.querySelectorAll('[data-wr-preset-apply]').forEach((btn) => {
@@ -2332,13 +3055,13 @@
           searchQuery = String(p.search || '');
           showEmptyLanes = Boolean(p.showEmptyLanes);
           hooks.showToast?.(`🎯 프리셋 "${p.name}" 적용됨`);
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelectorAll('[data-wr-preset-del]').forEach((btn) => {
         btn.addEventListener('click', () => {
           Store?.deleteWeeklyFilterPreset?.(btn.dataset.wrPresetDel);
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelector('#wr-filter-reset')?.addEventListener('click', () => {
@@ -2352,7 +3075,7 @@
         laneSort = 'default';
         cardSort1 = 'priority'; cardSort1Asc = false;
         cardSort2 = 'impact'; cardSort2Asc = false;
-        render();
+        renderPreserveScroll();
       });
 
       // ---- Lane Collapse Toggle ----
@@ -2361,11 +3084,11 @@
           const lid = btn.dataset.wrLaneToggle;
           if (collapsedLanes.has(lid)) collapsedLanes.delete(lid);
           else collapsedLanes.add(lid);
-          render();
+          renderPreserveScroll();
         });
       });
 
-      // ---- Card Interactions (Star Toggle, Meeting Checkbox, STAR Modal, Reference Open) ----
+      // ---- Card Interactions: Zero-Jump Surgical Star/Meeting Patch, STAR Modal, Drag & Drop, Right-Click Menu ----
       container.querySelectorAll('[data-wr-star]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2373,8 +3096,9 @@
           if (!doc) return;
           const hm = getHighlightMeta(doc);
           Store?.updateHighlightMeta?.(doc, { isKeyHighlight: !hm.isKeyHighlight });
-          hooks.saveAndRender?.();
-          render();
+          persistAndSyncDoc(doc, { skipGlobalRender: true });
+          // Surgical DOM patch -> 0px scroll jump!
+          patchCardInPlace(doc.id, { checkFilterGrace: true });
         });
       });
       container.querySelectorAll('[data-wr-meet]').forEach((chk) => {
@@ -2383,8 +3107,9 @@
           const doc = Store?.findNodeAndParent(chk.dataset.wrMeet)?.node;
           if (!doc) return;
           Store?.updateHighlightMeta?.(doc, { includeInMeeting: chk.checked });
-          hooks.saveAndRender?.();
-          render();
+          persistAndSyncDoc(doc, { skipGlobalRender: true });
+          // Surgical DOM patch -> 0px scroll jump!
+          patchCardInPlace(doc.id, { checkFilterGrace: true });
         });
       });
       container.querySelectorAll('[data-wr-modal]').forEach((btn) => {
@@ -2396,7 +3121,7 @@
             return;
           }
           modalDocId = id;
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelectorAll('[data-wr-open-doc]').forEach((btn) => {
@@ -2406,14 +3131,81 @@
         });
       });
 
+      // ---- Swimlane Card Drag & Drop + Right-Click Context Menu ----
+      const canEditSwimlane = activeTab === 'swimlane' && !usingSnap && !presentationMode;
+      container.querySelectorAll('.wr-swimlane-card').forEach((cardEl) => {
+        const cardId = cardEl.dataset.wrCard;
+        const bucket = cardEl.dataset.wrBucket;
+        const laneId = cardEl.dataset.wrLaneId;
+
+        cardEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!canEditSwimlane || !cardId) return;
+          openCardContextMenu(cardId, e.clientX, e.clientY);
+        });
+
+        if (canEditSwimlane) {
+          cardEl.addEventListener('dragstart', (e) => {
+            closeCardContextMenu();
+            draggedCardId = cardId;
+            draggedFromBucket = bucket;
+            draggedFromLaneId = laneId;
+            cardEl.classList.add('is-dragging');
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move';
+              try { e.dataTransfer.setData('text/plain', cardId); } catch (_) {}
+            }
+          });
+          cardEl.addEventListener('dragend', () => {
+            cardEl.classList.remove('is-dragging');
+            draggedCardId = null;
+            draggedFromBucket = null;
+            draggedFromLaneId = null;
+            container.querySelectorAll('.wr-drop-zone.is-drag-over').forEach((z) => z.classList.remove('is-drag-over'));
+          });
+        }
+      });
+
+      if (canEditSwimlane) {
+        container.querySelectorAll('.wr-drop-zone').forEach((zone) => {
+          zone.addEventListener('dragover', (e) => {
+            if (!draggedCardId) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            zone.classList.add('is-drag-over');
+          });
+          zone.addEventListener('dragenter', (e) => {
+            if (!draggedCardId) return;
+            e.preventDefault();
+            zone.classList.add('is-drag-over');
+          });
+          zone.addEventListener('dragleave', (e) => {
+            if (!zone.contains(e.relatedTarget)) {
+              zone.classList.remove('is-drag-over');
+            }
+          });
+          zone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            zone.classList.remove('is-drag-over');
+            const targetCol = zone.dataset.wrDropCol;
+            const targetLane = zone.dataset.wrDropLane;
+            const movingId = draggedCardId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+            if (!movingId || !targetCol) return;
+            if (targetCol === draggedFromBucket && targetLane === draggedFromLaneId) return;
+            moveCardToColumnAndLane(movingId, targetCol, targetLane);
+          });
+        });
+      }
+
       // ---- Data Sheet Controls ----
       container.querySelector('#wr-sheet-group')?.addEventListener('change', (e) => {
         sheetGroupBy = e.target.value || 'none';
-        render();
+        renderPreserveScroll();
       });
       container.querySelector('#wr-sheet-cols-toggle')?.addEventListener('click', () => {
         sheetColsOpen = !sheetColsOpen;
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-colpreset]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -2421,7 +3213,7 @@
           selectedCols.clear();
           list.forEach((k) => selectedCols.add(k));
           saveSelectedCols(selectedCols);
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelectorAll('[data-wr-col]').forEach((chk) => {
@@ -2429,7 +3221,7 @@
           if (chk.checked) selectedCols.add(chk.dataset.wrCol);
           else if (selectedCols.size > 1) selectedCols.delete(chk.dataset.wrCol);
           saveSelectedCols(selectedCols);
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelectorAll('[data-wr-sheet-sort]').forEach((th) => {
@@ -2443,64 +3235,65 @@
             if (existingIdx === 0 && sheetSorts.length === 1) sheetSorts[0].asc = !sheetSorts[0].asc;
             else sheetSorts = [{ key: k, asc: true }];
           }
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelector('#wr-copy-md')?.addEventListener('click', () => {
         const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
-        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.nextRange[1]}`);
+        copySheetMarkdown(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]} ~ ${liveData.upcomingRange[1]}`);
       });
       container.querySelector('#wr-export-csv')?.addEventListener('click', () => {
         const activeCols = COLUMNS_DEF.filter((c) => selectedCols.has(c.key));
-        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.nextRange[1]}`);
+        exportSheetCsv(buildSheetRows(liveData), activeCols, `${liveData.doneRange[0]}_${liveData.upcomingRange[1]}`);
       });
 
       // ---- Archive Tab Controls ----
       container.querySelector('#wr-arch-year')?.addEventListener('change', (e) => {
         archiveYear = Number(e.target.value) || today.getFullYear();
         if (archivePreset !== '3m' && archivePreset !== 'custom') applyArchivePreset(archivePreset);
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-arch-preset]').forEach((btn) => {
         btn.addEventListener('click', () => {
           applyArchivePreset(btn.dataset.wrArchPreset);
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelector('#wr-arch-start')?.addEventListener('change', (e) => {
         archivePreset = 'custom';
         archiveStartYmd = e.target.value || archiveStartYmd;
-        render();
+        renderPreserveScroll();
       });
       container.querySelector('#wr-arch-end')?.addEventListener('change', (e) => {
         archivePreset = 'custom';
         archiveEndYmd = e.target.value || archiveEndYmd;
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-comp-filter]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const tag = btn.dataset.wrCompFilter;
           archiveCompetencyFilter = archiveCompetencyFilter === tag ? '' : tag;
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelector('#wr-arch-comp-clear')?.addEventListener('click', () => {
         archiveCompetencyFilter = '';
-        render();
+        renderPreserveScroll();
       });
       container.querySelectorAll('[data-wr-snap-inspect]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const wk = btn.dataset.wrSnapInspect;
           archiveViewSnapshotKey = archiveViewSnapshotKey === wk ? '' : wk;
-          render();
+          renderPreserveScroll();
         });
       });
       container.querySelectorAll('[data-wr-snap-jump]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const wk = btn.dataset.wrSnapJump;
           const snap = (Store?.getWeeklySnapshots?.() || []).find((s) => s.weekKey === wk);
-          if (snap && snap.doneRange?.[0]) {
-            const parsed = parseYmd(snap.doneRange[0]);
+          const doneStart = snap?.ranges?.done?.[0] || snap?.doneRange?.[0];
+          if (doneStart) {
+            const parsed = parseYmd(doneStart);
             if (parsed) doneMon = getMondayOfWeek(parsed);
           }
           viewLiveWhenConfirmed = false;
@@ -2538,11 +3331,11 @@
       container.querySelector('.wr-shell')?.addEventListener('click', (e) => {
         if (projDropdownOpen && !e.target.closest('.wr-proj-dd-wrap')) {
           projDropdownOpen = false;
-          render();
+          renderPreserveScroll();
         }
         if (exportMenuOpen && !e.target.closest('.wr-export-dd-wrap')) {
           exportMenuOpen = false;
-          render();
+          renderPreserveScroll();
         }
       });
 
@@ -2552,9 +3345,18 @@
     render();
 
     return {
-      refresh: render,
+      refresh: renderPreserveScroll,
+      moveCardToColumnAndLane,
+      applyQuickDateToDoc,
+      openCardContextMenu,
+      closeCardContextMenu,
       destroy() {
         document.removeEventListener('keydown', onGlobalKeyDown);
+        document.removeEventListener('mousedown', onGlobalMouseDown);
+        closeCardContextMenu();
+        clearActionToast();
+        for (const tid of filterGraceTimers.values()) clearTimeout(tid);
+        filterGraceTimers.clear();
         if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
       }
     };
