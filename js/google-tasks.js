@@ -251,18 +251,27 @@
       const routineNameSet = new Set();
       const byTaskId = new Map();
       const byTitleDate = new Map();
+      const toTrunc52 = (raw) => String(raw || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 52);
+      const registerTaskTitleDate = (d, rawTitle) => {
+        const tk = normTaskKey(rawTitle);
+        const dd = d.endDate || d.startDate || '';
+        if (!tk) return;
+        const keyWithDate = `${tk}::${dd}`;
+        if (!byTitleDate.has(keyWithDate) || d.completed || !d.sourceGoogleTasks) byTitleDate.set(keyWithDate, d);
+        if (!byTitleDate.has(`${tk}::*`) || d.completed || !d.sourceGoogleTasks) byTitleDate.set(`${tk}::*`, d);
+      };
       allDocs.forEach((d) => {
+        if (d.completed && d.googleTaskId) {
+          Store.syncCompletedExternalTombstonesForDoc?.(d, { silent: true, skipPersist: true });
+        }
         if (isRoutineDoc(d)) {
           const rk = normTaskKey(d.name);
           if (rk) routineNameSet.add(rk);
         }
         if (d.googleTaskId) byTaskId.set(d.googleTaskId, d);
-        const tk = normTaskKey(d.name);
-        const dd = d.endDate || d.startDate || '';
-        if (tk) {
-          const keyWithDate = `${tk}::${dd}`;
-          if (!byTitleDate.has(keyWithDate) || !d.sourceGoogleTasks) byTitleDate.set(keyWithDate, d);
-          if (!byTitleDate.has(`${tk}::*`) || !d.sourceGoogleTasks) byTitleDate.set(`${tk}::*`, d);
+        registerTaskTitleDate(d, d.name);
+        if (d.sourceTitle && d.sourceTitle !== d.name) {
+          registerTaskTitleDate(d, d.sourceTitle);
         }
       });
 
@@ -365,15 +374,20 @@
             const remoteUpdatedMs = t.updated ? Date.parse(t.updated) : 0;
             const detailBlock = buildGoogleTaskDetailMarkdown(t, listTitle);
             const tk = normTaskKey(title);
+            const truncTitle = toTrunc52(title);
+            const tkTrunc = truncTitle !== title ? normTaskKey(truncTitle) : '';
             const existing = byTaskId.get(t.id)
               || (tk && dueYmd ? byTitleDate.get(`${tk}::${dueYmd}`) : null)
-              || (tk && !dueYmd ? byTitleDate.get(`${tk}::*`) : null);
+              || (tkTrunc && dueYmd ? byTitleDate.get(`${tkTrunc}::${dueYmd}`) : null)
+              || (tk && !dueYmd ? byTitleDate.get(`${tk}::*`) : null)
+              || (tkTrunc && !dueYmd ? byTitleDate.get(`${tkTrunc}::*`) : null);
 
             if (existing) {
               // Google Calendar 전용으로 옮겨진 일정(시간 지정/다일/마일스톤)의 옛날 SB 복제 태스크는 재연결·덮어쓰기하지 않고 정리 대상 유지
               if (!existing.sourceGoogleTasks && isCalendarManagedDoc(existing) && String(t.notes || '').includes(SB_GTASKS_MARKER)) {
                 return;
               }
+              if (!existing.sourceTitle && title) existing.sourceTitle = title;
               if (!existing.googleTaskId) existing.googleTaskId = t.id;
               existing.googleTaskListId = list.id;
               existing.googleTaskListTitle = listTitle;
@@ -382,6 +396,7 @@
               // 로컬에서 이미 완료 처리한 카드는 PULL로 절대 미완료(false)로 되돌리지 않음!
               // Google Tasks 쪽이 아직 미완료(!isDone)라면 이어지는 PUSH 단계에서 완료(completed)를 반영하도록 유도
               if (existing.completed) {
+                Store.recordExternalCompletedTombstone?.('gtasks', t.id, { silent: true, skipPersist: true });
                 if (!isDone) {
                   existing.googleTasksSyncedAt = 0;
                   Store.touchNode(existing);
@@ -414,6 +429,10 @@
                 linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
+              // 이미 완료 처리되어 tombstone에 기록된 Google Tasks 항목은 재수입 원천 차단
+              if (Store.isExternalCompletedTombstoned?.('gtasks', t.id)) {
+                return;
+              }
               const todayYmd = ymdFromDate(new Date());
               // 이미 완료된 옛날 Google Tasks나 이미 기간이 지난 과거 태스크(dueYmd < 오늘)는 새 카드로 다시 가져오지 않음
               if (isDone || (dueYmd && dueYmd < todayYmd)) {
@@ -424,6 +443,7 @@
                 id: Store.genId(),
                 type: 'doc',
                 name: safeName,
+                sourceTitle: title,
                 icon: isDone ? '✅' : '☑️',
                 tag: '#할일 #구글태스크',
                 customTags: ['구글태스크'],
@@ -446,6 +466,7 @@
               folder.children.unshift(newDoc);
               byTaskId.set(t.id, newDoc);
               if (tk) byTitleDate.set(`${tk}::${dueYmd}`, newDoc);
+              if (tkTrunc) byTitleDate.set(`${tkTrunc}::${dueYmd}`, newDoc);
               if (projExt.matchedProjects.length > 0) {
                 linkDocToProjects(newDoc, projExt.matchedProjects);
               }
@@ -458,6 +479,7 @@
       if (relationsChanged) {
         Store.persistRelations?.();
       }
+      Store.persistCompletedExternalIds?.({ silent: true });
 
       // 2-B) DELETE: Google Tasks에서 삭제된 sourceGoogleTasks 카드 정리
       allDocs.forEach((d) => {

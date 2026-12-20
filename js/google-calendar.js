@@ -53,6 +53,72 @@
     return `오후 ${hour - 12}시`;
   }
 
+  const SB_GCAL_MARKER = '[Second Brain OS 동기화 일정]';
+  const GCAL_PRIMARY_EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+
+  function isGcalImportedDocShared(doc) {
+    if (!doc || doc.type !== 'doc') return false;
+    if (doc.sourceGoogleCalendar) return true;
+    const tagStr = String(doc.tag || '');
+    if (/#구글캘린더(?:\s|$)|#GoogleCalendar(?:\s|$)/i.test(tagStr)) return true;
+    if (Array.isArray(doc.customTags)) {
+      return doc.customTags.some((t) => {
+        const clean = String(t || '').trim().replace(/^#+/, '').toLowerCase();
+        return clean === '구글캘린더' || clean === 'googlecalendar';
+      });
+    }
+    return false;
+  }
+
+  // 옵션 C: 완료 시 [Second Brain OS 동기화 일정] 마커가 있는 SB 생성 Google Calendar 이벤트만 안전하게 자동 삭제
+  async function deleteSbCalendarEventNow(doc) {
+    const Store = global.BrainStore;
+    if (!doc || !doc.completed || !doc.googleEventId) return { ok: false, skipped: 'no_event' };
+    if (isGcalImportedDocShared(doc)) return { ok: false, skipped: 'external_event' };
+    if (doc.googleCalendarId && doc.googleCalendarId !== 'primary') return { ok: false, skipped: 'secondary_calendar' };
+    const token = global.BrainAuth?.getDriveAccessToken?.() || '';
+    if (!token) return { ok: false, skipped: 'no_token' };
+    if (global.AIGuard && !global.AIGuard.canEgress('calendar')) return { ok: false, skipped: 'egress_blocked' };
+
+    const evId = String(doc.googleEventId).trim();
+    if (!evId) return { ok: false, skipped: 'no_event' };
+
+    // 항상 완료 tombstone을 기록하여 이후 동기화에서 재수입되지 않도록 보호
+    Store?.recordExternalCompletedTombstone?.('gcal', `primary::${evId}`, { silent: true });
+    Store?.recordExternalCompletedTombstone?.('gcal', evId, { silent: true });
+
+    const evUrl = `${GCAL_PRIMARY_EVENTS_URL}/${encodeURIComponent(evId)}`;
+    const authHeaders = { Authorization: `Bearer ${token}` };
+    try {
+      const getRes = await fetch(evUrl, { method: 'GET', headers: authHeaders });
+      if (getRes.status === 404 || getRes.status === 410) {
+        doc.googleEventId = '';
+        doc.googleEventLink = '';
+        doc.googleSyncedAt = 0;
+        Store?.persistFS?.({ silent: true });
+        return { ok: true, alreadyDeleted: true };
+      }
+      if (!getRes.ok) return { ok: false, status: getRes.status };
+      const remEv = await getRes.json().catch(() => null);
+      // 마커가 없는 사용자 직접 생성 일정은 절대 삭제하지 않음 (tombstone으로만 재수입 차단)
+      if (!remEv || !String(remEv.description || '').includes(SB_GCAL_MARKER)) {
+        return { ok: false, skipped: 'not_sb_created' };
+      }
+      const delRes = await fetch(evUrl, { method: 'DELETE', headers: authHeaders });
+      if (delRes.ok || delRes.status === 204 || delRes.status === 404 || delRes.status === 410) {
+        doc.googleEventId = '';
+        doc.googleEventLink = '';
+        doc.googleSyncedAt = 0;
+        Store?.persistFS?.({ silent: true });
+        return { ok: true, deleted: true };
+      }
+      return { ok: false, status: delRes.status };
+    } catch (err) {
+      console.warn('[GCal completion DELETE deferred]', doc.name, err);
+      return { ok: false, error: err };
+    }
+  }
+
   function createGoogleCalendar(hooks) {
     const Store = global.BrainStore;
     let viewMode = 'week'; // 'day' | 'week' | 'month'
@@ -620,10 +686,25 @@
           if (!t || !sDate) return '';
           return `${t}::${sDate}`;
         };
+        const toTrunc52 = (rawTitle) => String(rawTitle || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 52);
+        const registerDocSignatures = (d, rawTitle) => {
+          const dDate = d.startDate || d.endDate || '';
+          const dTime = String(d.startTime || d.coreTime || '').trim();
+          const sig = makeEventSig(rawTitle, dDate, dTime);
+          if (sig && (!bySignature.has(sig) || d.completed || !isGoogleCalendarImportedDoc(d))) {
+            bySignature.set(sig, d);
+          }
+          const dOnlySig = makeDateOnlySig(rawTitle, dDate);
+          if (dOnlySig && (!dTime || d.completed) && (!bySignature.has(`dateonly::${dOnlySig}`) || d.completed || !isGoogleCalendarImportedDoc(d))) {
+            bySignature.set(`dateonly::${dOnlySig}`, d);
+          }
+          if (!isRoutineDoc(d) && !isMemoOrNoteDoc(d) && isTasksManagedDoc(d) && dOnlySig) {
+            tasksManagedTitleDateSet.add(dOnlySig);
+          }
+        };
         allDocs.forEach((d) => {
-          if (!isRoutineDoc(d) && !isMemoOrNoteDoc(d) && isTasksManagedDoc(d)) {
-            const dk = makeDateOnlySig(d.name, d.startDate || d.endDate || '');
-            if (dk) tasksManagedTitleDateSet.add(dk);
+          if (d.completed && d.googleEventId) {
+            Store.syncCompletedExternalTombstonesForDoc?.(d, { silent: true, skipPersist: true });
           }
           if (d.googleEventId) {
             const calKey = String(d.googleCalendarId || 'primary');
@@ -632,16 +713,9 @@
               byLegacyEventId.set(d.googleEventId, d);
             }
           }
-          const dDate = d.startDate || d.endDate || '';
-          const dTime = String(d.startTime || d.coreTime || '').trim();
-          const sig = makeEventSig(d.name, dDate, dTime);
-          // 로컬 원본(비-구글캘린더) 카드를 우선 매칭 대상으로 등록
-          if (sig && (!bySignature.has(sig) || !isGoogleCalendarImportedDoc(d))) {
-            bySignature.set(sig, d);
-          }
-          const dOnlySig = makeDateOnlySig(d.name, dDate);
-          if (dOnlySig && (!dTime || d.completed) && (!bySignature.has(`dateonly::${dOnlySig}`) || d.completed || !isGoogleCalendarImportedDoc(d))) {
-            bySignature.set(`dateonly::${dOnlySig}`, d);
+          registerDocSignatures(d, d.name);
+          if (d.sourceTitle && d.sourceTitle !== d.name) {
+            registerDocSignatures(d, d.sourceTitle);
           }
         });
 
@@ -745,20 +819,30 @@
               remoteLoc,
               calendarName: cal.name
             });
+            const truncTitle = toTrunc52(title);
             const sig = makeEventSig(title, startDate, startTime);
+            const sigTrunc = truncTitle !== title ? makeEventSig(truncTitle, startDate, startTime) : '';
             const dOnlySig = makeDateOnlySig(title, startDate);
+            const dOnlySigTrunc = truncTitle !== title ? makeDateOnlySig(truncTitle, startDate) : '';
             const existing = byCompositeKey.get(compKey)
               || (cal.primary ? byLegacyEventId.get(ev.id) : null)
               || (sig ? bySignature.get(sig) : null)
-              || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null);
+              || (sigTrunc ? bySignature.get(sigTrunc) : null)
+              || (dOnlySig ? bySignature.get(`dateonly::${dOnlySig}`) : null)
+              || (dOnlySigTrunc ? bySignature.get(`dateonly::${dOnlySigTrunc}`) : null);
 
             if (existing) {
               // Google Tasks 전용(세컨드 브레인 할일 T · GTasks 원본)의 옛날 SB 복제 캘린더 이벤트는 재연결·덮어쓰기하지 않고 정리 대상 유지
               if (cal.primary && isSbCreatedEvent && isTasksManagedDoc(existing)) {
                 return;
               }
-              // 메모/노트로 전환된 카드 또는 이미 완료된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호
+              if (!existing.sourceTitle && title) existing.sourceTitle = title;
+              // 메모/노트로 전환된 카드 또는 이미 완료된 카드는 구글 캘린더 PULL로 덮어쓰지 않고 그대로 보호 (+ tombstone 보장)
               if (isMemoOrNoteDoc(existing) || existing.completed) {
+                if (existing.completed) {
+                  Store.recordExternalCompletedTombstone?.('gcal', compKey, { silent: true, skipPersist: true });
+                  if (cal.primary) Store.recordExternalCompletedTombstone?.('gcal', ev.id, { silent: true, skipPersist: true });
+                }
                 return;
               }
               // 기존 동기화 카드에 구글캘린더 링크가 걸려있었다면 제거하여 일반 할일(.md) 카드로 동작하도록 정리
@@ -801,8 +885,18 @@
                 linkDocToProjects(existing, projExt.matchedProjects);
               }
             } else {
+              // 이미 완료 처리되어 tombstone에 기록된 Google Calendar 이벤트는 재수입 원천 차단
+              if (
+                Store.isExternalCompletedTombstoned?.('gcal', compKey)
+                || (cal.primary && Store.isExternalCompletedTombstoned?.('gcal', ev.id))
+              ) {
+                return;
+              }
               // 과거 SB가 중복 생성한 고아 이벤트가 로컬 Google Tasks 전용 할일(T)과 (제목+날짜)로 일치하면 새 캘린더 카드로 재등록하지 않고 정리 대상 유지
-              if (cal.primary && isSbCreatedEvent && dOnlySig && tasksManagedTitleDateSet.has(dOnlySig)) {
+              if (
+                cal.primary && isSbCreatedEvent
+                && ((dOnlySig && tasksManagedTitleDateSet.has(dOnlySig)) || (dOnlySigTrunc && tasksManagedTitleDateSet.has(dOnlySigTrunc)))
+              ) {
                 return;
               }
               // 이미 기간이 지난 과거 일정(endDate < 오늘)은 새 미완료(기간지남) 카드로 다시 가져오지 않음
@@ -815,6 +909,7 @@
                 id: Store.genId(),
                 type: 'doc',
                 name: safeName,
+                sourceTitle: title,
                 icon: '☑️',
                 tag: '#할일',
                 customTags: [],
@@ -843,6 +938,9 @@
               byCompositeKey.set(compKey, newDoc);
               if (cal.primary) byLegacyEventId.set(ev.id, newDoc);
               if (sig) bySignature.set(sig, newDoc);
+              if (sigTrunc) bySignature.set(sigTrunc, newDoc);
+              if (dOnlySig) bySignature.set(`dateonly::${dOnlySig}`, newDoc);
+              if (dOnlySigTrunc) bySignature.set(`dateonly::${dOnlySigTrunc}`, newDoc);
               if (projExt.matchedProjects.length > 0) {
                 linkDocToProjects(newDoc, projExt.matchedProjects);
               }
@@ -927,22 +1025,32 @@
           }
         });
 
-        // 1-D) DEDUPE REMOTE: Google Tasks 전용(세컨드 브레인 할일 T · GTasks 원본)에 과거 SB가 중복 등록한 Google Calendar 이벤트(종일·시간지정·다일 모두) 자동 제거
+        // 1-D) DEDUPE REMOTE: Google Tasks 전용(세컨드 브레인 할일 T · GTasks 원본) 및 완료 처리된 카드의 SB 생성 Google Calendar 이벤트 자동 제거 (옵션 C)
         let dedupedRemoteEvents = 0;
         const deletedRemoteEventIds = new Set();
         const tasksManagedByTitleDate = new Set();
         const afterDedupeDocs = Store.collectAllNodes(Store.state.fileSystem).filter((n) => n && n.type === 'doc');
         afterDedupeDocs.forEach((d) => {
-          if (isRoutineDoc(d) || isMemoOrNoteDoc(d) || !isTasksManagedDoc(d)) return;
+          if (isRoutineDoc(d) || isMemoOrNoteDoc(d)) return;
+          if (!isTasksManagedDoc(d) && !d.completed) return;
           const dDate = d.startDate || d.endDate || '';
           const k = makeDateOnlySig(d.name, dDate);
           if (k) tasksManagedByTitleDate.add(k);
+          if (d.sourceTitle) {
+            const ks = makeDateOnlySig(d.sourceTitle, dDate);
+            if (ks) tasksManagedByTitleDate.add(ks);
+          }
         });
         for (const d of afterDedupeDocs) {
-          if (!d.googleEventId || isGoogleCalendarImportedDoc(d) || !isTasksManagedDoc(d)) continue;
+          if (!d.googleEventId || isGoogleCalendarImportedDoc(d)) continue;
+          if (!isTasksManagedDoc(d) && !d.completed) continue;
           if (d.googleCalendarId && d.googleCalendarId !== 'primary') continue;
           const remEv = remotePrimaryEvents.get(d.googleEventId);
           if (!remEv || !String(remEv.description || '').includes(SB_GCAL_MARKER)) continue;
+          if (d.completed) {
+            Store.recordExternalCompletedTombstone?.('gcal', `primary::${d.googleEventId}`, { silent: true, skipPersist: true });
+            Store.recordExternalCompletedTombstone?.('gcal', d.googleEventId, { silent: true, skipPersist: true });
+          }
           try {
             await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(d.googleEventId)}`, token, { method: 'DELETE' });
             deletedRemoteEventIds.add(d.googleEventId);
@@ -961,15 +1069,19 @@
             }
           }
         }
-        // 로컬 연결(googleEventId)이 끊긴 고아 SB 복제 이벤트도 (제목+시작날짜)가 Google Tasks 전용 할일과 일치하면 정리
+        // 로컬 연결(googleEventId)이 끊긴 고아 SB 복제 이벤트도 tombstone 또는 (제목+시작날짜) 일치 시 정리
         const linkedGcalEventIds = new Set(afterDedupeDocs.filter((d) => d.googleEventId).map((d) => d.googleEventId));
         for (const [evId, remEv] of remotePrimaryEvents.entries()) {
           if (deletedRemoteEventIds.has(evId) || linkedGcalEventIds.has(evId)) continue;
           if (!String(remEv.description || '').includes(SB_GCAL_MARKER)) continue;
+          const isTombstoned = Store.isExternalCompletedTombstoned?.('gcal', `primary::${evId}`)
+            || Store.isExternalCompletedTombstoned?.('gcal', evId);
           const evDate = remEv.start?.date || (remEv.start?.dateTime ? ymdFromDate(new Date(remEv.start.dateTime)) : '');
-          if (!evDate) continue;
-          const key = makeDateOnlySig(remEv.summary || '', evDate);
-          if (!key || !tasksManagedByTitleDate.has(key)) continue;
+          const evSum = remEv.summary || '';
+          const key = evDate ? makeDateOnlySig(evSum, evDate) : '';
+          const truncKey = evDate ? makeDateOnlySig(toTrunc52(evSum), evDate) : '';
+          const matchesLocal = Boolean((key && tasksManagedByTitleDate.has(key)) || (truncKey && tasksManagedByTitleDate.has(truncKey)));
+          if (!isTombstoned && !matchesLocal) continue;
           try {
             await gcalFetch(`${GCAL_API_BASE}/${encodeURIComponent(evId)}`, token, { method: 'DELETE' });
             deletedRemoteEventIds.add(evId);
@@ -979,6 +1091,7 @@
             if (err?.status === 401 || err?.status === 403) throw err;
           }
         }
+        Store.persistCompletedExternalIds?.({ silent: true });
 
         // 2) PUSH: Second Brain -> Google Calendar (기본 캘린더 primary만 대상, 루틴 카드는 전용 반복 동기화로만 처리)
         const remoteIdSet = remotePrimaryIdSet;
@@ -3330,6 +3443,7 @@
     maybeAutoDailySync: (opts) => resolveCalendarInstance()?.maybeAutoDailySync?.(opts),
     syncRoutinesToGoogleCalendar: (opts) => resolveCalendarInstance()?.syncRoutinesToGoogleCalendar?.(opts),
     removeRoutineFromGoogleCalendar: (doc) => resolveCalendarInstance()?.removeRoutineFromGoogleCalendar?.(doc),
+    deleteSbCalendarEventNow,
     fetchTodayEventsLive: (opts) => resolveCalendarInstance()?.fetchTodayEventsLive?.(opts)
   };
 })(window);

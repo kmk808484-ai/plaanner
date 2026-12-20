@@ -3891,6 +3891,10 @@
     if (!isOwnerAuthenticated()) return;
     if (!BrainAuth?.getDriveAccessToken?.()) return;
     if (window.AIGuard && !window.AIGuard.canEgress('calendar')) return;
+    if (isDriveSyncing) {
+      scheduleDailyAutoGoogleCalendarSync(1200);
+      return;
+    }
 
     const now = Date.now();
     // 로그인 직후 onAuthStateChanged + Drive 초기 동기화 완료가 연달아 호출될 때 중복 실행 방지
@@ -4000,7 +4004,10 @@
     else openFolder(state.currentFolder);
     renderContextChips();
     updateLocalLockBanner();
-    scheduleDailyAutoGoogleCalendarSync(1100);
+    // Drive 토큰이 있고 아직 이번 세션 초기 Drive pull 전이면, 완료 상태 수신 후 syncWithDrive finally에서 Calendar/Tasks 동기화 실행
+    if (hasSyncedDriveThisSession || IS_LOCAL_HOST_ENV || !BrainAuth.hasDriveAccess()) {
+      scheduleDailyAutoGoogleCalendarSync(1100);
+    }
   }
 
   function openAuthModal() {
@@ -5721,6 +5728,7 @@
       relations: state.relations || [],
       paraEntities: state.paraEntities || [],
       deletedParaIds: BrainStore.pruneDeletedParaIds ? BrainStore.pruneDeletedParaIds(state.deletedParaIds) : (state.deletedParaIds || {}),
+      completedExternalIds: BrainStore.pruneCompletedExternalIds ? BrainStore.pruneCompletedExternalIds(state.completedExternalIds) : (state.completedExternalIds || { gcal: {}, gtasks: {} }),
       changeLogs: (state.changeLogs || []).slice(0, 400),
       pinnedAppIds: state.pinnedAppIds || [],
       lifeGoals: state.lifeGoals || [],
@@ -6045,6 +6053,12 @@
     state.relations = nextCloudRelations;
     state.deletedParaIds = mergeStats.mergedDeletedParaIds || prevDeletedParaIds;
     BrainStore.persistDeletedParaIds?.({ silent: true });
+    const prevCompletedExt = state.completedExternalIds && typeof state.completedExternalIds === 'object' ? state.completedExternalIds : { gcal: {}, gtasks: {} };
+    const cloudCompletedExt = data.completedExternalIds && typeof data.completedExternalIds === 'object' ? data.completedExternalIds : { gcal: {}, gtasks: {} };
+    state.completedExternalIds = BrainStore.mergeCompletedExternalIds
+      ? BrainStore.mergeCompletedExternalIds(prevCompletedExt, cloudCompletedExt)
+      : prevCompletedExt;
+    BrainStore.persistCompletedExternalIds?.({ silent: true });
     if (mergeStats.prunedPara > 0) {
       pendingDrivePushAfterSync = true;
     }

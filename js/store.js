@@ -94,6 +94,124 @@
     }
   }
 
+  const COMPLETED_EXTERNAL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+  function pruneCompletedExternalIds(raw, nowMs = Date.now()) {
+    const out = { gcal: {}, gtasks: {} };
+    if (!raw || typeof raw !== 'object') return out;
+    const cutoff = nowMs - COMPLETED_EXTERNAL_TTL_MS;
+    ['gcal', 'gtasks'].forEach((kind) => {
+      const src = raw[kind];
+      if (!src || typeof src !== 'object') return;
+      Object.keys(src).forEach((id) => {
+        const ts = Number(src[id] || 0);
+        if (id && Number.isFinite(ts) && ts >= cutoff) {
+          out[kind][id] = ts;
+        }
+      });
+    });
+    return out;
+  }
+
+  function mergeCompletedExternalIds(localMap, cloudMap, nowMs = Date.now()) {
+    const merged = { gcal: {}, gtasks: {} };
+    [localMap, cloudMap].forEach((src) => {
+      if (!src || typeof src !== 'object') return;
+      ['gcal', 'gtasks'].forEach((kind) => {
+        const bucket = src[kind];
+        if (!bucket || typeof bucket !== 'object') return;
+        Object.keys(bucket).forEach((id) => {
+          const ts = Number(bucket[id] || 0);
+          if (id && Number.isFinite(ts) && ts > Number(merged[kind][id] || 0)) {
+            merged[kind][id] = ts;
+          }
+        });
+      });
+    });
+    return pruneCompletedExternalIds(merged, nowMs);
+  }
+
+  function persistCompletedExternalIds(options = {}) {
+    if (!activeUserEmail) return;
+    state.completedExternalIds = pruneCompletedExternalIds(state.completedExternalIds);
+    try {
+      localStorage.setItem(getUserKeys(activeUserEmail).completedExternalIds, JSON.stringify(state.completedExternalIds));
+    } catch (_) {}
+    if (!options.silent) {
+      setSyncMeta({ updatedAt: Date.now(), hasUserEdits: true });
+      if (!options.skipDriveSync) {
+        global.BrainAppAuth?.scheduleDriveSync?.();
+      }
+    }
+  }
+
+  function recordExternalCompletedTombstone(kind, id, options = {}) {
+    if (kind !== 'gcal' && kind !== 'gtasks') return false;
+    const clean = String(id || '').trim();
+    if (!clean) return false;
+    if (!state.completedExternalIds || typeof state.completedExternalIds !== 'object') {
+      state.completedExternalIds = { gcal: {}, gtasks: {} };
+    }
+    if (!state.completedExternalIds[kind] || typeof state.completedExternalIds[kind] !== 'object') {
+      state.completedExternalIds[kind] = {};
+    }
+    state.completedExternalIds[kind][clean] = Date.now();
+    if (!options.skipPersist) {
+      persistCompletedExternalIds({ silent: Boolean(options.silent), skipDriveSync: Boolean(options.skipDriveSync) });
+    }
+    return true;
+  }
+
+  function clearExternalCompletedTombstone(kind, id, options = {}) {
+    if (kind !== 'gcal' && kind !== 'gtasks') return false;
+    const clean = String(id || '').trim();
+    if (!clean) return false;
+    const bucket = state.completedExternalIds?.[kind];
+    if (!bucket || !Object.prototype.hasOwnProperty.call(bucket, clean)) return false;
+    delete bucket[clean];
+    if (!options.skipPersist) {
+      persistCompletedExternalIds({ silent: Boolean(options.silent), skipDriveSync: Boolean(options.skipDriveSync) });
+    }
+    return true;
+  }
+
+  function isExternalCompletedTombstoned(kind, id) {
+    if (kind !== 'gcal' && kind !== 'gtasks') return false;
+    const clean = String(id || '').trim();
+    if (!clean) return false;
+    const ts = Number(state.completedExternalIds?.[kind]?.[clean] || 0);
+    if (!ts) return false;
+    return ts >= Date.now() - COMPLETED_EXTERNAL_TTL_MS;
+  }
+
+  function syncCompletedExternalTombstonesForDoc(doc, options = {}) {
+    if (!doc || typeof doc !== 'object') return false;
+    let changed = false;
+    const gcalKeys = [];
+    if (doc.googleEventId) {
+      const calKey = String(doc.googleCalendarId || 'primary').trim() || 'primary';
+      gcalKeys.push(`${calKey}::${doc.googleEventId}`);
+      if (calKey === 'primary') gcalKeys.push(String(doc.googleEventId));
+    }
+    const gtaskId = doc.googleTaskId ? String(doc.googleTaskId).trim() : '';
+
+    if (doc.completed) {
+      gcalKeys.forEach((k) => {
+        if (recordExternalCompletedTombstone('gcal', k, { skipPersist: true })) changed = true;
+      });
+      if (gtaskId && recordExternalCompletedTombstone('gtasks', gtaskId, { skipPersist: true })) changed = true;
+    } else {
+      gcalKeys.forEach((k) => {
+        if (clearExternalCompletedTombstone('gcal', k, { skipPersist: true })) changed = true;
+      });
+      if (gtaskId && clearExternalCompletedTombstone('gtasks', gtaskId, { skipPersist: true })) changed = true;
+    }
+    if (changed && !options.skipPersist) {
+      persistCompletedExternalIds({ silent: options.silent !== false, skipDriveSync: Boolean(options.skipDriveSync) });
+    }
+    return changed;
+  }
+
   function persistParaEntities(options = {}) {
     if (!activeUserEmail) return;
     try {
@@ -1023,6 +1141,7 @@
       relations: `${prefix}relations`,
       paraEntities: `${prefix}para_entities`,
       deletedParaIds: `${prefix}deleted_para_ids`,
+      completedExternalIds: `${prefix}completed_ext_ids`,
       pinnedApps: `${prefix}pinned_apps`,
       syncMeta: `${prefix}sync_meta`,
       globalTemplates: `${prefix}global_templates`,
@@ -1121,6 +1240,7 @@
     relations: [],
     paraEntities: [],
     deletedParaIds: {},
+    completedExternalIds: { gcal: {}, gtasks: {} },
     pinnedAppIds: [],
     globalTemplates: [],
     lifeGoals: JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS)),
@@ -1218,6 +1338,7 @@
     let loadedPinnedApps = [];
     let loadedParaEntities = [];
     let loadedDeletedParaIds = {};
+    let loadedCompletedExternalIds = { gcal: {}, gtasks: {} };
     let loadedGlobalTemplates = null;
     let loadedLifeGoals = null;
     let loadedGtdTags = null;
@@ -1227,6 +1348,7 @@
     try { const r = localStorage.getItem(keys.pinnedApps); if (r) loadedPinnedApps = JSON.parse(r) || []; } catch (_) {}
     try { const r = localStorage.getItem(keys.paraEntities); if (r) loadedParaEntities = JSON.parse(r) || []; } catch (_) {}
     try { const r = localStorage.getItem(keys.deletedParaIds); if (r) loadedDeletedParaIds = JSON.parse(r) || {}; } catch (_) {}
+    try { const r = localStorage.getItem(keys.completedExternalIds); if (r) loadedCompletedExternalIds = JSON.parse(r) || { gcal: {}, gtasks: {} }; } catch (_) {}
     try { const r = localStorage.getItem(keys.globalTemplates); if (r) loadedGlobalTemplates = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.lifeGoals); if (r) loadedLifeGoals = JSON.parse(r); } catch (_) {}
     try { const r = localStorage.getItem(keys.gtdTagOptions); if (r) loadedGtdTags = JSON.parse(r); } catch (_) {}
@@ -1242,6 +1364,7 @@
     state.relations = Array.isArray(loadedRelations) ? loadedRelations : [];
     state.paraEntities = Array.isArray(loadedParaEntities) ? loadedParaEntities : [];
     state.deletedParaIds = pruneDeletedParaIds(loadedDeletedParaIds);
+    state.completedExternalIds = pruneCompletedExternalIds(loadedCompletedExternalIds);
     state.pinnedAppIds = Array.isArray(loadedPinnedApps) ? loadedPinnedApps : [];
     state.globalTemplates = Array.isArray(loadedGlobalTemplates)
       ? loadedGlobalTemplates
@@ -1505,6 +1628,9 @@
       syncParentTaskPeriod(doc);
     }
     touchNode(doc);
+    if (prevStatus !== nextStatus && (prevStatus === 'done' || nextStatus === 'done')) {
+      syncCompletedExternalTombstonesForDoc(doc, { silent: true });
+    }
     if (!opts.silent) {
       persistFS();
       if ((prevStatus !== nextStatus && (prevStatus === 'done' || nextStatus === 'done')) || dateChanged) {
@@ -1512,6 +1638,7 @@
       }
     } else if (prevStatus !== nextStatus && (prevStatus === 'done' || nextStatus === 'done')) {
       global.BrainGoogleTasks?.pushTaskCompletionNow?.(doc);
+      if (doc.completed) global.BrainGoogleCalendar?.deleteSbCalendarEventNow?.(doc);
     }
     if (prevStatus !== nextStatus && !opts.silentLog) {
       const labelMap = { todo: '할 일', doing: '진행 중', blocked: '막힘', done: '완료' };
@@ -1546,6 +1673,7 @@
     state.relations = [];
     state.paraEntities = [];
     state.deletedParaIds = {};
+    state.completedExternalIds = { gcal: {}, gtasks: {} };
     state.pinnedAppIds = [];
     state.globalTemplates = [];
     state.lifeGoals = JSON.parse(JSON.stringify(DEFAULT_LIFE_GOALS));
@@ -6127,11 +6255,17 @@
   }
 
   function notifyDocCompletionChanged(doc, { skipDrivePush = false } = {}) {
+    if (doc) {
+      syncCompletedExternalTombstonesForDoc(doc, { silent: true });
+    }
     if (!skipDrivePush) {
       global.BrainAppAuth?.pushDriveNow?.();
     }
     if (doc) {
       global.BrainGoogleTasks?.pushTaskCompletionNow?.(doc);
+      if (doc.completed) {
+        global.BrainGoogleCalendar?.deleteSbCalendarEventNow?.(doc);
+      }
     }
   }
 
@@ -6316,6 +6450,13 @@
     cloneProjectWorkflowTemplate,
     updateCardSchedule,
     notifyDocCompletionChanged,
+    pruneCompletedExternalIds,
+    mergeCompletedExternalIds,
+    persistCompletedExternalIds,
+    recordExternalCompletedTombstone,
+    clearExternalCompletedTombstone,
+    isExternalCompletedTombstoned,
+    syncCompletedExternalTombstonesForDoc,
     syncParentTaskPeriod,
     getProjectLinkedDocs,
     getParaAiVisibility,
