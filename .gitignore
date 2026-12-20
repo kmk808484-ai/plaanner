@@ -1,0 +1,5 @@
+# Local environment & secret files
+.env
+.env.local
+.env.*.local
+js/supabase-env.local.js

@@ -33546,5 +33546,119 @@ body.dark-theme .sb-pp-day.is-in-range,
   background: rgba(148, 163, 184, 0.16);
 }
 
+/* ==================== Supabase External Daily Cards (Merged Today View) ==================== */
+.sb-ext-cnt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #0f766e;
+  background: #ccfbf1;
+  border-radius: 999px;
+  padding: 1px 6px;
+  margin-left: 3px;
+}
+.sb-ext-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #0f766e;
+}
+.sb-ext-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(20, 184, 166, 0.25);
+}
+.sb-today-sub-row.is-external-card,
+.sbm-item.is-external-card {
+  border-left: 3px solid #14b8a6;
+  background: rgba(20, 184, 166, 0.055);
+}
+.sb-today-sub-row.is-external-card.is-ext-done,
+.sbm-item.is-external-card.is-done {
+  opacity: 0.65;
+}
+.sb-ext-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.67rem;
+  font-weight: 800;
+  color: #0f766e;
+  background: #ccfbf1;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sb-ext-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sb-ext-deeplink-btn {
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  background: #ffffff;
+  color: #0f766e;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 0.76rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sb-ext-deeplink-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+.is-done-strike {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+[data-theme="dark"] .sb-ext-cnt-pill,
+[data-theme="dark"] .sb-ext-source-badge {
+  background: rgba(20, 184, 166, 0.2);
+  border-color: rgba(45, 212, 191, 0.35);
+  color: #5eead4;
+}
+[data-theme="dark"] .sb-ext-cat-badge {
+  background: #252938;
+  color: #cbd5e1;
+}
+[data-theme="dark"] .sb-ext-divider {
+  color: #5eead4;
+}
+[data-theme="dark"] .sb-today-sub-row.is-external-card,
+[data-theme="dark"] .sbm-item.is-external-card {
+  background: rgba(20, 184, 166, 0.1);
+}
+[data-theme="dark"] .sb-ext-deeplink-btn {
+  background: #1c2030;
+  color: #5eead4;
+  border-color: rgba(45, 212, 191, 0.35);
+}
+[data-theme="dark"] .sb-ext-deeplink-btn:hover {
+  background: #0d9488;
+  color: #ffffff;
+}
+
+
 
 

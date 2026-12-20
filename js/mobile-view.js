@@ -1599,12 +1599,40 @@
         const sortedTodayDocs = sortedPack.sortedDocs || filteredTodayDocs;
         const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
 
+        const Supa = global.BrainSupabaseDailyCards;
+        const mobSupaCards = (mobTodayDayOffset === 0 && todayProjFilterSet.size === 0 && Supa?.getCardsForDate)
+          ? Supa.getCardsForDate(todayStr)
+          : [];
+        const renderMobSupaCardsHtml = () => {
+          if (!mobSupaCards.length) return '';
+          return mobSupaCards.map((card) => {
+            const isDone = card.status === 'done' || card.completed;
+            const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
+            const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
+            const srcLabel = card.source_app || '외부 앱';
+            return `
+              <div class="sbm-item is-external-card${isDone ? ' is-done' : ''}" data-m-supa-id="${esc(card.id)}">
+                <button type="button" class="sbm-chk${isDone ? ' is-checked' : ''}" data-m-supa-act="toggle" aria-label="외부 카드 완료 토글">${isDone ? '✓' : ''}</button>
+                <div class="sbm-item-body" data-m-supa-act="open">
+                  <div class="sbm-item-title-row">
+                    <span class="sb-ext-source-badge">⚡ ${esc(srcLabel)}</span>
+                    ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
+                    <span class="sbm-item-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
+                  </div>
+                  ${subtitle ? `<div class="sbm-item-sub">${esc(subtitle)}</div>` : ''}
+                </div>
+                ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" data-m-supa-act="deeplink" title="원본 앱 열기">↗</button>` : ''}
+              </div>
+            `;
+          }).join('');
+        };
+
         let todayBodyHtml = '';
-        if (filteredTodayDocs.length === 0) {
+        if (filteredTodayDocs.length === 0 && mobSupaCards.length === 0) {
           todayBodyHtml = (todayProjFilterSet.size > 0 && dayTaskList.length > 0)
             ? `<div class="sbm-empty">선택한 프로젝트에 해당하는 ${mobTodayDayOffset === 1 ? '내일' : '오늘'} 할일이 없습니다. <button type="button" class="sbm-mini-btn" data-m-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`
             : `<div class="sbm-empty">${mobTodayDayOffset === 1 ? '내일 예정된 할일이 없습니다.' : '오늘 예정된 할일이 없습니다.'}</div>`;
-        } else if (isGroupMode && Engine?.buildTodayTasksProjectTree) {
+        } else if (filteredTodayDocs.length > 0 && isGroupMode && Engine?.buildTodayTasksProjectTree) {
           const tree = Engine.buildTodayTasksProjectTree(filteredTodayDocs, activeProjects);
           const renderMobGroupNode = (node) => {
             const isCol = collapsedGroups.has(node.id);
@@ -1647,8 +1675,13 @@
             </div>
           ` : '';
           todayBodyHtml = tree.roots.map(renderMobGroupNode).join('') + unHtml;
-        } else {
+        } else if (filteredTodayDocs.length > 0) {
           todayBodyHtml = sortedTodayDocs.map((d) => renderCardListItem(d, todayOpts, todayStr, { l1Meta: l1MetaByDocId.get(d.id) || null, moveDayOffset: moveTaskToOffset })).join('');
+        }
+
+        const mobExtHtml = renderMobSupaCardsHtml();
+        if (mobExtHtml) {
+          todayBodyHtml += `${todayBodyHtml ? '<div class="sb-ext-divider"><span>⚡ 외부 앱 연동 카드</span></div>' : ''}${mobExtHtml}`;
         }
 
         const memoTargetStr = mobMemoDayOffset === 1 ? tomorrowStr : todayStr;
@@ -1656,6 +1689,7 @@
           ? Engine.getTodayMemoDocs(allDocs, memoTargetStr)
           : [];
         const moveMemoToOffset = mobMemoDayOffset === 1 ? 0 : 1;
+        const totalMobToday = dayTaskList.length + mobSupaCards.length;
 
         return `
           <section class="sbm-card" data-m-mod="today">
@@ -1668,7 +1702,7 @@
                 </span>
               </span>
               <div class="sbm-head-right">
-                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${dayTaskList.length}건` : `${dayTaskList.length}건`}</span>
+                <span class="sbm-cnt">${todayProjFilterSet.size > 0 ? `${sortedTodayDocs.length}/${dayTaskList.length}건` : `${totalMobToday}건`}</span>
                 <button type="button" class="sbm-mini-btn${isGroupMode ? ' active' : ''}" id="sbm-today-group-toggle" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 접기·펼치기">📂 묶음</button>
                 <button type="button" class="sbm-mini-btn${(openOptsPanel === 'today-proj-filter' || todayProjFilterSet.size > 0) ? ' active' : ''}" data-m-toggle-opts="today-proj-filter" title="프로젝트별 오늘 할일 필터링 · L1 컬러 설정">🔍 프로젝트${todayProjFilterSet.size > 0 ? `(${todayProjFilterSet.size})` : ''}</button>
                 <button type="button" class="sbm-mini-btn ai-only" id="sbm-ai-antilate-btn" title="AI비서 지각 방지 역산 일정(출발·준비·취침) 자동 등록">⏰ 지각방지</button>
@@ -2738,6 +2772,29 @@
       });
     });
 
+    // ---- Supabase External daily_cards (Bidirectional Completion & Deep Link) ----
+    shell.querySelectorAll('[data-m-supa-id]').forEach((row) => {
+      const Supa = global.BrainSupabaseDailyCards;
+      const cardId = row.dataset.mSupaId;
+      const card = Supa?.getCardById?.(cardId);
+      if (!Supa || !card) return;
+      row.querySelector('[data-m-supa-act="toggle"]')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!card.source_app) return;
+        const res = await Supa.toggleCardStatus(cardId);
+        if (!res?.ok) {
+          quickMemoToast = `⚠️ Supabase 동기화 실패`;
+          renderMobileShell();
+        }
+      });
+      const openFn = (e) => {
+        e.stopPropagation();
+        if (Supa.isSafeDeepLink?.(card.deep_link)) Supa.openDeepLink(card);
+      };
+      row.querySelector('[data-m-supa-act="deeplink"]')?.addEventListener('click', openFn);
+      row.querySelector('[data-m-supa-act="open"]')?.addEventListener('click', openFn);
+    });
+
     // ---- Quick Memo (4 buttons: 수신함 / 오늘할일 / 자료 / 장소) ----
     const attachMention = global.BrainProjectMention?.attach || global.BrainParaDashboard?.attachProjectMentionAutocomplete;
     if (attachMention) {
@@ -3395,6 +3452,9 @@
       if (!sessionStorage.getItem(MOBILE_MODE_OVERRIDE_KEY)) {
         setMobileMode(isPhoneDevice());
       }
+    });
+    window.addEventListener('supabase-daily-cards:updated', () => {
+      if (mobileActive) renderMobileShell();
     });
   }
 

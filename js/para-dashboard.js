@@ -3954,6 +3954,10 @@
         if (w.id === 'top3') {
           const tmrYmd = shiftYmdByDays(hooks.getTodayYMD(), 1);
           const activeDayTaskDocs = todayTasksDayOffset === 1 ? (periodBuckets.tomorrowDocs || []) : (periodBuckets.todayDocs || []);
+          const todaySupaCards = (todayTasksDayOffset === 0 && global.BrainSupabaseDailyCards?.getCardsForDate)
+            ? global.BrainSupabaseDailyCards.getCardsForDate(hooks.getTodayYMD())
+            : [];
+          const totalTodayWithExt = activeDayTaskDocs.length + todaySupaCards.length;
           const allVisibleDocsForMemo = Store.getAllDocs ? Store.getAllDocs() : [];
           const activeDayMemoDocs = todayMemosDayOffset === 1
             ? (global.BrainViewEngine?.getTodayMemoDocs ? global.BrainViewEngine.getTodayMemoDocs(allVisibleDocsForMemo, tmrYmd) : [])
@@ -3986,7 +3990,7 @@
                     <button type="button" class="sb-link-btn sb-tpf-trigger${todayProjGroupMode ? ' is-active' : ''}" id="sb-today-group-toggle-btn" title="같은 프로젝트(L1→L2→L3)끼리 묶어서 (−)/(+) 접기·펼치기">📂 묶음</button>
                     ${renderTodayProjFilterPopoverHtml(activeDayTaskDocs)}
                     ${renderTodayTaskOptsPopoverHtml()}
-                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(activeDayTaskDocs).length} / ${activeDayTaskDocs.length}건` : `${activeDayTaskDocs.length}건`}</span>
+                    <span class="sb-muted-sm">${todayProjFilterIds.size > 0 ? `${filterTodayDocsByProjects(activeDayTaskDocs).length} / ${activeDayTaskDocs.length}건` : `${totalTodayWithExt}건`}${todaySupaCards.length > 0 && todayProjFilterIds.size === 0 ? ` <span class="sb-ext-cnt-pill" title="외부 앱 연동 카드 (Supabase)">⚡${todaySupaCards.length}</span>` : ''}</span>
                   </div>
                 </div>
                 ${renderTodayProjActiveChipsHtml()}
@@ -7759,7 +7763,68 @@
       if (!container) return;
       const projFilteredDocs = filterTodayDocsByProjects(todayDocs);
       const dedupedTodayDocs = filterOutParentsWhenChildPresent(projFilteredDocs);
-      if (!dedupedTodayDocs || dedupedTodayDocs.length === 0) {
+      const Supa = global.BrainSupabaseDailyCards;
+      const externalCards = (todayTasksDayOffset === 0 && todayProjFilterIds.size === 0 && Supa?.getCardsForDate)
+        ? Supa.getCardsForDate(hooks.getTodayYMD())
+        : [];
+
+      const renderExternalCardsHtml = () => {
+        if (!externalCards.length) return '';
+        return externalCards.map((card) => {
+          const isDone = card.status === 'done' || card.completed;
+          const subtitle = Supa?.getPayloadSubtitle ? Supa.getPayloadSubtitle(card) : '';
+          const hasLink = Supa?.isSafeDeepLink ? Supa.isSafeDeepLink(card.deep_link) : false;
+          const srcLabel = card.source_app || '외부 앱';
+          return `
+            <div class="sb-today-sub-row is-external-card${isDone ? ' is-ext-done' : ''}" data-supa-card-id="${esc(card.id)}" title="${hasLink ? `${esc(srcLabel)}에서 열기` : `${esc(srcLabel)} 연동 카드 (Supabase)`}">
+              <div class="sb-today-sub-headrow">
+                <button type="button" class="sb-checkbox-box sb-checkbox-xs${isDone ? ' is-checked' : ''}" data-supa-act="toggle" title="${isDone ? '완료 해제 (Supabase 동기화)' : '완료 처리 (Supabase 동기화)'}">${isDone ? svg('check', 10) : ''}</button>
+                <div class="sb-today-sub-main" data-supa-act="open">
+                  <div class="sb-today-sub-top">
+                    <span class="sb-ext-source-badge" title="출처 앱: ${esc(srcLabel)}">⚡ ${esc(srcLabel)}</span>
+                    ${card.category ? `<span class="sb-ext-cat-badge">${esc(card.category)}</span>` : ''}
+                    <span class="sb-today-sub-title${isDone ? ' is-done-strike' : ''}">${esc(card.title)}</span>
+                  </div>
+                  ${subtitle ? `<div class="sb-card-sub-na">${esc(subtitle)}</div>` : ''}
+                </div>
+                ${hasLink ? `<button type="button" class="sb-ext-deeplink-btn" data-supa-act="deeplink" title="원본 앱에서 열기">↗</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+      };
+
+      const bindExternalCardEvents = () => {
+        if (!externalCards.length || !Supa) return;
+        container.querySelectorAll('.sb-today-sub-row[data-supa-card-id]').forEach((row) => {
+          const cardId = row.dataset.supaCardId;
+          const card = Supa.getCardById?.(cardId);
+          if (!card) return;
+          row.querySelector('[data-supa-act="toggle"]')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!card.source_app) return;
+            const res = await Supa.toggleCardStatus(cardId);
+            if (!res?.ok) {
+              hooks.showToast?.(`⚠️ Supabase 상태 동기화 실패: ${res?.error || '알 수 없는 오류'}`);
+            } else {
+              const doneNow = res.card?.status === 'done';
+              hooks.showToast?.(doneNow
+                ? `✅ [${card.source_app}] "${card.title}" 완료 처리됨 (Supabase 동기화)`
+                : `↩️ [${card.source_app}] "${card.title}" 진행 중으로 복원됨`);
+            }
+          });
+          const openHandler = (e) => {
+            e.stopPropagation();
+            if (Supa.isSafeDeepLink?.(card.deep_link)) {
+              Supa.openDeepLink(card);
+            }
+          };
+          row.querySelector('[data-supa-act="deeplink"]')?.addEventListener('click', openHandler);
+          row.querySelector('[data-supa-act="open"]')?.addEventListener('click', openHandler);
+        });
+      };
+
+      if ((!dedupedTodayDocs || dedupedTodayDocs.length === 0) && externalCards.length === 0) {
         if (todayProjFilterIds.size > 0 && todayDocs.length > 0) {
           container.innerHTML = `<div class="sb-today-sub-empty">선택한 프로젝트에 해당하는 오늘 할일이 없습니다. <button type="button" class="sb-link-btn" data-tpf-reset="1" style="margin-left:6px;">전체 보기</button></div>`;
           container.querySelector('[data-tpf-reset]')?.addEventListener('click', () => {
@@ -7803,82 +7868,93 @@
         `;
       };
 
-      if (todayProjGroupMode && global.BrainViewEngine?.buildTodayTasksProjectTree) {
-        const tree = global.BrainViewEngine.buildTodayTasksProjectTree(dedupedTodayDocs, activeProjs);
-        const renderGroupNode = (node) => {
-          const isCollapsed = todayProjGroupCollapsed.has(node.id);
-          const lv = Math.min(node.level, 3);
-          const l1Color = node.l1Color || '#4f46e5';
-          const headStyle = lv === 1
-            ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 11%, var(--bg-surface, transparent));"`
-            : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
-          const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
-          return `
-            <div class="sb-tg-node sb-tg-lv${lv}${isCollapsed ? ' is-collapsed' : ''}">
-              <div class="sb-tg-head"${headStyle} data-tg-toggle="${esc(node.id)}" title="${isCollapsed ? '클릭하여 펼치기' : '클릭하여 접기'}">
-                <button type="button" class="sb-tg-exp-btn" data-tg-toggle="${esc(node.id)}" aria-label="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
-                <span class="sb-tg-lv-pill" style="background:${esc(l1Color)}22; color:${esc(l1Color)};">L${node.level}</span>
-                <span class="sb-tg-name">${esc(node.proj.name)}</span>
-                <span class="sb-tg-cnt">${node.totalCount}건</span>
+      let nativeHtml = '';
+      if (dedupedTodayDocs && dedupedTodayDocs.length > 0) {
+        if (todayProjGroupMode && global.BrainViewEngine?.buildTodayTasksProjectTree) {
+          const tree = global.BrainViewEngine.buildTodayTasksProjectTree(dedupedTodayDocs, activeProjs);
+          const renderGroupNode = (node) => {
+            const isCollapsed = todayProjGroupCollapsed.has(node.id);
+            const lv = Math.min(node.level, 3);
+            const l1Color = node.l1Color || '#4f46e5';
+            const headStyle = lv === 1
+              ? ` style="border-left:4px solid ${esc(l1Color)}; background:color-mix(in srgb, ${esc(l1Color)} 11%, var(--bg-surface, transparent));"`
+              : ` style="border-left:3px solid ${esc(l1Color)}88; background:color-mix(in srgb, ${esc(l1Color)} 5%, var(--bg-surface, transparent));"`;
+            const bodyStyle = lv >= 1 ? ` style="border-left:2px solid ${esc(l1Color)}33;"` : '';
+            return `
+              <div class="sb-tg-node sb-tg-lv${lv}${isCollapsed ? ' is-collapsed' : ''}">
+                <div class="sb-tg-head"${headStyle} data-tg-toggle="${esc(node.id)}" title="${isCollapsed ? '클릭하여 펼치기' : '클릭하여 접기'}">
+                  <button type="button" class="sb-tg-exp-btn" data-tg-toggle="${esc(node.id)}" aria-label="${isCollapsed ? '펼치기' : '접기'}">${isCollapsed ? '+' : '−'}</button>
+                  <span class="sb-tg-lv-pill" style="background:${esc(l1Color)}22; color:${esc(l1Color)};">L${node.level}</span>
+                  <span class="sb-tg-name">${esc(node.proj.name)}</span>
+                  <span class="sb-tg-cnt">${node.totalCount}건</span>
+                </div>
+                ${!isCollapsed ? `
+                  <div class="sb-tg-body"${bodyStyle}>
+                    ${node.directDocs.map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('')}
+                    ${node.children.map((ch) => renderGroupNode(ch)).join('')}
+                  </div>
+                ` : ''}
               </div>
-              ${!isCollapsed ? `
-                <div class="sb-tg-body"${bodyStyle}>
-                  ${node.directDocs.map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('')}
-                  ${node.children.map((ch) => renderGroupNode(ch)).join('')}
+            `;
+          };
+
+          const unassCollapsed = todayProjGroupCollapsed.has('__UNASSIGNED__');
+          const unassHtml = tree.unassignedDocs.length > 0 ? `
+            <div class="sb-tg-node sb-tg-lv1 sb-tg-unassigned${unassCollapsed ? ' is-collapsed' : ''}">
+              <div class="sb-tg-head" data-tg-toggle="__UNASSIGNED__">
+                <button type="button" class="sb-tg-exp-btn" data-tg-toggle="__UNASSIGNED__">${unassCollapsed ? '+' : '−'}</button>
+                <span class="sb-tg-name">📥 프로젝트 미지정</span>
+                <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
+              </div>
+              ${!unassCollapsed ? `
+                <div class="sb-tg-body">
+                  ${tree.unassignedDocs.map((d) => renderOneTodayRow(d, null, { grouped: true })).join('')}
                 </div>
               ` : ''}
             </div>
-          `;
-        };
+          ` : '';
 
-        const unassCollapsed = todayProjGroupCollapsed.has('__UNASSIGNED__');
-        const unassHtml = tree.unassignedDocs.length > 0 ? `
-          <div class="sb-tg-node sb-tg-lv1 sb-tg-unassigned${unassCollapsed ? ' is-collapsed' : ''}">
-            <div class="sb-tg-head" data-tg-toggle="__UNASSIGNED__">
-              <button type="button" class="sb-tg-exp-btn" data-tg-toggle="__UNASSIGNED__">${unassCollapsed ? '+' : '−'}</button>
-              <span class="sb-tg-name">📥 프로젝트 미지정</span>
-              <span class="sb-tg-cnt">${tree.unassignedDocs.length}건</span>
-            </div>
-            ${!unassCollapsed ? `
-              <div class="sb-tg-body">
-                ${tree.unassignedDocs.map((d) => renderOneTodayRow(d, null, { grouped: true })).join('')}
-              </div>
-            ` : ''}
-          </div>
-        ` : '';
-
-        if (tree.skipSingleRootWrapper && tree.roots.length === 1) {
-          const onlyRoot = tree.roots[0];
-          const directHtml = (onlyRoot.directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('');
-          const kidsHtml = (onlyRoot.children || []).length === 1 && (onlyRoot.directDocs || []).length === 0
-            ? (onlyRoot.children[0].directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('') + (onlyRoot.children[0].children || []).map(renderGroupNode).join('')
-            : (onlyRoot.children || []).map(renderGroupNode).join('');
-          container.innerHTML = directHtml + kidsHtml;
+          if (tree.skipSingleRootWrapper && tree.roots.length === 1) {
+            const onlyRoot = tree.roots[0];
+            const directHtml = (onlyRoot.directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('');
+            const kidsHtml = (onlyRoot.children || []).length === 1 && (onlyRoot.directDocs || []).length === 0
+              ? (onlyRoot.children[0].directDocs || []).map((d) => renderOneTodayRow(d, tree.l1MetaByDocId.get(d.id) || null, { grouped: true })).join('') + (onlyRoot.children[0].children || []).map(renderGroupNode).join('')
+              : (onlyRoot.children || []).map(renderGroupNode).join('');
+            nativeHtml = directHtml + kidsHtml;
+          } else {
+            nativeHtml = tree.roots.map(renderGroupNode).join('') + unassHtml;
+          }
         } else {
-          container.innerHTML = tree.roots.map(renderGroupNode).join('') + unassHtml;
+          const sortedPack = global.BrainViewEngine?.sortTodayDocsByL1
+            ? global.BrainViewEngine.sortTodayDocsByL1(dedupedTodayDocs, activeProjs)
+            : { sortedDocs: dedupedTodayDocs, l1MetaByDocId: new Map() };
+          const sortedTodayDocs = sortedPack.sortedDocs || dedupedTodayDocs;
+          const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
+
+          const maxShown = todayProjFilterIds.size > 0 ? 50 : 20;
+          nativeHtml = sortedTodayDocs.slice(0, maxShown).map((doc) => renderOneTodayRow(doc, l1MetaByDocId.get(doc.id) || null, { grouped: false })).join('');
         }
-
-        container.querySelectorAll('[data-tg-toggle]').forEach((el) => {
-          el.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const gid = el.dataset.tgToggle;
-            if (!gid) return;
-            if (todayProjGroupCollapsed.has(gid)) todayProjGroupCollapsed.delete(gid);
-            else todayProjGroupCollapsed.add(gid);
-            saveTodayProjGroupCollapsed();
-            renderHomeTodayTasksInto(container, todayDocs);
-          });
-        });
-      } else {
-        const sortedPack = global.BrainViewEngine?.sortTodayDocsByL1
-          ? global.BrainViewEngine.sortTodayDocsByL1(dedupedTodayDocs, activeProjs)
-          : { sortedDocs: dedupedTodayDocs, l1MetaByDocId: new Map() };
-        const sortedTodayDocs = sortedPack.sortedDocs || dedupedTodayDocs;
-        const l1MetaByDocId = sortedPack.l1MetaByDocId || new Map();
-
-        const maxShown = todayProjFilterIds.size > 0 ? 50 : 20;
-        container.innerHTML = sortedTodayDocs.slice(0, maxShown).map((doc) => renderOneTodayRow(doc, l1MetaByDocId.get(doc.id) || null, { grouped: false })).join('');
       }
+
+      const extHtml = renderExternalCardsHtml();
+      const extSectionHtml = extHtml
+        ? `${nativeHtml ? '<div class="sb-ext-divider"><span>⚡ 외부 앱 연동 카드</span></div>' : ''}${extHtml}`
+        : '';
+      container.innerHTML = nativeHtml + extSectionHtml;
+
+      container.querySelectorAll('[data-tg-toggle]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const gid = el.dataset.tgToggle;
+          if (!gid) return;
+          if (todayProjGroupCollapsed.has(gid)) todayProjGroupCollapsed.delete(gid);
+          else todayProjGroupCollapsed.add(gid);
+          saveTodayProjGroupCollapsed();
+          renderHomeTodayTasksInto(container, todayDocs);
+        });
+      });
+
+      bindExternalCardEvents();
 
       container.querySelectorAll('.sb-today-sub-row[data-tdoc]').forEach((row) => {
         const doc = Store.findNodeAndParent(row.dataset.tdoc)?.node;
@@ -11979,6 +12055,12 @@
     window.addEventListener('tasks:updated', () => {
       try {
         renderAll();
+      } catch (_) {}
+    });
+    // Supabase 외부 daily_cards 조회/상태 변경 시 오늘 화면 즉시 반영
+    window.addEventListener('supabase-daily-cards:updated', () => {
+      try {
+        if (activeView === 'home') renderAll();
       } catch (_) {}
     });
 

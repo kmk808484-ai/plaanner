@@ -3250,6 +3250,20 @@
     $('custom-model-grok').value = state.settings.customModels.grok || '';
     $('local-bridge-url').value = state.settings.localBridgeUrl || LocalBridge.DEFAULT_URL;
 
+    if (window.BrainSupabaseDailyCards) {
+      const scfg = window.BrainSupabaseDailyCards.getConfig();
+      if ($('supa-daily-url')) $('supa-daily-url').value = scfg.url || window.BrainSupabaseDailyCards.DEFAULT_SUPABASE_URL;
+      if ($('supa-daily-anon-key')) $('supa-daily-anon-key').value = scfg.anonKey || '';
+      if ($('supa-daily-sync-token')) $('supa-daily-sync-token').value = scfg.syncToken || '';
+      const stEl = $('supa-daily-status-text');
+      if (stEl) {
+        const sum = window.BrainSupabaseDailyCards.getStatusSummary();
+        stEl.textContent = sum.configured
+          ? (sum.lastError ? `⚠️ 마지막 오류: ${sum.lastError}` : `✅ 연결 설정됨 · 오늘 외부 카드 ${sum.count}건`)
+          : 'ℹ️ x-sync-token을 입력하거나 window.__ENV__.SUPABASE_SYNC_TOKEN을 설정하면 오늘 외부 카드를 자동으로 불러옵니다.';
+      }
+    }
+
     if ($('key-storage-mode') && BrainSecurity) {
       $('key-storage-mode').value = BrainSecurity.hasEncryptedVault() ? 'vault' : BrainSecurity.getKeyStorageMode();
     }
@@ -3263,6 +3277,27 @@
   function closeSettingsModal() {
     elSettingsModal.style.display = 'none';
   }
+
+  $('btn-test-supabase-daily')?.addEventListener('click', async () => {
+    const Supa = window.BrainSupabaseDailyCards;
+    if (!Supa) return;
+    Supa.saveConfig({
+      url: $('supa-daily-url')?.value || Supa.DEFAULT_SUPABASE_URL,
+      anonKey: $('supa-daily-anon-key')?.value || '',
+      syncToken: $('supa-daily-sync-token')?.value || '',
+      enabled: true
+    });
+    const stEl = $('supa-daily-status-text');
+    if (stEl) stEl.textContent = '🔄 Supabase daily_cards 조회 중...';
+    const res = await Supa.testConnection();
+    if (res.ok) {
+      if (stEl) stEl.textContent = `✅ 연결 성공 · 오늘(plan_date) 카드 ${res.count}건을 불러왔습니다.`;
+      showToast(`⚡ Supabase 오늘 카드 ${res.count}건을 동기화했습니다.`);
+    } else {
+      if (stEl) stEl.textContent = `⚠️ 연결 실패: ${res.error}`;
+      showToast(`⚠️ Supabase 연결 실패: ${res.error}`);
+    }
+  });
 
   $('key-storage-mode')?.addEventListener('change', updateVaultModalUI);
 
@@ -3330,6 +3365,21 @@
     state.settings.customModels.anthropic = $('custom-model-anthropic').value.trim();
     state.settings.customModels.grok = $('custom-model-grok').value.trim();
     state.settings.localBridgeUrl = $('local-bridge-url').value.trim() || LocalBridge.DEFAULT_URL;
+
+    if (window.BrainSupabaseDailyCards) {
+      const supaToken = String($('supa-daily-sync-token')?.value || '').trim();
+      const supaUrl = String($('supa-daily-url')?.value || '').trim() || window.BrainSupabaseDailyCards.DEFAULT_SUPABASE_URL;
+      const supaAnon = String($('supa-daily-anon-key')?.value || '').trim();
+      window.BrainSupabaseDailyCards.saveConfig({
+        url: supaUrl,
+        anonKey: supaAnon,
+        syncToken: supaToken,
+        enabled: Boolean(supaToken)
+      });
+      if (supaToken) {
+        window.BrainSupabaseDailyCards.fetchTodayCards({ force: true, silent: true });
+      }
+    }
 
     const storageMode = $('key-storage-mode')?.value || 'session';
     const hasAnyKey = Object.values(state.settings.keys).some((v) => Boolean(v));
@@ -13609,6 +13659,7 @@
         if (elLoginStatusText) elLoginStatusText.textContent = '';
       });
     refreshBridgeStatus(false);
+    window.BrainSupabaseDailyCards?.initLifecycleSync?.();
   }
 })();
 

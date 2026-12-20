@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <title>세컨드 브레인</title>
-  <link rel="stylesheet" href="css/style.css?v=152">
+  <link rel="stylesheet" href="css/style.css?v=153">
 </head>
 <body>
   <!-- Windows 스타일 OS 잠금 / Google 로그인 · 오프라인 게스트 화면 (로컬 우선 즉시 진입이므로 기본 숨김) -->
@@ -828,6 +828,30 @@
         </div>
 
         <div class="settings-section">
+          <h4>⚡ Supabase 외부 일정 카드 연동 (daily_cards)</h4>
+          <p class="settings-desc">
+            기존 Google Drive 데이터는 그대로 유지하면서, Supabase <code>daily_cards</code> 테이블의 오늘 날짜(<code>plan_date</code>) 카드를 오늘 할일에 병합 표시하고 완료 상태를 양방향 동기화합니다.<br>
+            환경변수(<code>window.__ENV__.SUPABASE_SYNC_TOKEN</code>)로 주입하거나 아래에서 직접 설정할 수 있습니다.
+          </p>
+          <div class="api-field">
+            <label for="supa-daily-url"><span>Supabase URL</span></label>
+            <input type="text" id="supa-daily-url" class="edit-input input-sm" placeholder="https://ojhnnhkfpaulusjrzryx.supabase.co" autocomplete="off">
+          </div>
+          <div class="api-field">
+            <label for="supa-daily-anon-key"><span>Supabase Anon Key (선택 · 환경변수 미주입 시)</span></label>
+            <input type="password" id="supa-daily-anon-key" class="edit-input input-sm" placeholder="eyJhbGciOi..." autocomplete="new-password">
+          </div>
+          <div class="api-field">
+            <label for="supa-daily-sync-token"><span>x-sync-token (인증 헤더 · 환경변수 관리)</span></label>
+            <div class="link-input-row">
+              <input type="password" id="supa-daily-sync-token" class="edit-input input-sm" placeholder="x-sync-token 입력..." autocomplete="new-password">
+              <button type="button" class="btn btn-secondary" id="btn-test-supabase-daily" style="flex:0 0 auto;">🔄 연결 · 동기화</button>
+            </div>
+          </div>
+          <div class="settings-desc" id="supa-daily-status-text"></div>
+        </div>
+
+        <div class="settings-section">
           <h4>자동 백업 · 스냅샷 및 JSON 복원</h4>
           <p class="settings-desc">가져오기 전 자동으로 안전 스냅샷을 남기며, 최근 백업 스냅샷에서 원클릭으로 되돌릴 수 있습니다. (파일·PARA·관계·일정·핵심할일 전체 포함, API 키 제외)</p>
           <div class="action-row">
@@ -1555,11 +1579,13 @@
   <script src="js/google-calendar.js?v=94"></script>
   <script src="js/google-tasks.js?v=14"></script>
   <script src="js/naver-route-widget.js?v=15"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
+  <script src="js/supabase-daily-cards.js?v=1"></script>
   <script src="js/project-workspace.js?v=83"></script>
-  <script src="js/para-dashboard.js?v=154"></script>
+  <script src="js/para-dashboard.js?v=155"></script>
   <script src="js/brain-manager-ai.js?v=39"></script>
-  <script src="js/app.js?v=122"></script>
-  <script src="js/mobile-view.js?v=18"></script>
+  <script src="js/app.js?v=123"></script>
+  <script src="js/mobile-view.js?v=19"></script>
 </body>
 </html>
 
